@@ -32,7 +32,7 @@ final class SettingsPreview: NSView {
         _ content: NSView, on landscape: PreviewLandscape.Sky, description: String, width: CGFloat = 360,
         padding: CGFloat = 16, margin: CGFloat = 22
     ) -> SettingsPreview {
-        let picture = PreviewLandscape(sky: landscape, sun: .besideCard(width: width))
+        let picture = PreviewLandscape(sky: landscape)
         // Get Info normally offers selectable text. Its excerpts must also stay out
         // of the key-view loop when Full Keyboard Access is on.
         func makeReadOnly(_ view: NSView) {

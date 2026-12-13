@@ -241,6 +241,61 @@ import Testing
         }
     }
 
+    /// AppKit can leave a control blank outside a window.
+    @Test func theDesktopRecordsWindowButtons() throws {
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try #require(NSAppearance(named: name))
+            let controls = PreviewWindowControls(appearance: appearance, rightToLeft: false)
+            let active = try #require(controls.buttons.representations.first as? NSBitmapImageRep)
+            let inactive = try #require(controls.inactiveButtons.representations.first as? NSBitmapImageRep)
+            for center in [9, 32, 55] {
+                let x = center * active.pixelsWide / 64
+                let on = try #require(active.colorAt(x: x, y: active.pixelsHigh / 2))
+                let color = try #require(on.usingColorSpace(.sRGB))
+                #expect(color.alphaComponent > 0 && color.saturationComponent > 0.3)
+                let off = try #require(inactive.colorAt(x: x, y: inactive.pixelsHigh / 2))
+                #expect(off.alphaComponent > 0 && off != on)
+            }
+            let bitmap = try #require(controls.composer.representations.first as? NSBitmapImageRep)
+            #expect((0..<bitmap.pixelsHigh).contains { y in
+                (bitmap.colorAt(x: bitmap.pixelsWide / 2, y: y)?.alphaComponent ?? 0) > 0
+            })
+        }
+    }
+
+    @Test func theDesktopUsesFourSmallPicturesAndOnlyEveningLightInDarkMode() throws {
+        let skies: [PreviewLandscape.Sky] = [.day, .sunset, .twilight, .moonlight]
+        let pictures = try skies.map { sky in
+            let wallpaper = sky.wallpaper(dark: false)
+            #expect(wallpaper.size == NSSize(width: 48, height: 30))
+            return try #require(wallpaper.tiffRepresentation)
+        }
+        #expect(Set(pictures).count == 4)
+        for (sky, index) in zip(skies, [2, 2, 3, 3]) {
+            #expect(sky.wallpaper(dark: true).tiffRepresentation == pictures[index])
+        }
+    }
+
+    @Test func safariHasOneHeightForAllTheGlassInTheToolbar() throws {
+        let apps = AppCatalog()
+        let desktop = PreviewDesktop(moment: PreviewMoment(strings: .app, apps: apps), apps: apps, strings: .app)
+        let tools = desktop.makeTools(for: .safari)
+        let buttons = tools.subviews.compactMap { $0 as? NSButton }
+        #expect(buttons.count == 4)
+        let bar = desktop.titleBar(.safari)
+        let lights = desktop.windowButtonsRect(.safari)
+        #expect(bar.maxY == tools.bounds.maxY)
+        #expect(lights.midY == bar.midY)
+        #expect(bar.contains(lights))
+        let first = try #require(buttons.first)
+        for button in buttons {
+            #expect(button.bezelStyle == .glass)
+            #expect(button.frame.minY == first.frame.minY && button.frame.maxY == first.frame.maxY)
+            #expect(button.frame.midY == lights.midY)
+            #expect(bar.contains(button.frame))
+        }
+    }
+
     @Test func screenShowsTheRecordedWindowUnderThePlayhead() throws {
         let apps = AppCatalog()
         let moment = PreviewMoment(strings: .app, apps: apps)

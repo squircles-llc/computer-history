@@ -148,7 +148,7 @@ final class SettingsExamples {
     /// Only the contents of the frame are drawn here. The grid makes its thumbnail.
     private static func callPicture(name: String) -> CGImage? {
         let size = SearchThumbnail.pointSize
-        return PreviewLandscape.image(sky: .sunset, sun: .at(0.14), size: size, scale: 3, dark: false) {
+        return PreviewLandscape.image(sky: .sunset, size: size, scale: 3, dark: false) {
             let window = NSRect(x: size.width * 0.23, y: 14, width: size.width * 0.63, height: size.height - 28)
             let shape = NSBezierPath(continuousRect: window, radius: 10)
             NSGraphicsContext.saveGraphicsState()

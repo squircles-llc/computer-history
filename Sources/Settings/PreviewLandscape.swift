@@ -1,9 +1,20 @@
 import AppKit
 
-/// The fictional bay in the example recordings, drawn at the size of the desktop.
+/// Desktop light for the examples, and separate artwork for the record and website.
 final class PreviewLandscape: NSView {
     enum Sky {
         case day, sunset, twilight, moonlight
+
+        /// These are 48 × 30 decodes of 4 × 3 BlurHashes of Catalina. The images
+        /// carry just the light of the wallpaper. Stretch them across each desktop.
+        func wallpaper(dark: Bool) -> NSImage {
+            switch (self, dark) {
+            case (.day, false): NSImage(resource: .catalinaMorning)
+            case (.sunset, false): NSImage(resource: .catalinaAfternoon)
+            case (.twilight, false), (.day, true), (.sunset, true): NSImage(resource: .catalinaDusk)
+            case (.moonlight, _), (.twilight, true): NSImage(resource: .catalinaNight)
+            }
+        }
 
         /// Zenith, horizon, distant hills, water and shore, from back to front.
         fileprivate func palette(dark: Bool) -> [NSColor] {
@@ -23,40 +34,10 @@ final class PreviewLandscape: NSView {
         }
     }
 
-    /// Where the sun stands across the picture.
-    enum Sun {
-        /// A fraction of the picture's width from its left edge.
-        case at(CGFloat)
-        /// In the middle of the open sky at the right of a card of this width centred
-        /// over the picture, so neither the card nor the picture's edge cuts it. Where that
-        /// sky is too narrow for a sun, the picture has none.
-        case besideCard(width: CGFloat)
-
-        fileprivate func x(in width: CGFloat) -> CGFloat {
-            switch self {
-            case .at(let fraction): width * fraction
-            case .besideCard(let card): width - max(0, width - card) / 4
-            }
-        }
-
-        /// The sun's radius, kept clear of the card and the picture's edge; nil where the
-        /// sky beside the card has no room for one.
-        fileprivate func radius(_ natural: CGFloat, in width: CGFloat) -> CGFloat? {
-            switch self {
-            case .at: return natural
-            case .besideCard(let card):
-                let room = max(0, width - card) / 4 - 4
-                return room >= 6 ? min(natural, room) : nil
-            }
-        }
-    }
-
     private let sky: Sky
-    private let sun: Sun
 
-    init(sky: Sky, sun: Sun) {
+    init(sky: Sky) {
         self.sky = sky
-        self.sun = sun
         super.init(frame: .zero)
     }
 
@@ -69,14 +50,22 @@ final class PreviewLandscape: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        Self.paint(sky: sky, sun: sun, size: bounds.size, dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        sky.wallpaper(dark: dark).draw(in: bounds)
     }
 
     /// A complete picture, including the part outside the viewport of a moving timeline.
     /// The same drawing can stand in for a frame read by the search grid.
     static func image(
-        sky: Sky, sun: Sun, size: NSSize, scale: CGFloat, dark: Bool, foreground: () -> Void = {}
+        sky: Sky, size: NSSize, scale: CGFloat, dark: Bool, foreground: () -> Void
     ) -> CGImage? {
+        image(size: size, scale: scale) {
+            sky.wallpaper(dark: dark).draw(in: NSRect(origin: .zero, size: size))
+            foreground()
+        }
+    }
+
+    private static func image(size: NSSize, scale: CGFloat, draw: () -> Void) -> CGImage? {
         guard size.width > 0, size.height > 0, let context = CGContext(
             data: nil, width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)),
             bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -85,15 +74,17 @@ final class PreviewLandscape: NSView {
         context.scaleBy(x: scale, y: scale)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        paint(sky: sky, sun: sun, size: size, dark: dark)
-        foreground()
+        draw()
         NSGraphicsContext.restoreGraphicsState()
         return context.makeImage()
     }
 
-    static let albumCover = image(sky: .sunset, sun: .at(0.68), size: NSSize(width: 96, height: 96), scale: 2, dark: false)
+    static let albumCover: CGImage? = {
+        let size = NSSize(width: 96, height: 96)
+        return image(size: size, scale: 2) { paint(sky: .sunset, sun: 0.68, size: size, dark: false) }
+    }()
 
-    static func paint(sky: Sky, sun position: Sun, size: NSSize, dark: Bool) {
+    static func paint(sky: Sky, sun position: CGFloat, size: NSSize, dark: Bool) {
         let w = size.width, h = size.height
         guard w > 0 && h > 0 else { return }
         let colors = sky.palette(dark: dark)
@@ -103,7 +94,6 @@ final class PreviewLandscape: NSView {
         NSGradient(starting: colors[3], ending: colors[1])?.draw(in: water, angle: 90)
 
         if sky == .moonlight {
-            // The stars stay in the clear strip of sky above the glass as the rows grow.
             let stars: [(CGFloat, CGFloat, CGFloat)] = [
                 (0.04, 15, 0.6), (0.09, 29, 1.1), (0.13, 25, 0.55), (0.21, 9, 0.8),
                 (0.34, 19, 0.6), (0.39, 31, 0.65), (0.47, 12, 1.1), (0.52, 23, 0.55),
@@ -114,22 +104,21 @@ final class PreviewLandscape: NSView {
                 NSBezierPath(ovalIn: NSRect(x: w * x - radius, y: h - inset - radius, width: radius * 2, height: radius * 2)).fill()
             }
         }
-        let sun = NSPoint(x: position.x(in: w), y: h * 0.74)
-        if let radius = position.radius(min(h * 0.108, w * 0.056), in: w) {
-            let glow = NSColor.white.withAlphaComponent(dark ? 0.26 : 0.52)
-            NSGradient(starting: glow, ending: .white.withAlphaComponent(0))?.draw(
-                fromCenter: sun, radius: radius, toCenter: sun, radius: radius * 4, options: []
-            )
-            NSColor.white.withAlphaComponent(0.92).setFill()
-            NSBezierPath(ovalIn: NSRect(x: sun.x - radius, y: sun.y - radius, width: 2 * radius, height: 2 * radius)).fill()
+        let sun = NSPoint(x: position * w, y: h * 0.74)
+        let radius = min(h * 0.108, w * 0.056)
+        let glow = NSColor.white.withAlphaComponent(dark ? 0.26 : 0.52)
+        NSGradient(starting: glow, ending: .white.withAlphaComponent(0))?.draw(
+            fromCenter: sun, radius: radius, toCenter: sun, radius: radius * 4, options: []
+        )
+        NSColor.white.withAlphaComponent(0.92).setFill()
+        NSBezierPath(ovalIn: NSRect(x: sun.x - radius, y: sun.y - radius, width: 2 * radius, height: 2 * radius)).fill()
 
-            // The reflection breaks into shorter ripples toward the foreground.
-            for i in 0..<9 {
-                let length = radius * (2.1 - CGFloat(i) * 0.17)
-                let x = sun.x - length / 2 + sin(CGFloat(i) * 2) * radius * 0.28
-                NSColor.white.withAlphaComponent(0.7 - CGFloat(i) * 0.06).setFill()
-                NSBezierPath(roundedRect: NSRect(x: x, y: horizon - CGFloat(i + 1) * h * 0.034, width: length, height: 1.2), xRadius: 0.6, yRadius: 0.6).fill()
-            }
+        // The reflection breaks into shorter ripples toward the foreground.
+        for i in 0..<9 {
+            let length = radius * (2.1 - CGFloat(i) * 0.17)
+            let x = sun.x - length / 2 + sin(CGFloat(i) * 2) * radius * 0.28
+            NSColor.white.withAlphaComponent(0.7 - CGFloat(i) * 0.06).setFill()
+            NSBezierPath(roundedRect: NSRect(x: x, y: horizon - CGFloat(i + 1) * h * 0.034, width: length, height: 1.2), xRadius: 0.6, yRadius: 0.6).fill()
         }
 
         // Overlapping headlands. Each pair of control points describes a slope from

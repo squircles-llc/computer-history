@@ -35,6 +35,8 @@ final class PreviewTimeline: NSView {
     private let transport: NSStackView
     private let formatter: MomentFormatter
     private let desktop = CALayer()
+    private let messageTools: NSView
+    private let browserTools: NSView
     private let recording: PreviewDesktop
     private(set) var frameShown: PreviewDesktop.Frame?
     private let motion: Motion
@@ -43,6 +45,7 @@ final class PreviewTimeline: NSView {
     private var start: CFTimeInterval?
     private var displayOptions: (any NSObjectProtocol)?
     private var visibilityObservers: [any NSObjectProtocol] = []
+    private var windowControls: PreviewWindowControls?
     /// The loop visits the same twelve frames on every pass, in both directions.
     /// Keep them only for the visible pane and the current appearance and scale.
     private var pictures: [PreviewDesktop.Frame: CGImage] = [:]
@@ -54,6 +57,8 @@ final class PreviewTimeline: NSView {
     init(apps: AppCatalog, motion: Motion, recording: PreviewDesktop, gesture: (@MainActor (TimeInterval?) -> Position)? = nil) {
         self.motion = motion
         self.recording = recording
+        messageTools = recording.makeTools(for: .messages)
+        browserTools = recording.makeTools(for: .safari)
         let sample = gesture ?? Position.screen
         self.sample = sample
         position = sample(nil)
@@ -77,6 +82,8 @@ final class PreviewTimeline: NSView {
         wantsLayer = true
         layer?.masksToBounds = true
         layer?.addSublayer(desktop)
+        addSubview(messageTools)
+        addSubview(browserTools)
         addSubview(edge)
         addSubview(track)
         addSubview(transport)
@@ -131,11 +138,18 @@ final class PreviewTimeline: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let scale = window?.backingScaleFactor ?? 2
         guard let frameShown else { return }
-        let image = pictures[frameShown] ?? recording.image(frameShown, scale: scale, dark: dark)
-        if isAnimating { pictures[frameShown] = image }
+        let image: CGImage?
+        if let cached = pictures[frameShown] {
+            image = cached
+        } else {
+            let appearance = effectiveAppearance
+            let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let controls = windowControls ?? PreviewWindowControls(appearance: appearance, rightToLeft: recording.rightToLeft)
+            windowControls = controls
+            image = recording.image(frameShown, scale: window?.backingScaleFactor ?? 2, dark: dark, controls: controls)
+            if isAnimating { pictures[frameShown] = image }
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         desktop.contents = image
@@ -144,6 +158,7 @@ final class PreviewTimeline: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        windowControls = nil
         pictures.removeAll()
         needsDisplay = true
     }
@@ -236,6 +251,8 @@ final class PreviewTimeline: NSView {
             if frame == nil {
                 Logger(subsystem: "Settings", category: "PreviewTimeline").fault("The playhead in Settings has no recorded window.")
             }
+            messageTools.isHidden = frame?.window != .messages
+            browserTools.isHidden = frame?.window != .safari
             frameShown = frame
             needsDisplay = true
         }
