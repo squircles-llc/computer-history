@@ -103232,7 +103232,7 @@
       }
     },
     "Picture from %@" : {
-      "comment" : "On a picture of the screen shown where the screen was not recorded: when the picture was taken. The time may have its day before it.",
+      "comment" : "Subtitle of the full text read in a picture. The time may have its day before it.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

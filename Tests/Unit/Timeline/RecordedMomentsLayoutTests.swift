@@ -22,6 +22,49 @@ struct RecordedMomentsLayoutTests {
         Library.TimelineFrame(id: Int64(offset), date: start + offset, displayID: display)
     }
 
+    @Test func aBriefInterruptionBetweenLongOnesKeepsOneCover() {
+        func pause(_ from: Double, _ to: Double, _ identifier: String) -> SpanRecord {
+            SpanRecord(
+                kind: SpanRecord.unavailableKind, deviceID: 1, startDate: start + from, endDate: start + to,
+                resolution: 0, identifier: identifier, value: #"{"reason":"paused"}"#, source: "test"
+            )
+        }
+        let disabled = RecordingSwitch.screen.logIdentifier
+        let middle = pause(500, 504, ActivityRecorder.logIdentifier)
+        let breaks = [pause(100, 500, disabled), middle, pause(504, 900, disabled)]
+        let layout = TimelineLayout(
+            windows: [window(1, from: 0, to: nil)], unrecorded: breaks,
+            recorded: [point(502)], frames: [frame(100), frame(901)], now: start + 1200
+        )
+        #expect(layout.screenGaps == [100...500, 504...900])
+        #expect(layout.pictureGap(containing: 100) == nil)
+        for offset in [100.001, 499, 500, 502, 504, 750, 900, 900.999] {
+            #expect(layout.pictureGap(containing: offset) == 100...901)
+        }
+        #expect(layout.hasRecording(at: 502))
+        #expect(layout.unrecorded(at: start + 502, pictureAt: nil) == [middle])
+        #expect(layout.pictureGap(containing: 901) == nil)
+        #expect(layout.recording(at: start + 1000).lowerBound == start + 901)
+    }
+
+    @Test func aBreakInsideOnePlaybackSecondEndsWithTheFirstFreshPicture() {
+        let pause = SpanRecord(
+            kind: SpanRecord.unavailableKind, deviceID: 1, startDate: start + 0.125, endDate: start + 0.25,
+            resolution: 0, identifier: ActivityRecorder.logIdentifier, value: #"{"reason":"paused"}"#, source: "test"
+        )
+        let layout = TimelineLayout(
+            windows: [window(1, from: 0, to: nil)], unrecorded: [pause],
+            frames: [frame(0), frame(0.5)], now: start + 1000
+        )
+        #expect(layout.gaps.isEmpty)
+        #expect(layout.pictureGap(containing: 0.125) == 0.125...0.5)
+        #expect(layout.pictureGap(containing: 0.25) == 0.125...0.5)
+        #expect(layout.crossesInterruption(from: start, to: start + 0.625))
+        #expect(layout.pictureGap(containing: 0.5) == nil)
+        #expect(layout.pictureGap(containing: 990) == nil)
+        #expect(layout.recording(at: start + 990).contains(start + 0.5))
+    }
+
     @Test func anIntervalAndAnEventDivideAPauseWithoutExtendingTheWindows() {
         let layout = TimelineLayout(
             windows: [window(1, from: 0, to: 100), window(2, from: 2000, to: nil)],

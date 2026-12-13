@@ -39,7 +39,7 @@ private enum Metrics {
 final class MomentInfoViewController: NSViewController {
     private(set) var details: MomentDescription
     private let preferences: Preferences
-    private var siteIcon: Data?
+    private(set) var siteIcon: Data?
     private let artwork: (String) async -> Artwork?
     private let pictures = PlayPictureView.makeCache()
     private let infoScrollView = NSScrollView()

@@ -2993,17 +2993,28 @@ actor Library {
     /// Which display was active is asked of the moment itself, not of the frame. A display
     /// gives a frame only when its picture changes, so its latest frame can be from long
     /// before the user's attention came to it, and is still what it showed.
-    func frame(at date: Date) throws -> FrameReference? {
+    func frame(at date: Date, within recording: ClosedRange<Date>? = nil) throws -> FrameReference? {
         func frame(_ comparison: String, order: String, onActiveDisplay: Bool) throws -> FrameReference? {
-            try database.query(
+            // Seek from the playhead, not the far end of the recording. A
+            // second bound in the same direction can make SQLite walk the
+            // entire run. Keep the frame index ahead of the movie lookup.
+            let joins = recording == nil ? Self.frameJoins : "CROSS \(Self.frameJoins)"
+            let before = comparison == "<="
+            let boundary = before ? "AND frame.date >= ?2" : "AND frame.date <= ?2"
+            return try database.query(
                 """
-                SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
-                WHERE frame.date \(comparison) ?1
+                SELECT \(Self.frameColumns) FROM frame \(joins)
+                WHERE frame.date \(comparison) ?1 \(recording == nil ? "" : boundary)
                 \(onActiveDisplay ? "AND chunk.displayID = \(Self.activeDisplay(at: "?1"))" : "")
                 ORDER BY frame.date \(order) LIMIT 1
                 """,
-                [date], map: Self.frameReference
+                recording.map { [date, before ? $0.lowerBound : $0.upperBound] } ?? [date], map: Self.frameReference
             ).first
+        }
+        // At a restart prefer an actual picture of the new run on another
+        // display to one that has not been taken yet on the active display.
+        if let recording, recording.lowerBound != .distantPast {
+            return try frame("<=", order: "DESC", onActiveDisplay: true) ?? frame("<=", order: "DESC", onActiveDisplay: false)
         }
         // A display that has no frames at all (its identifier changed, or nothing is on
         // record about windows) leaves the frames of the others.
@@ -6535,6 +6546,19 @@ actor Library {
 
     func moment(at date: Date, reach: TimeInterval = 30) throws -> MomentRecord {
         try moment(at: date, reach: reach, showing: recordedPicture(at: date))
+    }
+
+    /// A failed decode may still have recorded text. An explicit result at this instant
+    /// can be on a different display from the one chosen by a lookup by date alone.
+    /// Use the ruler's timestamp at an exclusive end, where the selected moment
+    /// is the last instant before it. Elsewhere require the usual continuity checks.
+    func moment(at date: Date, unreadable reference: FrameReference, pictureDate: Date) throws -> MomentRecord {
+        let stored = if pictureDate.timeIntervalSince1970 == reference.date.timeIntervalSince1970 {
+            try frame(id: reference.id)
+        } else {
+            try recordedPicture(at: date)
+        }
+        return try moment(at: date, showing: stored == reference ? stored : nil)
     }
 
     /// Everything held about a moment: the frame the timeline shows for it, the spans

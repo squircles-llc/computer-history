@@ -15,6 +15,24 @@ import Testing
         #expect(readings.latest == date(4))
     }
 
+    /// Crossing a break can clear the picture and finish loading its replacement
+    /// within a single playback second. Each change affects Get Info.
+    @Test func aPictureCanChangeAtTheSameMoment() {
+        var readings = MomentInfoReadings()
+        let read = [
+            readings.begin(for: date(10.1), frameID: 1, isStepOfPlayback: true),
+            readings.begin(for: date(10.2), frameID: 2, isStepOfPlayback: true),
+            readings.begin(for: date(10.3), frameID: nil, isStepOfPlayback: true),
+            readings.begin(for: date(10.3), frameID: nil, isStepOfPlayback: false),
+            readings.begin(for: date(10.3), frameID: 3, isStepOfPlayback: true),
+            readings.begin(for: date(10.3), frameID: 3, isStepOfPlayback: false),
+            readings.begin(for: date(10.3), frameID: 4, isStepOfPlayback: false),
+            readings.begin(for: date(10.4), frameID: 5, isStepOfPlayback: true),
+            readings.begin(for: date(10.4), frameID: 5, isStepOfPlayback: false)
+        ]
+        #expect(read == [true, false, true, false, true, false, true, false, true])
+    }
+
     /// While a recording plays, one moment is read for in each second it comes to, and then
     /// the moment it stops at.
     @Test func aRecordingThatPlaysIsReadForOnceASecond() {

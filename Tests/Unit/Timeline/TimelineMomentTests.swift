@@ -91,6 +91,45 @@ import Testing
         )
     }
 
+    /// The next movement can arrive before a failed load disables Highlight Text.
+    /// It must be usable once the next picture is shown, without a third movement.
+    @Test(.timeLimit(.minutes(1))) func aQueuedPictureRestoresHighlightTextAfterALoadFailure() async throws {
+        let overlay = try await makeOverlay(
+            [Recorded(secondsAgo: 900), Recorded(secondsAgo: 100), Recorded(secondsAgo: 5)],
+            wallTime: { Date(timeIntervalSince1970: 1_800_000_000) }
+        )
+        defer { overlay.close() }
+        let missing = overlay.date(secondsAgo: 500)
+        try await overlay.library.insert(ChunkRecord(id: 99, relativePath: "missing.mov", displayID: 1, width: 100, height: 100, startDate: missing))
+        try await overlay.library.insert(FrameRecord(id: 99, date: missing, chunkID: 99, chunkIndex: 0, windowSpanID: 1))
+        try await overlay.library.sealChunk(id: 99, frameCount: 1, byteCount: 1)
+        await overlay.controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 800)))
+        let button = try #require(overlay.button("Highlight Text"))
+        let view = overlay.frameView
+        let strip = overlay.strip
+        try #require(view.isTextPending && button.isEnabled)
+        // The test clock holds the first reading. Clearing its picture reports
+        // that it is no longer pending, while the failed request is still running.
+        let report = view.onTextPendingChange
+        defer { view.onTextPendingChange = report }
+        let next = overlay.date(secondsAgo: 90)
+        var queued = false
+        view.onTextPendingChange = {
+            report?()
+            guard !queued, view.image == nil else { return }
+            queued = true
+            strip.skip(to: strip.layout.offset(for: next))
+        }
+        strip.skip(to: strip.layout.offset(for: missing))
+        #expect(!queued)
+        #expect(view.image != nil)
+        await overlay.controller.settle()
+        #expect(queued)
+        #expect(overlay.controller.shownPicture?.frame.date == overlay.date(secondsAgo: 100))
+        #expect(view.isTextPending)
+        #expect(button.isEnabled)
+    }
+
     /// The time button's title for a moment, at the default zoom, where it names the second.
     private func title(of date: Date) -> String { MomentFormatter(now: Date()).string(for: date, toTheSecond: true) }
 
@@ -215,8 +254,8 @@ import Testing
         #expect(MomentDescription(second).header.title == "Window 2")
     }
 
-    /// A short interruption keeps the final picture on screen. It has a label
-    /// only after its own instant, even when both share the same timestamp.
+    /// A short interruption shows its reason instead of the previous picture.
+    /// A frame stamped at the interruption still owns its exact instant.
     @Test(.timeLimit(.minutes(1))) func aShortInterruptionDoesNotClaimThePictureAtEitherEdge() async throws {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let overlay = try await makeOverlay([
@@ -242,10 +281,16 @@ import Testing
         #expect(MomentDescription(final).header.title == "Window 1")
 
         let inside = last + 0.125
-        controller.show(inside)
+        overlay.strip.skip(to: overlay.strip.layout.offset(for: inside))
+        #expect(controller.currentFrame == nil)
+        #expect(overlay.frameView.image == nil)
+        #expect(controller.shownPicture == nil)
         await controller.settle()
-        #expect(controller.shownPicture?.frame.date == last)
+        #expect(controller.shownPicture == nil)
+        #expect(controller.currentFrame == nil)
+        #expect(overlay.frameView.image == nil)
         let info = try await controller.momentInfo(at: inside)
+        #expect(info.frame == nil)
         #expect(info.unavailableSources.map(\.id) == [gap])
         #expect(info.windows.isEmpty)
         #expect(label.shown?.text == "\(LocalizedText.appName) was not running")
@@ -258,6 +303,16 @@ import Testing
         let resumed = try await controller.momentInfo(at: next)
         #expect(resumed.unavailableSources.isEmpty)
         #expect(MomentDescription(resumed).header.title == "Window 2")
+
+        // Cross the break in a single jump, then change direction before the
+        // old picture has time to decode.
+        overlay.strip.skip(to: overlay.strip.layout.offset(for: last))
+        #expect(controller.currentFrame == nil)
+        #expect(overlay.frameView.image == nil)
+        overlay.strip.skip(to: overlay.strip.layout.offset(for: inside))
+        await controller.settle()
+        #expect(overlay.frameView.image == nil)
+        #expect(controller.shownPicture == nil)
 
         try await overlay.library.insert(frontWindow(
             id: 10, bundleID: "com.example.new", appName: "New", windowTitle: "New window", url: nil,
@@ -413,8 +468,7 @@ import Testing
         #expect((strip.accessibilityValue() as? String)?.hasSuffix(", No Screen Recording") == true)
     }
 
-    /// In the middle of a pause the frame at its edge lies behind the pause's picture; it is
-    /// not the picture shown, so Copy Image and Save Image… have nothing to take.
+    /// A pause clears the previous frame before any asynchronous work can finish.
     @Test(.timeLimit(.minutes(1))) func aPauseHasNoPictureToCopy() async throws {
         let overlay = try await makeOverlay([Recorded(secondsAgo: 1000, window: 1), Recorded(secondsAgo: 200, window: 2), Recorded(secondsAgo: 5, window: 2)])
         defer { overlay.close() }
@@ -423,7 +477,8 @@ import Testing
         // The middle of the pause, 1000 to 200 seconds ago (scrolling would jump across it).
         overlay.controller.show(overlay.date(secondsAgo: 600))
         await overlay.controller.settle()
-        #expect(overlay.controller.currentFrame != nil)
+        #expect(overlay.frameView.image == nil)
+        #expect(overlay.controller.currentFrame == nil)
         #expect(overlay.controller.shownPicture == nil)
     }
 
@@ -449,17 +504,6 @@ import Testing
         await controller.prepare(on: nil, opening: .present)
         #expect(overlay.frameView.alphaValue == 0)
         #expect(covers.allSatisfy { $0.alphaValue == 0 })
-    }
-
-    /// The pause's picture covers the frame fully in the middle of any pause, at any zoom: at
-    /// the least zoom the shortest pause is 15 points wide.
-    @Test func thePausesPictureCoversTheMiddleOfAnyPause() {
-        #expect(TimelineViewController.pausePresence(atDistance: 7.5, inPauseOfWidth: 15) == 1)
-        #expect(TimelineViewController.pausePresence(atDistance: 3.75, inPauseOfWidth: 15) == 1)
-        #expect(TimelineViewController.pausePresence(atDistance: 0, inPauseOfWidth: 15) == 0)
-        // A wide pause comes in over 80 points.
-        #expect(TimelineViewController.pausePresence(atDistance: 40, inPauseOfWidth: 2000) == 0.5)
-        #expect(TimelineViewController.pausePresence(atDistance: 80, inPauseOfWidth: 2000) == 1)
     }
 
     @Test(.timeLimit(.minutes(1))) func nowFollowsTheClockAndTheNewRecordingCanBeReachedByScrolling() async throws {

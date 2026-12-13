@@ -40,6 +40,35 @@ import Testing
         EventRecord(kind: kind, deviceID: 1, date: date(seconds), value: value, source: "test")
     }
 
+    /// Different sites can have the same displayed name. A reply also belongs to
+    /// the app showing that site, which can become excluded while the reply waits.
+    @Test func anIconBelongsToTheFullHostAndApp() {
+        func header(_ address: String) -> MomentDescription.Header {
+            let window = WindowValue(
+                bundleID: "app", applicationName: "App", title: "Title", url: address, displayID: 1, frame: nil, isFront: true
+            )
+            let record = MomentRecord(
+                date: start, frame: nil, spans: [span(SpanRecord.windowKind, from: 0, to: 1, value: json(window))],
+                windowText: nil, surroundings: DateInterval(start: start, duration: 1), sounds: [], speech: [],
+                site: nil, events: [], markers: []
+            )
+            return MomentDescription(record).header
+        }
+        let www = header("https://www.example.test/a")
+        let bare = header("https://example.test/b")
+        let site = SiteRecord(host: "www.example.test", icon: Data([3]), checkedDate: start)
+        #expect(www.host == "example.test")
+        #expect(www.subtitle == bare.subtitle)
+        #expect(www.icon(in: site) == site.icon)
+        #expect(bare.icon(in: site) == nil)
+        #expect(www.acceptsIcon(from: site.host, app: "app", excluding: []))
+        #expect(!bare.acceptsIcon(from: site.host, app: "app", excluding: []))
+        #expect(!www.acceptsIcon(from: site.host, app: "other", excluding: []))
+        #expect(!www.acceptsIcon(from: site.host, app: "app", excluding: ["app"]))
+        #expect(header("http://WWW.Example.test/c").iconHost == site.host)
+        #expect(header("file:///example").iconHost == nil)
+    }
+
     /// A library with a moment rich in data at 100 s: windows, the text of the window in
     /// front and of the frame, a selection, input around it, states of the Mac and a marker.
     private func fillRichMoment(_ library: Library) async throws {
@@ -154,7 +183,7 @@ import Testing
         let read = MomentDescription(try await library.moment(at: date(midnight + 10)), formatter: nextDay)
         #expect(plain(read.details.first { $0.label == "Window" }?.value) == "Since yesterday at 11:53:20 PM")
         #expect(plain(read.actions.first?.time) == "Yesterday at 11:59:55 PM")
-        #expect(plain(MomentDescription.pictureNote(date(midnight - 5), beside: date(midnight + 10), formatter: nextDay)) == "Picture from yesterday at 11:59:55 PM")
+        #expect(plain(nextDay.timeInSentence(date(midnight - 5), beside: date(midnight + 10))) == "yesterday at 11:59:55 PM")
     }
 
     @Test(.timeLimit(.minutes(1))) func theDescriptionSaysWhatIsKnownAndWhatIsNot() async throws {

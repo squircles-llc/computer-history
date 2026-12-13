@@ -122,10 +122,9 @@ import Testing
         )
         #expect(MomentDescription(moment).missing.map(\.reason) == ["Screen recording was off", "Turned off", "An excluded app was using a microphone"])
         let label = PictureLabel()
-        let note = MomentDescription.pictureNote(date(-1), beside: date(1))
-        label.show(.init(symbolName: line.symbolName, text: line.text, note: note))
+        label.show(.init(symbolName: line.symbolName, text: line.text))
         #expect(label.accessibilityRole() == .staticText)
-        #expect(label.accessibilityLabel() == "Screen recording was off, \(note)")
+        #expect(label.accessibilityLabel() == "Screen recording was off")
     }
 
     @Test func otherScreenReasonsDoNotClaimRecordingWasOff() {
@@ -154,23 +153,16 @@ import Testing
         #expect(line(ApplicationIdentity(bundleID: ApplicationIdentity.current.bundleID, name: "Another Name")) == "\(LocalizedText.appName) was not running")
     }
 
-    /// The label says when the picture was taken, in the info's form of a time, and VoiceOver
-    /// reads it whole.
-    @Test func theLabelSaysWhenThePictureWasTaken() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
-        let formatter = MomentFormatter(now: date(86_400), calendar: calendar, locale: Locale(identifier: "en_US"))
-        let picture = try #require(ISO8601DateFormatter().date(from: "2026-12-11T08:18:03Z"))
-        let note = MomentDescription.pictureNote(picture, beside: picture.addingTimeInterval(2), formatter: formatter)
-        #expect(note == "Picture from 8:18:03\u{202F}AM")
+    @Test func theReasonLeavesTheOverlayInControl() {
         let label = PictureLabel()
         #expect(label.isHidden)
         let line = MomentDescription.NotRecordedLine(symbolName: "pause.circle", text: "Recording paused")
-        label.show(PictureLabel.Content(symbolName: line.symbolName, text: line.text, note: note))
+        label.show(PictureLabel.Content(symbolName: line.symbolName, text: line.text))
         #expect(!label.isHidden)
+        #expect(label.hitTest(.zero) == nil)
         #expect(label.isAccessibilityElement())
         #expect(label.accessibilityRole() == .staticText)
-        #expect(label.accessibilityLabel() == "Recording paused, \(note)")
+        #expect(label.accessibilityLabel() == "Recording paused")
         label.show(nil)
         #expect(label.isHidden)
     }

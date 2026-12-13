@@ -22,7 +22,7 @@ actor FrameImageProvider {
         self.clock = clock
     }
 
-    func image(for frame: FrameReference) async throws -> CGImage {
+    func image(for frame: FrameReference, requireExactSample: Bool = false) async throws -> CGImage {
         release?.cancel()
         defer {
             release = Task { [clock] in
@@ -33,19 +33,22 @@ actor FrameImageProvider {
         let path = frame.chunkRelativePath
         let current = try asset(forChunkAt: path)
         do {
-            return try await image(at: frame.chunkIndex, in: current)
+            return try await image(at: frame.chunkIndex, in: current, requireExactSample: requireExactSample)
         } catch {
             // An asset knows only the frames its file held when it was first read, and the
             // chunk being recorded has grown since. Read the file again.
             assets.removeAll { $0.path == path }
             let asset = try asset(forChunkAt: path)
+            if requireExactSample {
+                return try await image(at: frame.chunkIndex, in: asset, requireExactSample: true)
+            }
             // The newest few frames are in the library before their movie fragment reaches
             // the disk. Until it does, the last frame that can be read stands in for them.
             let duration = try await asset.load(.duration)
             let readableCount = Int((duration.seconds * Double(ChunkRecord.frameRate)).rounded())
             guard readableCount > 0 else { throw error }
             if frame.chunkIndex >= readableCount { assets.removeAll { $0.path == path } }
-            return try await image(at: min(frame.chunkIndex, readableCount - 1), in: asset)
+            return try await image(at: min(frame.chunkIndex, readableCount - 1), in: asset, requireExactSample: false)
         }
     }
 
@@ -53,13 +56,21 @@ actor FrameImageProvider {
         assets.removeAll()
     }
 
-    private func image(at index: Int, in asset: AVURLAsset) async throws -> CGImage {
+    private func image(at index: Int, in asset: AVURLAsset, requireExactSample: Bool) async throws -> CGImage {
         let generator = AVAssetImageGenerator(asset: asset)
         // Every stored frame is a distinct moment, so the exact frame is required.
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
         let time = CMTime(value: CMTimeValue(index), timescale: ChunkRecord.frameRate)
-        return try await generator.image(at: time).image
+        let result = try await generator.image(at: time)
+        if requireExactSample && !Self.matches(result.actualTime, requested: time) {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return result.image
+    }
+
+    nonisolated static func matches(_ actual: CMTime, requested: CMTime) -> Bool {
+        actual.isNumeric && CMTimeCompare(actual, requested) == 0
     }
 
     private func asset(forChunkAt relativePath: String) throws -> AVURLAsset {

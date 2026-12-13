@@ -21,6 +21,48 @@ import Testing
         #expect(try await provider.image(for: frame).width == 640)
     }
 
+    /// A preview can stand in while a file grows. A selected picture and the
+    /// commands which use it must wait for their own sample, including after a retry.
+    @Test(.timeLimit(.minutes(1))) func anExactPictureCannotUseTheLastReadableSample() async throws {
+        let requested = CMTime(value: 1, timescale: 30)
+        #expect(FrameImageProvider.matches(CMTime(value: 20, timescale: 600), requested: requested))
+        let otherTimes: [CMTime] = [
+            .invalid, .indefinite, .positiveInfinity, .negativeInfinity, .zero,
+            CMTime(value: 19, timescale: 600), CMTime(value: 21, timescale: 600),
+            CMTime(value: 1, timescale: 30, flags: .valid, epoch: 1)
+        ]
+        for time in otherTimes { #expect(!FrameImageProvider.matches(time, requested: requested)) }
+
+        let location = LibraryLocation(directory: TemporaryFolder.current)
+        let path = "short.mov"
+        let url = location.chunkURL(relativePath: path)
+        func write(_ count: Int) async throws {
+            let writer = try await ChunkWriter(url: url, width: 640, height: 360)
+            for i in 0..<count {
+                _ = try await writer.append(TestImages.pixelBuffer(lines: ["Frame \(i)"], width: 640, height: 360))
+            }
+            _ = try await writer.finish()
+        }
+        let provider = FrameImageProvider(location: location, clock: TestClock())
+        let second = FrameReference(
+            id: 2, date: Date(timeIntervalSince1970: 1_800_000_000), chunkRelativePath: path, chunkIndex: 1,
+            bundleID: "", appName: "", windowTitle: nil, url: nil
+        )
+        try await write(1)
+        #expect(try await provider.image(for: second).width == 640)
+        await #expect(throws: (any Error).self) { _ = try await provider.image(for: second, requireExactSample: true) }
+        #expect(try await provider.image(for: second).width == 640)
+        let first = FrameReference(
+            id: 1, date: second.date - 1, chunkRelativePath: path, chunkIndex: 0,
+            bundleID: "", appName: "", windowTitle: nil, url: nil
+        )
+        // Keep the short version cached. An exact retry must reopen the file.
+        #expect(try await provider.image(for: first, requireExactSample: true).width == 640)
+        try FileManager.default.removeItem(at: url)
+        try await write(2)
+        #expect(try await provider.image(for: second, requireExactSample: true).width == 640)
+    }
+
     /// The chunk being recorded grows after the timeline first reads it, and its newest
     /// frames are what a user scrolling back a little from "Now" asks for.
     @Test(.timeLimit(.minutes(1))) func framesAddedAfterAChunkWasFirstReadAreShown() async throws {

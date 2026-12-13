@@ -30,21 +30,25 @@ nonisolated struct TimelineLayout {
         }
     }
 
-    /// A shorter interruption keeps the picture with a label and does not break a bar.
+    /// A shorter interruption hides the picture without breaking a bar.
     static let gapThreshold: TimeInterval = 240
 
     private(set) var spans: [Span] = []
-    /// The pauses in screen recording, in order. These cut the bars and cover the picture.
+    /// The pauses that cut the bars. Other recordings can still lie inside them.
     private(set) var screenGaps: [ClosedRange<TimeInterval>] = []
     /// The stretches with no recording long enough for a jump across them.
     private(set) var gaps: [ClosedRange<TimeInterval>] = []
-    /// Even a brief empty stretch lets the edge of the picture fade in.
+    /// An empty stretch shorter than the threshold can still separate recordings.
     private var emptyStretches: [ClosedRange<TimeInterval>] = []
     /// A span excludes its end. An event has one instant and includes it.
     private var exclusiveEnds: [Date] = []
     /// A display may still have pictures where no front window survived.
     private var pictures: [UInt32: [Library.TimelineFrame]] = [:]
     private var interruptions: [ClosedRange<Date>] = []
+    /// The cover follows the screen, independently of where navigation stops.
+    private var pictureBreaks: [ClosedRange<Date>] = []
+    private var finalPictures: Set<TimeInterval> = []
+    private var waitingForPicture = false
     /// At a limit of the timeline there need not be a recording on the far side.
     private var recordedStart = false
     private var recordedEnd = false
@@ -86,6 +90,7 @@ nonisolated struct TimelineLayout {
         self.init(windows: windows, unrecorded: unrecorded, since: recorded.first?.lowerBound, now: now) { _ in
             (recorded, frames)
         }
+        indexPictureBreaks { edge in frames.first { $0.date >= edge }?.date }
     }
 
     /// Find where the screen is missing before reading any other records. This limits
@@ -153,7 +158,10 @@ nonisolated struct TimelineLayout {
         for pause in merged where pause.upperBound > start || (windows.isEmpty && !moments.recorded.isEmpty) {
             screenGaps.append(offset(for: pause.lowerBound)...offset(for: pause.upperBound))
         }
-        interruptions = Self.merged(unrecorded.map { $0.startDate...($0.endDate ?? .distantFuture) })
+        interruptions = Self.merged(unrecorded.compactMap { span in
+            let end = span.endDate ?? .distantFuture
+            return span.startDate < end ? span.startDate...end : nil
+        })
         indexCoverage(in: screenGaps, recorded: moments.recorded, frames: moments.frames)
         func add(_ window: FrontWindowRecord, from lower: TimeInterval, to upper: TimeInterval) {
             var span = Span(
@@ -299,7 +307,8 @@ nonisolated struct TimelineLayout {
             let fixedThrough = layout.screenPauseContinues ? last?.lowerBound : last?.upperBound
             // The initial read also covered the time before the first recording.
             // A new earlier start or a change in a past pause needs a fresh layout.
-            if readFrom >= layout.clockDate(at: fixedThrough ?? 0),
+            if !layout.waitingForPicture || changed == nil,
+               readFrom >= layout.clockDate(at: fixedThrough ?? 0),
                try library.timelineContinues(from: readFrom, to: now, with: layout.continuing) {
                 layout.revision = revision
                 layout.extendedFrom = layout.end
@@ -323,6 +332,9 @@ nonisolated struct TimelineLayout {
             since: start, now: now
         ) { pauses in
             try library.recordedMoments(in: pauses, includeActivity: includeRecordedMoments)
+        }
+        if includeRecordedMoments {
+            try layout.indexPictureBreaks { try library.firstFrameDate(onOrAfter: $0) }
         }
         layout.revision = revision
         return layout
@@ -381,6 +393,79 @@ nonisolated struct TimelineLayout {
     /// The gap that `offset` lies strictly inside, if any.
     func gap(containing offset: TimeInterval) -> ClosedRange<TimeInterval>? {
         interior(of: gaps, at: offset)
+    }
+
+    /// A break starts with the first missing picture, regardless of its cause.
+    /// The final frame can be stamped at the exact start. A closed interruption
+    /// can also precede the first new frame. Two indexed seeks per interruption
+    /// find those boundaries without loading pictures through an unchanged scene.
+    private mutating func indexPictureBreaks(firstFrame: (Date) throws -> Date?) rethrows {
+        var breaks = screenGaps.map {
+            clockDate(at: $0.lowerBound)...(screenPauseContinues && $0.upperBound == duration ? .distantFuture : clockDate(at: $0.upperBound))
+        }
+        for interval in interruptions {
+            let start = interval.lowerBound
+            if try firstFrame(start)?.timeIntervalSince1970 == start.timeIntervalSince1970 {
+                finalPictures.insert(start.timeIntervalSince1970)
+            }
+            var end = interval.upperBound
+            if end != .distantFuture {
+                if let next = try firstFrame(end) {
+                    end = next
+                } else {
+                    waitingForPicture = true
+                    end = .distantFuture
+                }
+            }
+            breaks.append(start...end)
+        }
+        pictureBreaks = Self.merged(breaks)
+    }
+
+    /// The full screen break to describe, even across changes of reason and
+    /// intermediate stops. An exact picture still belongs to its own instant.
+    func pictureGap(containing offset: TimeInterval) -> ClosedRange<TimeInterval>? {
+        guard offset >= 0, offset <= duration else { return nil }
+        let time = clockDate(at: offset).timeIntervalSince1970
+        guard let index = lastIndex(of: pictureBreaks, where: { $0.lowerBound.timeIntervalSince1970 <= time }) else { return nil }
+        let gap = pictureBreaks[index]
+        guard time < gap.upperBound.timeIntervalSince1970, !finalPictures.contains(time),
+              detachedFrame(at: offset) == nil else { return nil }
+        if time == gap.lowerBound.timeIntervalSince1970, date(at: offset) < clockDate(at: offset) { return nil }
+        return self.offset(for: gap.lowerBound)...self.offset(for: gap.upperBound)
+    }
+
+    /// Only a picture of this run can show. The final timestamp of the
+    /// previous run and the first one after a break each have their own frame.
+    func recording(at date: Date) -> ClosedRange<Date> {
+        let time = date.timeIntervalSince1970
+        if finalPictures.contains(time) { return date...date }
+        let prior = lastIndex(of: pictureBreaks, where: { $0.upperBound.timeIntervalSince1970 <= time })
+        let lower = prior.map { pictureBreaks[$0].upperBound } ?? .distantPast
+        let next = (prior ?? -1) + 1
+        let upper = next < pictureBreaks.count ? pictureBreaks[next].lowerBound : .distantFuture
+        return lower...upper
+    }
+
+    func canShow(_ frame: FrameReference, at date: Date) -> Bool {
+        if let picture = detachedFrame(at: offset(for: date)) { return picture.id == frame.id }
+        let run = recording(at: date)
+        let time = frame.date.timeIntervalSince1970
+        return run.lowerBound.timeIntervalSince1970 <= time && time <= run.upperBound.timeIntervalSince1970
+    }
+
+    func crossesInterruption(from first: Date, to second: Date) -> Bool {
+        let lower = min(first, second).timeIntervalSince1970
+        let upper = max(first, second).timeIntervalSince1970
+        guard lower < upper,
+              let index = lastIndex(of: pictureBreaks, where: { $0.lowerBound.timeIntervalSince1970 < upper })
+        else { return false }
+        let gap = pictureBreaks[index]
+        if lower >= gap.upperBound.timeIntervalSince1970 { return false }
+        if gap.lowerBound.timeIntervalSince1970 < lower, let prior = detachedFrame(at: offset(for: first)) {
+            return prior.id != detachedFrame(at: offset(for: second))?.id
+        }
+        return true
     }
 
     /// The pause covering the picture. Without a frame on the outside of the
@@ -464,9 +549,8 @@ nonisolated struct TimelineLayout {
         return time > clockDate(at: gap.lowerBound).timeIntervalSince1970 && time < clockDate(at: gap.upperBound).timeIntervalSince1970 ? gap : nil
     }
 
-    /// The stretches without recording that a moment lies in, where the timeline joins them to
-    /// the frames around them: the picture shown at the moment is the last one taken before
-    /// it. Empty in a gap and at its edges, where the gap has its own caption.
+    /// Reasons for a short interruption. A break that already cuts the bars
+    /// has only the cover's own caption.
     func unrecorded(at date: Date, pictureAt pictureDate: Date?) -> [SpanRecord] {
         let offset = date.timeIntervalSince(start)
         guard date < end, !screenGaps.contains(where: { $0.contains(offset) }) else { return [] }

@@ -22,8 +22,20 @@ struct MomentDescription: Equatable {
         let subtitle: String?
         /// The host of the page shown, whose icon stands beside the subtitle.
         let host: String?
+        /// Full web host used for the icon. The title can omit the www prefix.
+        let iconHost: String?
         let time: String
         let hasMarker: Bool
+
+        /// A displayed name can represent several sites. Only the exact host owns the icon.
+        func icon(in site: SiteRecord?) -> Data? {
+            site?.host == iconHost ? site?.icon : nil
+        }
+
+        /// Both the site and its app may have changed while a request was waiting.
+        func acceptsIcon(from host: String, app: String, excluding apps: Set<String>) -> Bool {
+            iconHost == host && bundleID == app && !apps.contains(app)
+        }
     }
 
     /// A state of the Mac that changes what the moment was.
@@ -280,13 +292,14 @@ struct MomentDescription: Equatable {
                 title: title ?? front.applicationName,
                 subtitle: host ?? front.document.map { URL(fileURLWithPath: $0).lastPathComponent }
                     ?? (title == nil ? Self.noTitle : front.applicationName),
-                host: host, time: formatter.fullString(for: moment.date), hasMarker: !moment.markers.isEmpty
+                host: host, iconHost: front.url.flatMap(SiteRecord.host(of:)),
+                time: formatter.fullString(for: moment.date), hasMarker: !moment.markers.isEmpty
             )
         } else {
             header = Header(
                 bundleID: nil, title: String(localized: "Unknown Window", comment: "The title of a moment's info when no window in front was recorded."),
                 subtitle: String(localized: "No window was recorded at this time", comment: "Under Unknown Window in a moment's info."),
-                host: nil, time: formatter.fullString(for: moment.date), hasMarker: !moment.markers.isEmpty
+                host: nil, iconHost: nil, time: formatter.fullString(for: moment.date), hasMarker: !moment.markers.isEmpty
             )
         }
         momentTime = time(moment.date)
@@ -425,7 +438,7 @@ struct MomentDescription: Equatable {
         }
         if let frame = moment.frame {
             let title = String(localized: "In the Picture", comment: "A row of a moment's Text: the text read in the picture of the screen.")
-            let pictureText = { (text: String) in FullText(source: .pictureText, title: String(localized: "Text in the Picture", comment: "The title of a window that shows the whole text read in a picture of the screen."), text: text, subtitle: Self.pictureNote(frame.reference.date, beside: moment.date, formatter: formatter)) }
+            let pictureText = { (text: String) in FullText(source: .pictureText, title: String(localized: "Text in the Picture", comment: "The title of a window that shows the whole text read in a picture of the screen."), text: text, subtitle: String(localized: "Picture from \(sentenceTime(frame.reference.date))", comment: "Subtitle of the full text read in a picture. The time may have its day before it.")) }
             // A frame that waits to be read again keeps the text it was read with before.
             let text = frame.text?.passages.map(\.text).joined(separator: "\n") ?? ""
             if !text.isEmpty {
@@ -910,13 +923,6 @@ struct MomentDescription: Equatable {
         case RecordingSwitch.turnedOffReason: screenRecordingWasOff
         default: LocalizedText.facts([sourceName(Permission.screenRecording.identifier), reasonText(reason, of: Permission.screenRecording.identifier)])
         }
-    }
-
-    /// What the label on a picture shown where the screen was not recorded says of the
-    /// picture: when it was taken, which is before the moment, written as the info writes a
-    /// time around the moment.
-    static func pictureNote(_ picture: Date, beside moment: Date, formatter: MomentFormatter = MomentFormatter()) -> String {
-        String(localized: "Picture from \(formatter.timeInSentence(picture, beside: moment))", comment: "On a picture of the screen shown where the screen was not recorded: when the picture was taken. The time may have its day before it.")
     }
 
     /// What a source that was not available is, by the identifier its span carries.

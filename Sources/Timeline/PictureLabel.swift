@@ -1,26 +1,17 @@
 import AppKit
 
-/// The label on the picture: a symbol, a line and a note in the secondary colour. While the
-/// timeline shows a stretch in which the screen was not recorded, too short to be a pause, the
-/// picture there is the last one taken before it, and the label says why nothing newer was
-/// taken and when the picture was ("Recording paused", then "Picture from 8:18:03 AM"), in the
-/// words and the form of the first line of the moment's info. At the moment of a search result
-/// that was opened, it says why the result was found where the picture does not show it
-/// ("Speech"). It stands on regular glass, as the controls do, and takes the light or dark side
-/// of the picture behind it from its owner.
+/// Why screen recording stopped briefly, or why the picture opened from
+/// search was found. On the same glass as the controls over the recording.
 final class PictureLabel: NSView {
     /// What the label says.
     struct Content: Equatable {
         let symbolName: String
         let text: String
-        /// Said after the text in the secondary colour.
-        var note: String?
     }
 
     private let glass = NSGlassEffectView()
     private let symbolView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
-    private let noteLabel = NSTextField(labelWithString: "")
     /// What the label says, `nil` while it is hidden.
     private(set) var shown: Content?
 
@@ -37,9 +28,7 @@ final class PictureLabel: NSView {
         symbolView.contentTintColor = .secondaryLabelColor
         titleLabel.font = Metrics.font
         titleLabel.textColor = .labelColor
-        noteLabel.font = Metrics.font
-        noteLabel.textColor = .secondaryLabelColor
-        let line = NSStackView(views: [symbolView, titleLabel, noteLabel])
+        let line = NSStackView(views: [symbolView, titleLabel])
         line.orientation = .horizontal
         line.alignment = .firstBaseline
         line.spacing = Metrics.spacing
@@ -63,7 +52,7 @@ final class PictureLabel: NSView {
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         // VoiceOver reads the label as one text, not its parts one by one.
-        for part in [symbolView, titleLabel, noteLabel] { part.setAccessibilityElement(false) }
+        for part in [symbolView, titleLabel] { part.setAccessibilityElement(false) }
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
         isHidden = true
@@ -93,9 +82,7 @@ final class PictureLabel: NSView {
             shown = content
             symbolView.image = NSImage(systemSymbolName: content.symbolName, accessibilityDescription: nil)
             titleLabel.stringValue = content.text
-            noteLabel.stringValue = content.note ?? ""
-            noteLabel.isHidden = content.note == nil
-            setAccessibilityLabel(LocalizedText.names([content.text, content.note].compactMap { $0 }))
+            setAccessibilityLabel(content.text)
         }
         isHidden = false
     }
