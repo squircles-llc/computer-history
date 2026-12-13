@@ -25,10 +25,14 @@ nonisolated struct Transcript: Sendable, Equatable {
     /// pieces it wrote, the end of the text among them. 0 is certain.
     let averageLogProbability: Float
 
-    init(text: String, words: [Word], averageLogProbability: Float = 0) {
+    /// The decoder ran out of output slots before it finished this window.
+    let reachedTokenLimit: Bool
+
+    init(text: String, words: [Word], averageLogProbability: Float = 0, reachedTokenLimit: Bool = false) {
         self.text = text
         self.words = words
         self.averageLogProbability = averageLogProbability
+        self.reachedTokenLimit = reachedTokenLimit
     }
 
     /// The sentences of the text, as the system's sentence tokenizer finds them, each with the

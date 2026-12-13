@@ -20,14 +20,25 @@ nonisolated enum DecodingFallback {
     /// The least the mean log-probability of a decoding's tokens may be.
     static let averageLogProbabilityLimit: Float = -1
 
-    /// Decodes with `decode` at each temperature in turn until a transcript passes, and returns
-    /// it; when none passes, the surest of those that do not compress too well, or of all.
-    static func transcript(_ decode: (_ temperature: Float) async throws -> Transcript) async rethrows -> Transcript {
+    /// The shorter, pause-aligned chunks used by the Cohere pipeline.
+    private static let retryLength = Int(CohereAsrConfig.pauseChunkSeconds) * SoundTrack.sampleRate
+    private static let retrySearch = Int(CohereAsrConfig.pauseSearchSeconds) * SoundTrack.sampleRate
+
+    /// A decoder that filled its token cache can lose the end even when the text it
+    /// returned passed both checks. Give each shorter stretch its own token budget.
+    /// Each is at most `retryLength`, so this can split a window only once.
+    static func transcript(
+        in samples: [Float], _ decode: (_ samples: [Float], _ temperature: Float) async throws -> Transcript
+    ) async rethrows -> Transcript {
         var failed: [Transcript] = []
         for temperature in temperatures {
-            let transcript = try await decode(temperature)
-            if passes(transcript) { return transcript }
-            failed.append(transcript)
+            let attempt = try await decode(samples, temperature)
+            if attempt.reachedTokenLimit && samples.count > retryLength {
+                let shorter = try await readShorterWindows(in: samples, decode)
+                return shorter.text.isEmpty ? attempt : shorter
+            }
+            if passes(attempt) { return attempt }
+            failed.append(attempt)
         }
         let loose = failed.filter { compressionRatio(of: $0.text) <= compressionRatioLimit }
         // Of equals the first, the lowest temperature, as Python's `max` gives.
@@ -37,6 +48,28 @@ nonisolated enum DecodingFallback {
             kept = transcript
         }
         return kept
+    }
+
+    /// The pieces are decoded independently, including their own temperature
+    /// retries. Their word times must still be relative to the original window.
+    private static func readShorterWindows(
+        in samples: [Float], _ decode: (_ samples: [Float], _ temperature: Float) async throws -> Transcript
+    ) async rethrows -> Transcript {
+        var texts: [String] = []
+        var words: [Transcript.Word] = []
+        var reachedLimit = false
+        var remaining = samples[...]
+        while let count = TranscriptionWindows.next(in: remaining, isComplete: true, length: retryLength, search: retrySearch) {
+            let offset = Double(remaining.startIndex) / Double(SoundTrack.sampleRate)
+            let part = remaining.prefix(count)
+            remaining = remaining.dropFirst(count)
+            guard !SoundGate.isDigitalSilence(part) else { continue }
+            let piece = try await transcript(in: Array(part), decode)
+            if !piece.text.isEmpty { texts.append(piece.text) }
+            words += piece.words.map { Transcript.Word(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
+            if piece.reachedTokenLimit { reachedLimit = true }
+        }
+        return Transcript(text: texts.joined(separator: "\n"), words: words, reachedTokenLimit: reachedLimit)
     }
 
     static func passes(_ transcript: Transcript) -> Bool {

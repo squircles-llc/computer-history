@@ -42,7 +42,7 @@ nonisolated final class CohereTranscriber: Transcriber {
         return Transcript(
             text: result.text.trimmingCharacters(in: .whitespacesAndNewlines),
             words: (result.wordTimings ?? []).map { Transcript.Word(text: $0.word, start: $0.startTime, end: $0.endTime) },
-            averageLogProbability: result.averageLogProb ?? 0
+            averageLogProbability: result.averageLogProb ?? 0, reachedTokenLimit: result.cappedWindows > 0
         )
     }
 }

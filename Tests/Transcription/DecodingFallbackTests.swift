@@ -10,12 +10,54 @@ struct DecodingFallbackTests {
     /// and returns the text kept with the temperatures asked for.
     private func run(_ decodings: [(text: String, averageLogProbability: Float)]) async -> (kept: String, temperatures: [Float]) {
         var temperatures: [Float] = []
-        let kept = await DecodingFallback.transcript { temperature in
+        let kept = await DecodingFallback.transcript(in: []) { _, temperature in
             let decoding = decodings[min(temperatures.count, decodings.count - 1)]
             temperatures.append(temperature)
             return Transcript(text: decoding.text, words: [], averageLogProbability: decoding.averageLogProbability)
         }
         return (kept.text, temperatures)
+    }
+
+    @Test func aFullTokenCacheSplitsAtAPauseAndKeepsTheOriginalWordTimes() async {
+        let rate = SoundTrack.sampleRate
+        var samples = [Float](repeating: 1, count: 33 * rate)
+        let pause = 15 * rate
+        samples.replaceSubrange(pause..<(pause + rate / 10), with: repeatElement(0, count: rate / 10))
+        var lengths: [Int] = []
+        let kept = await DecodingFallback.transcript(in: samples) { chunk, temperature in
+            lengths.append(chunk.count / rate)
+            if chunk.count == samples.count {
+                return Transcript(text: "First.", words: [], reachedTokenLimit: true)
+            }
+            let word = chunk.count == pause ? "First" : "Last"
+            return Transcript(text: word + ".", words: [.init(text: word, start: 1, end: 2)])
+        }
+        #expect(lengths == [33, 15, 18])
+        #expect(kept.text == "First.\nLast.")
+        #expect(kept.words.map(\.start) == [1, 16])
+        #expect(kept.words.map(\.end) == [2, 17])
+        #expect(!kept.reachedTokenLimit)
+    }
+
+    @Test func aShorterReadingThatFindsNoWordsKeepsTheFirstReading() async {
+        let samples = [Float](repeating: 1, count: 30 * SoundTrack.sampleRate)
+        let first = Transcript(text: "First.", words: [], reachedTokenLimit: true)
+        let kept = await DecodingFallback.transcript(in: samples) { chunk, _ in
+            chunk.count == samples.count ? first : Transcript(text: "", words: [])
+        }
+        #expect(kept == first)
+    }
+
+    @Test func aShortWindowAtTheTokenLimitCannotSplitAgain() async {
+        let samples = [Float](repeating: 1, count: 20 * SoundTrack.sampleRate)
+        var lengths: [Int] = []
+        let first = Transcript(text: "First.", words: [], reachedTokenLimit: true)
+        let kept = await DecodingFallback.transcript(in: samples) { chunk, _ in
+            lengths.append(chunk.count)
+            return first
+        }
+        #expect(lengths == [samples.count])
+        #expect(kept == first)
     }
 
     @Test func theCompressionRatioIsPythonsZlibOnTheTextsBytes() {
