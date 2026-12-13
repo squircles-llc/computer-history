@@ -654,6 +654,75 @@ struct AgentAccessTests {
         try await checkMarkedLimit(query, in: library, agent: agent, dates: [start + 125, start + 1])
     }
 
+    @Test(.timeLimit(.minutes(1))) func aMarkerUsesTheLatestActiveTextAcrossTiesAndOtherActivity() async throws {
+        let (library, _) = try await makeLibrary()
+        try await record(1, in: library, minutes: 0, title: "Harbor", url: "https://example.com", text: "Atlas")
+        try await hold("Linnet", in: library, app: "editor", from: start + 1, to: nil)
+        try await hold("Cardinal", in: library, app: "editor", from: start + 2, to: start + 67)
+        try await hold("Hawfinch", in: library, app: "reader", from: start + 2, to: start + 66)
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        try await library.insert(SpanRecord(
+            kind: "noInput", deviceID: device, startDate: start + 3, endDate: nil,
+            resolution: 0, identifier: nil, value: "{}", source: "test"
+        ))
+        let later = start.addingTimeInterval(90 * 86_400)
+        for marker in [start + 1, start + 2, start + 3, start + 62, start + 63, start + 66, start + 67, later] {
+            try await library.addMarker(at: marker)
+        }
+        var query = SearchQuery(
+            text: "atlas hawfinch", bundleIDs: ["editor"], hosts: ["example.com"], isLimitedToMarked: true,
+            period: DateInterval(start: start + 2, end: start + 66)
+        )
+        // Several markers show this one frame. The newest matching marker wins.
+        #expect(try await library.search(query).map(\.date) == [start + 63])
+        let hidden = ExcludedApps(["reader"], counterparts: { _ in [] })
+        for date in [start + 2, start + 3, start + 62, start + 63] {
+            var point = query
+            point.period = DateInterval(start: date, duration: 0)
+            #expect(try await library.search(point).map(\.date) == [date])
+            point.excluded = hidden
+            #expect(try await library.search(point).isEmpty)
+            point.text = "cardinal"
+            #expect(try await library.search(point).isEmpty)
+        }
+        query.excluded = hidden
+        #expect(try await library.search(query).isEmpty)
+        query.text = "harbor cardinal"
+        #expect(try await library.search(query).map(\.date) == [start + 66])
+        query.text = "linnet"
+        #expect(try await library.search(query).isEmpty)
+        query.period = nil
+        #expect(try await library.search(query).map(\.date) == [later])
+        for date in [start + 1, start + 67, later] {
+            query.period = DateInterval(start: date, duration: 0)
+            #expect(try await library.search(query).map(\.date) == [date])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMarkerPreservesThePictureWhenTheActiveSpanHasNoReading() async throws {
+        let (library, _) = try await makeLibrary()
+        try await record(1, in: library, minutes: 0, text: "Atlas")
+        try await hold("Linnet", in: library, app: "editor", from: start + 1, to: start + 5)
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: device, startDate: start + 2, endDate: start + 4, resolution: 0,
+            identifier: nil, value: StateReading.encoded(WindowContentValue(bundleID: "editor", elementCount: 0)), source: "test"
+        ))
+        let later = start.addingTimeInterval(90 * 86_400)
+        for marker in [start + 2, start + 4, later] { try await library.addMarker(at: marker) }
+        var query = SearchQuery(text: "linnet", isLimitedToMarked: true)
+        #expect(try await library.search(query).map(\.date) == [start + 4])
+        query.period = DateInterval(start: start + 2, duration: 0)
+        #expect(try await library.search(query).isEmpty)
+        query.period = nil
+        query.text = "atlas"
+        #expect(try await library.search(query).map(\.date) == [later])
+        for date in [start + 2, start + 4, later] {
+            query.period = DateInterval(start: date, duration: 0)
+            #expect(try await library.search(query).map(\.date) == [date])
+        }
+    }
+
     // MARK: Protocol
 
     private func request(_ method: String, id: Int = 1, params: [String: JSONValue] = [:], version: String? = "2026-07-28") -> AgentMessage {

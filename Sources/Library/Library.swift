@@ -4802,6 +4802,24 @@ actor Library {
         }
     }
 
+    /// The latest active window text, before checking whether its words may be shown.
+    /// Search the last minute in index order. Across gaps the time tree finds
+    /// older observations without walking every intervening change.
+    private static let markerContentID = """
+        COALESCE((
+            SELECT recent.id FROM span AS recent
+            WHERE recent.startDate BETWEEN marker.date - 60 AND marker.date
+                AND recent.kind = '\(WindowContentSource.kind)' AND (recent.endDate IS NULL OR recent.endDate > marker.date)
+            ORDER BY recent.startDate DESC, recent.id DESC LIMIT 1
+        ), (
+            SELECT content.id FROM spanTime AS edge CROSS JOIN span AS content ON content.id = edge.id
+            WHERE edge.startDate <= marker.date AND edge.endDate >= marker.date
+                AND content.kind = '\(WindowContentSource.kind)' AND content.startDate <= marker.date
+                AND (content.endDate IS NULL OR content.endDate > marker.date)
+            ORDER BY content.startDate DESC, content.id DESC LIMIT 1
+        ))
+        """
+
     /// The moments at markers, newest first, each with the frame shown at its time. With words,
     /// only those whose text holds every word: the text is what was recognized in that
     /// frame, what the window in front held at that time, and that window's description.
@@ -4817,13 +4835,24 @@ actor Library {
             span: "held", firstParameter: 2 + window.bindings.count, screenAt: "held.startDate"
         )
         let during: [(any SQLiteBindable)?] = [Self.jsonPeriods(periods)]
+        // Seek one period directly. For several, collect the matching keys first
+        // so a marker needs at most one picture lookup and visibility check.
+        let dates: String
+        if (periods?.count ?? 1) == 1 {
+            dates = "marker.date BETWEEN json_extract(?1, '$[0][0]') AND json_extract(?1, '$[0][1]')"
+        } else {
+            dates = """
+                marker.date IN (
+                    SELECT picked.date FROM json_each(?1) AS during CROSS JOIN marker AS picked
+                    WHERE \(Self.isInside("picked.date", "during"))
+                )
+                """
+        }
         let markers = try database.query(
             """
             SELECT \(Self.frameColumns), marker.date, frame.readingID, json_extract(window.value, '$.reading'), (
                 SELECT CASE WHEN \(observed.sql) THEN json_extract(held.value, '$.reading') END FROM span AS held
-                WHERE held.kind = '\(WindowContentSource.kind)' AND held.startDate <= marker.date
-                    AND (held.endDate IS NULL OR held.endDate > marker.date)
-                ORDER BY held.startDate DESC, held.id DESC LIMIT 1
+                WHERE held.id = \(Self.markerContentID)
             )
             FROM marker JOIN frame ON frame.id = (
                 SELECT shown.id FROM frame AS shown
@@ -4833,7 +4862,7 @@ actor Library {
                 ORDER BY shown.date DESC LIMIT 1
             )
             \(Self.frameJoins)
-            WHERE \(Self.isInsideAny("marker.date", parameter: "?1")) AND \(window.sql)
+            WHERE \(dates) AND \(window.sql)
             ORDER BY marker.date DESC
             """,
             during + window.bindings + observed.bindings
