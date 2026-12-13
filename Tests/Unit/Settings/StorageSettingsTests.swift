@@ -7,7 +7,7 @@ import Testing
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct StorageSettingsTests {
     @MainActor private final class Alerts {
         var shown: [NSAlert] = []
-        var response: @MainActor (NSAlert) async -> NSApplication.ModalResponse = { _ in .alertFirstButtonReturn }
+        var response: (@MainActor (NSAlert) async -> NSApplication.ModalResponse)?
         var deletions = 0
         var cleanups = 0
     }
@@ -24,7 +24,7 @@ import Testing
         var system = system
         system.settings.ask = { alert, _ in
             alerts.shown.append(alert)
-            return await alerts.response(alert)
+            return await alerts.response?(alert) ?? .alertFirstButtonReturn
         }
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "StorageSettingsTests-\(UUID().uuidString)")))
         return await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
@@ -57,7 +57,7 @@ import Testing
         #expect(alert.informativeText == "You can’t undo this action.")
         #expect(alert.buttons.map(\.title) == ["Delete", "Cancel"] && alert.buttons[0].hasDestructiveAction)
         #expect(services.preferences.retentionPeriod == .forever)
-        alerts.response = { _ in .alertFirstButtonReturn }
+        alerts.response = nil
         #expect(await choose(.oneYear))
         #expect(await choose(.oneMonth))
         #expect(await choose(.oneMonth))
@@ -80,6 +80,7 @@ import Testing
         let database = try SQLiteDatabase.beside(services.library)
         try database.execute("CREATE TRIGGER stop BEFORE DELETE ON event BEGIN SELECT RAISE(ABORT, 'stopped'); END")
         var retries = 0
+        defer { alerts.response = nil }
         alerts.response = { alert in
             if alert.buttons.last?.title == "Try Again" {
                 retries += 1
@@ -135,6 +136,7 @@ import Testing
         var retried = false
         let library = services.library
         let device = try #require(try await library.devices().first { $0.identifier == "test" })
+        defer { alerts.response = nil }
         alerts.response = { alert in
             guard alert.buttons.last?.title == "Try Again", !retried else { return .alertFirstButtonReturn }
             retried = true

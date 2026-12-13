@@ -460,7 +460,7 @@ import Testing
             reader.yield(name)
             return try? await library.artwork(named: name)
         }
-        let window = NSWindow(contentViewController: controller)
+        let window = ViewTestWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.layoutIfNeeded()
@@ -584,7 +584,7 @@ import Testing
         let controller = Self.makeController(details: details, preferences: Preferences(
             defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)"))
         ))
-        let window = NSWindow(contentViewController: controller)
+        let window = ViewTestWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         controller.setGroup(.done, isOpen: true)
@@ -642,7 +642,7 @@ import Testing
             details: MomentDescription(try await library.moment(at: date(100))),
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
         )
-        let window = NSWindow(contentViewController: controller)
+        let window = ViewTestWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         controller.setGroup(.done, isOpen: true)
@@ -686,7 +686,7 @@ import Testing
         let later = MomentDescription(try await library.moment(at: date(150)))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
         let controller = Self.makeController(details: first, preferences: preferences)
-        let window = NSWindow(contentViewController: controller)
+        let window = ViewTestWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         controller.setGroup(.done, isOpen: true)
@@ -738,7 +738,7 @@ import Testing
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
         preferences.openMomentInfoGroups = ["done", "details"]
         let controller = Self.makeController(details: first, preferences: preferences)
-        let window = NSWindow(contentViewController: controller)
+        let window = ViewTestWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.layoutIfNeeded()
@@ -811,7 +811,7 @@ import Testing
         let details = MomentDescription(try await library.moment(at: date(100)))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
         let controller = Self.makeController(details: details, preferences: preferences)
-        let window = NSWindow(contentViewController: controller)
+        let window = ViewTestWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.layoutIfNeeded()
@@ -856,7 +856,7 @@ import Testing
         let controller = Self.makeController(details: MomentDescription(try await library.moment(at: start)), preferences: preferences) { name in
             try? await library.artwork(named: name)
         }
-        let window = NSWindow(contentViewController: controller)
+        let window = ViewTestWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         var reading: [Duration] = []
@@ -920,7 +920,7 @@ import Testing
         let details = MomentDescription(try await library.moment(at: date(100)), displayNames: [1: "Built-in Display"])
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
         let controller = Self.makeController(details: details, preferences: preferences)
-        let window = NSWindow(contentViewController: controller)
+        let window = ViewTestWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         for group in details.groups { controller.setGroup(group.kind, isOpen: true) }
@@ -1008,7 +1008,7 @@ import Testing
         let details = MomentDescription(try await library.moment(at: date(100)))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
         let controller = Self.makeController(details: details, preferences: preferences)
-        let window = NSWindow(contentViewController: controller)
+        let window = ViewTestWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         details.groups.forEach { controller.setGroup($0.kind, isOpen: true) }
@@ -1078,7 +1078,7 @@ import Testing
         groupRows = { triangles().map { $0.convert($0.bounds, to: nil).midY } }
         // The controller holds the motion, which holds this; let go of it at the end.
         defer { groupRows = { [] } }
-        let window = NSWindow(contentViewController: controller)
+        let window = ViewTestWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.layoutIfNeeded()
@@ -1170,7 +1170,7 @@ import Testing
         for (name, details) in cases {
             let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
             let controller = Self.makeController(details: details, preferences: preferences)
-            let window = NSWindow(contentViewController: controller)
+            let window = ViewTestWindow(contentViewController: controller)
             window.styleMask = [.borderless]
             window.isReleasedWhenClosed = false
             defer { window.close() }
@@ -1215,7 +1215,7 @@ import Testing
     }
 
     private func makeWindow(_ controller: MomentInfoViewController) -> NSWindow {
-        let window = NSWindow(contentViewController: controller)
+        let window = ViewTestWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         window.layoutIfNeeded()
         return window

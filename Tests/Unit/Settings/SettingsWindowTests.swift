@@ -287,8 +287,7 @@ import Testing
         split.addSplitViewItem(item)
         split.addSplitViewItem(NSSplitViewItem(viewController: NSViewController()))
         split.splitViewItems[1].viewController.view = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
-        let window = NSWindow(contentViewController: split)
-        window.isReleasedWhenClosed = false
+        let window = ViewTestWindow(layoutOf: split)
         defer { window.close() }
         window.contentView?.userInterfaceLayoutDirection = direction
         window.setContentSize(NSSize(width: width + 400, height: 500))
@@ -389,6 +388,15 @@ import Testing
         let layers = try coverage(template)
         #expect(Set(layers).count > 2, "the symbol is drawn")
         #expect(try coverage(tinted) == layers)
+    }
+
+    @Test func closingATestWindowDetachesItsSettingsPane() async throws {
+        let (pane, window) = settingsPane(.shortcuts, services: try await makeServices())
+        #expect(window.contentViewController === pane)
+        #expect(pane.view.window === window)
+        window.close()
+        #expect(window.contentViewController == nil)
+        #expect(pane.view.window == nil)
     }
 
     @Test func aSwitchWritesItsPreferenceAndFollowsIt() async throws {

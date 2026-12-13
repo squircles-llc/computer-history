@@ -18,13 +18,13 @@ import UserNotifications
         var timers: [(at: Date, action: @MainActor () -> Void)] = []
         var reads = 0
         lazy var audioOffer = AudioOffer(preferences: preferences, permissions: permissions, notices: test.notices, system: AudioOffer.System(
-            app: { bundleID in
-                self.apps.contains(bundleID) ? AudioOffer.App(bundleID: bundleID, name: bundleID == "us.zoom.xos" ? "zoom.us" : "Google Chrome", icon: NSImage()) : nil
+            app: { [weak self] bundleID in
+                self?.apps.contains(bundleID) == true ? AudioOffer.App(bundleID: bundleID, name: bundleID == "us.zoom.xos" ? "zoom.us" : "Google Chrome", icon: NSImage()) : nil
             },
-            clock: { self.test.clock },
-            after: { seconds, action in self.timers.append((self.test.clock + seconds, action)) },
-            readNow: { self.reads += 1 },
-            record: { self.events.append($0) }
+            clock: { [test] in test.clock },
+            after: { [weak self, test] seconds, action in self?.timers.append((test.clock + seconds, action)) },
+            readNow: { [weak self] in self?.reads += 1 },
+            record: { [weak self] in self?.events.append($0) }
         ))
 
         init() async throws {
@@ -253,7 +253,7 @@ import UserNotifications
         third.read([Self.chrome])
         third.pass(5)
         third.read([Self.chrome])
-        third.test.whileAlertRuns = { _ in third.read([]) }
+        third.test.whileAlertRuns = { [weak third] _ in third?.read([]) }
         third.test.answerAlert = { _ in 0 }
         try third.answer(UNNotificationDefaultActionIdentifier)
         await third.test.settle()

@@ -31,25 +31,30 @@ import UserNotifications
         due.forEach { $0.action() }
     }
 
+    /// This recorder owns Notices. Its callbacks must let the recorder and its alerts go
+    /// when the test ends.
     lazy var notices = Notices(
         center: Notices.Center(
             setDelegate: { _ in },
-            setCategories: { self.categories = $0 },
-            add: { request, replacing in
+            setCategories: { [weak self] in self?.categories = $0 },
+            add: { [weak self] request, replacing in
+                guard let self else { return }
                 let delay = (request.trigger as? UNTimeIntervalNotificationTrigger).map { "\(Int($0.timeInterval))" } ?? "now"
                 self.entries.append("set \(request.identifier) \(delay) \(replacing ? "replacing" : "keeping")")
                 guard replacing || self.set[request.identifier] == nil else { return }
                 self.set[request.identifier] = request
                 self.deadlines[request.identifier] = (request.trigger as? UNTimeIntervalNotificationTrigger).map { self.clock.addingTimeInterval($0.timeInterval) }
             },
-            remove: { identifier in
+            remove: { [weak self] identifier in
+                guard let self else { return }
                 self.entries.append("remove \(identifier)")
                 self.set[identifier] = nil
                 self.deadlines[identifier] = nil
             }
         ),
         alerts: Notices.Alerts(
-            run: { alert in
+            run: { [weak self] alert in
+                guard let self else { return .abort }
                 self.alerts.append(alert)
                 self.entries.append("alert \(alert.messageText)")
                 self.aborted = false
@@ -58,13 +63,16 @@ import UserNotifications
                 guard let index = self.answerAlert(alert) else { return .abort }
                 return NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + index)
             },
-            abort: { _ in
-                self.entries.append("abort")
-                self.aborted = true
+            abort: { [weak self] _ in
+                self?.entries.append("abort")
+                self?.aborted = true
             }
         ),
-        clock: { self.clock },
-        after: { seconds, action in self.timers.append((self.clock + seconds, action)) }
+        clock: { [weak self, clock] in self?.clock ?? clock },
+        after: { [weak self] seconds, action in
+            guard let self else { return }
+            self.timers.append((self.clock + seconds, action))
+        }
     )
 
     /// The actions of a notice's notification, by title.

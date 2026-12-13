@@ -12,7 +12,7 @@ import Testing
         selection: Set<String>, applications: [(bundleID: String, name: String)]? = nil
     ) throws -> (AppFilterViewController, NSTableView, NSWindow) {
         let controller = AppFilterViewController(applications: applications ?? self.applications, selection: selection, catalog: AppCatalog())
-        let window = NSWindow(contentViewController: controller)
+        let window = ViewTestWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         window.setContentSize(controller.preferredContentSize)
         window.layoutIfNeeded()

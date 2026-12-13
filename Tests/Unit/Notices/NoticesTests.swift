@@ -28,6 +28,19 @@ import UserNotifications
         }
     }
 
+    @Test func theNotificationCenterLetsItsTestAndAlertsGo() async {
+        weak var recorder: TestNotices?
+        do {
+            let test = TestNotices()
+            recorder = test
+            test.notices.post(Owner().notice())
+            test.notices.respond(to: "test", action: UNNotificationDefaultActionIdentifier)
+            await test.settle()
+            #expect(test.alerts.count == 1)
+        }
+        #expect(recorder == nil)
+    }
+
     @Test func aNoticeMakesItsNotificationAndItsAlertFromOneValue() async throws {
         let test = TestNotices()
         let owner = Owner()
@@ -84,7 +97,7 @@ import UserNotifications
         let test = TestNotices()
         let owner = Owner()
         test.notices.post(owner.notice())
-        test.whileAlertRuns = { _ in test.notices.withdraw("test") }
+        test.whileAlertRuns = { [weak test] _ in test?.notices.withdraw("test") }
         test.answerAlert = { _ in 0 }
         test.notices.respond(to: "test", action: UNNotificationDefaultActionIdentifier)
         await test.settle()
@@ -99,7 +112,7 @@ import UserNotifications
         test.notices.post(first.notice("first"))
         test.notices.post(second.notice("second"))
         #expect(Set(test.categories.map(\.identifier)) == ["first", "second"])
-        test.whileAlertRuns = { _ in test.notices.withdraw("second") }
+        test.whileAlertRuns = { [weak test] _ in test?.notices.withdraw("second") }
         test.answerAlert = { _ in 1 }
         test.notices.respond(to: "first", action: UNNotificationDefaultActionIdentifier)
         await test.settle()
