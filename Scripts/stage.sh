@@ -198,10 +198,16 @@ while IFS= read -r line || [[ -n $line ]]; do
     esac
     [[ $answer == ok || $answer == pressed ]] && continue
     print -r -- "$line: $answer"
+    # The stage splits at spaces. A tab can make what looks like a list command
+    # here an unknown command there. Only a complete reply can be a dispatch error.
+    if [[ $answer == "not ready" || $answer == "unknown command; try help" ]]; then
+        failed=1
+        continue
+    fi
     # The other commands return a diagnostic. These commands have replies of their own,
     # including an empty list when the app has no windows.
     case $words[1] in
-    tree|windows) [[ $answer != "not ready" ]] && continue ;;
+    tree|windows) continue ;;
     help) [[ -n $answer ]] && continue ;;
     display) [[ $answer == <->,<->,<->,<-> ]] && continue ;;
     hover) [[ $answer == "over "<->" tracking areas" ]] && continue ;;
