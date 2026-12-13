@@ -3,10 +3,58 @@ import Foundation
 import Testing
 @testable import App
 
-/// What the images of the screen hold of Notification Center's window while apps are excluded.
+/// Which windows and parts of notifications appear while apps are excluded.
 @Suite(.temporaryFolder) struct WindowImagesTests {
     private let excluded = ExcludedApps(["com.example.vault"], counterparts: { _ in [] })
     private let vault = UUID(), editor = UUID(), unknown = UUID()
+
+    @Test func onlyTheSystemMenuBarIsIdentifiedWithoutAnApp() {
+        let level = Int(CGWindowLevelForKey(.mainMenuWindow))
+        let server = "/system/WindowServer"
+        func source(_ executable: String?) -> WindowImages.Source? {
+            WindowImages.Source.identify(bundleID: nil, executable: { executable }, serverPath: server)
+        }
+        var window = WindowImages.Window(id: 1, processID: 2, source: source(server), layer: level)
+        #expect(window.isIncluded(excluding: excluded))
+        window.layer += 1
+        #expect(!window.isIncluded(excluding: excluded))
+        window.layer = level
+        window.source = source(nil)
+        #expect(!window.isIncluded(excluding: excluded))
+        #expect(window.isIncluded(excluding: .none))
+        window.source = source("/tmp/WindowServer")
+        #expect(!window.isIncluded(excluding: excluded))
+        window.source = .app("com.example.vault")
+        #expect(!window.isIncluded(excluding: excluded))
+        window.source = .app("com.example.editor")
+        #expect(window.isIncluded(excluding: excluded))
+    }
+
+    @Test func menuBarRequiresTheSameAllowedAppAcrossCapture() {
+        typealias App = WindowImages.MenuApp
+        let allowed = App(processID: 3, bundleID: "com.example.editor")
+        let hidden = App(processID: 4, bundleID: "com.example.vault")
+        let windows = [
+            WindowImages.Window(id: 1, processID: 2, source: .windowServer, layer: Int(CGWindowLevelForKey(.mainMenuWindow))),
+            WindowImages.Window(id: 2, processID: 3, source: .app("com.example.editor"), layer: 0)
+        ]
+        func image(_ before: App?, _ after: App?) -> [CGWindowID] {
+            var current = before
+            return WindowImages.withMenuBar(windows, excluding: excluded, ownProcessID: 5, menuApp: { current }) {
+                current = after
+                return $0.map(\.id)
+            }
+        }
+        #expect(image(allowed, allowed) == [1, 2])
+        #expect(image(allowed, hidden) == [2])
+        #expect(image(hidden, hidden) == [2])
+        #expect(image(nil, allowed) == [2])
+        #expect(image(allowed, nil) == [2])
+        let unknown = App(processID: 6, bundleID: nil)
+        #expect(image(unknown, unknown) == [2])
+        let recorder = App(processID: 5, bundleID: "com.example.recorder")
+        #expect(image(recorder, recorder) == [2])
+    }
 
     private func sender(_ identifier: UUID) -> String? {
         switch identifier {

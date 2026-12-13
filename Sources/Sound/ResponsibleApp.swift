@@ -36,7 +36,7 @@ nonisolated enum ResponsibleApp {
     /// The app the process `processID` works for.
     static func of(_ processID: pid_t) -> App {
         let responsibleID = responsible.map { $0(processID) }.flatMap { $0 > 0 ? $0 : nil } ?? processID
-        return App(processID: responsibleID, bundleID: executablePath(of: responsibleID).flatMap(appBundleID(ofExecutable:)))
+        return App(processID: responsibleID, bundleID: ProcessInfo.executablePath(of: responsibleID).flatMap(appBundleID(ofExecutable:)))
     }
 
     /// The bundle identifier of the app whose main executable is at `path`: a file in the
@@ -49,11 +49,5 @@ nonisolated enum ResponsibleApp {
         let bundle = contents.deletingLastPathComponent()
         guard macOS.lastPathComponent == "MacOS", contents.lastPathComponent == "Contents", bundle.pathExtension == "app" else { return nil }
         return Bundle(url: bundle)?.bundleIdentifier
-    }
-
-    private static func executablePath(of processID: pid_t) -> String? {
-        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        guard proc_pidpath(processID, &buffer, UInt32(buffer.count)) > 0 else { return nil }
-        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 }

@@ -16,7 +16,8 @@ import Synchronization
 /// the images, so it is read again after them, and when the notifications changed in
 /// between, the window is left out. It is left out too when the tree cannot be read, when a
 /// notification names no record, or when no record names its app. While any app is
-/// excluded, a window whose app cannot be told is left out as well.
+/// excluded, an unidentified window is left out as well. The system menu bar has no app
+/// identifier. Its layer and the executable of its process identify it.
 ///
 /// An image is taken with one call each time. A stream that stays open makes the system
 /// treat the display as shared, and the system silences every notification while a display
@@ -44,19 +45,66 @@ nonisolated final class WindowImages: Sendable {
     /// One queue for the calls, which wait for the window server.
     private static let queue = DispatchQueue(label: "Capture.WindowImages", qos: .utility)
 
-    /// A window on screen, by the window server's number, with its process and app.
+    /// The window server has no app identifier. Only its menu layer can be included
+    /// while excluding unknown apps. Any app can choose that level or the same title.
+    enum Source: Equatable {
+        case app(String)
+        case windowServer
+
+        static func identify(bundleID: String?, executable: () -> String?, serverPath: String) -> Source? {
+            if let bundleID, !bundleID.isEmpty { return .app(bundleID) }
+            return executable() == serverPath ? .windowServer : nil
+        }
+    }
+
     struct Window {
         var id: CGWindowID
         var processID: pid_t
-        var bundleID: String
+        var source: Source?
+        var layer: Int
+
+        var isMenuBar: Bool { source == .windowServer && layer == CGWindowLevelForKey(.mainMenuWindow) }
+
+        func isIncluded(excluding apps: ExcludedApps) -> Bool {
+            if case .app(let bundleID) = source { return !apps.isExcluded(bundleID) }
+            return apps.identifiers.isEmpty || isMenuBar
+        }
     }
+
+    /// The app whose menus appear in the bar can differ from the app receiving keys.
+    struct MenuApp: Equatable {
+        let processID: pid_t
+        let bundleID: String?
+    }
+
+    /// A switch to another app while the image is being taken can change which menus
+    /// it shows. In that case compose the image again without the shared layer.
+    static func withMenuBar<Image>(
+        _ windows: [Window], excluding apps: ExcludedApps, ownProcessID: pid_t,
+        menuApp: () -> MenuApp?, compose: ([Window]) throws -> Image
+    ) rethrows -> Image {
+        guard windows.contains(where: \.isMenuBar) else { return try compose(windows) }
+        if let app = menuApp(), app.processID != ownProcessID, !apps.isExcluded(app.bundleID) {
+            let image = try compose(windows)
+            if menuApp() == app { return image }
+        }
+        return try compose(windows.filter { !$0.isMenuBar })
+    }
+
+    private static let serverPath: String = {
+        let url = URL(filePath: "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer")
+        if !FileManager.default.isExecutableFile(atPath: url.path) {
+            Logger(subsystem: "Capture", category: "WindowImages").error("Cannot identify the system menu bar at the Window Server path")
+        }
+        return url.resolvingSymlinksInPath().path
+    }()
 
     private let excludedApps: ExcludedApps
     private let notifications: NotificationBanners
     private let senders: NotificationSenders
     private let ownProcessID = ProcessInfo.processInfo.processIdentifier
-    /// The bundle identifier of each process with a window on screen at the last image.
-    private let bundleIDs = Mutex<[pid_t: String]>([:])
+    /// Only positively identified processes with windows at the last capture.
+    private let sources = Mutex<[pid_t: Source]>([:])
 
     init(excludedApps: ExcludedApps, notifications: NotificationBanners, senders: NotificationSenders) throws {
         guard Self.createImage != nil else {
@@ -86,22 +134,27 @@ nonisolated final class WindowImages: Sendable {
         else { throw ScreenContent.NoImage() }
         // The pointer's layer holds the window server's own indicators; a screen image has no pointer.
         let pointerLayer = Int(CGWindowLevelForKey(.cursorWindow))
-        let shown = bundleIDs.withLock { known in
+        let shown = sources.withLock { known in
             // A process that ended may have its number taken by another app's.
             let processes = Set(windows.compactMap { $0[kCGWindowOwnerPID] as? pid_t })
             known = known.filter { processes.contains($0.key) }
             return windows.compactMap { window -> Window? in
+                let layer = window[kCGWindowLayer] as? Int ?? 0
                 guard let processID = window[kCGWindowOwnerPID] as? pid_t, let number = window[kCGWindowNumber] as? CGWindowID,
-                      processID != ownProcessID, (window[kCGWindowLayer] as? Int ?? 0) < pointerLayer
+                      processID != ownProcessID, layer < pointerLayer
                 else { return nil }
-                // Only a found identifier is kept: one not found yet is looked up again.
-                if known[processID] == nil { known[processID] = NSRunningApplication(processIdentifier: processID)?.bundleIdentifier }
-                return Window(id: number, processID: processID, bundleID: known[processID] ?? "")
+                if known[processID] == nil {
+                    known[processID] = Source.identify(
+                        bundleID: NSRunningApplication(processIdentifier: processID)?.bundleIdentifier,
+                        executable: { ProcessInfo.executablePath(of: processID) }, serverPath: Self.serverPath
+                    )
+                }
+                return Window(id: number, processID: processID, source: known[processID], layer: layer)
             }
         }
         let isExcluding = !excludedApps.identifiers.isEmpty
         // While any app is excluded, a window whose app cannot be told may be an excluded app's.
-        let included = shown.filter { !excludedApps.isExcluded($0.bundleID) }
+        let included = shown.filter { $0.isIncluded(excluding: excludedApps) }
         func compose(_ windows: [Window]) throws -> CGImage {
             guard isCurrent() else { throw CancellationError() }
             var list = windows.map { UnsafeRawPointer(bitPattern: UInt($0.id)) }
@@ -111,15 +164,22 @@ nonisolated final class WindowImages: Sendable {
             }
             return image
         }
-        let centerWindows = included.filter { $0.bundleID == Self.notificationCenter }
-        guard isExcluding, !centerWindows.isEmpty else { return try ScreenImage(compose(included)) }
-        let others = included.filter { $0.bundleID != Self.notificationCenter }
+        func baseImage(_ windows: [Window]) throws -> CGImage {
+            try Self.withMenuBar(windows, excluding: excludedApps, ownProcessID: ownProcessID, menuApp: {
+                NSWorkspace.shared.menuBarOwningApplication.map {
+                    MenuApp(processID: $0.processIdentifier, bundleID: $0.bundleIdentifier)
+                }
+            }, compose: compose)
+        }
+        let centerWindows = included.filter { $0.source == .app(Self.notificationCenter) }
+        guard isExcluding, !centerWindows.isEmpty else { return try ScreenImage(baseImage(included)) }
+        let others = included.filter { $0.source != .app(Self.notificationCenter) }
         let centers = Set(centerWindows.map(\.processID))
         let before = shownNotifications(of: centers)
         guard case .shown(let areas, let hidden) = Self.plan(for: before, excluded: excludedApps, sender: senders.app(of:)),
               areas.contains(where: { $0.intersects(bounds) })
-        else { return try ScreenImage(compose(others)) }
-        let base = try compose(others)
+        else { return try ScreenImage(baseImage(others)) }
+        let base = try baseImage(others)
         guard let layer = try? compose(centerWindows), shownNotifications(of: centers) == before,
               let image = Self.paste(layer, over: base, in: areas, except: hidden, bounds: bounds),
               let screenImage = try? ScreenImage(image)
