@@ -242,6 +242,21 @@ import Testing
         #expect(try await library.textProgress() == (read: 3, total: 3))
     }
 
+    @Test(.timeLimit(.minutes(1))) func anEmptyMovieKeepsItsEarlierTextAndDoesNotBlockOtherMovies() async throws {
+        let (library, _) = try await capture(2, reader: Reader(failures: []))
+        let later = start.addingTimeInterval(2)
+        let frame = try #require(try await library.moment(at: later, reach: 1).frame)
+        try Data().write(to: library.location.chunkURL(relativePath: frame.reference.chunkRelativePath))
+        let reader = Reader(provenance: "replacement", failures: [])
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: reader)
+        #expect(await indexer.readWaitingFrames())
+        let missing = try #require(try await library.moment(at: later, reach: 1).frame)
+        #expect(missing.textState == .unreadable)
+        #expect(missing.text?.passages.map(\.text) == ["Recovered"])
+        #expect(try await library.moment(at: start, reach: 1).frame?.textState == .read)
+        #expect(await reader.readings == 1)
+    }
+
     @Test(.timeLimit(.minutes(1))) func anInterruptedRereadingPreservesTheEarlierText() async throws {
         let (library, _) = try await capture(1, reader: Reader(failures: []))
         let other = Reader(provenance: "replacement", failures: [Offline()])

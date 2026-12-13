@@ -25,6 +25,17 @@ import Testing
         #expect(frames.missing == [40, 52])
     }
 
+    @Test(.timeLimit(.minutes(1))) func anEmptyFileHoldsNoneOfTheRequestedFrames() async throws {
+        let url = TemporaryFolder.current.appending(path: "Empty-\(UUID().uuidString).mov")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: url)
+        let frames = try await ChunkFrames([0, 4], ofChunkAt: url)
+        #expect(try await frames.next() == nil)
+        #expect(frames.missing == [0, 4])
+        let measured = await ChunkRecovery.measure(url)
+        #expect(measured.frameCount == 0 && measured.byteCount == 0)
+    }
+
     /// A file that is not a movie cannot be read: nothing is given.
     @Test(.timeLimit(.minutes(1))) func aFileThatIsNotAMovieIsNotRead() async throws {
         let url = TemporaryFolder.current.appending(path: "ChunkFramesTests-\(UUID().uuidString)/chunk.mov")

@@ -6,6 +6,25 @@ import Testing
 @Suite(.temporaryFolder) struct PictureIndexerTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
+    @Test(.timeLimit(.minutes(1))) func emptyMoviesNeedNoPictureModelOrRetry() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+        let clock = TestClock()
+        try await capture(in: library, clock: clock, pictures: nil)
+        for index in 0..<3 {
+            let time = start.addingTimeInterval(Double(index) * 2)
+            let frame = try #require(try await library.moment(at: time, reach: 1).frame)
+            try Data().write(to: library.location.chunkURL(relativePath: frame.reference.chunkRelativePath))
+        }
+        let loader = PictureEncoder.Loader(checkPlacement: { _ in Issue.record("A model was requested for an empty file") }) { _ in
+            throw CocoaError(.fileReadUnknown)
+        }
+        let encoder = PictureEncoder(model: .standard, directory: TemporaryFolder.current, loader: loader)
+        let pictures = PictureIndexer(library: library, encoder: encoder, clock: clock)
+        #expect(await pictures.lookAtWaitingFrames())
+        #expect(try await library.pictureProgress() == (lookedAt: 3, total: 3))
+        #expect(try await library.framesAwaitingPictures(limit: 3).isEmpty)
+    }
+
     private func capture(in library: Library, clock: TestClock, pictures: PictureIndexer?) async throws {
         let text = TextIndexer(library: library, clock: clock, reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: text, seeds: try await library.identifierSeeds()) { _ in nil }

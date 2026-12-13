@@ -6,6 +6,13 @@ nonisolated struct ChunkRecord: Sendable {
     /// Frames are stored at this nominal rate, so frame `n` sits at `n / frameRate` seconds.
     static let frameRate: Int32 = 30
 
+    /// Measure the file itself. A size recorded while a movie was open can be stale.
+    static func byteCount(at url: URL) throws -> Int64 {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        guard let count = attributes[.size] as? Int64 else { throw CocoaError(.fileReadUnknown) }
+        return count
+    }
+
     let id: Int64
     let relativePath: String
     let displayID: UInt32

@@ -92,6 +92,24 @@ import VideoToolbox
         try await checkFirstThreeFrames(at: url)
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true], [false, true])
+    func anAcceptedFrameWithNoOutputCannotBeCountedAsStored(hasFirst: Bool, followedByAnotherFrame: Bool) async throws {
+        let url = TemporaryFolder.current.appending(path: "NoOutput-\(UUID().uuidString).mov")
+        let writer = try await ChunkWriter(url: url, width: 640, height: 360)
+        if hasFirst { _ = try await writer.append(TestImages.pixelBuffer(lines: ["First"], width: 640, height: 360)) }
+        _ = try await writer.append { _, _, _, _ in noErr }
+        let failure = ChunkWriter.Failure.encoding(kVTVideoEncoderMalfunctionErr)
+        if followedByAnotherFrame {
+            do {
+                _ = try await writer.append(TestImages.pixelBuffer(lines: ["Third"], width: 640, height: 360))
+            } catch {
+                #expect(error as? ChunkWriter.Failure == failure)
+            }
+        }
+        await #expect(throws: failure) { _ = try await writer.finish() }
+        #expect(await ChunkRecovery.measure(url).frameCount == (hasFirst ? 1 : 0))
+    }
+
     @Test(.timeLimit(.minutes(1))) func aFailedWriteEndsTheMovieBeforeTheFailedFrame() async throws {
         let url = TemporaryFolder.current.appending(path: "ChunkWriterTests-\(UUID().uuidString).mov")
         let gate = TestSuspension()

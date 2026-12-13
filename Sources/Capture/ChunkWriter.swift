@@ -42,15 +42,13 @@ nonisolated final class ChunkWriter {
     /// What the session gives, in order, for `storing`.
     private let given: AsyncStream<Frame>.Continuation
     /// Stores what the session gives, as it is given, until `given` ends.
-    private let storing: Task<Void, Never>
+    private let storing: Task<Int, Never>
     /// The encoder and the file can each fail while the other is still working.
     private let stored = OSAllocatedUnfairLock(initialState: Stored())
 
     typealias Frame = CMReadySampleBuffer<CMSampleBuffer.DynamicContent>
 
     private struct Stored: Sendable {
-        /// How many frames are stored in the movie: the first ones handed to the encoder.
-        var count = 0
         private(set) var failure: (any Error)?
 
         /// A later failure, including one while finishing, must not hide the first report.
@@ -117,16 +115,22 @@ nonisolated final class ChunkWriter {
         let (frames, given) = AsyncStream.makeStream(of: Frame.self)
         self.given = given
         storing = Task { [stored] in
+            var count = 0
             do {
                 for await frame in frames {
+                    // With reordering off, each timestamp must be the next index.
+                    // Never store a later image in the place of a missing one.
+                    let expected = CMTime(value: CMTimeValue(count), timescale: ChunkRecord.frameRate)
+                    guard frame.presentationTimeStamp == expected else { throw Failure.encoding(kVTVideoEncoderMalfunctionErr) }
                     try await store(receiver, frame)
-                    stored.withLock { $0.count += 1 }
+                    count += 1
                 }
             } catch {
                 stored.withLock { $0.fail(error) }
                 given.finish()
             }
             receiver.finish()
+            return count
         }
     }
 
@@ -209,8 +213,8 @@ nonisolated final class ChunkWriter {
         VTCompressionSessionInvalidate(session)
         // Every frame is given by now; the input is finished once they are stored.
         given.finish()
-        await storing.value
-        let (storedCount, failure) = stored.withLock { ($0.count, $0.failure) }
+        let storedCount = await storing.value
+        let failure = stored.withLock { $0.failure }
         if writer.status == .writing {
             // The movie ends after the last frame stored, so that its length counts them.
             // Ending the session waits for the writer to take every frame (`AssetThread`).
@@ -220,8 +224,13 @@ nonisolated final class ChunkWriter {
             await writer.finishWriting()
         }
         if let failure { throw failure }
+        // The session may accept a submission without producing a frame. In that
+        // case recovery counts only the samples the file actually holds.
+        guard storedCount == frameCount else { throw Failure.encoding(kVTVideoEncoderMalfunctionErr) }
         guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
-        return try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64 ?? 0
+        let bytes = try ChunkRecord.byteCount(at: url)
+        guard storedCount == 0 || bytes > 0 else { throw CocoaError(.fileWriteUnknown) }
+        return bytes
     }
 }
 
@@ -240,9 +249,10 @@ nonisolated enum ChunkRecovery {
 
     /// How many frames the movie at `url` holds, as far as it was written, and its size.
     static func measure(_ url: URL) async -> (frameCount: Int, byteCount: Int64) {
+        let bytes = try? ChunkRecord.byteCount(at: url)
+        if bytes == 0 { return (0, 0) }
         let duration = (try? await AVURLAsset(url: url).load(.duration)) ?? .zero
         let frameCount = duration.isNumeric ? Int((duration.seconds * Double(ChunkRecord.frameRate)).rounded()) : 0
-        let byteCount = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
-        return (frameCount, byteCount)
+        return (frameCount, bytes ?? 0)
     }
 }

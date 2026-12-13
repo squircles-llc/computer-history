@@ -21,8 +21,8 @@ nonisolated final class ChunkFrames {
     private var position = 0
     /// Frames asked for that the file went past without holding.
     private var skipped: [Int] = []
-    private let reader: AVAssetReader
-    private let provider: AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>
+    private typealias Provider = AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>
+    private let decoding: (reader: AVAssetReader, provider: Provider)?
 
     /// - Parameter indexes: The frames' places in the chunk, in ascending order.
     /// - Parameter pixelFormat: The format the frames are decoded into. Four bytes a pixel
@@ -31,11 +31,17 @@ nonisolated final class ChunkFrames {
     init(_ indexes: [Int], ofChunkAt url: URL, pixelFormat: OSType = kCVPixelFormatType_32BGRA) async throws {
         precondition(zip(indexes, indexes.dropFirst()).allSatisfy { $0 < $1 }, "The frames of a chunk are read in the order it holds them.")
         wanted = indexes
+        // A movie interrupted before its first fragment has no header or samples.
+        // Report every requested frame as missing without starting a decoder.
+        guard try ChunkRecord.byteCount(at: url) > 0 else {
+            decoding = nil
+            return
+        }
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: url])
         }
-        reader = try AVAssetReader(asset: asset)
+        let reader = try AVAssetReader(asset: asset)
         // A frame just captured is 4:2:0, as the encoder takes it, and its pixels are converted
         // to four bytes a pixel on the processor when read (7 to 8 ms for 5,120 × 2,880); here
         // the decoder converts as it decodes, off the processor (2 ms for decoding and reading
@@ -45,12 +51,13 @@ nonisolated final class ChunkFrames {
             // Decoding starts at the key frame before the first frame asked for.
             reader.timeRange = CMTimeRange(start: Self.time(of: first), end: Self.time(of: last + 1))
         }
-        provider = reader.outputProvider(for: output)
+        decoding = (reader, reader.outputProvider(for: output))
         try reader.start()
     }
 
     /// The next of the frames asked for, or `nil` once the file holds no more of them.
     func next() async throws -> (index: Int, pixelBuffer: CVReadOnlyPixelBuffer)? {
+        guard let provider = decoding?.provider else { return nil }
         while position < wanted.count, let sample = try await AssetThread.reading.run({ try await provider.next() }) {
             try Task.checkCancellation()
             guard let frame = CMReadySampleBuffer<CVReadOnlyPixelBuffer>(sample) else { continue }

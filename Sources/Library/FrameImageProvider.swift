@@ -31,13 +31,14 @@ actor FrameImageProvider {
             }
         }
         let path = frame.chunkRelativePath
+        let current = try asset(forChunkAt: path)
         do {
-            return try await image(at: frame.chunkIndex, in: asset(forChunkAt: path))
+            return try await image(at: frame.chunkIndex, in: current)
         } catch {
             // An asset knows only the frames its file held when it was first read, and the
             // chunk being recorded has grown since. Read the file again.
             assets.removeAll { $0.path == path }
-            let asset = asset(forChunkAt: path)
+            let asset = try asset(forChunkAt: path)
             // The newest few frames are in the library before their movie fragment reaches
             // the disk. Until it does, the last frame that can be read stands in for them.
             let duration = try await asset.load(.duration)
@@ -61,13 +62,16 @@ actor FrameImageProvider {
         return try await generator.image(at: time).image
     }
 
-    private func asset(forChunkAt relativePath: String) -> AVURLAsset {
+    private func asset(forChunkAt relativePath: String) throws -> AVURLAsset {
         if let index = assets.firstIndex(where: { $0.path == relativePath }) {
             let entry = assets.remove(at: index)
             assets.append(entry)
             return entry.asset
         }
-        let asset = AVURLAsset(url: location.chunkURL(relativePath: relativePath))
+        let url = location.chunkURL(relativePath: relativePath)
+        // No fragment has reached disk yet. A later request can try again.
+        guard try ChunkRecord.byteCount(at: url) > 0 else { throw CocoaError(.fileReadUnknown) }
+        let asset = AVURLAsset(url: url)
         assets.append((relativePath, asset))
         if assets.count > Self.maximumAssetCount { assets.removeFirst() }
         return asset

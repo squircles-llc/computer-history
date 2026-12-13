@@ -3,6 +3,24 @@ import Testing
 @testable import App
 
 @Suite(.temporaryFolder) struct FrameImageProviderTests {
+    @Test(.timeLimit(.minutes(1))) func anEmptyMovieCanBeReadOnceItsFirstFrameArrives() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current)
+        let url = location.chunkURL(relativePath: "chunk.mov")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: url)
+        let provider = FrameImageProvider(location: location, clock: TestClock())
+        let frame = FrameReference(
+            id: 1, date: Date(), chunkRelativePath: "chunk.mov", chunkIndex: 0,
+            bundleID: "", appName: "", windowTitle: nil, url: nil
+        )
+        await #expect(throws: CocoaError(.fileReadUnknown)) { _ = try await provider.image(for: frame) }
+        try FileManager.default.removeItem(at: url)
+        let writer = try await ChunkWriter(url: url, width: 640, height: 360)
+        _ = try await writer.append(TestImages.pixelBuffer(lines: ["First"], width: 640, height: 360))
+        _ = try await writer.finish()
+        #expect(try await provider.image(for: frame).width == 640)
+    }
+
     /// The chunk being recorded grows after the timeline first reads it, and its newest
     /// frames are what a user scrolling back a little from "Now" asks for.
     @Test(.timeLimit(.minutes(1))) func framesAddedAfterAChunkWasFirstReadAreShown() async throws {
