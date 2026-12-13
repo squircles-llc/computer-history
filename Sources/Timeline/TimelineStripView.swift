@@ -28,7 +28,7 @@ final class TimelineStripView: NSView {
     /// Resizing the document and placing the playhead are one move. A new layout
     /// can move the start, so preserve a date, not an offset, away from Now.
     func setLayout(_ layout: TimelineLayout, followingPresent: Bool) {
-        let date = track.layout.date(at: playheadOffset)
+        let date = track.layout.clockDate(at: playheadOffset)
         let offset = followingPresent ? layout.duration : layout.offset(for: date)
         updateGeometry(at: offset, as: followingPresent ? .clock : .continuous) {
             track.layout = layout

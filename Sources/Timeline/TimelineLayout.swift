@@ -170,15 +170,32 @@ nonisolated struct TimelineLayout {
         min(max(date.timeIntervalSince(start), 0), duration)
     }
 
-    func date(at offset: TimeInterval) -> Date {
+    /// The exact time on the ruler, including the boundaries of a pause.
+    func clockDate(at offset: TimeInterval) -> Date {
         start.addingTimeInterval(min(max(offset, 0), duration))
+    }
+
+    /// The moment shown at a position. The start of a pause is the exclusive end
+    /// of the recording to its left. Select its last instant, keeping the ruler and
+    /// any frame stamped at that boundary in place. The other edge is inclusive.
+    func date(at offset: TimeInterval) -> Date {
+        let date = clockDate(at: offset)
+        let time = date.timeIntervalSince1970
+        guard time > start.timeIntervalSince1970,
+              let index = lastIndex(of: gaps, where: { clockDate(at: $0.lowerBound).timeIntervalSince1970 <= time }) else { return date }
+        let end = clockDate(at: gaps[index].lowerBound)
+        return end.timeIntervalSince1970 == time ? Library.lastMoment(before: end) : date
     }
 
     /// The gap that `offset` lies strictly inside, if any.
     func gap(containing offset: TimeInterval) -> ClosedRange<TimeInterval>? {
         guard let index = lastIndex(of: gaps, where: { $0.lowerBound < offset }), offset < gaps[index].upperBound
         else { return nil }
-        return gaps[index]
+        // Scaling a position to points and back can move it a fraction of a clock
+        // unit. The instant represented by an edge still belongs to the recording.
+        let gap = gaps[index]
+        let time = clockDate(at: offset).timeIntervalSince1970
+        return time > clockDate(at: gap.lowerBound).timeIntervalSince1970 && time < clockDate(at: gap.upperBound).timeIntervalSince1970 ? gap : nil
     }
 
     /// The stretches without recording that a moment lies in, where the timeline joins them to

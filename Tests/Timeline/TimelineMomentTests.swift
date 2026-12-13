@@ -48,7 +48,8 @@ import Testing
     /// The overlay's contents over frames recorded at the times given, in a window that is
     /// never shown. Each window is on record from its first frame to its last.
     private func makeOverlay(
-        _ frames: [Recorded], width: CGFloat = 1920, system: SystemSources = .test(), wallTime: @escaping () -> Date = Date.init
+        _ frames: [Recorded], width: CGFloat = 1920, system: SystemSources = .test(), wallTime: @escaping () -> Date = Date.init,
+        endsAtLastFrame: Bool = false
     ) async throws -> Overlay {
         let directory = TemporaryFolder.current.appending(path: "TimelineMomentTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
@@ -58,7 +59,7 @@ import Testing
             let times = frames.filter { $0.window == window }.map(\.secondsAgo)
             try await library.insert(frontWindow(
                 id: window, bundleID: "com.example.app\(window)", appName: "App \(window)", windowTitle: "Window \(window)", url: nil,
-                displayID: 1, startDate: now.addingTimeInterval(-times.max()!), endDate: now.addingTimeInterval(-times.min()! + 1)
+                displayID: 1, startDate: now.addingTimeInterval(-times.max()!), endDate: now.addingTimeInterval(-times.min()! + (endsAtLastFrame ? 0 : 1))
             ))
         }
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
@@ -153,10 +154,45 @@ import Testing
         strip.scroll(byPoints: -3 * strip.pointsPerSecond)
         await overlay.controller.settle()
         let date = strip.layout.date(at: strip.playheadOffset)
-        #expect(abs(date.timeIntervalSince(overlay.date(secondsAgo: age + 4))) < 0.001)
+        let end = strip.layout.clockDate(at: strip.playheadOffset)
+        #expect(abs(end.timeIntervalSince(overlay.date(secondsAgo: age + 4))) < 0.001)
+        #expect(date == Library.lastMoment(before: end))
+        #expect(try await overlay.library.moment(at: end).windows.isEmpty)
         #expect(overlay.controller.shownPicture?.frame.id == 2)
         let moment = try await overlay.library.moment(at: date)
         #expect(MomentDescription(moment).header.title == "Window 1")
+    }
+
+    /// A picture stamped exactly when a window closed is still its final picture.
+    /// The previous one is many minutes older. Jumping forward uses the next start.
+    @Test(.timeLimit(.minutes(1))) func aJumpAcrossAPauseKeepsThePictureAndStateAtEachEdge() async throws {
+        let overlay = try await makeOverlay([
+            Recorded(secondsAgo: 1800), Recorded(secondsAgo: 750),
+            Recorded(secondsAgo: 120, window: 2), Recorded(secondsAgo: 5, window: 2),
+        ], endsAtLastFrame: true)
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .present)
+        let strip = overlay.strip
+        let pause = try #require(strip.layout.gaps.first)
+        strip.skip(to: pause.lowerBound)
+        await overlay.controller.settle()
+        let date = strip.layout.date(at: strip.playheadOffset)
+        let frame = try #require(overlay.controller.shownPicture?.frame)
+        #expect(frame.id == 2)
+        #expect(date == Library.lastMoment(before: frame.date))
+        let info = try await overlay.library.moment(at: date, showing: frame)
+        #expect(info.frame?.reference.id == 2)
+        #expect(MomentDescription(info).header.title == "Window 1")
+        #expect(try await overlay.library.moment(at: frame.date).windows.isEmpty)
+        await overlay.controller.refreshPresent(at: strip.layout.end + 1)
+        #expect(strip.layout.clockDate(at: strip.playheadOffset) == frame.date)
+        strip.skip(to: pause.upperBound)
+        await overlay.controller.settle()
+        let next = try #require(overlay.controller.shownPicture?.frame)
+        #expect(next.id == 3)
+        #expect(strip.layout.date(at: strip.playheadOffset) == next.date)
+        let second = try await overlay.library.moment(at: next.date)
+        #expect(MomentDescription(second).header.title == "Window 2")
     }
 
     /// The stretch loaded for a destination in a long pause reaches the previous

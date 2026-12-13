@@ -221,6 +221,21 @@ import Testing
         #expect(layout.gaps == [100...3700])
     }
 
+    @Test func aPauseSelectsTheLastRecordedInstantOnlyAtItsEarlierEdge() {
+        let windows = [window(1, "a", from: 0, to: 100), window(2, "b", from: 3700, to: 3750)]
+        let layout = TimelineLayout(windows: windows, now: Date(timeIntervalSinceReferenceDate: 3750))
+        let end = layout.start + 100
+        #expect(layout.clockDate(at: 100) == end)
+        #expect(layout.date(at: 100) == Library.lastMoment(before: end))
+        #expect(layout.date(at: 100).timeIntervalSince1970 < end.timeIntervalSince1970)
+        #expect(layout.date(at: 3700) == layout.start + 3700)
+        #expect(layout.date(at: 101) == layout.start + 101)
+        #expect(layout.gap(containing: 100.0.nextUp) == nil)
+        #expect(layout.gap(containing: 3700.0.nextDown) == nil)
+        let instant = TimelineLayout(windows: [window(1, "a", from: 0, to: 0)], now: layout.end)
+        #expect(instant.date(at: 0) == instant.start)
+    }
+
     @Test func spansThatBeginTogetherAreToldApart() {
         // A window in front for no time begins where the next one does.
         let windows = [window(1, "a", from: 0, to: 10), window(2, "b", from: 10, to: 10), window(3, "c", from: 10, to: 20)]

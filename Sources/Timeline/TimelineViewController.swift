@@ -475,7 +475,7 @@ final class TimelineViewController: NSViewController {
         zoomControl.updateValueDescription()
         await services.capture.sealForViewing()
         isAdaptedToPresent = false
-        let resumedDate = isResuming && !isAtNow ? layout.date(at: playheadOffset) : nil
+        let resumedDate = isResuming && !isAtNow ? layout.clockDate(at: playheadOffset) : nil
         // Opening at the present, the controls are matched to the screen while the timeline loads.
         if resumedDate == nil, opening == .present || isResuming { adaptToPresent() }
         presentDate = Self.timelineClock(on: services.clock, wallTime: wallTime)
@@ -788,14 +788,14 @@ final class TimelineViewController: NSViewController {
         }
         recordingNotice.show(nil)
         let date = layout.date(at: playheadOffset)
-        var pictureDate = date
+        var pictureDate = layout.clockDate(at: playheadOffset)
         let pause = layout.gap(containing: playheadOffset)
         showPause(pause)
         if let pause, exactFrame == nil {
             // Behind the pause's picture lies the frame at the nearer edge, which the
             // picture gives way to there.
             let isNearerEnd = playheadOffset - pause.lowerBound > pause.upperBound - playheadOffset
-            pictureDate = layout.date(at: isNearerEnd ? pause.upperBound : pause.lowerBound)
+            pictureDate = layout.clockDate(at: isNearerEnd ? pause.upperBound : pause.lowerBound)
         }
         if playheadOffset < 600, !hasLoadedEverything {
             Task { await loadEarlier() }
@@ -968,7 +968,7 @@ final class TimelineViewController: NSViewController {
         let reach = TimeInterval(view.bounds.width / 2 / pointsPerSecond)
         let near = pause ?? layout.gap(containing: playheadOffset - reach) ?? layout.gap(containing: playheadOffset + reach)
         if let near {
-            let pictures = Pause(start: layout.date(at: near.lowerBound), end: near.upperBound == layout.duration ? nil : layout.date(at: near.upperBound))
+            let pictures = Pause(start: layout.clockDate(at: near.lowerBound), end: near.upperBound == layout.duration ? nil : layout.clockDate(at: near.upperBound))
             if shownPause != pictures { preparePause(pictures) }
             if pictures.end == nil { pauseView.updateDuration(near.upperBound - near.lowerBound) }
         }
@@ -1267,14 +1267,14 @@ final class TimelineViewController: NSViewController {
     /// Where playing stops: the start of the next pause in recording, or the end of the
     /// timeline. In a pause there is nothing to play.
     private var playbackLimit: Date {
-        guard layout.gap(containing: playheadOffset) == nil else { return layout.date(at: playheadOffset) }
-        return layout.date(at: layout.gaps.first { $0.lowerBound >= playheadOffset }?.lowerBound ?? layout.duration)
+        guard layout.gap(containing: playheadOffset) == nil else { return layout.clockDate(at: playheadOffset) }
+        return layout.clockDate(at: layout.gaps.first { $0.lowerBound >= playheadOffset }?.lowerBound ?? layout.duration)
     }
 
     /// Has the recording played from the moment under the playhead on. Where nothing can be
     /// heard from there, in a pause or at the end of the timeline, Play turns off.
     private func play() {
-        let start = layout.date(at: playheadOffset), end = playbackLimit
+        let start = layout.clockDate(at: playheadOffset), end = playbackLimit
         guard end > start else { return setPlaying(false) }
         playbackTurn += 1
         services.playback.send(.play(from: start, until: end, turn: playbackTurn))
@@ -1705,12 +1705,19 @@ final class TimelineViewController: NSViewController {
 
     // MARK: Moment info
 
+    /// Match the frame details to the visible picture, including a frame stamped at
+    /// the start of a pause. The state of the moment still comes from its own date.
+    private func momentInfo(at date: Date) async throws -> MomentRecord {
+        let frame = date == momentDate ? shownPicture?.frame : nil
+        return try await services.library.moment(at: date, showing: frame)
+    }
+
     /// Shows everything recorded about the moment under the playhead, in a popover.
     @objc private func showMomentInfo() {
         guard let momentDate else { return NSSound.beep() }
         if infoPopover.isShown { return infoPopover.close() }
         Task {
-            guard let record = try? await services.library.moment(at: momentDate) else { return NSSound.beep() }
+            guard let record = try? await momentInfo(at: momentDate) else { return NSSound.beep() }
             let controller = MomentInfoViewController(
                 details: describe(record), siteIcon: record.site?.icon, preferences: services.preferences, motion: services.motion,
                 artwork: { [library = services.library] name in
@@ -1745,7 +1752,7 @@ final class TimelineViewController: NSViewController {
     /// moment that cannot be read: what it holds is about the moment before.
     private func updateMomentInfo(at date: Date) async {
         guard infoPopover.isShown, let controller = infoPopover.contentViewController as? MomentInfoViewController else { return }
-        let record = try? await services.library.moment(at: date)
+        let record = try? await momentInfo(at: date)
         guard infoPopover.isShown, infoPopover.contentViewController === controller else { return }
         guard let record else { return infoPopover.close() }
         let details = describe(record)

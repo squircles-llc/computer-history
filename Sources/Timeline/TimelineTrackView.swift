@@ -256,7 +256,7 @@ final class TimelineTrackView: NSView {
 
     /// The moment shown: the one at the scroll position. While the drawing glides, it lies
     /// where the drawing is heading, not in the middle of the drawing.
-    private var middle: Date { layout.date(at: TimeInterval(scrollX / pointsPerSecond)) }
+    private var middle: Date { layout.clockDate(at: TimeInterval(scrollX / pointsPerSecond)) }
 
     /// Where an offset lies in the content.
     private func contentX(for offset: TimeInterval) -> CGFloat {
@@ -401,7 +401,7 @@ final class TimelineTrackView: NSView {
         let scale = TimelineScale(pointsPerSecond: Double(pointsPerSecond))
         let reach = (scale.momentTickStep ?? 0) / 2
         func tickX(at offset: TimeInterval) -> CGFloat {
-            let date = layout.date(at: offset)
+            let date = layout.clockDate(at: offset)
             return contentX(for: (scale.momentTick(for: date) ?? date).timeIntervalSince(layout.start))
         }
         // Only edges near the content can change anything in it.
@@ -515,7 +515,7 @@ final class TimelineTrackView: NSView {
     /// settling from it.
     private var markerTicks: Set<Date> {
         let scale = scale
-        return Set(markerOffsets.compactMap { scale.momentTick(for: layout.date(at: $0)) })
+        return Set(markerOffsets.compactMap { scale.momentTick(for: layout.clockDate(at: $0)) })
     }
 
     private static func height(of tick: TimelineScale.Tick) -> CGFloat {
@@ -574,7 +574,7 @@ final class TimelineTrackView: NSView {
         let path = wake.reach(at: CACurrentMediaTime()) ?? middle...middle
         // What is drawn, and where a glide brings the drawing: the moment shown lies there.
         let shownMinX = min(scrollX, scrollX + displayShift), shownMaxX = max(scrollX, scrollX + displayShift) + bounds.width
-        let visible = layout.date(at: TimeInterval((shownMinX - leadingInset) / pointsPerSecond))...layout.date(at: TimeInterval((shownMaxX - leadingInset) / pointsPerSecond))
+        let visible = layout.clockDate(at: TimeInterval((shownMinX - leadingInset) / pointsPerSecond))...layout.clockDate(at: TimeInterval((shownMaxX - leadingInset) / pointsPerSecond))
         let from = max(min(path.lowerBound, middle).addingTimeInterval(-step), visible.lowerBound)
         let to = max(min(max(path.upperBound, middle).addingTimeInterval(step), visible.upperBound), from)
         raisedMoments = from...to

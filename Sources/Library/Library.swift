@@ -5640,7 +5640,7 @@ actor Library {
 
     /// A closed span ends just outside the moments it names. Use the preceding
     /// representable timestamp in the database's clock, the same one the lookup binds.
-    private static func lastMoment(before end: Date) -> Date {
+    nonisolated static func lastMoment(before end: Date) -> Date {
         let previous = Date(timeIntervalSince1970: end.timeIntervalSince1970.nextDown)
         return previous < end ? previous : Date(timeIntervalSinceReferenceDate: end.timeIntervalSinceReferenceDate.nextDown)
     }
@@ -5715,9 +5715,11 @@ actor Library {
     /// Everything held about a moment: the frame the timeline shows for it, the spans
     /// that held then, the text of the window in front, and the events and markers from
     /// `reach` before it to `reach` after it.
-    func moment(at date: Date, reach: TimeInterval = 30) throws -> MomentRecord {
+    /// - Parameter displayedFrame: The picture already selected by the timeline. A final
+    ///   frame can be stamped at the exclusive end of the window it shows.
+    func moment(at date: Date, reach: TimeInterval = 30, showing displayedFrame: FrameReference? = nil) throws -> MomentRecord {
         var frame: MomentRecord.Frame?
-        if let reference = try self.frame(at: date) {
+        if let reference = try displayedFrame ?? self.frame(at: date) {
             frame = try database.query(
                 """
                 SELECT chunk.displayID, chunk.width, chunk.height, frame.textState, frame.readingID
