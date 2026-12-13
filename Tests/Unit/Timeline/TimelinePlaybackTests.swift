@@ -144,7 +144,9 @@ import Testing
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
             try? await library.frontWindow(bundleID: "com.example.editor", appName: "Editor", title: "Untitled", at: date)
         }
-        let now = Date()
+        // Open the timeline exactly ten minutes after its first frame, however
+        // long sealing the movie takes. Its end then falls on a whole pixel.
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
         for secondsAgo in [600.0, 400, 200, 5] {
             pipeline.submit(CaptureSample(
                 pixelBuffer: TestImages.pixelBuffer(lines: ["\(Int(secondsAgo)) seconds ago"]), displayID: 1,
@@ -160,7 +162,9 @@ import Testing
                 identifier: RecordingSwitch.screen.logIdentifier, value: #"{"reason":"turnedOff"}"#, source: "test"
             ))
         }
-        let controller = TimelineViewController(services: services, toasts: ToastPresenter(motion: .test, screen: { nil }, orderIn: { _ in }))
+        let controller = TimelineViewController(
+            services: services, toasts: ToastPresenter(motion: .test, screen: { nil }, orderIn: { _ in }), wallTime: { now }
+        )
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1920, height: 1080), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentViewController = controller
@@ -533,6 +537,7 @@ import Testing
         overlay.strip.scroll(byPoints: 399 * 8)
         let origin = overlay.strip.playheadOffset
         let layout = overlay.strip.layout
+        try #require(layout.duration - origin == 1)
         let soundLength = Int(PlaybackTime.sample(at: layout.date(at: layout.duration)).rounded())
             - Int(PlaybackTime.sample(at: layout.date(at: origin)).rounded())
         let button = try #require(overlay.playButton)
