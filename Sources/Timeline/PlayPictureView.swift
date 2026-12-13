@@ -9,12 +9,12 @@ import ImageIO
 final class PlayPictureView: NSView {
     /// Only the thumbnails and the names of the pictures they came from. The library
     /// keeps the original bytes.
-    private static let pictures: NSCache<NSString, CGImage> = {
+    static func makeCache() -> NSCache<NSString, CGImage> {
         let cache = NSCache<NSString, CGImage>()
         cache.countLimit = 64
         cache.totalCostLimit = 4 * 1024 * 1024
         return cache
-    }()
+    }
 
     /// The pixels of a picture's shorter side: twice its points, for a Retina display; a
     /// display of 1× draws it smaller.
@@ -23,7 +23,10 @@ final class PlayPictureView: NSView {
     private let appIcon: NSImage
     private let onFallback: () -> Void
 
-    init(name: String?, artwork: @escaping (String) async -> Artwork?, appIcon: NSImage, onFallback: @escaping () -> Void) {
+    init(
+        name: String?, pictures: NSCache<NSString, CGImage>, artwork: @escaping (String) async -> Artwork?, appIcon: NSImage,
+        onFallback: @escaping () -> Void
+    ) {
         self.appIcon = appIcon
         self.onFallback = onFallback
         super.init(frame: .zero)
@@ -33,7 +36,7 @@ final class PlayPictureView: NSView {
             showIcon()
             return
         }
-        if let picture = Self.pictures.object(forKey: name as NSString) {
+        if let picture = pictures.object(forKey: name as NSString) {
             show(picture)
             return
         }
@@ -50,7 +53,7 @@ final class PlayPictureView: NSView {
             let picture = await Task.detached { Self.picture(from: data, side: Self.pixelSide) }.value
             guard let self else { return }
             guard let picture else { return self.showIcon() }
-            Self.pictures.setObject(picture, forKey: name as NSString, cost: picture.bytesPerRow * picture.height)
+            pictures.setObject(picture, forKey: name as NSString, cost: picture.bytesPerRow * picture.height)
             self.show(picture)
         }
     }

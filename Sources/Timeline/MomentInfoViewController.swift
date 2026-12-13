@@ -41,6 +41,7 @@ final class MomentInfoViewController: NSViewController {
     private let preferences: Preferences
     private var siteIcon: Data?
     private let artwork: (String) async -> Artwork?
+    private let pictures = PlayPictureView.makeCache()
     private let infoScrollView = NSScrollView()
 
     private let stack = NSStackView()
@@ -143,7 +144,7 @@ final class MomentInfoViewController: NSViewController {
             if let headline { stack.insertInOrder(headline.view, at: 1) }
         }
         // A play that the next moment has too keeps its view and its picture.
-        playList.show(details.plays) { PlayView($0, width: Metrics.contentWidth, apps: .shared, artwork: artwork) }
+        playList.show(details.plays) { PlayView($0, width: Metrics.contentWidth, apps: .shared, pictures: pictures, artwork: artwork) }
         // Hidden, a stack view gives it no place and no spacing.
         playList.isHidden = details.plays.isEmpty
         let groups = details.groups

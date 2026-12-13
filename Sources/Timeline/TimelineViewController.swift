@@ -1,8 +1,11 @@
 import AppKit
+import os
 
 /// The contents of the timeline overlay: the recorded frame, the timeline strip with its
 /// controls, and the search panel.
 final class TimelineViewController: NSViewController {
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Timeline", category: "Timeline")
+
     // Words used in more than one place of the timeline.
     private static var searchTitle: String { SystemString.search.text }
     private static var nowTitle: String { String(localized: "Now", comment: "The timeline's time button while the present moment is shown.") }
@@ -1581,7 +1584,14 @@ final class TimelineViewController: NSViewController {
             guard let record = try? await services.library.moment(at: momentDate) else { return NSSound.beep() }
             let controller = MomentInfoViewController(
                 details: describe(record), siteIcon: record.site?.icon, preferences: services.preferences, motion: services.motion,
-                artwork: { [library = services.library] in try? await library.artwork(named: $0) }
+                artwork: { [library = services.library] name in
+                    do {
+                        return try await library.artwork(named: name)
+                    } catch {
+                        Self.logger.error("Could not read artwork: \(error, privacy: .private)")
+                        return nil
+                    }
+                }
             )
             infoReadings = MomentInfoReadings(latest: momentDate)
             infoPopover.show(controller, relativeTo: infoButton.bounds, of: infoButton, preferredEdge: .maxY)

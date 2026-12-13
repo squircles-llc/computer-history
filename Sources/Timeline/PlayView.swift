@@ -21,8 +21,12 @@ final class PlayView: NSView {
     /// - Parameters:
     ///   - width: The width of the plate. The text wraps within what the picture leaves.
     ///   - apps: Where the app's icon comes from.
+    ///   - pictures: Thumbnails shared by the plays in one popover.
     ///   - artwork: Reads a picture by its name when the thumbnail is missing.
-    init(_ play: MomentDescription.Play, width: CGFloat, apps: AppCatalog, artwork: @escaping (String) async -> Artwork?) {
+    init(
+        _ play: MomentDescription.Play, width: CGFloat, apps: AppCatalog, pictures: NSCache<NSString, CGImage> = PlayPictureView.makeCache(),
+        artwork: @escaping (String) async -> Artwork?
+    ) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let plate = SettingsFillView(fill: .quaternarySystemFill, cornerRadius: Self.cornerRadius)
@@ -54,7 +58,7 @@ final class PlayView: NSView {
         icon.setAccessibilityElement(false)
         // The app's icon belongs in one place: under the item when the picture loads,
         // in the picture's place when the app gave no picture that can be read.
-        let picture = PlayPictureView(name: play.artwork, artwork: artwork, appIcon: appIcon) { [weak icon] in
+        let picture = PlayPictureView(name: play.artwork, pictures: pictures, artwork: artwork, appIcon: appIcon) { [weak icon] in
             icon?.isHidden = true
         }
         picture.translatesAutoresizingMaskIntoConstraints = false
