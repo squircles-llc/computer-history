@@ -106,6 +106,11 @@ import Testing
                 }
                 if group.group.id == "search.people" { try await checkPeople(in: preview) }
                 try checkRows(in: preview, of: id)
+                if group.group.id == "audio.about" {
+                    let label = try #require(preview.accessibilityLabel())
+                    #expect(label.contains("Played by Safari"))
+                    #expect(label.contains("Heard by the microphone"))
+                }
                 if group.group.id == "audio.suggestion" {
                     let text = AudioOffer.banner(for: "Safari")
                     let label = try #require(preview.accessibilityLabel())

@@ -57,7 +57,7 @@ struct PreviewMoment {
             ], windowText: .init(span: content, text: reading, isTruncated: false),
             surroundings: DateInterval(start: date.addingTimeInterval(-30), duration: 60), sounds: [],
             speech: [
-                .init(span: span(SpanRecord.speechKind, -8, ""), track: .system, text: TextReading(speech: question)),
+                .init(span: span(SpanRecord.speechKind, -8, ""), track: .application(safari), text: TextReading(speech: question)),
                 .init(span: span(SpanRecord.speechKind, -4, ""), track: .microphone, text: TextReading(speech: place)),
             ], site: nil, events: [
                 event(InputEventRecorder.typedTextKind, -2, json(["text": place])),
