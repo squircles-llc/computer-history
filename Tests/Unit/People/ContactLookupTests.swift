@@ -13,16 +13,22 @@ import Testing
         /// Never changed once made.
         nonisolated(unsafe) let contacts: [CNContact]
         private let counts = Mutex((reads: 0, refused: 0))
+        private let onRead: @Sendable (Int) -> Void
 
-        init(_ contacts: [CNContact]) {
+        init(_ contacts: [CNContact], onRead: @escaping @Sendable (Int) -> Void = { _ in }) {
             self.contacts = contacts
+            self.onRead = onRead
         }
 
         var reads: Int { counts.withLock { $0.reads } }
         var refused: Int { counts.withLock { $0.refused } }
 
         func unifiedContacts(matching predicate: NSPredicate, keysToFetch keys: [any CNKeyDescriptor]) throws -> [CNContact] {
-            counts.withLock { $0.reads += 1 }
+            let read = counts.withLock { counts in
+                counts.reads += 1
+                return counts.reads
+            }
+            defer { onRead(read) }
             let description = predicate.description
             // What the system's store reads besides what the app reads: the numbers or
             // addresses a question is checked against.
@@ -83,6 +89,89 @@ import Testing
 
     private static func record(_ identifier: String, app: String? = nil, contacts: [String] = []) -> PersonHandleRecord {
         PersonHandleRecord(handle: PersonHandle(identifier: identifier, app: app), name: nil, lastDate: Date(), bundleID: nil, contacts: contacts)
+    }
+
+    @Test func onlyCurrentContactIdentifiersCanSupplyAFallback() async {
+        let lee = Self.contact("Lee")
+        let sam = Self.contact("Sam")
+        let store = Store([lee, sam])
+        let lookup = ContactLookup(store: store, announcements: NotificationCenter())
+        let number = "+15550002"
+        let named = Self.record(number, contacts: [lee.identifier])
+        let unnamed = Self.record(number)
+        let cold = ContactLookup(store: Store([lee, sam]), announcements: NotificationCenter())
+        #expect(await lookup.cards(for: [named])[named.handle]?.identifier == lee.identifier)
+        let visible = await lookup.cards(for: [unnamed])
+        #expect(visible.isEmpty)
+        #expect(await cold.cards(for: [unnamed]) == visible)
+        #expect(await cold.cards(for: [named])[named.handle]?.identifier == lee.identifier)
+        #expect(store.reads == 2)
+
+        let missing = "GONE:ABPerson"
+        let changed = Self.record(number, contacts: [missing, sam.identifier])
+        #expect(await lookup.cards(for: [changed])[changed.handle]?.identifier == sam.identifier)
+        #expect(store.reads == 3)
+        #expect(await lookup.cards(for: [Self.record(number, contacts: [missing])]).isEmpty)
+        #expect(await lookup.cards(for: [Self.record(number, contacts: [lee.identifier, sam.identifier])]).isEmpty)
+        #expect(await lookup.cards(for: [named])[named.handle]?.identifier == lee.identifier)
+        #expect(store.reads == 3)
+    }
+
+    @Test(arguments: [1, 2]) func aChangeDuringEitherReadInvalidatesBothResults(changeAt: Int) async {
+        let lee = Self.contact("Lee")
+        let announcements = NotificationCenter()
+        let store = Store([lee]) { read in
+            if read == changeAt { announcements.post(name: .CNContactStoreDidChange, object: nil) }
+        }
+        let lookup = ContactLookup(store: store, announcements: announcements)
+        let record = Self.record("+15550002", contacts: [lee.identifier])
+        for expectedReads in [2, 4, 4] {
+            #expect(await lookup.cards(for: [record])[record.handle]?.identifier == lee.identifier)
+            #expect(store.reads == expectedReads)
+        }
+    }
+
+    @Test func aListedHandleNeverUsesAFallback() async {
+        let lee = Self.contact("Lee", phones: ["+15550002", "+15550003"])
+        let sam = Self.contact("Sam", phones: ["+15550003"])
+        let store = Store([lee, sam])
+        let lookup = ContactLookup(store: store, announcements: NotificationCenter())
+        for contacts in [[], [sam.identifier]] {
+            let one = Self.record("+15550002", contacts: contacts)
+            let shared = Self.record("+15550003", contacts: contacts)
+            let cards = await lookup.cards(for: [one, shared])
+            #expect(cards[one.handle]?.identifier == lee.identifier)
+            #expect(cards[shared.handle] == nil)
+        }
+        #expect(store.reads == 2)
+    }
+
+    @Test func excludingTheOnlyInteractionThatNamedACardLeavesTheHandleVisible() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "ContactLookupTests-\(UUID().uuidString)")))
+        let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
+        let lee = Self.contact("Lee")
+        let number = "+15550002"
+        for (index, app) in ["com.example.other", "com.example.chat"].enumerated() {
+            var entities = [InteractionValue.Entity(role: "senderHandle", type: "PersonHandle", identifier: number, handleType: "phone")]
+            if index == 1 { entities.append(InteractionValue.Entity(role: "sender", type: "Person", identifier: lee.identifier)) }
+            let value = InteractionValue(type: "INSendMessageIntent", bundleID: app, direction: "received", entities: entities)
+            try await library.insert(EventRecord(
+                kind: SpanRecord.interactionKind, deviceID: device, date: Date(timeIntervalSinceReferenceDate: Double(index)),
+                identifier: UUID().uuidString, value: StateReading.encoded(value), source: "test"
+            ))
+        }
+        let store = Store([lee])
+        let lookup = ContactLookup(store: store, announcements: NotificationCenter())
+        let directory = PeopleDirectory(library: library, contacts: ContactBook(lookup: lookup), mayReadContacts: { true })
+        let excluded = ExcludedApps(["com.example.chat"], counterparts: { _ in [] })
+        #expect(try await directory.people().first?.card?.identifier == lee.identifier)
+        let visible = try await directory.people(excluding: excluded)
+        #expect(visible.count == 1)
+        #expect(visible.first?.personHandles == [PersonHandle(identifier: number, app: nil)])
+        #expect(visible.first?.card == nil)
+        #expect(try await directory.people().first?.card?.identifier == lee.identifier)
+        #expect(store.reads == 2)
+        try await library.close()
     }
 
     @Test(.timeLimit(.minutes(1))) func everyReadAsksForEveryKeyAndIsMadeOnce() async throws {

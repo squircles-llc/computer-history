@@ -1,5 +1,5 @@
 import Contacts
-import OSLog
+import os
 import Synchronization
 
 /// The user's contacts, as the app reads them to show people: the card that holds each
@@ -61,20 +61,29 @@ nonisolated final class ContactLookup: Sendable {
 
     private let store: any ContactStoreReading
     private let logger = Logger(subsystem: "People", category: "ContactBook")
-    /// What was found since the contacts last changed, held in memory only.
-    private final class Memory: Sendable {
-        /// The card of each handle asked about; `nil` for a handle on no card.
-        let cards = Mutex<[PersonHandle: ContactCard?]>([:])
-        /// The stored contact identifiers asked about, with the card each is, if any.
-        let identifiers = Mutex<[String: ContactCard?]>([:])
 
-        func forget() {
-            cards.withLock { $0 = [:] }
-            identifiers.withLock { $0 = [:] }
+    /// What the contacts list for a handle, independent of any interaction.
+    private enum Listing: Sendable {
+        case unlisted, one(ContactCard), ambiguous
+
+        init(_ cards: Set<ContactCard>) {
+            guard let card = cards.first else {
+                self = .unlisted
+                return
+            }
+            self = cards.count == 1 ? .one(card) : .ambiguous
         }
     }
 
-    private let memory = Memory()
+    /// What was found since the contacts last changed, held in memory only.
+    private final class Memory: Sendable {
+        /// Direct matches only. The same handle can have different interactions on each read.
+        let listings = Mutex<[PersonHandle: Listing]>([:])
+        /// The stored contact identifiers asked about, with the card each is, if any.
+        let identifiers = Mutex<[String: ContactCard?]>([:])
+    }
+
+    private let cache = OSAllocatedUnfairLock(initialState: Memory())
     private let reports = Mutex(Report())
     private let announcements: NotificationCenter
     /// Read only to remove it, when the lookup goes.
@@ -91,7 +100,10 @@ nonisolated final class ContactLookup: Sendable {
     init(store: any ContactStoreReading, announcements: NotificationCenter) {
         self.store = store
         self.announcements = announcements
-        observer = announcements.addObserver(forName: .CNContactStoreDidChange, object: nil, queue: nil) { [memory] _ in memory.forget() }
+        observer = announcements.addObserver(forName: .CNContactStoreDidChange, object: nil, queue: nil) { [cache] _ in
+            // A read already in progress can finish only in its own cache.
+            cache.withLock { $0 = Memory() }
+        }
     }
 
     deinit {
@@ -132,24 +144,40 @@ nonisolated final class ContactLookup: Sendable {
     private func find(_ handles: [PersonHandleRecord]) -> [PersonHandle: ContactCard] {
         let start = ContinuousClock.now
         var report = Report()
-        let unknown = memory.cards.withLock { known in handles.filter { known[$0.handle] == nil } }
+        let memory = cache.withLock { $0 }
+        let unknown = memory.listings.withLock { known in handles.filter { known[$0.handle] == nil } }
         // By its own kind of identifier: an app's by the service's user names, a number or
         // an address by one question each.
-        var listed: [PersonHandle: Set<ContactCard>] = [:]
+        var listed: [PersonHandle: Listing] = [:]
         let profiles = appIdentifiers(of: unknown, into: &report)
         for record in unknown {
-            guard record.handle.app == nil else {
-                listed[record.handle] = record.handle.app.flatMap { profiles[$0]?[Self.folded(record.handle.identifier)] } ?? []
+            if let app = record.handle.app {
+                listed[record.handle] = Listing(profiles[app]?[Self.folded(record.handle.identifier)] ?? [])
                 continue
             }
             let identifier = record.handle.identifier
             let predicate = identifier.contains("@")
                 ? CNContact.predicateForContacts(matchingEmailAddress: identifier)
                 : CNContact.predicateForContacts(matching: CNPhoneNumber(stringValue: identifier))
-            listed[record.handle] = Set(read(predicate, into: &report).map(Self.card))
+            listed[record.handle] = Listing(Set(read(predicate, into: &report).map(Self.card)))
         }
-        // By the contacts the system named, all in one question.
-        let named = Set(unknown.filter { (listed[$0.handle] ?? []).isEmpty }.flatMap(\.contacts))
+        // Only the interactions visible in this request can supply a fallback. An ambiguous
+        // listing rules it out even when an interaction names just one of those cards.
+        var all: [PersonHandle: ContactCard] = [:]
+        var unlisted: [PersonHandleRecord] = []
+        memory.listings.withLock { known in
+            // A failed read must be tried again on the next request.
+            if report.failures == 0 { known.merge(listed) { _, new in new } }
+            for record in handles {
+                switch listed[record.handle] ?? known[record.handle] {
+                case .one(let card): all[record.handle] = card
+                case .unlisted where !record.contacts.isEmpty: unlisted.append(record)
+                default: break
+                }
+            }
+        }
+        // Ask once for all newly named contacts, even on handles already looked up.
+        let named = Set(unlisted.flatMap(\.contacts))
         let asked = memory.identifiers.withLock { known in named.filter { known[$0] == nil } }
         if !asked.isEmpty {
             let failures = report.failures
@@ -160,22 +188,17 @@ nonisolated final class ContactLookup: Sendable {
             if report.failures == failures { memory.identifiers.withLock { $0.merge(found) { _, new in new } } }
         }
         let identifiers = memory.identifiers.withLock { $0 }
-        var found: [PersonHandle: ContactCard?] = [:]
-        for record in unknown {
-            var cards = listed[record.handle] ?? []
-            if cards.isEmpty { cards = Set(record.contacts.compactMap { identifiers[$0] ?? nil }) }
-            found[record.handle] = cards.count == 1 ? cards.first : .some(nil)
+        for record in unlisted {
+            let cards = Set(record.contacts.compactMap { identifiers[$0] ?? nil })
+            if cards.count == 1 { all[record.handle] = cards.first }
         }
-        // A read that failed is not kept, so that the handles are asked about again.
-        if report.failures == 0 { memory.cards.withLock { $0.merge(found) { _, new in new } } }
         reports.withLock { total in
             total.fetches += report.fetches
             total.failures += report.failures
         }
-        let all = memory.cards.withLock { known in handles.reduce(into: [PersonHandle: ContactCard]()) { $0[$1.handle] = (found[$1.handle] ?? known[$1.handle]) ?? nil } }
         if report.fetches > 0 {
             logger.notice(
-                "\(all.count, privacy: .public) of \(handles.count, privacy: .public) handles on a card; \(unknown.count, privacy: .public) asked about in \(report.fetches, privacy: .public) reads, \(report.failures, privacy: .public) failed, in \(start.duration(to: .now), privacy: .public)"
+                "\(all.count, privacy: .public) of \(handles.count, privacy: .public) handles on a card; \(unknown.count, privacy: .public) new handles and \(asked.count, privacy: .public) new contact identifiers in \(report.fetches, privacy: .public) reads, \(report.failures, privacy: .public) failed, in \(start.duration(to: .now), privacy: .public)"
             )
         }
         return all
