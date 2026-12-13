@@ -790,6 +790,7 @@ final class TimelineViewController: NSViewController {
     private func playheadDidMove(
         to offset: TimeInterval, showing exactFrame: FrameReference? = nil, result: SearchResult? = nil, isStepOfPlayback: Bool = false
     ) {
+        // While the timeline bounces at an end, its position lies outside the recording.
         playheadOffset = min(max(offset, 0), layout.duration)
         isPictureOfPlayhead = false
         playbackControls.now.isHidden = isAtNow

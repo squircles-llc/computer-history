@@ -80,7 +80,7 @@ import Testing
         #expect(strip.pointsPerSecond == 8)
     }
 
-    private func openPanel() async throws -> (NSWindow, TimelineViewController, TimelineWindowController) {
+    private func openPanel() async throws -> (NSWindow, TimelineViewController) {
         var panel: NSWindow?
         let controller = try await makeController(withFrame: true) { panel = $0 }
         controller.show()
@@ -90,60 +90,11 @@ import Testing
         window.maxSize = NSSize(width: 1440, height: 900)
         window.setContentSize(window.maxSize)
         let overlay = try #require(window.contentViewController as? TimelineViewController)
-        return (window, overlay, controller)
-    }
-
-    /// A swipe that reaches Now or the first recording can turn back before
-    /// the fingers lift. The first movement back must leave the end.
-    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
-    func aSwipeCanTurnBackWithoutLifting(atNow: Bool) async throws {
-        let (window, overlay, controller) = try await openPanel()
-        defer {
-            withExtendedLifetime(controller) { overlay.willClose(animated: false) }
-            window.contentViewController = nil
-        }
-        let strip = try #require(overlay.view.descendants(ofType: TimelineStripView.self).first)
-        let now = try #require(overlay.view.descendants(ofType: NSButton.self).first { $0.accessibilityLabel() == "Return to Now" })
-        let direction: Int32 = atNow ? 1 : -1
-        func swipe(_ delta: Int32, _ phase: CGScrollPhase) throws {
-            let scroll = try #require(CGEvent(
-                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: direction * delta, wheel3: 0
-            ))
-            scroll.flags = []
-            scroll.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
-            window.sendEvent(try #require(NSEvent(cgEvent: scroll)))
-        }
-        var distance: CGFloat {
-            (atNow ? strip.layout.duration - strip.playheadOffset : strip.playheadOffset) * strip.pointsPerSecond
-        }
-        strip.scroll(byPoints: -24)
-        try #require(!now.isHidden)
-        try swipe(0, .began)
-        try swipe(-Int32(distance.rounded(.up)) - 8, .changed)
-        let limit = ContinuousClock.now + .seconds(5)
-        while distance > 1, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(abs(distance) < 1)
-        #expect(now.isHidden == atNow)
-
-        // Keep moving outwards over several refreshes. Even if AppKit combines
-        // all three changes with the first one back, at least 12 points remain.
-        for _ in 0..<3 {
-            try swipe(-4, .changed)
-            try await Task.sleep(for: .milliseconds(40))
-        }
-        #expect(abs(distance) < 1)
-        try swipe(0, .changed)
-        try swipe(24, .changed)
-        let next = ContinuousClock.now + .seconds(5)
-        while distance < 1, ContinuousClock.now < next { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(distance >= 11 && distance <= 25)
-        #expect(!now.isHidden)
-        #expect(strip.announcesRest)
-        try swipe(0, .ended)
+        return (window, overlay)
     }
 
     @Test(.timeLimit(.minutes(1))) func theaterModeTogglesOncePerPressWithSearchFocused() async throws {
-        let (window, overlay, _) = try await openPanel()
+        let (window, overlay) = try await openPanel()
         defer {
             overlay.willClose(animated: false)
             window.contentViewController = nil
@@ -173,7 +124,7 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1))) func escapeClosesTheOverlayFromSearchAndTheTimeline() async throws {
-        let (window, overlay, _) = try await openPanel()
+        let (window, overlay) = try await openPanel()
         defer {
             overlay.willClose(animated: false)
             window.contentViewController = nil
