@@ -108,9 +108,9 @@ final class ModelStore {
         call(onDeleted)
     }
 
-    #if DEBUG
-    /// Has the store say it is in a state, for the stage to look at what the interface
-    /// shows in it. Nothing is downloaded, installed or deleted.
+    #if DEBUG || TESTABLE_BUILD
+    /// Lets the stage and unit tests inspect a state without downloading,
+    /// installing or deleting a model.
     func show(_ state: State, error: ModelDownloadError? = nil) {
         lastError = error
         self.state = state

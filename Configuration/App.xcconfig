@@ -26,6 +26,10 @@ MACOSX_DEPLOYMENT_TARGET = 27.2
 PRODUCT_NAME = $(APP_DISPLAY_NAME)
 PRODUCT_BUNDLE_IDENTIFIER = $(APP_BUNDLE_IDENTIFIER)
 PRODUCT_MODULE_NAME = App
+// Optimized unit tests need the two state fixtures without the Debug launch
+// rules or the stage. An install action never includes the fixtures.
+SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Release] = $(inherited) $(TESTABLE_CONDITION_$(ENABLE_TESTABILITY)_$(ACTION))
+TESTABLE_CONDITION_YES_build = TESTABLE_BUILD
 CODE_SIGN_STYLE = Automatic
 CODE_SIGN_ENTITLEMENTS = Configuration/App.entitlements
 ENABLE_HARDENED_RUNTIME = YES

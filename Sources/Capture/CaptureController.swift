@@ -247,9 +247,9 @@ final class CaptureController {
         state = .paused
     }
 
-    #if DEBUG
-    /// Stands in a state as if capture had come to it: the stage's pictures of failures.
-    func showOnStage(_ state: State) {
+    #if DEBUG || TESTABLE_BUILD
+    /// Lets the stage and unit tests show a failure without starting capture.
+    func show(_ state: State) {
         self.state = state
     }
     #endif

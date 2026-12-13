@@ -718,7 +718,7 @@ import Testing
         let opened = menu.items
         #expect(!opened.contains { $0.title == openStorage })
         // The disk is full: a row to open Storage is due.
-        services.capture.showOnStage(.couldNotSave(.diskFull))
+        services.capture.show(.couldNotSave(.diskFull))
         #expect(holds(menu, opened))
         controller.sourceRows[.audio]!.toggle()
         await services.permissions.settle()

@@ -195,7 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             setCaptureFailure: { [services] name in
                 let states: [String: CaptureController.State] = ["start": .couldNotStart, "save": .couldNotSave(nil), "full": .couldNotSave(.diskFull)]
                 guard let services, let state = states[name] else { return false }
-                services.capture.showOnStage(state)
+                services.capture.show(state)
                 return true
             }
         )
