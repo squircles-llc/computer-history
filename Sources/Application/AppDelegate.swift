@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The display and the commands that stand in for the user's screen and hands, when the
     /// launch arguments ask for them (`Stage`).
     private let stage = Stage.requested()
+    private lazy var walkthrough = stage == nil ? Stage.walkthrough() : nil
     private lazy var foreground = Foreground(system: stage?.foregroundSystem ?? .real)
     #else
     private let foreground = Foreground(system: .real)
@@ -47,7 +48,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func launch() async {
         #if DEBUG
-        let walkthrough = stage == nil ? Stage.walkthrough() : nil
         let preferences = Preferences(defaults: stage?.preferencesStore ?? walkthrough?.preferences ?? .standard)
         if stage != nil { preferences.prepareForStage() }
         #else
@@ -200,8 +200,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.capture.restart(after: .zero)
         services.scheduleWaitingWork()
         #if DEBUG
-        // The stage's library is made for one look at the interface; it gets no models.
-        if stage == nil { services.downloadModels() }
+        // Isolated interface checks use disposable libraries and simulated permissions.
+        if stage == nil && walkthrough == nil { services.downloadModels() }
         #else
         services.downloadModels()
         #endif
@@ -234,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         foreground.showsInDock = preferences.showsInDock
         #if DEBUG
         // On the stage the user's shortcuts and scrolling are the user's own: they open nothing.
-        if stage == nil { applyShortcuts() }
+        if stage == nil && walkthrough == nil { applyShortcuts() }
         #else
         applyShortcuts()
         #endif

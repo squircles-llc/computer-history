@@ -1,6 +1,8 @@
 import XCTest
 
 final class TimelineWalkthroughTests: Walkthrough {
+    override var permissions: String? { "microphone=refused systemSound=allowed" }
+
     @MainActor func testStatusMenu() {
         pause(2)
         statusItem.click()
@@ -79,6 +81,14 @@ final class TimelineWalkthroughTests: Walkthrough {
         pause(0.8)
         capture("search-expanded")
         XCTAssertTrue(app.buttons["Collapse"].firstMatch.exists)
+        app.buttons["Collapse"].firstMatch.click()
+        XCTAssertTrue(app.buttons["Search"].firstMatch.waitForExistence(timeout: 3))
+        closeWithEscape()
+        openTimeline()
+        XCTAssertTrue(app.buttons["Search"].firstMatch.waitForExistence(timeout: 3))
+        let size = screenSize
+        screenPoint(x: size.width / 2, y: size.height / 2).click()
+        closeWithEscape()
     }
 
     /// The panel and its glass resize as one, and the list of apps stays on its button,
