@@ -64,7 +64,7 @@ actor TextIndexer {
         limit = TimeLimit.Bound(duration: recognitionTimeLimit, clock: clock)
         queue = FrameWorkQueue(maximumCapturedCount: Self.maximumPendingJobCount, clock: clock)
         queue.start(
-            captured: { [weak self] job in await self?.index(job) },
+            captured: { [weak self] job in _ = await self?.index(job) },
             waiting: { [weak self] limit, batch, shouldStop in
                 await self?.readWaitingFrames(limit: limit, batch: batch, shouldStop: shouldStop) ?? .finished
             }
@@ -115,16 +115,29 @@ actor TextIndexer {
         await queue.drain()
     }
 
-    private func index(_ job: Job) async {
+    /// A service error calls for a new preparation. A timeout ends the run
+    /// even if Vision returns before the capture's state reaches the library.
+    private enum CaptureFailure: Error {
+        case service
+        case stop
+    }
+
+    private func index(_ job: Job) async -> CaptureFailure? {
         do {
-            guard await prepare(), case .read(let reading) = try await recognize(
+            guard await prepare() else { return .stop }
+            let reading: FrameText
+            switch try await recognize(
                 job.pixelBuffer, frameID: job.frameID, after: latestReading[job.displayID], source: .captured
-            ) else { return }
+            ) {
+            case .read(let frame): reading = frame
+            case .skip: return .service
+            case .stop, .retryBatch: return .stop
+            }
             latestReading[job.displayID] = reading
             let recognized = reading.content
             guard !recognized.lines.isEmpty else {
                 try await library.setNoText(forFrame: job.frameID)
-                return
+                return nil
             }
             let content = recognized.partitioned(byFrontWindow: job.frontWindow)
             if let latest = latestContent[job.displayID], latest.isSameScreen(as: content) {
@@ -135,8 +148,10 @@ actor TextIndexer {
                 try await library.setReading(content.reading, forFrame: job.frameID)
                 latestContent[job.displayID] = content
             }
+            return nil
         } catch {
             logger.error("Could not store the text of a captured frame: \(error.localizedDescription)")
+            return .stop
         }
     }
 
@@ -279,18 +294,15 @@ actor TextIndexer {
 
     private enum Source { case captured, stored, resumed }
 
-    private struct CaptureFailed: Error {}
-
     /// The stored reader is between requests. Use its task to service a new
     /// image without preempting an active request or losing completed tiles.
-    private func checkpoint() async throws {
+    private nonisolated func checkpoint() async throws {
         guard let job = queue.takeCaptureBetweenRequests() else { return }
         let interval = Self.signposter.beginInterval("Yield to captured frame")
         defer { Self.signposter.endInterval("Yield to captured frame", interval) }
-        await index(job)
         // A failed live request owns its own retry and error. Leave the
         // interrupted frame waiting without charging it for that failure.
-        guard readerPrepared, !busy else { throw CaptureFailed() }
+        if let failure = await index(job) { throw failure }
     }
 
     /// A timeout can be specific to one costly image. A service error, including a request
@@ -325,7 +337,9 @@ actor TextIndexer {
             guard !Task.isCancelled else { return .stop }
             // Preparation after a service error starts fresh, without a
             // saved reading. The queue checks for a retry delay first.
-            if error is CaptureFailed { return busy ? .stop : .retryBatch }
+            if let failure = error as? CaptureFailure {
+                return failure == .service && !busy ? .retryBatch : .stop
+            }
             let outcome: Attempt
             if error is TimeLimit.Exceeded {
                 // Stop this run even if the request ends just after the deadline. On a

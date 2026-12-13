@@ -22,20 +22,20 @@ import Testing
         private let extra: ExtraCapture?
         private let betweenRequests: Bool
         private(set) var capturesBeforeCompletion = [Int]()
-        private let duringCapture: @Sendable () async throws -> Void
+        private let duringCapture: @Sendable (TimeLimit.Bound) async throws -> Void
         private(set) var previous: [Int?] = []
         private(set) var retainedDuringCapture: [Bool] = []
         private weak var last: Record?
         var holdsRecord: Bool { last != nil }
 
-        init(interrupt: Set<Int>, extra: ExtraCapture? = nil, betweenRequests: Bool = false, duringCapture: @escaping @Sendable () async throws -> Void = {}) {
+        init(interrupt: Set<Int>, extra: ExtraCapture? = nil, betweenRequests: Bool = false, duringCapture: @escaping @Sendable (TimeLimit.Bound) async throws -> Void = { _ in }) {
             self.interrupt = interrupt
             self.betweenRequests = betweenRequests
             self.extra = extra
             self.duringCapture = duringCapture
         }
 
-        func makeIndexer(in library: Library) async throws -> TextIndexer {
+        func makeIndexer(in library: Library, clock: TestClock = TestClock()) async throws -> TextIndexer {
             // These frames are still being captured. Only sealed movies are
             // candidates for the stored work that they interrupt.
             let start = Date(timeIntervalSinceReferenceDate: 800_000_100)
@@ -50,7 +50,7 @@ import Testing
                 try await library.insert(ChunkRecord(id: 3, relativePath: "other.mov", displayID: 2, width: 320, height: 192, startDate: start))
                 try await library.insert(FrameRecord(id: 105, date: start, chunkID: 3, chunkIndex: 0, windowSpanID: nil))
             }
-            let indexer = TextIndexer(library: library, clock: TestClock(), reader: self)
+            let indexer = TextIndexer(library: library, clock: clock, reader: self)
             self.indexer = indexer
             return indexer
         }
@@ -65,7 +65,7 @@ import Testing
                 if extra == .later, retainedDuringCapture.count == 1 {
                     indexer?.enqueue(frameID: 105, displayID: 1, pixelBuffer: pixels)
                 }
-                try await duringCapture()
+                try await duringCapture(limit)
                 return FrameText(content: FrameContent(lines: []), record: nil)
             }
             previous.append((earlier?.record as? Record)?.number)
@@ -145,7 +145,7 @@ import Testing
         let (starts, started) = AsyncStream.makeStream(of: Void.self)
         let (end, finish) = AsyncStream.makeStream(of: Void.self)
         defer { finish.finish() }
-        let reader = Reader(interrupt: [1], betweenRequests: true) {
+        let reader = Reader(interrupt: [1], betweenRequests: true) { _ in
             started.yield()
             for await _ in end { break }
             try Task.checkCancellation()
@@ -163,7 +163,7 @@ import Testing
     @Test(arguments: [false, true]) func aFailedCaptureDoesNotConsumeARetryOfTheInterruptedFrame(repeated: Bool) async throws {
         struct Offline: Error {}
         let library = try await makeLibrary()
-        let reader = Reader(interrupt: repeated ? [1, 2] : [1], betweenRequests: true) { throw Offline() }
+        let reader = Reader(interrupt: repeated ? [1, 2] : [1], betweenRequests: true) { _ in throw Offline() }
         let indexer = try await reader.makeIndexer(in: library)
         #expect(await indexer.readWaitingFrames() == !repeated)
         let stored = try await library.moment(at: start + 1, reach: 1).frame
@@ -171,6 +171,48 @@ import Testing
         #expect(await reader.previous == (repeated ? [nil, nil] : [nil, nil, 2, 3, 4]))
         // The timeline can inspect a captured frame once its movie is sealed.
         try await library.sealChunk(id: 2, frameCount: repeated ? 2 : 1, byteCount: 1)
+        #expect(try await library.moment(at: start + 100, reach: 1).frame?.textState == .unfinished)
+    }
+
+    @Test(arguments: [true, false]) func aCaptureTimeoutStopsTheStoredRun(stillRunning: Bool) async throws {
+        let library = try await makeLibrary(count: 2)
+        let clock = TestClock()
+        let (starts, started) = AsyncStream.makeStream(of: TimeLimit.Bound.self)
+        let (finishes, finish) = AsyncStream.makeStream(of: Void.self)
+        defer { finish.finish() }
+        let request = Task { for await _ in finishes { break } }
+        @Sendable func complete(_ limit: TimeLimit.Bound) async throws {
+            finish.finish()
+            while limit.hasWorkInFlight() {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+        }
+        let reader = Reader(interrupt: [1], betweenRequests: true) { limit in
+            do {
+                try await limit.run {
+                    started.yield(limit)
+                    await request.value
+                }
+            } catch {
+                // Vision can return between the deadline and the library write.
+                if !stillRunning { try await complete(limit) }
+                throw error
+            }
+        }
+        let indexer = try await reader.makeIndexer(in: library, clock: clock)
+        let reading = Task { await indexer.readWaitingFrames() }
+        var iterator = starts.makeAsyncIterator()
+        let bound = try #require(await iterator.next())
+        await clock.advance(by: bound.duration)
+        #expect(!(await reading.value))
+        #expect(bound.hasWorkInFlight() == stillRunning)
+        #expect(await reader.previous == [nil])
+        #expect(try await library.moment(at: start + 1, reach: 1).frame?.textState == .notRead)
+        try await complete(bound)
+        #expect(await indexer.readWaitingFrames())
+        #expect(try await library.textProgress() == (read: 2, total: 3))
+        try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
         #expect(try await library.moment(at: start + 100, reach: 1).frame?.textState == .unfinished)
     }
 
@@ -217,7 +259,7 @@ import Testing
     @Test func rewritingTheMovieInvalidatesTheReferenceEvenAtTheSameIndex() async throws {
         let library = try await makeLibrary(lastWindow: true)
         let before = try #require(try await library.frame(id: 2))
-        let reader = Reader(interrupt: [1]) {
+        let reader = Reader(interrupt: [1]) { _ in
             let deletion = await library.deleteRecordings(ofApps: ["excluded"])
             #expect(deletion.isComplete)
         }
@@ -233,7 +275,7 @@ import Testing
     @Test func deferralReleasesTheReferenceAndANewRunStartsFresh() async throws {
         let library = try await makeLibrary()
         let stopped = Mutex(false)
-        let reader = Reader(interrupt: [1]) { stopped.withLock { $0 = true } }
+        let reader = Reader(interrupt: [1]) { _ in stopped.withLock { $0 = true } }
         let indexer = try await reader.makeIndexer(in: library)
         #expect(!(await indexer.readWaitingFrames { stopped.withLock { $0 } }))
         #expect(!(await reader.holdsRecord))
@@ -253,7 +295,7 @@ import Testing
     @Test func preparingTheReaderAgainStartsFresh() async throws {
         struct Offline: Error {}
         let library = try await makeLibrary()
-        let reader = Reader(interrupt: [1]) { throw Offline() }
+        let reader = Reader(interrupt: [1]) { _ in throw Offline() }
         let indexer = try await reader.makeIndexer(in: library)
         #expect(await indexer.readWaitingFrames())
         #expect(await reader.previous == [nil, nil, 2, 3])
@@ -263,7 +305,7 @@ import Testing
         let library = try await makeLibrary()
         let (started, startCapture) = AsyncStream.makeStream(of: Void.self)
         let (finish, endCapture) = AsyncStream.makeStream(of: Void.self)
-        let reader = Reader(interrupt: [1]) {
+        let reader = Reader(interrupt: [1]) { _ in
             startCapture.yield()
             for await _ in finish { break }
         }
