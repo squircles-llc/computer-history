@@ -70,6 +70,40 @@ import Testing
         await services.activity.shutDown()
     }
 
+    /// A new display configuration can supersede the restart for an exclusion
+    /// before it runs. The previous image must already be invalid.
+    @Test func aLaterRestartCannotKeepAnExcludedAppInThePicture() async throws {
+        let held = TestSuspension()
+        defer { held.release() }
+        let requests = Mutex<[CaptureConfiguration]>([])
+        let services = try await start { request in
+            let count = requests.withLock { requests in
+                requests.append(request)
+                return requests.count
+            }
+            if count == 2 { await held.suspendOnce() }
+        }
+        let old = services.capture.restart(after: .zero)
+        try await held.waitForArrival(during: old)
+        let pending = try #require(requests.withLock { $0.last })
+        let app = "com.example.vault"
+        #expect(pending.isCurrent() && !pending.excludedApps.isExcluded(app))
+        services.preferences.excludedBundleIDs = [app]
+        #expect(!pending.isCurrent())
+        let changed = try #require(services.capture.restartTask)
+        services.capture.restart(after: .zero)
+        #expect(changed.isCancelled)
+        held.release()
+        await old.value
+        try await check(services, state: .capturing, frames: 2)
+        let images = requests.withLock { $0 }
+        #expect(images.count == 3)
+        let latest = try #require(images.last)
+        #expect(latest.isCurrent() && latest.excludedApps.isExcluded(app))
+        await services.capture.shutDown()
+        await services.activity.shutDown()
+    }
+
     @Test func turningTheScreenOffStopsCaptureAlone() async throws {
         let services = try await start()
         let preferences = services.preferences
