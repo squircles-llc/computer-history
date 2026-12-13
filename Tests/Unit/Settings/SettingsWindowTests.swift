@@ -117,6 +117,74 @@ import Testing
         #expect(controller.window?.nextResponder === controller || controller.window?.windowController === controller)
     }
 
+    @Test func aboutShowsTheVersionAndOpensTheAcknowledgments() async throws {
+        let controller = SettingsWindowController(services: try await makeServices(), apps: apps)
+        defer { controller.close() }
+        controller.open(SettingsDestination(.about))
+        let about = try #require(controller.detailController as? SettingsPageViewController)
+        let header = try #require(about.view.descendants(ofType: SettingsAboutView.self).first)
+        let version = try #require(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        let build = try #require(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+        let copyright = try #require(Bundle.main.object(forInfoDictionaryKey: "NSHumanReadableCopyright") as? String)
+        #expect(copyright.contains("Squircles LLC"))
+        #expect(header.lines == [LocalizedText.appName, "Version \(version) (\(build))", copyright])
+
+        let row = try #require(about.rowView("about.acknowledgments"))
+        try #require(row.accessibilityPerformPress())
+        #expect(controller.destination == SettingsDestination(.about, subpage: .acknowledgments))
+        #expect(controller.window?.title == "Acknowledgments")
+        let list = try #require(controller.detailController as? SettingsPageViewController)
+        let package = try #require(list.rowViews.first { $0.row.title == "tantivy" })
+        try #require(package.accessibilityPerformPress())
+        #expect(controller.window?.title == "tantivy")
+        #expect(controller.sidebar.currentPage == .about)
+        controller.goBack(nil)
+        #expect(controller.window?.title == "Acknowledgments")
+        controller.goBack(nil)
+        #expect(controller.window?.title == "About")
+        controller.goForward(nil)
+        #expect(controller.destination == SettingsDestination(.about, subpage: .acknowledgments))
+    }
+
+    @Test func searchLeadsToAnIncludedPackageAndFindSearchesItsLicence() async throws {
+        let controller = SettingsWindowController(services: try await makeServices(), apps: apps)
+        defer { controller.close() }
+        await controller.indexed()
+        let catalog = try #require(controller.catalog.acknowledgments)
+        let parent = try #require(catalog.taken.first { $0.name == "tantivy" })
+        let package = try #require(catalog.included(in: parent).first { $0.name == "unicode-ident" })
+        let result = try #require(controller.sidebar.index.results(for: package.name).first)
+        #expect(result.place == ["About", parent.name])
+        #expect(result.destination == SettingsDestination(.about, row: "about.component.\(package.id)", subpage: .component(parent.id)))
+        controller.open(result.destination)
+        let included = try #require(controller.detailController as? SettingsPageViewController)
+        let row = try #require(included.rowView("about.component.\(package.id)"))
+        try #require(row.accessibilityPerformPress())
+        #expect(controller.destination == SettingsDestination(.about, subpage: .component(package.id)))
+        let window = try #require(controller.window)
+        let licenses = catalog.licenses(of: package)
+        try #require(licenses.count == 2)
+        for license in licenses {
+            let component = try #require(controller.detailController as? SettingsPageViewController)
+            let link = try #require(component.rowView("about.component.\(package.id).license.\(license.id)"))
+            #expect(link.row.title == license.name)
+            try #require(link.accessibilityPerformPress())
+            #expect(controller.destination == SettingsDestination(.about, subpage: .license(component: package.id, license: license.id)))
+            #expect(window.title == license.name)
+            let text = try #require((controller.detailController as? AcknowledgmentsLicenseViewController)?.textView)
+            #expect(text.isSelectable && !text.isEditable)
+            let scroll = try #require(text.enclosingScrollView)
+            #expect(!scroll.isFindBarVisible)
+            controller.focusSearch(nil)
+            #expect(scroll.isFindBarVisible)
+            controller.goBack(nil)
+            #expect(window.title == package.name)
+            controller.focusSearch(nil)
+            let editor = try #require(controller.sidebar.searchField.currentEditor())
+            #expect(window.firstResponder === editor)
+        }
+    }
+
     /// Search follows a change of what it finds: an app put on a list is found as its row,
     /// no longer as the command that adds it.
     @Test func searchFollowsTheRowsThatComeFromData() async throws {

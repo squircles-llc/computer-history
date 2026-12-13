@@ -115,6 +115,16 @@ struct AcknowledgmentsTests {
         ]
     )
 
+    @MainActor @Test func aComponentsLicenceIsItsCopyrightLinesAndNoticeThenTheSharedTerms() {
+        let zeta = Self.sample.components[0], alpha = Self.sample.components[1]
+        let mit = Self.sample.licenses[0], apache = Self.sample.licenses[1]
+        // Each licence of a component under two carries the copyright lines given with it.
+        #expect(AcknowledgmentsLicenseViewController.text(of: mit, for: zeta).string == "Copyright 2020 Ann\nCopyright 2021 Bo\nPermission is hereby granted.\nTHE SOFTWARE IS PROVIDED \"AS IS\".")
+        #expect(AcknowledgmentsLicenseViewController.text(of: apache, for: zeta).string == "Copyright 2021 Bo\nApache License\nVersion 2.0\nEND OF TERMS AND CONDITIONS")
+        // A notice comes before the terms.
+        #expect(AcknowledgmentsLicenseViewController.text(of: apache, for: alpha).string == "Alpha\nCopyright 2024 The Foundation\nApache License\nVersion 2.0\nEND OF TERMS AND CONDITIONS")
+    }
+
     @Test func aCopyrightLineIsShownOnce() {
         #expect(Self.sample.components[0].copyright == ["Copyright 2020 Ann", "Copyright 2021 Bo"])
         #expect(Self.sample.licenses[1].paragraphs == ["Apache License\nVersion 2.0", "END OF TERMS AND CONDITIONS"])
