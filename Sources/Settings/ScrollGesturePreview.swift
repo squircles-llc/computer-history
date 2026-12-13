@@ -34,11 +34,12 @@ final class ScrollGesturePreview: NSView {
                 Position.progress(at: min(Position.duration, max(0, instant - start)))
             }
             // A scroll opens the timeline. Laying fingers on the pad alone does not.
-            // Once it opens, the same stroke continues with both modifiers released.
+            // Leave the keys down for 0.30 s with the strip fully visible so the
+            // opening and the release can be seen as separate parts of one stroke.
             let distance = position(at: time)
             let moving = (start..<end).contains(time)
             return Step(
-                held: ramp(0.50, 0.70, at: time) - ramp(1.22, 1.42, at: time),
+                held: ramp(0.50, 0.70, at: time) - ramp(1.52, 1.72, at: time),
                 visibility: ramp(0.28, 0.50, at: time) - ramp(end + 0.65, end + 1.00, at: time),
                 contact: ramp(0.72, start, at: time) - ramp(end, end + 0.23, at: time),
                 position: distance, trail: moving ? distance - position(at: time - 0.1) : 0,

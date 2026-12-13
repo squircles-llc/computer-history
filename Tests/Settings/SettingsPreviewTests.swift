@@ -194,8 +194,9 @@ import Testing
         #expect(touching.contact == 1 && touching.position == 0 && touching.overlay == 0)
         let opening = Step.at(1.12)
         #expect(opening.held == 1 && opening.position > 0 && opening.overlay > 0)
-        #expect(abs(Step.at(1.32).held - 0.5) < 0.001)
-        for time in [1.42, 2.42, 3.92, 5.42, 6.92] {
+        #expect(Step.at(1.22).overlay == 1 && Step.at(1.52).held == 1)
+        #expect(abs(Step.at(1.62).held - 0.5) < 0.001)
+        for time in [1.72, 2.42, 3.92, 5.42, 6.92] {
             let step = Step.at(time)
             #expect(step.held == 0 && step.contact == 1 && step.overlay == 1)
             #expect(!step.showsDirection)
