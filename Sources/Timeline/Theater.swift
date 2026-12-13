@@ -112,8 +112,8 @@ final class TheaterLight {
         let fade = CAGradientLayer()
         fade.startPoint = CGPoint(x: 0.5, y: 0)
         fade.endPoint = CGPoint(x: 0.5, y: 1)
-        fade.colors = [NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.27).cgColor, NSColor.clear.cgColor]
-        fade.locations = [0, 0.24, 0.8]
+        fade.colors = [NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.48).cgColor, NSColor.clear.cgColor]
+        fade.locations = [0, 0.31, 0.96]
         reflection.mask = fade
         reflection.anchorPoint = CGPoint(x: 0.5, y: 0)
         reflection.transform = CATransform3DMakeScale(1, -1, 1)
@@ -169,7 +169,7 @@ final class TheaterLight {
         layer.isHidden = picture == nil && blend?.after == nil
         diffuse.show(picture, blending: blend?.after, mix: blend?.mix ?? 0, dimming: blend?.dimming ?? 0)
         reflection.contents = picture
-        reflection.opacity = 0.075 * (1 - (blend?.dimming ?? 0))
+        reflection.opacity = 0.18 * (1 - (blend?.dimming ?? 0))
         if let blend {
             // Pause pictures are already blurred.
             if overlay.superlayer == nil {

@@ -215,7 +215,7 @@ import VisionKit
         let reflection = try #require(light.sublayers?.first { $0.transform.m22 == -1 && $0.transform.m24 == 0 })
         #expect((reflection.contents as AnyObject?) === white)
         // The subdued reflection and the wide pool of light are independent.
-        #expect(reflection.opacity > 0 && reflection.opacity < 0.1)
+        #expect(reflection.opacity > 0.15 && reflection.opacity < 0.22)
         let blur = try #require(reflection.filters?.first as? CIFilter)
         #expect((blur.value(forKey: kCIInputRadiusKey) as? NSNumber)?.floatValue ?? 0 > 3)
         #expect(light.sublayers?.allSatisfy { $0.compositingFilter == nil } == true)

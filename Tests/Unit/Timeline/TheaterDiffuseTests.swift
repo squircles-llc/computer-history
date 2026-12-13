@@ -46,7 +46,7 @@ import Testing
 
     // Full white at a depth of 1/20 of the screen height, in linear light.
     private let ceilingWhite: Float = 0.03288
-    private let floorWhite: Float = 0.01082
+    private let floorWhite: Float = 0.02654
 
     @Test func bothSurfacesStartDarkAndReceiveLightFromTheWholeScreen() throws {
         let transfer = TheaterDiffuse.Transport(grid: .init(screen: screen, bounds: bounds))
@@ -64,7 +64,9 @@ import Testing
             #expect(try light(field, column: x, depth: 0) == 0)
             #expect(try light(field, column: x, depth: 1) < crest)
             #expect(abs(level - expected) < 0.0001)
-            #expect(try light(field, column: x, depth: 80) < trough)
+            let spill = try light(field, column: x, depth: 80)
+            #expect(spill < trough)
+            #expect(spill > level * 0.3)
             #expect(try light(field, column: 0, depth: 16) < crest / 10)
         }
     }

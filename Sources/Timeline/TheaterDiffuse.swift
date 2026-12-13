@@ -57,9 +57,9 @@ final class TheaterDiffuse {
             let halfStep = Double.pi / (pitch * Double(Grid.depthSamples))
             let wave = cos(2 * .pi * depth / pitch) * (sin(halfStep) / halfStep)
             let rib = 0.76 - 0.24 * wave
-            let finish = isFloor ? 0.052 : 0.145
-            // Taper the light toward the viewer, more quickly on the dark floor.
-            return finish * rib * exp(-(isFloor ? 6 : 4) * depth)
+            let finish = isFloor ? 0.112 : 0.145
+            // Carry the pool of light farther across the floor toward the viewer.
+            return finish * rib * exp(-(isFloor ? 3.4 : 4) * depth)
         }
 
         static func floorGap(_ screen: CGRect) -> CGFloat { min(6, 0.0075 * screen.height) }
