@@ -204,9 +204,9 @@ import Testing
         }
     }
 
-    /// Writes pictures of the view at three points of a pause when a folder is given.
+    /// With `TEST_RUNNER_PREVIEW_DIRECTORY`, writes pictures at three points in a pause.
     @Test func preview() throws {
-        guard let folder = ProcessInfo.processInfo.environment["PAUSE_PREVIEW"] else { return }
+        guard let directory = PreviewImage.directory else { return }
         let view = PauseView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800), motion: .test)
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView?.addSubview(view)
@@ -216,7 +216,8 @@ import Testing
             view.layoutSubtreeIfNeeded()
             let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: bitmap)
-            try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(folder)/pause-\(progress).png"))
+            let png = try #require(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: directory.appending(path: "pause-\(progress).png"))
         }
     }
 }
