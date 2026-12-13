@@ -1638,7 +1638,10 @@ import Testing
         let library = try Library(location: location, device: mac)
         let stored = try await library.spans(from: Date(timeIntervalSince1970: 0), to: Date())
         #expect(stored.filter { $0.kind == SpanRecord.nowPlayingKind }.compactMap(\.identifier) == ["AFTER"])
-        #expect(stored.filter { $0.kind == SpanRecord.focusKind }.map { [$0.startDate, $0.endDate] } == [[at(50), at(100)], [at(200), at(250)]])
+        let pieces = stored.filter { $0.kind == SpanRecord.focusKind }
+        #expect(pieces.map { [$0.startDate, $0.endDate] } == [[at(50), at(100)], [at(200), at(250)]])
+        let continuation = try #require(pieces.last)
+        #expect(continuation.uuid.uuid.6 >> 4 == 7)
         #expect(try await events(library, EventRecord.notificationKind).compactMap(\.identifier) == ["RECORDING"])
     }
 

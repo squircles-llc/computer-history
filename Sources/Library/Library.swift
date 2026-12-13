@@ -1357,31 +1357,37 @@ actor Library {
             """,
             deviceID, #"{"reason":"paused"}"#, "notRunning", "paused"
         )
-        // These entries predate multiple pieces per origin. Split each crossing
-        // span before trimming the two edges. An event holds just one instant.
-        for pause in try pausesAtMigration(database, deviceID: deviceID) {
+        let pauses = try pausesAtMigration(database, deviceID: deviceID)
+        guard let firstPause = pauses.first, let lastPause = pauses.last else { return }
+        for pause in pauses {
             try database.run(
                 "DELETE FROM event WHERE date >= ? AND date < ? AND source LIKE 'Biome.%'", pause.start, pause.end
             )
-            try database.run(
-                """
-                INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
-                SELECT kind, deviceID, ?2, endDate, resolution, identifier, value, source, randomblob(16)
-                FROM span WHERE startDate < ?1 AND (endDate IS NULL OR endDate > ?2) AND source LIKE 'Biome.%'
-                """, pause.start, pause.end
-            )
-            try database.run(
-                "DELETE FROM span WHERE startDate >= ? AND endDate <= ? AND source LIKE 'Biome.%'", pause.start, pause.end
-            )
-            try database.run(
-                """
-                UPDATE span SET endDate = ?1, resolution = 0 WHERE startDate < ?1
-                    AND (endDate IS NULL OR endDate > ?1) AND source LIKE 'Biome.%'
-                """, pause.start
-            )
-            try database.run(
-                "UPDATE span SET startDate = ?2 WHERE startDate >= ?1 AND startDate < ?2 AND source LIKE 'Biome.%'", pause.start, pause.end
-            )
+        }
+        // These entries predate multiple pieces per origin and the earliest
+        // predates the index of spans by interval. Read the candidates once.
+        let spans = try database.query(
+            """
+            SELECT id, startDate, endDate, resolution FROM span
+            WHERE startDate <= ? AND (endDate IS NULL OR endDate >= ?) AND source LIKE 'Biome.%'
+            """, [lastPause.end, firstPause.start]
+        ) { ($0.integer(0), $0.date(1), $0.isNull(2) ? nil : $0.date(2) as Date?, $0.double(3)) }
+        for (id, start, end, resolution) in spans {
+            guard let pieces = pieces(of: (start, end, resolution), outside: pauses) else { continue }
+            guard let first = pieces.first else {
+                try database.run("DELETE FROM span WHERE id = ?", id)
+                continue
+            }
+            try database.run("UPDATE span SET startDate = ?, endDate = ?, resolution = ? WHERE id = ?", first.start, first.end, first.resolution, id)
+            for piece in pieces.dropFirst() {
+                try database.run(
+                    """
+                    INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
+                    SELECT kind, deviceID, ?, ?, ?, identifier, value, source, ? FROM span WHERE id = ?
+                    """,
+                    piece.start, piece.end, piece.resolution, UUID.timeOrdered(), id
+                )
+            }
         }
     }
 
