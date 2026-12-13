@@ -10,9 +10,11 @@ struct SearchEntryTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
     /// A library with one sealed chunk, ready for frames.
-    private func makeLibrary(frameCount: Int = 100) async throws -> (library: Library, location: LibraryLocation) {
+    private func makeLibrary(
+        frameCount: Int = 100, commitInterval: Duration? = Library.standardCommitInterval
+    ) async throws -> (library: Library, location: LibraryLocation) {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "SearchEntryTests-\(UUID().uuidString)"))
-        let library = try Library(location: location)
+        let library = try Library(location: location, commitInterval: commitInterval)
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
         try await library.sealChunk(id: 1, frameCount: frameCount, byteCount: 0)
         return (library, location)
@@ -233,7 +235,7 @@ struct SearchEntryTests {
     }
 
     @Test(.timeLimit(.minutes(1))) func backgroundRecoveryFindsLateOrphansWithoutCommittingOpenCaptures() async throws {
-        let (library, location) = try await makeLibrary(frameCount: 522)
+        let (library, location) = try await makeLibrary(frameCount: 522, commitInterval: nil)
         try await open(1, in: library, minutes: 0, title: "Birds")
         for id: Int64 in 1...520 {
             try await record(id, in: library, minutes: Double(id), window: 1, text: "tern \(id)")
@@ -249,6 +251,39 @@ struct SearchEntryTests {
         #expect(try await count("reading", of: library, at: location) == 521)
         #expect(try await count("entry", of: library, at: location) == 521)
         #expect(try await found("egret", in: library) == [521])
+        #expect(try database.query("PRAGMA foreign_key_check") { $0.text(0) }.isEmpty)
+        try await library.close()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func recoveryRetriesAfterTheOpenCaptureRollsBack(readerBatch: Bool) async throws {
+        let (library, location) = try await makeLibrary(commitInterval: nil)
+        try await open(1, in: library, minutes: 0, title: "Birds")
+        try await record(1, in: library, minutes: 1, window: 1, text: "tern")
+        try await library.commit()
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try database.execute(
+            """
+            UPDATE frame SET readingID = NULL WHERE id = 1;
+            CREATE TABLE trap (chunkID INTEGER REFERENCES chunk(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER poison AFTER INSERT ON frame BEGIN INSERT INTO trap (chunkID) VALUES (-1); END;
+            """
+        )
+        try await record(2, in: library, minutes: 2, window: 1, text: "egret")
+        await library.recoverReplacedText(atLaunch: true)
+        await #expect(throws: (any Error).self) { try await library.commit() }
+        try database.execute("DROP TRIGGER poison")
+        let countEntries = "SELECT COUNT(*) FROM entry WHERE passageID IS NOT NULL"
+        #expect(try database.query(countEntries) { $0.integer(0) } == [1])
+
+        // Nothing else is recorded. Both a batch and the timer can finish the work.
+        if readerBatch {
+            try await library.deleteReplacedText()
+        } else {
+            await library.recoverReplacedText(atLaunch: false)
+        }
+        #expect(try database.query(countEntries) { $0.integer(0) } == [0])
+        #expect(try database.query("SELECT COUNT(*) FROM frame") { $0.integer(0) } == [1])
         #expect(try database.query("PRAGMA foreign_key_check") { $0.text(0) }.isEmpty)
         try await library.close()
     }

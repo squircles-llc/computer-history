@@ -2485,8 +2485,8 @@ actor Library {
     /// Finish a batch before the next search. Detached entries could otherwise
     /// take places in the ranked results until the next background indexing pass.
     func deleteReplacedText() async throws {
-        if needsTextRecovery { await recoverReplacedText(atLaunch: false) }
-        if !replacedReadings.isEmpty { try commit() }
+        await recoverReplacedText(atLaunch: false)
+        if !isClosed, !replacedReadings.isEmpty { try commit() }
     }
 
     /// Cleanup can run out of disk space and roll back even an outer transaction.
@@ -2509,6 +2509,11 @@ actor Library {
     /// themselves as the record of work to retry. Check a page of IDs at a time in
     /// the first background indexing pass. Deletion checks the references again.
     func recoverReplacedText(atLaunch: Bool) async {
+        // A capture can roll back after a page deferred its IDs to that
+        // transaction. Drain them even if there is no new write to commit.
+        defer {
+            if !isClosed, !replacedReadings.isEmpty, database.isAutocommit { removeDetachedReadings() }
+        }
         guard !isClosed, atLaunch || needsTextRecovery else { return }
         needsTextRecovery = false
         do {
