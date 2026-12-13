@@ -148,6 +148,33 @@ struct SearchEntryTests {
         #expect(try await found("plover", in: library).isEmpty)
     }
 
+    @Test(.timeLimit(.minutes(1))) func replacingTextOutsideAPeriodKeepsItsSharedReadingAndPicture() async throws {
+        let (library, _) = try await makeLibrary()
+        try await open(1, in: library, minutes: 0, title: "Birds")
+        try await record(1, in: library, minutes: 1, window: 1, text: "tern")
+        try await record(2, in: library, minutes: 2, window: 1, text: "tern")
+        try await record(3, in: library, minutes: 3, window: 1, text: "egret")
+        let ranges = VectorRanges.exact(dimension: 2)
+        try await library.preparePictures(for: Provenance(identifier: "pictures", digest: "a", processingVersion: 1), ranges: ranges)
+        let picture = FramePicture(hash: Data([1]), vector: ranges.coded([1, 0]), box: CGRect(x: 0, y: 0, width: 1, height: 1))
+        try await library.setPictures([picture], forFrame: 1)
+        try await library.commit()
+        let periods = [DateInterval(start: date(0), end: date(1.5))]
+        let query = SearchQuery(text: "tern")
+        let before = try #require(try await library.scope(of: query, periods: periods, withPictures: true))
+        #expect(before.pictures?.count == 1)
+        #expect(before.entries.count == 2)
+        try await library.setNoText(forFrame: 2)
+        try await library.setNoText(forFrame: 3)
+        try await library.commit()
+        let after = try #require(try await library.scope(of: query, periods: periods, withPictures: true))
+        #expect(after.entries.identifiers == before.entries.identifiers)
+        #expect(after.readings.identifiers == before.readings.identifiers)
+        #expect(after.pictures?.identifiers == before.pictures?.identifiers)
+        #expect(try await found("tern", in: library) == [1])
+        #expect(try await found("egret", in: library).isEmpty)
+    }
+
     @Test(.timeLimit(.minutes(1))) func textReplacementLeavesAnInterruptedDeletionToRecovery() async throws {
         let (library, location) = try await makeLibrary()
         try await open(1, in: library, minutes: 0, app: "com.example.Editor", title: "Journal")
