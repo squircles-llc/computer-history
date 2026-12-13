@@ -232,6 +232,27 @@ struct FrameWorkQueueTests {
         #expect(done.withLock { $0 } == ["from background to user-initiated"])
     }
 
+    @Test(.timeLimit(.minutes(1))) func aCaptureDuringAnOpenSearchRaisesTheStoredFrameInItsWay() async {
+        let queue = FrameWorkQueue<String>(maximumCapturedCount: 3, clock: TestClock())
+        let (results, report) = AsyncStream.makeStream(of: Bool.self)
+        queue.start(captured: { _ in
+            #expect(Task.currentPriority == .userInitiated)
+        }, waiting: { [weak queue] _, batch, _ in
+            if batch.since == nil {
+                #expect(Task.currentPriority == .background)
+                queue?.enqueue("capture")
+                #expect(Task.currentPriority == .userInitiated)
+                #expect(queue?.takeCaptureBetweenRequests() == nil)
+            }
+            return .finished
+        })
+        #expect(await queue.raise(since: .now))
+        Task(priority: .background) { _ = report.yield(await queue.doWaitingFrames { false }) }
+        for await result in results { #expect(result); break }
+        await queue.drain()
+        queue.lower()
+    }
+
     /// The raised frames go before the others that wait: a batch of those stops for them.
     @Test(.timeLimit(.minutes(1))) func raisedFramesComeBeforeTheOthersThatWait() async {
         let done = Mutex<[String]>([])

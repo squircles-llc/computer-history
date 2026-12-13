@@ -209,9 +209,24 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
             // Complete the captures already queued together, such as one per
             // display. Further arrivals could delay stored work indefinitely.
             if state.isCapturedInWork { state.discardSavedWork() }
+            // A search can stay open after its initial pass. If a new
+            // capture then waits behind a scheduled frame, raise the frame
+            // in its way just as when the search began.
+            if state.raise != nil, !state.isCapturedInWork { state.inWork?.escalatePriority(to: .userInitiated) }
             state.jobs.append(job)
             if state.jobs.count > maximumCapturedCount { state.jobs.removeFirst() }
             beginNext(&state)
+        }
+    }
+
+    /// A stored frame can have several serial requests. At a request boundary
+    /// its task can service one capture inline, keeping priority, cancellation
+    /// and the partial result. Leave another turn for the stored frame even
+    /// if captures keep arriving. A raise already runs the requests together.
+    func takeCaptureBetweenRequests() -> Job? {
+        state.withLock { state in
+            guard !Task.isCancelled, !state.isCapturedInWork, state.raise == nil else { return nil }
+            return state.jobs.popLast()
         }
     }
 

@@ -502,7 +502,7 @@ import Testing
         let started: AsyncStream<Void>.Continuation
         var provenance: String { "requests-reader" }
         func prepare() async throws {}
-        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) async throws -> FrameText {
+        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound, checkpoint: Checkpoint?) async throws -> FrameText {
             for _ in 0..<requests {
                 started.yield()
                 let duration = duration

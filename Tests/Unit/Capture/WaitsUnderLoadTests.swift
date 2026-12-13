@@ -20,7 +20,7 @@ struct WaitsUnderLoadTests {
     private struct WorkingReader: TextReader {
         var provenance: String { "working-reader" }
         func prepare() async throws {}
-        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) async throws -> FrameText {
+        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound, checkpoint: Checkpoint?) async throws -> FrameText {
             for _ in 0..<30 {
                 try Task.checkCancellation()
                 Load.work(milliseconds: 10)

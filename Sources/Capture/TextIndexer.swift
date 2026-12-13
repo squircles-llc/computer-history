@@ -217,6 +217,7 @@ actor TextIndexer {
             switch try await recognize(next.pixelBuffer, frameID: item.frame.id, after: earlier, source: resumed ? .resumed : .stored) {
             case .read(let frame): reading = frame
             case .skip: return .skipped(item.frame.id)
+            case .retryBatch: return .continuing
             case .stop: return .failed
             }
             earlier = reading
@@ -272,10 +273,25 @@ actor TextIndexer {
     private enum Attempt {
         case read(FrameText)
         case skip
+        case retryBatch
         case stop
     }
 
     private enum Source { case captured, stored, resumed }
+
+    private struct CaptureFailed: Error {}
+
+    /// The stored reader is between requests. Use its task to service a new
+    /// image without preempting an active request or losing completed tiles.
+    private func checkpoint() async throws {
+        guard let job = queue.takeCaptureBetweenRequests() else { return }
+        let interval = Self.signposter.beginInterval("Yield to captured frame")
+        defer { Self.signposter.endInterval("Yield to captured frame", interval) }
+        await index(job)
+        // A failed live request owns its own retry and error. Leave the
+        // interrupted frame waiting without charging it for that failure.
+        guard readerPrepared, !busy else { throw CaptureFailed() }
+    }
 
     /// A timeout can be specific to one costly image. A service error, including a request
     /// cancelled by the service itself, calls for another warm-up on the next attempt.
@@ -294,13 +310,22 @@ actor TextIndexer {
             do {
                 let interval = Self.signposter.beginInterval(name)
                 defer { Self.signposter.endInterval(name, interval) }
-                reading = try await reader.read(buffer, after: earlier, noise: noise, limit: limit)
+                let yieldPoint: TextReader.Checkpoint?
+                if source == .captured {
+                    yieldPoint = nil
+                } else {
+                    yieldPoint = { try await self.checkpoint() }
+                }
+                reading = try await reader.read(buffer, after: earlier, noise: noise, limit: limit, checkpoint: yieldPoint)
             }
             guard !Task.isCancelled else { return .stop }
             if reading.usedModel { queue.modelSucceeded() }
             return .read(reading)
         } catch {
             guard !Task.isCancelled else { return .stop }
+            // Preparation after a service error starts fresh, without a
+            // saved reading. The queue checks for a retry delay first.
+            if error is CaptureFailed { return busy ? .stop : .retryBatch }
             let outcome: Attempt
             if error is TimeLimit.Exceeded {
                 // Stop this run even if the request ends just after the deadline. On a

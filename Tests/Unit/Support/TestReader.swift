@@ -19,7 +19,7 @@ nonisolated struct TestReader: TextReader {
 
     func prepare() async throws {}
 
-    func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) async throws -> FrameText {
+    func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound, checkpoint: Checkpoint?) async throws -> FrameText {
         FrameText(content: try await lines(of: pixelBuffer, limit: limit), record: nil)
     }
 

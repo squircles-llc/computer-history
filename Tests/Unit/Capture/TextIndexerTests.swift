@@ -29,7 +29,7 @@ import Testing
             }
         }
 
-        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) throws -> FrameText {
+        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound, checkpoint: Checkpoint?) throws -> FrameText {
             readings += 1
             if !failures.isEmpty { throw failures.removeFirst() }
             let line = FrameContent.Line(text: "Recovered", box: CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -54,7 +54,7 @@ import Testing
             await compilation.value
         }
 
-        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) throws -> FrameText {
+        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound, checkpoint: Checkpoint?) throws -> FrameText {
             Issue.record("The frame should still be waiting for preparation")
             throw Offline()
         }
@@ -101,7 +101,7 @@ import Testing
 
         func prepare() async throws {}
 
-        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) async throws -> FrameText {
+        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound, checkpoint: Checkpoint?) async throws -> FrameText {
             calls += 1
             if calls == 1 {
                 firstRequest = limit

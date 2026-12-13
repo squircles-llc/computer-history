@@ -11,6 +11,9 @@ nonisolated protocol TextReader: Sendable {
     var provenance: String { get }
     /// Gets ready before the first frame and again after a service error.
     func prepare() async throws
+    /// A serial request boundary at which the caller can service a capture.
+    typealias Checkpoint = @Sendable () async throws -> Void
+
     /// Reads a frame, captured just now or decoded from its chunk.
     /// - Parameters:
     ///   - earlier: What this reader gave for the frame of the same display that was read just
@@ -21,7 +24,8 @@ nonisolated protocol TextReader: Sendable {
     ///     frames decoded from their chunk (`ChunkFrames.decodingNoise`).
     ///   - limit: How long each request to read may take: past it the reading fails with
     ///     `TimeLimit.Exceeded`.
-    func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) async throws -> FrameText
+    ///   - checkpoint: Called outside each serial request's deadline. A captured frame has none.
+    func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound, checkpoint: Checkpoint?) async throws -> FrameText
 }
 
 /// The text a reader read in a frame, and what it keeps of the frame to read the next one of
@@ -51,7 +55,7 @@ nonisolated struct FrameText: Sendable {
 ///   (`RecognitionTiles`), one after another or at once by the priority it is read at
 ///   (`Order`). Of a frame read after another of the same display only what changed is read
 ///   again (`FrameDamage`), and a tile of one color is not read
-///   (`read(_:with:after:noise:order:limit:)`).
+///   (`read(_:with:after:noise:order:limit:checkpoint:)`).
 /// - No language correction: it pulls what was read towards words of a dictionary, and a
 ///   screen is full of names, paths, code and numbers that are in none.
 nonisolated struct TextRecognizer: TextReader {
@@ -120,11 +124,11 @@ nonisolated struct TextRecognizer: TextReader {
         return UnsafeBuffer(value: buffer)
     }()
 
-    func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) async throws -> FrameText {
+    func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound, checkpoint: Checkpoint? = nil) async throws -> FrameText {
         // If a parallel request was abandoned, a serial frame can still start. A raise
         // during that frame must not send its remaining tiles to the busy reader.
         let order: Order? = limit.hasWorkInFlight(inParallel: true) ? .oneAfterAnother : nil
-        return try await Self.read(pixelBuffer, with: Self.passes, after: earlier?.record as? Record, noise: noise, order: order, limit: limit)
+        return try await Self.read(pixelBuffer, with: Self.passes, after: earlier?.record as? Record, noise: noise, order: order, limit: limit, checkpoint: checkpoint)
     }
 
     /// How a tile is read.
@@ -145,7 +149,7 @@ nonisolated struct TextRecognizer: TextReader {
     /// reading found lines of Latin letters only is read once: there the two read alike. One
     /// whose first reading found nothing is read again, since a lone line of Korean can be
     /// missed with Chinese first; a tile of one color, where there is nothing to miss, is
-    /// not read at all (`read(_:with:after:noise:order:limit:)`).
+    /// not read at all (`read(_:with:after:noise:order:limit:checkpoint:)`).
     struct Passes: Sendable {
         /// The languages to expect in each reading.
         let first: [Locale.Language]
@@ -264,6 +268,36 @@ nonisolated struct TextRecognizer: TextReader {
         }
     }
 
+    /// Finish each request before yielding. Its timer covers Vision alone.
+    private struct Requests: Sendable {
+        let limit: TimeLimit.Bound
+        let checkpoint: Checkpoint?
+
+        func read(
+            _ languages: [Locale.Language], in part: CGRect, whole: Bool, of buffer: UnsafeBuffer, order: Order?, atlas: RegionAtlas? = nil
+        ) async throws -> [RecognitionTiles.Reading] {
+            if let checkpoint, (order ?? Order(Task.currentPriority)) == .oneAfterAnother {
+                try await checkpoint()
+                try Task.checkCancellation()
+            }
+            // Keep no atlas pictures across a handoff. A serial read
+            // only needs the picture of the request about to start.
+            let image: UnsafeBuffer
+            if let atlas {
+                guard let picture = atlas.picture(of: buffer.value) else { throw PictureFailed() }
+                image = UnsafeBuffer(value: picture)
+            } else {
+                image = buffer
+            }
+            // A search can raise the task during a capture. A forced
+            // serial read still has to stay off the busy parallel reader.
+            let order = order ?? Order(Task.currentPriority)
+            return try await limit.run(inParallel: order == .atOnce) {
+                try await perform(languages, in: part, whole: whole, of: image, order: order)
+            }
+        }
+    }
+
     /// The thread the request-handler API's requests wait on (`perform`). One is enough:
     /// Vision does that API's requests one at a time (six tiles asked for at once on six
     /// threads took as long as one after another).
@@ -346,7 +380,7 @@ nonisolated struct TextRecognizer: TextReader {
     /// request has `limit` to finish in.
     static func read(
         _ pixelBuffer: CVReadOnlyPixelBuffer, with passes: Passes, after earlier: Record?, noise: UInt8, order: Order? = nil,
-        limit: TimeLimit.Bound
+        limit: TimeLimit.Bound, checkpoint: Checkpoint? = nil
     ) async throws -> FrameText {
         // Vision only reads the buffer, which nothing mutates once it has been captured.
         try Task.checkCancellation()
@@ -359,17 +393,24 @@ nonisolated struct TextRecognizer: TextReader {
         let tiles = parts.indices.flatMap { part in
             parts[part].tiles.tiles.indices.filter { !parts[part].blank[$0] }.map { (part: part, rect: parts[part].tiles.tiles[$0].rect, tile: $0) }
         }
-        // The parts in one tile are read together, the tiles of the others one by one, both at once.
+        // Schedule the individual tiles and the atlas pass in one list. A
+        // serial read then has only one request in flight. A raise can start
+        // the remaining tiles and the atlas pass together at the next turn.
         let together = plan.isWhole ? [] : tiles.indices.filter { parts[tiles[$0].part].tiles.tiles.count == 1 }
         let alone = tiles.indices.filter { !together.contains($0) }
-        async let togetherReadings = read(together.map { parts[tiles[$0].part].region }, of: buffer, with: passes, order: order, limit: limit)
-        async let aloneReadings = inOrder(alone.count, order: order) { item, order in
-            try await read(tiles[alone[item]].rect, with: passes) { languages, rect in
-                try await limit.run(inParallel: order == .atOnce) { try await perform(languages, in: rect, whole: isWholeImage, of: buffer, order: order) }
+        let requests = Requests(limit: limit, checkpoint: checkpoint)
+        let count = alone.count + (together.isEmpty ? 0 : 1)
+        let groups = try await inOrder(count, order: order) { item, order in
+            if item == alone.count {
+                let regions = together.map { parts[tiles[$0].part].region }
+                return try await read(regions, of: buffer, with: passes, order: order, requests: requests)
             }
+            return [try await read(tiles[alone[item]].rect, with: passes) { languages, rect in
+                try await requests.read(languages, in: rect, whole: isWholeImage, of: buffer, order: order)
+            }]
         }
         var readings = parts.map { [[RecognitionTiles.Reading]](repeating: [], count: $0.tiles.tiles.count) }
-        for (index, tileReadings) in zip(together + alone, try await togetherReadings + aloneReadings) {
+        for (index, tileReadings) in zip(alone + together, groups.joined()) {
             readings[tiles[index].part][tiles[index].tile] = tileReadings
         }
         try Task.checkCancellation()
@@ -432,13 +473,13 @@ nonisolated struct TextRecognizer: TextReader {
     /// first reading could have misread. The atlases are read in `order`, or in the order for
     /// the task's priority.
     private static func read(
-        _ regions: [CGRect], of buffer: UnsafeBuffer, with passes: Passes, order: Order?, limit: TimeLimit.Bound
+        _ regions: [CGRect], of buffer: UnsafeBuffer, with passes: Passes, order: Order?, requests: Requests
     ) async throws -> [[RecognitionTiles.Reading]] {
-        let first = try await read(regions, of: buffer, languages: passes.first, order: order, limit: limit)
+        let first = try await read(regions, of: buffer, languages: passes.first, order: order, requests: requests)
         guard let languages = passes.second else { return first }
         let doubtful = regions.indices.filter { needsSecondReading(first[$0]) }
         var readings = first
-        for (index, second) in zip(doubtful, try await read(doubtful.map { regions[$0] }, of: buffer, languages: languages, order: order, limit: limit)) {
+        for (index, second) in zip(doubtful, try await read(doubtful.map { regions[$0] }, of: buffer, languages: languages, order: order, requests: requests)) {
             readings[index] = chosen(first: first[index], second: second)
         }
         return readings
@@ -448,17 +489,13 @@ nonisolated struct TextRecognizer: TextReader {
     /// read across a gutter, which joined the text of two regions, is not taken: each region
     /// it touched is read again alone.
     private static func read(
-        _ regions: [CGRect], of buffer: UnsafeBuffer, languages: [Locale.Language], order: Order?, limit: TimeLimit.Bound
+        _ regions: [CGRect], of buffer: UnsafeBuffer, languages: [Locale.Language], order: Order?, requests: Requests
     ) async throws -> [[RecognitionTiles.Reading]] {
         let width = CVPixelBufferGetWidth(buffer.value), height = CVPixelBufferGetHeight(buffer.value)
         let atlases = RegionAtlas.atlases(of: regions)
-        let pictures = try atlases.map { atlas in
-            guard let picture = atlas.picture(of: buffer.value) else { throw PictureFailed() }
-            return UnsafeBuffer(value: picture)
-        }
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
         let atlasReadings = try await inOrder(atlases.count, order: order) { index, order in
-            try await limit.run(inParallel: order == .atOnce) { try await perform(languages, in: unit, whole: true, of: pictures[index], order: order) }
+            try await requests.read(languages, in: unit, whole: true, of: buffer, order: order, atlas: atlases[index])
         }
         // Each line read goes back to the region it was read in, where that stands in the frame.
         var readings = [[RecognitionTiles.Reading]](repeating: [], count: regions.count)
@@ -479,7 +516,7 @@ nonisolated struct TextRecognizer: TextReader {
         }
         let again = apart.sorted()
         for (index, regionReadings) in zip(again, try await inOrder(again.count, order: order) { item, order in
-            try await read([regions[again[item]]], of: buffer, languages: languages, order: order, limit: limit)[0]
+            try await read([regions[again[item]]], of: buffer, languages: languages, order: order, requests: requests)[0]
         }) {
             readings[index] = regionReadings
         }
@@ -489,14 +526,15 @@ nonisolated struct TextRecognizer: TextReader {
     /// The results of `count` requests made by `request`, in `order`, or, when it is `nil`, in
     /// the order for the priority of the task that asks, looked at again before each request:
     /// work raised while it is done has the requests still to be made made at once.
+    /// Keep a serial caller's nil order so nested work can also respond to a raise.
     private static func inOrder<Value: Sendable>(
-        _ count: Int, order: Order?, _ request: @escaping @Sendable (Int, Order) async throws -> Value
+        _ count: Int, order: Order?, _ request: @escaping @Sendable (Int, Order?) async throws -> Value
     ) async throws -> [Value] {
         var results = [Value?](repeating: nil, count: count)
         while let next = results.firstIndex(where: { $0 == nil }) {
             switch order ?? Order(Task.currentPriority) {
             case .oneAfterAnother:
-                results[next] = try await request(next, .oneAfterAnother)
+                results[next] = try await request(next, order)
             case .atOnce:
                 let pending = results.indices.filter { results[$0] == nil }
                 try await withThrowingTaskGroup(of: (Int, Value).self) { group in

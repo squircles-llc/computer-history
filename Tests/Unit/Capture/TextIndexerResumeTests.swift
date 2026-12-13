@@ -20,14 +20,17 @@ import Testing
         private let interrupt: Set<Int>
         enum ExtraCapture { case queuedDisplay, later }
         private let extra: ExtraCapture?
+        private let betweenRequests: Bool
+        private(set) var capturesBeforeCompletion = [Int]()
         private let duringCapture: @Sendable () async throws -> Void
         private(set) var previous: [Int?] = []
         private(set) var retainedDuringCapture: [Bool] = []
         private weak var last: Record?
         var holdsRecord: Bool { last != nil }
 
-        init(interrupt: Set<Int>, extra: ExtraCapture? = nil, duringCapture: @escaping @Sendable () async throws -> Void = {}) {
+        init(interrupt: Set<Int>, extra: ExtraCapture? = nil, betweenRequests: Bool = false, duringCapture: @escaping @Sendable () async throws -> Void = {}) {
             self.interrupt = interrupt
+            self.betweenRequests = betweenRequests
             self.extra = extra
             self.duringCapture = duringCapture
         }
@@ -54,9 +57,10 @@ import Testing
 
         func prepare() {}
 
-        func read(_ pixels: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) async throws -> FrameText {
+        func read(_ pixels: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound, checkpoint: Checkpoint?) async throws -> FrameText {
             if noise == 0 {
                 #expect(earlier?.record == nil)
+                #expect(checkpoint == nil)
                 retainedDuringCapture.append(holdsRecord)
                 if extra == .later, retainedDuringCapture.count == 1 {
                     indexer?.enqueue(frameID: 105, displayID: 1, pixelBuffer: pixels)
@@ -75,6 +79,10 @@ import Testing
                 if extra == .queuedDisplay {
                     indexer?.enqueue(frameID: 105, displayID: 2, pixelBuffer: pixels)
                 }
+            }
+            if betweenRequests {
+                try await checkpoint?()
+                capturesBeforeCompletion.append(retainedDuringCapture.count)
             }
             let lines = number.isMultiple(of: 2) ? [] : [
                 FrameContent.Line(text: "Page \(number)", box: CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -105,6 +113,65 @@ import Testing
         let bytes = try await writer.finish()
         try await library.sealChunk(id: 1, frameCount: count, byteCount: bytes)
         return library
+    }
+
+    @Test(arguments: [false, true]) func onlyBackgroundWorkYieldsBetweenRequests(raised: Bool) async throws {
+        let library = try await makeLibrary()
+        let reader = Reader(interrupt: [1, 2], betweenRequests: true)
+        let indexer = try await reader.makeIndexer(in: library)
+        if raised {
+            #expect(await indexer.raise(since: start))
+            indexer.lower()
+        } else {
+            #expect(await indexer.readWaitingFrames())
+        }
+        #expect(await reader.capturesBeforeCompletion == (raised ? [0, 1, 2, 2] : [1, 2, 2, 2]))
+        #expect(await reader.previous == [nil, 1, 2, 3])
+        #expect(try await library.textProgress() == (read: 6, total: 6))
+    }
+
+    @Test func eachRequestYieldsAtMostOneTurnEvenIfCapturesKeepArriving() async throws {
+        let library = try await makeLibrary()
+        let reader = Reader(interrupt: [1], extra: .later, betweenRequests: true)
+        let indexer = try await reader.makeIndexer(in: library)
+        #expect(await indexer.readWaitingFrames())
+        #expect(await reader.capturesBeforeCompletion == [1, 2, 2, 2])
+        #expect(await reader.previous == [nil, 1, 2, 3])
+        #expect(try await library.textProgress() == (read: 6, total: 6))
+    }
+
+    @Test func cancellationDuringACaptureLeavesTheInterruptedFrameUnread() async throws {
+        let library = try await makeLibrary()
+        let (starts, started) = AsyncStream.makeStream(of: Void.self)
+        let (end, finish) = AsyncStream.makeStream(of: Void.self)
+        defer { finish.finish() }
+        let reader = Reader(interrupt: [1], betweenRequests: true) {
+            started.yield()
+            for await _ in end { break }
+            try Task.checkCancellation()
+        }
+        let indexer = try await reader.makeIndexer(in: library)
+        let reading = Task { await indexer.readWaitingFrames() }
+        for await _ in starts { break }
+        indexer.giveUpWaitingFrames()
+        #expect(!(await reading.value))
+        await indexer.drain()
+        #expect(try await library.textProgress() == (read: 0, total: 5))
+        #expect(!(await reader.holdsRecord))
+    }
+
+    @Test(arguments: [false, true]) func aFailedCaptureDoesNotConsumeARetryOfTheInterruptedFrame(repeated: Bool) async throws {
+        struct Offline: Error {}
+        let library = try await makeLibrary()
+        let reader = Reader(interrupt: repeated ? [1, 2] : [1], betweenRequests: true) { throw Offline() }
+        let indexer = try await reader.makeIndexer(in: library)
+        #expect(await indexer.readWaitingFrames() == !repeated)
+        let stored = try await library.moment(at: start + 1, reach: 1).frame
+        #expect(stored?.textState == (repeated ? .notRead : .read))
+        #expect(await reader.previous == (repeated ? [nil, nil] : [nil, nil, 2, 3, 4]))
+        // The timeline can inspect a captured frame once its movie is sealed.
+        try await library.sealChunk(id: 2, frameCount: repeated ? 2 : 1, byteCount: 1)
+        #expect(try await library.moment(at: start + 100, reach: 1).frame?.textState == .unfinished)
     }
 
     @Test(arguments: [false, true]) func capturesBetweenEveryPairStillNeedOnlyOneFullReading(raised: Bool) async throws {

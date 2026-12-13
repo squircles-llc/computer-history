@@ -1,6 +1,7 @@
 import AppKit
 import CoreText
 import Foundation
+import Synchronization
 import Testing
 @testable import App
 
@@ -223,13 +224,21 @@ import Testing
             let visible = step.lines.filter { line in step.panel.map { !$0.intersects(CGRect(x: line.x, y: line.y - 20, width: 10, height: 30)) } ?? true }
                 + (step.panel == nil ? [] : panelLines)
             let frame = darkFrame(step.lines, panel: step.panel.map { ($0, panelLines) })
+            let checks = Mutex(0)
+            let deadline = limit
+            let checkpoint: TextReader.Checkpoint = {
+                #expect(!deadline.hasWorkInFlight())
+                checks.withLock { $0 += 1 }
+            }
             guard let (read, alone) = try await retrying({
                 try await recognizer.prepare()
                 return (
-                    try await TextRecognizer.read(frame, with: TextRecognizer.passes, after: earlier, noise: 0, order: order, limit: limit),
+                    try await TextRecognizer.read(frame, with: TextRecognizer.passes, after: earlier, noise: 0, order: order, limit: limit, checkpoint: checkpoint),
                     try await TextRecognizer.read(frame, with: TextRecognizer.passes, after: nil, noise: 0, order: order, limit: limit)
                 )
             }) else { return }
+            let count = checks.withLock { $0 }
+            #expect((count > 0) == (order == .oneAfterAnother))
             earlier = read.record as? TextRecognizer.Record
             // Vision may read a letter's case differently with other pixels around the line.
             func key(_ line: FrameContent.Line) -> String { folded(line.text).lowercased() }

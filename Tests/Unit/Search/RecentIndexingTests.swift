@@ -18,8 +18,8 @@ import Testing
             if persistent || attempts == 1 { throw TextRecognizer.NotReady() }
         }
 
-        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) async throws -> FrameText {
-            try await TestReader().read(pixelBuffer, after: earlier, noise: noise, limit: limit)
+        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound, checkpoint: Checkpoint?) async throws -> FrameText {
+            try await TestReader().read(pixelBuffer, after: earlier, noise: noise, limit: limit, checkpoint: checkpoint)
         }
     }
 
