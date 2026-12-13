@@ -306,6 +306,7 @@ final class Stage {
     key <name>            escape, return, tab, space, delete, left, right, up, down or one character; prefix cmd+, shift+, option+, control+
     type <text>           insert text where the insertion point is
     permission <name> <state>  read a permission as allowed, limited, refused or notDecided
+                            To show Checking… before the first answer, launch with -stagePermissions "screen=unknown".
     ready                 ok once the app has launched and takes every command; until then, not ready
     quit                  quit the app
     """

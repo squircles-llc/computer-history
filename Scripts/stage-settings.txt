@@ -1,6 +1,8 @@
 # Settings: every page, the search, each list of apps empty and with apps, the sheet that
 # adds apps, every state of a permission, of a model and of the preparing for search.
 # Set STAGE_ARGUMENTS="-stageReduceMotion YES" to check the still forms of Screen and Shortcuts.
+# Set STAGE_ARGUMENTS='-stagePermissions "screen=unknown"' to see Checking… in the first
+# Screen pictures. A delayed check after an answer keeps the last answer in the row.
 # The app gives the stage its actions a moment after it launches.
 wait 3
 apps excluded
@@ -129,6 +131,9 @@ shot screen
 wait 1.4
 shot screen-earlier
 wait 3.9
+permission screen allowed
+wait 1.2
+shot screen-allowed
 press screen.records
 wait 1
 shot screen-off
