@@ -50,7 +50,7 @@ import Testing
     @Test func theRingKeepsBothBuffersWithTheirOwnSamplesAndTime() {
         let taken = Mutex<[[Float]]>([])
         let queue = DispatchQueue(label: "test-input")
-        let ring = AudioInputQueue(channels: 2, frames: 4, queue: queue) { buffers, time in
+        let ring = AudioInputQueue(channels: 2, frames: 4, sampleRate: 48_000, queue: queue) { buffers, time in
             let samples = AudioDeviceInput.mono(buffers)
             taken.withLock { $0.append([Float(time)] + samples) }
         }
@@ -78,6 +78,27 @@ import Testing
         }
         ring.finish()
         #expect(taken.withLock { $0 } == [[10, 0.5, 0.5, 0, 0], [20, -0.5, 0.5, 0, 0]])
+    }
+
+    @Test func aLargerBufferKeepsEveryFrameAtItsTime() {
+        let queue = DispatchQueue(label: "test-large-input")
+        let result = Mutex<[[Float]]>([])
+        let ring = AudioInputQueue(channels: 2, frames: 2, sampleRate: 48_000, queue: queue) { buffers, time in
+            result.withLock { $0.append([Float(time)] + AudioDeviceInput.mono(buffers)) }
+        }
+        let callback = ring.block
+        var sound: [Float] = [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
+        sound.withUnsafeMutableBytes { bytes in
+            let buffer = AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress)
+            var list = AudioBufferList(mNumberBuffers: 1, mBuffers: buffer)
+            var time = AudioTimeStamp(), now = AudioTimeStamp(), outputTime = AudioTimeStamp()
+            var output = AudioBufferList()
+            time.mHostTime = 10
+            callback(&now, &list, &time, &output, &outputTime)
+        }
+        ring.finish()
+        let ticks = Double(AudioConvertNanosToHostTime(1_000_000_000)) / 48_000
+        #expect(result.withLock { $0 } == [[10, 1, 2], [Float(10 + (ticks * 2).rounded()), 3, 4], [Float(10 + (ticks * 4).rounded()), 5]])
     }
 
     /// Records the Mac's input device for `TEST_RUNNER_LIVE_MICROPHONE_SECONDS` seconds. The

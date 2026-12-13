@@ -22,6 +22,7 @@ nonisolated final class SoundFileWriter {
         self.url = url
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         writer = try AVAssetWriter(outputURL: url, fileType: .m4a)
+        writer.movieTimeScale = CMTimeScale(SoundTrack.sampleRate)
         writer.movieFragmentInterval = CMTime(value: CMTimeValue(Self.fragmentLength), timescale: CMTimeScale(SoundTrack.sampleRate))
         // The header goes to disk with the first second, so a file cut short before its
         // first full fragment can be read back.

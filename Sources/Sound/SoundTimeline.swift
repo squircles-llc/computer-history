@@ -16,6 +16,9 @@ nonisolated struct SoundTimeline {
     /// The position just after the last sample held.
     var end: Int { start + samples.count }
 
+    /// The first sample that came from the source, beyond any padding.
+    var firstHeard: Int? { heard.first?.lowerBound }
+
     /// Places samples that began at `position`.
     mutating func place(_ new: [Float], at position: Int) {
         var new = ArraySlice(new)

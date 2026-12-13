@@ -557,6 +557,31 @@ struct AgentAccessTests {
 
     // MARK: Tools
 
+    @Test(.timeLimit(.minutes(1))) func exclusionsAloneDoNotLimitSearchToWindows() async throws {
+        let (library, location) = try await makeLibrary()
+        let excluded = ExcludedApps(["com.example.call"])
+        let query = SearchQuery(text: "planets", excluded: excluded)
+        #expect(try await library.scope(of: query, periods: nil, withPictures: true) == nil)
+        try await library.insert(FrameRecord(id: 1, date: start, chunkID: 1, chunkIndex: 1, windowSpanID: nil))
+        let reading = TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "planets")])
+        try await library.setReading(reading, forFrame: 1)
+        let tools = tools(library, location, excluding: excluded.identifiers)
+        let found = try answer(await tools.call("search", arguments: ["query": "planets"]))
+        #expect(found["results"]?.array?.count == 1)
+        let device = try await library.deviceID(identifier: "TEST", model: "Test1,1")
+        for (title, app) in [("Venus", "com.example.music"), ("Mercury", "com.example.call")] {
+            let value = NowPlayingValue(bundleID: "com.example.helper", parentBundleID: app, title: title)
+            _ = try await library.insert(SpanRecord(
+                kind: SpanRecord.nowPlayingKind, deviceID: device, startDate: start, endDate: start.addingTimeInterval(1),
+                resolution: 0, identifier: "1", value: StateReading.encoded(value), source: "test"
+            ))
+        }
+        let visible = try answer(await tools.call("search", arguments: ["query": "Venus"]))
+        #expect(visible["results"]?.array?.count == 1)
+        let hidden = try answer(await tools.call("search", arguments: ["query": "Mercury"]))
+        #expect(hidden["results"] == [])
+    }
+
     @Test(.timeLimit(.minutes(1))) func theSpeechOfAnExcludedAppStaysHiddenOverAnotherAppsScreen() async throws {
         let (library, location) = try await makeLibrary()
         try await record(1, in: library, minutes: 0, text: "notes")

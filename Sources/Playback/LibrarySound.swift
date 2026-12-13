@@ -15,9 +15,9 @@ import os
 /// it was recorded. What this app played is not heard: it is sound of the library played
 /// again.
 ///
-/// An excluded app's own tracks are left out. The microphone is silent while an excluded
-/// app used it. On older recordings where every app played into one track, that track is
-/// silent while an excluded app used a microphone or played sound.
+/// An excluded app's own tracks are left out. The microphone can also hold sound
+/// from the speakers. It and the mixed track of older recordings are silent while
+/// an excluded app used a microphone or played sound.
 nonisolated struct LibrarySound: PlaybackSource {
     /// How long the canceller runs before a block, so that it has learned the echo by the
     /// block's start: 8 s. Measured on recordings with loudspeakers, each block cleaned from
@@ -67,7 +67,7 @@ nonisolated struct LibrarySound: PlaybackSource {
             guard !Task.isCancelled else { return nil }
             let range = offset..<(offset + samples.count)
             if sound.track == .microphone || sound.track == .mixed {
-                for span in spans where sound.track == .mixed || span.kind == AudioStateSource.inputUseKind {
+                for span in spans {
                     let from = PlaybackTime.sample(at: span.startDate.addingTimeInterval(-span.resolution)) - Double(first + offset)
                     let to = span.endDate.map { PlaybackTime.sample(at: $0.addingTimeInterval(span.resolution)) - Double(first + offset) } ?? Double(samples.count)
                     let lower = Int(max(0, from.rounded(.down)))

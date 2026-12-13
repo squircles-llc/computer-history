@@ -58,7 +58,9 @@ import Testing
         let recorder = Self.recorder(library, at: start) { _ in }
         recorder.start()
         // Three seconds of a quiet room, then sound.
-        _ = try await Self.feed(recorder, seconds: 6, from: start) { _, time in time < 3 ? 0.002 : Self.syllables(at: time) }
+        _ = try await Self.feed(recorder, seconds: 6, from: start) { source, time in
+            time < 3 ? (source == Self.player ? 0 : 0.002) : Self.syllables(at: time)
+        }
         await recorder.stop()
         let sounds = try await library.soundsAwaitingText(limit: 10)
         #expect(sounds.count == 2)
@@ -213,6 +215,9 @@ import Testing
             for (source, rate) in sources {
                 let count = Int(rate * bufferSeconds)
                 let level = loudness(source, Double(step) * bufferSeconds)
+                // Taps omit buffers of digital silence. Sending one to the resampler
+                // instead lets the onset ring back into the preceding second.
+                if source == player && level == 0 { continue }
                 let samples = (0..<count).map { Float(sin(Double(step * count + $0) * 0.05)) * level }
                 recorder?.submit(samples, from: source, sampleRate: rate, hostTime: time)
             }
@@ -227,6 +232,49 @@ import Testing
         let count = Mutex(0)
     }
 
+    @Test func aTapWithoutLeadingSilenceKeepsSteadyAndShortSounds() {
+        for count in [160, SoundTrack.sampleRate] {
+            var gate = SoundGate()
+            let samples = [Float](repeating: 0.3, count: count)
+            #expect(gate.decide(samples, heard: [0..<count], isPlayed: true) == .begin)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func onlyAStopEndsTheRecordersMicrophoneExclusion() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
+        let start = mach_absolute_time()
+        let recorder = Self.recorder(library, at: start) { _ in }
+        recorder.start()
+        recorder.leaveOut(.microphone, from: start)
+        await recorder.settle()
+        let tone = second(noise: 0, burst: 0.3)
+        recorder.submit(tone, from: .microphone("test"), sampleRate: Double(SoundTrack.sampleRate), hostTime: start)
+        await recorder.stop()
+        #expect(try await library.soundsAwaitingText(limit: 1).isEmpty)
+        recorder.start()
+        recorder.submit(tone, from: .microphone("test"), sampleRate: Double(SoundTrack.sampleRate), hostTime: start)
+        await recorder.stop()
+        #expect(try await library.soundsAwaitingText(limit: 1).map(\.track) == [.microphone])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func secondsAwaitingTheirTurnToBeWrittenAreNotAGap() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
+        let start = mach_absolute_time()
+        let recorder = Self.recorder(library, at: start) { _ in }
+        recorder.start()
+        let seconds = SoundRecorder.longestGap + 1
+        let tone = second(noise: 0, burst: 0.3)
+        let ticks = 1 / AVAudioTime.seconds(forHostTime: 1)
+        // No tick before the stop. Every second has already arrived.
+        for second in 0..<seconds {
+            recorder.submit(tone, from: Self.player, sampleRate: Double(SoundTrack.sampleRate), hostTime: start + UInt64(Double(second) * ticks))
+        }
+        await recorder.stop()
+        let sound = try #require(try await library.soundsAwaitingText(limit: 1).first)
+        let end = try #require(sound.endDate)
+        #expect(end.timeIntervalSince(sound.startDate) == Double(seconds))
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: [0.0, 2.0])
     func aStopWithinASecondEndsAtTheLastSample(gap: TimeInterval) async throws {
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
@@ -236,14 +284,26 @@ import Testing
         let next = try await Self.feed(recorder, seconds: 1.5, from: start) { _, time in Self.syllables(at: time) }
         let resume = next + UInt64(gap / AVAudioTime.seconds(forHostTime: 1))
         let last = try await Self.feed(recorder, seconds: 1, from: resume) { _, time in Self.syllables(at: time) }
-        recorder.submit([Float](repeating: 0.2, count: 8_000), from: .played, sampleRate: Double(SoundTrack.sampleRate), hostTime: last)
+        let rate = SoundTrack.sampleRate
+        // Only the app continues. The echo reference plays past both sources.
+        recorder.submit([Float](repeating: 0.2, count: rate / 4), from: Self.player, sampleRate: Double(rate), hostTime: last)
+        recorder.submit([Float](repeating: 0.2, count: Int(4 + gap) * rate), from: .played, sampleRate: Double(rate), hostTime: start)
         await recorder.stop()
-        let sound = try #require(try await library.soundsAwaitingText(limit: 1).first)
-        let end = try #require(sound.endDate)
-        let expected = 2.5 + gap
-        #expect(abs(end.timeIntervalSince(sound.startDate) - expected) < 0.001)
-        let duration = try await SoundFileReader.duration(of: library.location.soundURL(relativePath: sound.relativePath))
-        #expect(abs(duration - expected) < 0.05)
+        let sounds = try await library.sounds(from: .distantPast, to: .distantFuture)
+        #expect(Set(sounds.map(\.track)) == [Self.player.track, .microphone, .played])
+        for sound in sounds {
+            let end = try #require(sound.endDate)
+            let expected = (sound.track == Self.player.track ? 2.75 : 2.5) + gap
+            #expect(abs(end.timeIntervalSince(sound.startDate) - expected) < 0.001)
+            let url = library.location.soundURL(relativePath: sound.relativePath)
+            let duration = try await SoundFileReader.duration(of: url)
+            #expect(abs(duration - expected) < 0.05)
+            if sound.track == .played {
+                let samples = try await SoundFileReader.samples(in: url)
+                let middle = Int((1.5 + gap / 2) * Double(rate))
+                #expect((samples[(middle - 100)..<(middle + 100)].map(abs).max() ?? 0) > 0.1)
+            }
+        }
     }
 
     @Test(.timeLimit(.minutes(1))) func theRecorderWritesWhatItHears() async throws {

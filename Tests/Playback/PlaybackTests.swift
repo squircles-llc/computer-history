@@ -894,7 +894,7 @@ import Testing
         #expect(log.take() == [PlayedSound(samples: second, hostTime: 5_000)])
     }
 
-    @Test(.timeLimit(.minutes(1))) func anExcludedAppsTrackIsNotHeardAndTheMicrophonesAreSilentOnlyWhileItListened() async throws {
+    @Test(.timeLimit(.minutes(1))) func anExcludedAppsTrackAndWhatTheMicrophoneHeardOfItAreSilent() async throws {
         let directory = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let block = Int(PlaybackTime.sample(at: Self.start)) / PlaybackTime.blockLength + 1
@@ -903,9 +903,9 @@ import Testing
         try await library.recordTestSound(.application("com.example.call"), at: soundStart, samples: four)
         try await library.recordTestSound(.application("com.example.player"), at: soundStart, samples: four.map { $0 / 2 })
         try await library.recordTestSound(.microphone, at: soundStart, samples: four)
-        // The call app listened in the second second, and played all along.
+        // The call app used the microphone for one second and played for the next.
         let deviceID = try await library.deviceID(identifier: "test-device", model: "Test")
-        for (kind, start, end) in [(AudioStateSource.inputUseKind, 1.0, 2.0), (AudioStateSource.outputUseKind, 0.0, 4.0)] {
+        for (kind, start, end) in [(AudioStateSource.inputUseKind, 1.0, 2.0), (AudioStateSource.outputUseKind, 2.0, 3.0)] {
             _ = try await library.insert(SpanRecord(
                 kind: kind, deviceID: deviceID, startDate: soundStart.addingTimeInterval(start), endDate: soundStart.addingTimeInterval(end),
                 resolution: 0, identifier: "com.example.call", value: #"{"bundleID":"com.example.call"}"#, source: "test"
@@ -917,11 +917,12 @@ import Testing
         }
         let source = LibrarySound(library: library) { ["COM.Example.CALL"] }
         let samples = try #require(await source.block(block))
-        // The player's track and the microphones' where the app did not listen: half and whole.
+        // The player's track and the microphones' where the app neither played nor listened.
         #expect(abs(level(samples, seconds: 2.2...2.9) - 0.53) < 0.1)
-        // While it listened, only the player's.
+        // While it listened or played, only the player's.
         #expect(abs(level(samples, seconds: 3.1...3.9) - 0.18) < 0.05)
-        #expect(abs(level(samples, seconds: 4.2...5.8) - 0.53) < 0.1)
+        #expect(abs(level(samples, seconds: 4.2...4.8) - 0.18) < 0.05)
+        #expect(abs(level(samples, seconds: 5.2...5.8) - 0.53) < 0.1)
         // A report made well outside the block can still cover it after accounting
         // for the uncertainty of its times. The other app remains audible.
         _ = try await library.insert(SpanRecord(
@@ -930,7 +931,7 @@ import Testing
             value: #"{"bundleID":"com.example.call"}"#, source: "test"
         ))
         let widened = try #require(await source.block(block))
-        #expect(abs(level(widened, seconds: 4.1...4.9) - 0.53) < 0.1)
+        #expect(abs(level(widened, seconds: 2.1...2.9) - 0.53) < 0.1)
         #expect(abs(level(widened, seconds: 5.1...5.9) - 0.18) < 0.05)
     }
 

@@ -39,7 +39,7 @@ actor SoundRecorder {
         case keep(SoundTrack, hostTime: UInt64)
         case exclude(ExcludedApps, hostTime: UInt64)
         case settle(hostTime: UInt64)
-        case tick
+        case tick(hostTime: UInt64)
         case stop
     }
 
@@ -55,6 +55,7 @@ actor SoundRecorder {
     private struct OpenFile {
         let record: SoundRecord
         let writer: SoundFileWriter
+        let start: Int
     }
 
     /// Where one track stands.
@@ -181,10 +182,10 @@ actor SoundRecorder {
             nextSecond = 0
             noteSettled()
             for track in tracks.keys { tracks[track]?.gate.reset() }
-            ticker = Task { [weak self, clock] in
+            ticker = Task { [weak self, clock, hostTime = self.hostTime] in
                 while !Task.isCancelled {
                     try? await clock.sleep(for: .seconds(1), tolerance: .milliseconds(200))
-                    if !Task.isCancelled { self?.send(.tick) }
+                    if !Task.isCancelled { self?.send(.tick(hostTime: hostTime())) }
                 }
             }
         case .samples(let source, let samples, let sampleRate, let hostTime, let sleep):
@@ -229,13 +230,20 @@ actor SoundRecorder {
             }
         case .settle(let hostTime):
             await seal(at: hostTime)
-        case .tick:
-            await closeSeconds()
+        case .tick(let hostTime):
+            // A queued tick can run much later. It may only close the seconds that
+            // were due when it joined the queue, before the next buffers.
+            guard let origin else { return }
+            let elapsed = AVAudioTime.seconds(forHostTime: hostTime) - origin.hostSeconds - Self.latency
+            await closeSeconds(before: Int(elapsed.rounded(.down)))
         case .stop:
             ticker?.cancel()
             ticker = nil
             await seal(at: hostTime())
             origin = nil
+            // A new run makes its own microphone choice. A deletion or wake within
+            // this run, in contrast, must keep an existing exclusion.
+            tracks = [:]
             noteSettled()
         }
     }
@@ -245,10 +253,9 @@ actor SoundRecorder {
     private func seal(at hostTime: UInt64) async {
         guard let origin else { return }
         for source in inputs.keys { endStream(of: &inputs[source]!) }
-        let heard = inputs.values.map(\.timeline.end).max() ?? 0
+        let heard = inputs.compactMap { $0.key == .played ? nil : $0.value.timeline.end }.max() ?? 0
         let rate = SoundTrack.sampleRate
-        await closeSeconds(before: heard / rate)
-        if heard > nextSecond * rate { await closeSecond(keeping: heard - nextSecond * rate) }
+        await closeSeconds(before: (heard + rate - 1) / rate)
         let muted = tracks[.microphone]?.leftOut.last?.upperBound == Int.max
         for track in tracks.keys { await finishFile(of: track) }
         let seconds = max(AVAudioTime.seconds(forHostTime: hostTime), origin.hostSeconds + Double(heard) / Double(rate))
@@ -316,36 +323,35 @@ actor SoundRecorder {
         input.next = nil
     }
 
-    /// Closes every second that ended at least `latency` ago.
-    private func closeSeconds() async {
-        guard let origin else { return }
-        let elapsed = AVAudioTime.seconds(forHostTime: hostTime()) - origin.hostSeconds - Self.latency
-        await closeSeconds(before: Int(elapsed.rounded(.down)))
-    }
-
     /// Closes the seconds before the second `closable`, counted from the origin.
     private func closeSeconds(before closable: Int) async {
         guard origin != nil else { return }
-        if closable - nextSecond > Self.longestGap {
-            for track in tracks.keys {
-                await finishFile(of: track)
-                tracks[track]?.gate.reset()
-                tracks[track]?.secondsBefore = []
-            }
-            for source in inputs.keys { inputs[source]?.timeline.skip(to: closable * SoundTrack.sampleRate) }
-            playbackHistory = []
-            nextSecond = closable
-            noteSettled()
-            return
-        }
         while nextSecond < closable {
+            if closable - nextSecond > Self.longestGap {
+                // Skip only time without samples. A queue full of received sound can
+                // also hold more than a minute, especially at a stop.
+                let first = inputs.values.compactMap(\.timeline.firstHeard).min()
+                let resume = min(closable, first.map { $0 / SoundTrack.sampleRate } ?? closable)
+                if resume - nextSecond > Self.longestGap {
+                    for track in tracks.keys {
+                        await finishFile(of: track)
+                        tracks[track]?.gate.reset()
+                        tracks[track]?.secondsBefore = []
+                    }
+                    for source in inputs.keys { inputs[source]?.timeline.skip(to: resume * SoundTrack.sampleRate) }
+                    playbackHistory = []
+                    nextSecond = resume
+                    noteSettled()
+                    continue
+                }
+            }
             await closeSecond()
             nextSecond += 1
             noteSettled()
         }
     }
 
-    private func closeSecond(keeping count: Int = SoundTrack.sampleRate) async {
+    private func closeSecond() async {
         let end = (nextSecond + 1) * SoundTrack.sampleRate
         let start = nextSecond * SoundTrack.sampleRate
         let length = SoundTrack.sampleRate
@@ -371,6 +377,7 @@ actor SoundRecorder {
         if let microphone = samples[.microphone] { samples[.microphone] = vDSP.clip(microphone, to: -1...1) }
         let playback = samples.removeValue(forKey: .played) ?? [Float](repeating: 0, count: length)
         let wasRecording = tracks[.microphone]?.file != nil
+        var microphoneCount = 0
         for track in samples.keys.sorted(by: { $0.kind + ($0.bundleID ?? "") < $1.kind + ($1.bundleID ?? "") }) {
             var state = tracks[track, default: Track()]
             var trackSamples = samples[track]!
@@ -382,28 +389,25 @@ actor SoundRecorder {
                 trackHeard = trackHeard.flatMap { Self.subtract(within, from: $0) }
             }
             state.leftOut = state.leftOut.filter { $0.upperBound > end }
-            let decision = state.gate.decide(trackSamples, heard: trackHeard)
-            if count < length { trackSamples.removeLast(length - count) }
+            let decision = state.gate.decide(trackSamples, heard: trackHeard, isPlayed: track.isPlayed)
+            let count = trackHeard.map(\.upperBound).max() ?? 0
+            if track == .microphone { microphoneCount = count }
             switch decision {
             case .skip:
                 state.secondsBefore.append(trackSamples)
                 if state.secondsBefore.count > Self.secondsBeforeSound { state.secondsBefore.removeFirst() }
-            case .begin:
+            case .begin, .keep, .end:
                 let before = state.secondsBefore
                 state.secondsBefore = []
                 tracks[track] = state
-                await beginFile(of: track, at: origin!.date.addingTimeInterval(TimeInterval(nextSecond - before.count)))
-                for second in before { await write(second, to: track) }
-                await write(trackSamples, to: track)
-                state = tracks[track]!
-            case .keep:
-                tracks[track] = state
-                await write(trackSamples, to: track)
-                state = tracks[track]!
-            case .end:
-                tracks[track] = state
-                await write(trackSamples, to: track)
-                await finishFile(of: track)
+                if decision == .begin {
+                    await beginFile(of: track, at: nextSecond - before.count)
+                    for (index, previous) in before.enumerated() {
+                        await write(previous, to: track, at: nextSecond - before.count + index)
+                    }
+                }
+                await write(trackSamples, to: track, at: nextSecond, count: count)
+                if decision == .end { await finishFile(of: track) }
                 state = tracks[track]!
             }
             // A track of a source that is gone is forgotten once nothing of it is kept; the
@@ -418,19 +422,28 @@ actor SoundRecorder {
         // The echo reference never opens a recording. Keep the preceding seconds too:
         // a microphone can hear what played just before the gate opened.
         let recording = tracks[.microphone]?.file != nil
-        playbackHistory.append(playback)
-        if recording || wasRecording {
-            if tracks[.played]?.file == nil, let first = playbackHistory.firstIndex(where: { $0.contains { $0 != 0 } }) {
-                let before = playbackHistory.count - 1 - first
-                await beginFile(of: .played, at: origin!.date.addingTimeInterval(TimeInterval(nextSecond - before)))
-                for second in playbackHistory.dropFirst(first).dropLast() { await write(second, to: .played) }
+        if (recording || wasRecording) && microphoneCount > 0 {
+            for (index, previous) in playbackHistory.enumerated() {
+                await writeReference(previous, at: nextSecond - playbackHistory.count + index)
             }
-            await write(Array(playback.prefix(count)), to: .played)
+            await writeReference(playback, at: nextSecond, count: microphoneCount)
             playbackHistory = []
-            if !recording { await finishFile(of: .played) }
-        } else if playbackHistory.count > Self.historyLength {
-            playbackHistory.removeFirst()
         }
+        if !recording { await finishFile(of: .played) }
+        // A microphone may return within the echo delay. Hold the unrecorded part
+        // of this second until then, without extending the file on its behalf.
+        if microphoneCount < length || !(recording || wasRecording) {
+            playbackHistory.append(playback)
+            if playbackHistory.count > Self.historyLength { playbackHistory.removeFirst() }
+        }
+    }
+
+    private func writeReference(_ samples: [Float], at second: Int, count: Int = SoundTrack.sampleRate) async {
+        if tracks[.played]?.file == nil {
+            guard samples.prefix(count).contains(where: { $0 != 0 }) else { return }
+            await beginFile(of: .played, at: second)
+        }
+        await write(samples, to: .played, at: second, count: count)
     }
 
     /// The parts of `range` outside `cut`.
@@ -441,12 +454,14 @@ actor SoundRecorder {
         ].filter { !$0.isEmpty }
     }
 
-    private func beginFile(of track: SoundTrack, at date: Date) async {
+    private func beginFile(of track: SoundTrack, at second: Int) async {
+        guard let origin else { return }
+        let date = origin.date.addingTimeInterval(TimeInterval(second))
         do {
             let record = try await library.beginSound(track, at: date)
             do {
                 let writer = try await SoundFileWriter(url: library.location.soundURL(relativePath: record.relativePath))
-                tracks[track, default: Track()].file = OpenFile(record: record, writer: writer)
+                tracks[track, default: Track()].file = OpenFile(record: record, writer: writer, start: second * SoundTrack.sampleRate)
             } catch {
                 try await library.deleteEmptySound(record)
                 throw error
@@ -457,11 +472,18 @@ actor SoundRecorder {
         }
     }
 
-    private func write(_ samples: [Float], to track: SoundTrack) async {
-        guard let file = tracks[track]?.file else { return }
+    /// Silence fills a gap only when samples follow. A file ends at its own last
+    /// sample, even if another source kept playing.
+    private func write(_ samples: [Float], to track: SoundTrack, at second: Int, count: Int = SoundTrack.sampleRate) async {
+        guard count > 0, let file = tracks[track]?.file else { return }
+        let start = second * SoundTrack.sampleRate
+        let next = file.start + file.writer.sampleCount
+        let skip = max(next - start, 0)
+        guard skip < count else { return }
         do {
             let before = file.writer.sampleCount / SoundFileWriter.fragmentLength
-            try await file.writer.append(samples)
+            if next < start { try await file.writer.append([Float](repeating: 0, count: start - next)) }
+            try await file.writer.append(skip == 0 && count == samples.count ? samples : Array(samples[skip..<count]))
             if file.writer.sampleCount / SoundFileWriter.fragmentLength > before { onSoundWritten(file.record.id) }
         } catch {
             logger.error("Could not write sound: \(error.localizedDescription)")

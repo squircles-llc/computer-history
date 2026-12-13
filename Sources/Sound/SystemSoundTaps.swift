@@ -224,7 +224,7 @@ private final class TapDevice {
             else { throw AudioDeviceInput.Failure(step: "Reading the taps' format", status: kAudioHardwareUnsupportedOperationError) }
             let channels = formats.reduce(0) { $0 + Int($1.mChannelsPerFrame) }
             guard channels > 0 else { throw AudioDeviceInput.Failure(step: "Reading tap channels", status: kAudioHardwareUnsupportedOperationError) }
-            let input = AudioInputQueue(device: aggregate, channels: channels, queue: queue) { [routing] buffers, hostTime in
+            let input = AudioInputQueue(device: aggregate, channels: channels, sampleRate: sampleRate, queue: queue) { [routing] buffers, hostTime in
                 receive(routing.sources.withLock { $0 }, buffers, sampleRate, hostTime)
             }
             self.input = input

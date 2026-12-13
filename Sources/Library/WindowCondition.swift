@@ -33,7 +33,10 @@ nonisolated struct WindowCondition: Sendable, Equatable {
             bindings.append(Self.jsonArray(bundleIDs))
         }
         if !excluded.identifiers.isEmpty {
-            conditions.append("lower(COALESCE(json_extract(\(span).value, '$.bundleID'), '')) NOT IN (SELECT value FROM json_each(?\(firstParameter + bindings.count)))")
+            // A Now Playing reading can name both a helper and the app it plays for.
+            for key in ["bundleID", "parentBundleID"] {
+                conditions.append("lower(COALESCE(json_extract(\(span).value, '$.\(key)'), '')) NOT IN (SELECT value FROM json_each(?\(firstParameter + bindings.count)))")
+            }
             bindings.append(Self.jsonArray(excluded.identifiers))
         }
         if !hosts.isEmpty {

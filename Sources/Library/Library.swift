@@ -3698,7 +3698,10 @@ actor Library {
     /// the start of every span leaves nothing out, and is no scope.
     /// - Parameter periods: The stretches of time, in order and apart; `nil` for all time.
     func scope(of query: SearchQuery, periods: [DateInterval]?, withPictures: Bool) throws -> SearchScope? {
-        let windows = query.windows
+        // The scope narrows the index to the apps and sites asked for. Exclusions
+        // apply when choosing occurrences in moments(of:windows:periods:). They do
+        // not require a window, nor a scan of every frame for a whole-library search.
+        let windows = WindowCondition(bundleIDs: query.bundleIDs, hosts: query.hosts)
         guard !windows.isEmpty || periods != nil else { return nil }
         if windows.isEmpty, let periods, periods.count == 1, let period = periods.first {
             let reach = try database.query(
@@ -4050,7 +4053,7 @@ actor Library {
             SELECT \(Self.frameColumns), found.value FROM json_each(?1) AS found
             JOIN frame ON frame.id = (
                 SELECT MAX(shown.id) FROM frame AS shown
-                \(windows.isEmpty ? "" : "JOIN span AS shownWindow ON shownWindow.id = shown.windowSpanID")
+                \(windows.isEmpty ? "" : "LEFT JOIN span AS shownWindow ON shownWindow.id = shown.windowSpanID")
                 WHERE shown.readingID = found.value AND \(Self.isInsideAny("shown.date", parameter: "?2")) AND \(shownWindow.sql)
             )
             \(Self.frameJoins)
@@ -4711,9 +4714,11 @@ actor Library {
     func playedSpeech(from start: Date, to end: Date) throws -> [String] {
         let readings = try database.query(
             """
-            SELECT json_extract(value, '$.reading') FROM span
-            WHERE kind = 'speech' AND identifier != 'microphone' AND startDate < ? AND endDate > ?
-            ORDER BY startDate
+            SELECT json_extract(span.value, '$.reading') FROM spanTime CROSS JOIN span ON span.id = spanTime.id
+            WHERE spanTime.startDate <= ?1 AND spanTime.endDate >= ?2
+                AND span.kind = 'speech' AND span.identifier != 'microphone'
+                AND span.startDate < ?1 AND span.endDate > ?2
+            ORDER BY span.startDate, span.id
             """,
             [end, start]
         ) { $0.integer(0) }
@@ -5899,7 +5904,7 @@ actor Library {
         let frames = try database.query(
             """
             SELECT MIN(frame.date) FROM frame
-            \(windows.isEmpty ? "" : "JOIN span AS window ON window.id = frame.windowSpanID")
+            \(windows.isEmpty ? "" : "LEFT JOIN span AS window ON window.id = frame.windowSpanID")
             WHERE frame.readingID IN (SELECT value FROM json_each(?1)) AND \(shown.sql)
             """,
             [identifiers] + shown.bindings

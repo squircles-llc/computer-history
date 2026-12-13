@@ -57,7 +57,7 @@ final class AudioDeviceInput {
         do {
             let channels = formats.reduce(0) { $0 + Int($1.mChannelsPerFrame) }
             guard channels > 0 else { throw Failure(step: "Reading the input channels", status: kAudioHardwareUnsupportedOperationError) }
-            let input = AudioInputQueue(device: device, channels: channels, queue: queue) { buffers, hostTime in
+            let input = AudioInputQueue(device: device, channels: channels, sampleRate: sampleRate, queue: queue) { buffers, hostTime in
                 let samples = Self.mono(buffers)
                 if !samples.isEmpty { sink(samples, sampleRate, hostTime) }
             }
@@ -73,14 +73,17 @@ final class AudioDeviceInput {
     }
 
     func stop() {
-        if let listener {
+        let connected = device != kAudioObjectUnknown && AudioObjectProperty.values(
+            of: AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices, as: AudioObjectID.self
+        ).contains(device)
+        if connected, let listener {
             for (selector, scope) in Self.watchedProperties {
                 var address = AudioObjectProperty.address(selector, scope: scope)
                 AudioObjectRemovePropertyListenerBlock(device, &address, .main, listener)
             }
         }
         listener = nil
-        if let procedure {
+        if connected, let procedure {
             AudioDeviceStop(device, procedure)
             AudioDeviceDestroyIOProcID(device, procedure)
         }

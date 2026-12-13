@@ -15,8 +15,8 @@ import Accelerate
 /// talk or music does not lift the floor to itself, while a new device's floor is followed
 /// within a minute. A second holds sound when its loudest frame stands `riseAboveFloor` above
 /// the floor, and above `silenceLevel`, below which a track is silent whatever its floor: what
-/// an app plays while it plays nothing is all zeros, so its floor is zero and any sound it
-/// plays is sound.
+/// an app plays has a known floor of zero. Its tap omits buffers of zeros, so a steady
+/// tone or even a short alert with no leading silence must open the gate on its own.
 ///
 /// Only frames whose every sample came from a source count. A second in which a microphone
 /// started or stopped has stretches where nothing came, held as zeros; such a frame is not a
@@ -52,14 +52,18 @@ nonisolated struct SoundGate {
 
     /// Decides about one second of the track. `heard` gives the stretches of the second, in
     /// samples from its start, that came from a source; `nil` when it was heard throughout.
-    mutating func decide(_ samples: [Float], heard: [Range<Int>]? = nil) -> Decision {
+    mutating func decide(_ samples: [Float], heard: [Range<Int>]? = nil, isPlayed: Bool = false) -> Decision {
         var isSound = false
-        let levels = Self.frameLevels(of: samples, within: heard ?? [0..<samples.count])
-        if let loudest = levels.max(), let quietestNow = levels.min() {
-            quietest.append(quietestNow)
-            if quietest.count > Self.floorSeconds { quietest.removeFirst(quietest.count - Self.floorSeconds) }
-            let floor = quietest.min() ?? 0
-            isSound = loudest > max(floor * Self.riseAboveFloor, Self.silenceLevel)
+        if isPlayed {
+            isSound = !samples.isEmpty && vDSP.maximumMagnitude(samples) > Self.silenceLevel
+        } else {
+            let levels = Self.frameLevels(of: samples, within: heard ?? [0..<samples.count])
+            if let loudest = levels.max(), let quietestNow = levels.min() {
+                quietest.append(quietestNow)
+                if quietest.count > Self.floorSeconds { quietest.removeFirst(quietest.count - Self.floorSeconds) }
+                let floor = quietest.min() ?? 0
+                isSound = loudest > max(floor * Self.riseAboveFloor, Self.silenceLevel)
+            }
         }
         guard isRecording else {
             guard isSound else { return .skip }
