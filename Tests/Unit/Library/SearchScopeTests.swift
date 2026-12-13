@@ -202,6 +202,52 @@ struct SearchScopeTests {
         #expect(try await library.search(query, limit: 2).map(\.id) == [.frame(9), .frame(3)])
     }
 
+    @Test func interleavedWindowsKeepTheirPositionsAtEqualDatesAndAcrossExclusions() async throws {
+        let library = try await makeLibrary()
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 2, width: 10, height: 10, startDate: start))
+        for id in 1...9 {
+            try await library.insert(frontWindow(
+                id: Int64(id), bundleID: "editor", appName: "Editor", windowTitle: "Window \(id)", url: nil,
+                displayID: UInt32(1 + id % 2), startDate: start, endDate: date(120)
+            ))
+        }
+        // At 98 the repeated window sorts before another winner. More
+        // windows reappear below it. Two new winners tie at the cutoff.
+        let newestFirst = [
+            (1, 100), (2, 99), (1, 98), (3, 98), (2, 97), (4, 96), (3, 95),
+            (5, 94), (4, 93), (6, 92), (7, 91), (8, 91), (9, 90)
+        ]
+        var counts = [0, 0]
+        for (index, pair) in newestFirst.reversed().enumerated() {
+            let (window, time) = pair
+            let display = window % 2
+            try await library.insert(FrameRecord(
+                id: Int64(index + 1), date: date(Double(time)), chunkID: Int64(1 + display),
+                chunkIndex: counts[display], windowSpanID: Int64(window)
+            ))
+            counts[display] += 1
+        }
+        for display in counts.indices {
+            try await library.sealChunk(id: Int64(1 + display), frameCount: counts[display], byteCount: 1)
+        }
+        let query = SearchQuery(period: DateInterval(start: date(90), end: date(100)), excluded: ExcludedApps(["private"]))
+        #expect(try await library.search(query, limit: 6).compactMap(\.frame?.id) == [13, 12, 10, 8, 6, 4])
+        var direct = query
+        direct.bundleIDs = ["editor"]
+        let tied = try await library.search(direct, limit: 7).compactMap(\.frame)
+        #expect(try await library.search(query, limit: 7).compactMap(\.frame) == tied)
+
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        let behind = WindowValue(
+            bundleID: "private", applicationName: "Private", title: nil, url: nil, displayID: 2, frame: nil, isFront: false
+        )
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.windowKind, deviceID: device, startDate: date(96), endDate: date(97),
+            resolution: 0, identifier: nil, value: StateReading.encoded(behind), source: "test"
+        ))
+        #expect(try await library.search(query, limit: 6).compactMap(\.frame?.id) == [13, 12, 10, 6, 5, 4])
+    }
+
     @Test func periodAndWindowLookupsAgreeOnTiesAndOverlappingExclusions() async throws {
         let library = try await makeLibrary()
         for id in 1...9 {

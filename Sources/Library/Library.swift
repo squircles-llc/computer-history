@@ -4614,8 +4614,8 @@ actor Library {
 
     /// Visit a page in date order. A seek can walk past many frames
     /// of the same window. A blocker lets us jump to its start.
-    /// Keep the window index for ties, interleaved windows, out-of-order
-    /// inserts and requests covering every window.
+    /// Keep the window index for ties, out-of-order inserts and requests
+    /// covering every window.
     private func windowPage(in period: DateInterval, windows: WindowCondition, limit: Int) throws -> [Candidate]? {
         let span = windows.sql(span: "latest", firstParameter: 5, screenAt: "shown.date")
         guard let hidden = span.blockedSince else { return nil }
@@ -4626,8 +4626,11 @@ actor Library {
             CROSS JOIN span AS latest ON latest.id = shown.windowSpanID
             WHERE shown.date BETWEEN ?1 AND ?2 AND (?3 OR shown.date < ?2)
                 AND shown.windowSpanID IS NOT ?4 AND latest.kind = 'window'
-            ORDER BY shown.date DESC, shown.id DESC LIMIT 1
             """
+        let order = " ORDER BY shown.date DESC, shown.id DESC LIMIT 1"
+        var statement = next + order
+        var bindings = span.bindings
+        var repeated: [Int64] = []
         let start = period.start.timeIntervalSince1970
         var end = period.end.timeIntervalSince1970
         var includeEnd = true
@@ -4639,7 +4642,7 @@ actor Library {
             try Task.checkCancellation()
             let low = ids.count == limit ? end : start
             let position: [(any SQLiteBindable)?] = [low, end, includeEnd, skip]
-            guard let hit = try database.query(next, position + span.bindings, map: { row in
+            guard let hit = try database.query(statement, position + bindings, map: { row in
                 (id: row.integer(0), date: row.double(1), window: row.integer(2),
                  blocked: row.isNull(3) ? nil : row.double(3), allowed: row.bool(4))
             }).first else { break }
@@ -4647,12 +4650,27 @@ actor Library {
                 // All displays are excluded from this start through the hit.
                 end = blocked
                 includeEnd = false
-                skip = nil
                 continue
             }
             // Check the front span even if its dates disagree with the frame.
-            // A second visit to a winner means displays are interleaved.
-            guard hit.allowed, lastDate != hit.date, seen.insert(hit.window).inserted else { return nil }
+            guard hit.allowed else { return nil }
+            if !seen.insert(hit.window).inserted {
+                // Interleaved windows can reappear. Each winner can enter this
+                // list once. Resume at the same date to keep simultaneous hits.
+                repeated.append(hit.window)
+                if repeated.count <= 2 {
+                    // As in SQLite's short IN lists, use direct comparisons.
+                    statement = next + String(repeating: " AND shown.windowSpanID IS NOT ?", count: repeated.count) + order
+                    bindings.append(hit.window)
+                } else {
+                    statement = next + " AND shown.windowSpanID NOT IN (SELECT value FROM json_each(?))" + order
+                    bindings = span.bindings + [Self.jsonArray(repeated)]
+                }
+                end = hit.date
+                includeEnd = true
+                continue
+            }
+            guard lastDate != hit.date else { return nil }
             // A later insert can have an earlier date. The window index picks
             // the highest eligible ID. Higher IDs at this or a later date have
             // already been visited, so check only the dates still ahead.
