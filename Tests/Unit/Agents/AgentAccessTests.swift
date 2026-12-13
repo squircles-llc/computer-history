@@ -177,6 +177,22 @@ struct AgentAccessTests {
         ))
     }
 
+    @Test(.timeLimit(.minutes(1))) func anAppSearchKeepsTheLastClearPictureOfTheWindow() async throws {
+        let (library, location) = try await makeLibrary()
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "editor", appName: "Editor", windowTitle: "Draft", url: nil,
+            displayID: 1, startDate: start, endDate: start + 4
+        ))
+        try await library.insert(FrameRecord(id: 1, date: start, chunkID: 1, chunkIndex: 0, windowSpanID: 1))
+        try await library.insert(FrameRecord(id: 2, date: start + 2, chunkID: 1, chunkIndex: 1, windowSpanID: 1))
+        try await addExcludedWindow(in: library, from: start + 1, to: start + 4)
+        let search = tools(library, location, excluding: ["private"])
+        let matches = try await search.search(["apps": ["editor"], "limit": 1])
+        #expect(matches["results"]?.array?.compactMap { $0["time"]?.string } == [AgentTools.format(start)])
+        let hidden = try await search.search(["apps": ["editor"], "from": .string(LibraryLink.format(start + 1))])
+        #expect(hidden["results"]?.array?.isEmpty == true)
+    }
+
     @Test(.timeLimit(.minutes(1))) func bothDatesOfAPassageOmitPicturesWithAnExcludedWindowBehind() async throws {
         let (library, location) = try await makeLibrary()
         try await record(1, in: library, minutes: 0, text: "Osprey")

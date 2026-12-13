@@ -277,6 +277,53 @@ import Testing
         #expect(fromAna[0].value.partyNames(apartFrom: []) == ["Ana Lima", "Ben", "Me Myself"])
     }
 
+    @Test(.timeLimit(.minutes(1))) func aWindowMatchUsesItsLastViewableFrameWithoutAnExcludedWindowBehindIt() async throws {
+        let (library, device) = try await makeLibrary()
+        try await store(Self.received(from: Self.ana, name: "Ana"), at: 1500, in: library, device: device)
+        let app = "com.apple.MobileSMS"
+        try await library.insert(frontWindow(
+            id: 4, bundleID: app, appName: "Messages", windowTitle: "Ana", url: "https://chat.example.org",
+            displayID: 1, startDate: date(2400), endDate: date(2450)
+        ))
+        let behind = WindowValue(
+            bundleID: "Private", applicationName: "Private", title: nil, url: nil, displayID: 1, frame: nil, isFront: false
+        )
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.windowKind, deviceID: device, startDate: date(2420), endDate: date(2430),
+            resolution: 0, identifier: nil, value: StateReading.encoded(behind), source: "test"
+        ))
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: date(2400)))
+        try await library.insert(FrameRecord(id: 4, date: date(2410), chunkID: 2, chunkIndex: 0, windowSpanID: 4))
+        try await library.insert(FrameRecord(id: 5, date: date(2420), chunkID: 2, chunkIndex: 1, windowSpanID: 4))
+        try await library.sealChunk(id: 2, frameCount: 2, byteCount: 1)
+        try await library.insert(ChunkRecord(id: 3, relativePath: "3.mov", displayID: 1, width: 10, height: 10, startDate: date(2430)))
+        try await library.insert(FrameRecord(id: 6, date: date(2430), chunkID: 3, chunkIndex: 0, windowSpanID: 4))
+
+        // An app search considers every window. A person search asks only for windows with matching titles.
+        let period = DateInterval(start: date(2410), end: date(2430))
+        var query = SearchQuery(bundleIDs: [app], hosts: ["chat.example.org"], period: period)
+        #expect(try await library.search(query).map(\.id) == [.frame(5)])
+        query.excluded = ExcludedApps(["private"])
+        for people in [[], [Self.person(Self.ana)]] {
+            query.people = people
+            query.period = period
+            #expect(try await library.search(query).map(\.id) == [.frame(4)])
+            query.period = DateInterval(start: date(2420), end: date(2430))
+            #expect(try await library.search(query).isEmpty)
+        }
+        try await library.sealChunk(id: 3, frameCount: 1, byteCount: 1)
+        for people in [[], [Self.person(Self.ana)]] {
+            query.people = people
+            query.period = period
+            #expect(try await library.search(query).map(\.id) == [.frame(6)])
+            query.period = DateInterval(start: date(2410), end: date(2420))
+            #expect(try await library.search(query).map(\.id) == [.frame(4)])
+            query.hosts = ["other.example.org"]
+            #expect(try await library.search(query).isEmpty)
+            query.hosts = ["chat.example.org"]
+        }
+    }
+
     @Test(.timeLimit(.minutes(1))) func aNameFindsWindowsTitledWithItAndTextThatHoldsIt() async throws {
         let (library, device) = try await makeLibrary()
         // Ana wrote once, on another device. The window titled "Ana" held no message.

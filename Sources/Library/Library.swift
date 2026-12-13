@@ -4382,7 +4382,7 @@ actor Library {
     /// start before a matching stretch. Its picture can be older than both.
     /// A passage link also needs the first occurrence across the whole library.
     private func spokenMoment(
-        of readingID: Int64, periods: [DateInterval], source: (sql: String, bindings: [(any SQLiteBindable)?]),
+        of readingID: Int64, periods: [DateInterval], source: WindowCondition.SQL,
         excluded: Set<String>, earliest: Bool = false
     ) throws -> SearchMoment? {
         // The periods are sorted, disjoint stretches. Seek straight to each one
@@ -4600,17 +4600,22 @@ actor Library {
     /// for) was in front, within the stretches when some are given, newest first.
     /// - Parameter spanIDs: When given, only these windows' spans are looked at.
     private func latestFrameOfEachWindow(windows: WindowCondition, periods: [DateInterval]?, limit: Int, among spanIDs: [Int64]? = nil) throws -> [Candidate] {
-        let latest = windows.sql(span: "latest", firstParameter: spanIDs == nil ? 3 : 4)
+        let latest = windows.sql(span: "latest", firstParameter: spanIDs == nil ? 3 : 4, screenAt: "shown.date")
+        // The app and site stay the same throughout the span. Windows behind it can change
+        // between frames. Check each candidate before LIMIT, using CASE so SQLite looks up
+        // other windows only for dates inside the requested periods.
+        let during = Self.isInsideAny("shown.date", parameter: "?1")
+        let allowed = latest.screen.map { "CASE WHEN \(during) THEN \($0) END" } ?? during
         return try database.query(
             """
             SELECT \(Self.frameColumns) FROM \(spanIDs == nil ? "" : "json_each(?3) AS asked JOIN") span AS latest \(spanIDs == nil ? "" : "ON latest.id = asked.value")
             JOIN frame ON frame.id = (
                 SELECT shown.id FROM \(Self.viewableFrames)
-                WHERE shown.windowSpanID = latest.id AND \(Self.isInsideAny("shown.date", parameter: "?1"))
+                WHERE shown.windowSpanID = latest.id AND \(allowed)
                 ORDER BY shown.id DESC LIMIT 1
             )
             \(Self.frameJoins)
-            WHERE latest.kind = 'window' AND \(latest.sql)
+            WHERE latest.kind = 'window' AND \(latest.span)
             ORDER BY frame.date DESC LIMIT ?2
             """,
             [Self.jsonPeriods(periods), limit] + (spanIDs.map { [Self.jsonArray($0)] } ?? []) + latest.bindings

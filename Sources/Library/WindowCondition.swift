@@ -35,26 +35,38 @@ nonisolated struct WindowCondition: Sendable, Equatable {
     /// Sound names the app that played it. It cannot identify a tab of that app.
     var includesSpeech: Bool { hosts.isEmpty }
 
+    /// The span and the screen can be tested together or in separate queries
+    /// that share the same bindings, when a subquery chooses the frame.
+    nonisolated struct SQL {
+        let span: String
+        let screen: String?
+        let bindings: [(any SQLiteBindable)?]
+
+        var sql: String { screen.map { "\(span) AND \($0)" } ?? span }
+    }
+
     /// The SQL that holds for a window, its content or an app’s speech, named `span` in the
     /// statement, that is inside, with what it binds. The values are bound as JSON arrays, so
     /// that the statement is the same whatever their number; there is one parameter for each
     /// kind asked for, numbered from `firstParameter` in the order apps, exclusions and sites. `1` when
     /// nothing is asked for. For a recorded screen, pass its date to test the other
     /// visible windows as well as the one in front.
-    func sql(span: String, firstParameter: Int, screenAt date: String? = nil) -> (sql: String, bindings: [(any SQLiteBindable)?]) {
+    func sql(span: String, firstParameter: Int, screenAt date: String? = nil) -> SQL {
         var conditions: [String] = []
         var bindings: [(any SQLiteBindable)?] = []
+        var screen: String?
         if !bundleIDs.isEmpty {
             conditions.append("json_extract(\(span).value, '$.bundleID') IN (SELECT value FROM json_each(?\(firstParameter + bindings.count)))")
             bindings.append(Self.jsonArray(bundleIDs))
         }
         if !excluded.identifiers.isEmpty {
+            let apps = firstParameter + bindings.count
             // A Now Playing reading can name both a helper and the app it plays for.
             for key in ["bundleID", "parentBundleID"] {
-                conditions.append("lower(COALESCE(json_extract(\(span).value, '$.\(key)'), '')) NOT IN (SELECT value FROM json_each(?\(firstParameter + bindings.count)))")
+                conditions.append("lower(COALESCE(json_extract(\(span).value, '$.\(key)'), '')) NOT IN (SELECT value FROM json_each(?\(apps)))")
             }
             if let date {
-                conditions.append(Self.excludedWindow(from: date, to: date, apps: firstParameter + bindings.count) + " IS NULL")
+                screen = Self.excludedWindow(from: date, to: date, apps: apps) + " IS NULL"
             }
             bindings.append(Self.jsonArray(excluded.identifiers))
         }
@@ -78,7 +90,8 @@ nonisolated struct WindowCondition: Sendable, Equatable {
             )
             bindings.append(Self.jsonArray(self.hosts))
         }
-        return (conditions.isEmpty ? "1" : conditions.map { "(\($0))" }.joined(separator: " AND "), bindings)
+        let sql = conditions.isEmpty ? "1" : conditions.map { "(\($0))" }.joined(separator: " AND ")
+        return SQL(span: sql, screen: screen, bindings: bindings)
     }
 
     /// The earliest start of an excluded window visible during the given interval,
