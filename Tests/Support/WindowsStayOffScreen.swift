@@ -12,6 +12,7 @@ import Testing
     override init() {
         super.init()
         Self.install()
+        TemporaryFolder.prepare()
     }
 
     /// Whether a refusal is recorded as an issue; off only while a test checks the refusal.
