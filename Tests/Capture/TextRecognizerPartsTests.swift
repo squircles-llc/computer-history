@@ -1,10 +1,22 @@
 import CoreGraphics
 import CoreVideo
+import Foundation
 import Testing
 @testable import App
 
 /// What of a frame read after another is read (what changed, grown to whole lines, or the whole frame), and how what is read is taken.
 struct TextRecognizerPartsTests {
+    @Test func languageDiscoveryKeepsOnlyASuccessfulResult() throws {
+        struct Offline: Error {}
+        let wanted = TextRecognizer.firstLanguages
+        var languages = TextRecognizer.SupportedLanguages()
+        #expect(throws: Offline.self) { try languages.identifiers(for: wanted) { throw Offline() } }
+        #expect(throws: CocoaError.self) { try languages.identifiers(for: wanted) { [] } }
+        #expect(throws: CocoaError.self) { try languages.identifiers(for: wanted) { ["en-US"] } }
+        #expect(try languages.identifiers(for: wanted) { ["zh-Hans", "en-US"] } == ["zh-Hans", "en-US"])
+        #expect(try languages.identifiers(for: wanted) { throw Offline() } == ["zh-Hans", "en-US"])
+    }
+
     private let width = 2560, height = 1440
 
     /// A white frame with black rectangles.

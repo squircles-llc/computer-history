@@ -49,7 +49,7 @@ struct PictureModelTests {
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
         try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
         let model = PictureModel.standard
-        let encoder = PictureEncoder(model: model, directory: directory)
+        let encoder = PictureEncoder(model: model, directory: directory, loader: .coreML)
         try await library.preparePictures(for: try await model.provenance(in: directory), ranges: model.vectorRanges)
 
         let screens = [screen { _, _ in (220, 20, 20) }, screen { _, _ in (20, 20, 220) }]

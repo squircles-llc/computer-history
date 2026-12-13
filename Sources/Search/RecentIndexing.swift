@@ -15,6 +15,7 @@ final class RecentIndexing {
     /// that waits; a younger one has only been tried as it was captured.
     static let reach = WaitingWork.interval
 
+    private let clock: any Clock<Duration>
     private let capture: CaptureController
     private let speech: SpeechIndexer
     private let library: Library
@@ -30,15 +31,16 @@ final class RecentIndexing {
     private var mostWaiting = 0
     private var isWorking = false
 
-    init(capture: CaptureController, speech: SpeechIndexer, library: Library, semanticIndex: SemanticIndex) {
+    init(capture: CaptureController, speech: SpeechIndexer, library: Library, semanticIndex: SemanticIndex, clock: any Clock<Duration>) {
+        self.clock = clock
         self.capture = capture
         self.speech = speech
         self.library = library
         self.semanticIndex = semanticIndex
     }
 
-    /// Whether frames of the last minutes waited when search opened and what they hold is
-    /// not all indexed yet: a search made now is answered without it.
+    /// Whether work on frames of the last minutes is still in progress. A search made
+    /// meanwhile may miss what that work indexes.
     var isLacking: Bool { isWorking && mostWaiting > 0 }
 
     /// Search opened. Does nothing while it is open already.
@@ -49,10 +51,25 @@ final class RecentIndexing {
         mostWaiting = 0
         isWorking = true
         work = Task(priority: .userInitiated) { [capture, speech, library, semanticIndex] in
-            mostWaiting = await capture.framesAwaiting(since: since)
+            let initial = await capture.framesAwaiting(since: since)
+            guard !Task.isCancelled else { return }
+            mostWaiting = initial
             async let heard = speech.raise(since: since)
-            _ = await capture.raise(since: since)
+            let done = await capture.raise(since: since)
             let sentenceCount = await heard
+            // Retry once while this search is open. An image that never finishes must
+            // not keep the panel indexing or doing user-initiated work indefinitely.
+            guard !Task.isCancelled else { return }
+            if !done {
+                let waiting = await capture.framesAwaiting(since: since)
+                guard !Task.isCancelled else { return }
+                if waiting > 0 {
+                    mostWaiting = max(mostWaiting, waiting)
+                    do { try await clock.sleep(for: FrameRetry.initialDelay) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    _ = await capture.raise(since: since)
+                }
+            }
             guard !Task.isCancelled else { return }
             try? await library.indexWords()
             await semanticIndex.indexRecent()
@@ -77,7 +94,7 @@ final class RecentIndexing {
     }
 
     /// The share done of the frames that waited when search opened, or `nil` when none
-    /// waited or what they hold is all indexed.
+    /// waited or the work has ended.
     func progress() async -> Double? {
         guard isLacking else { return nil }
         let waiting = await capture.framesAwaiting(since: since)

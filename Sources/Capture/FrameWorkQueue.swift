@@ -1,6 +1,16 @@
 import Foundation
 import Synchronization
 
+/// The delay between attempts after repeated failures. An open search retries once.
+nonisolated struct FrameRetry: Sendable {
+    static let initialDelay = Duration.seconds(4)
+    private(set) var delay = Duration.zero
+
+    mutating func advance() {
+        delay = min(.seconds(60), max(Self.initialDelay, delay * 2))
+    }
+}
+
 /// The order in which a background indexer works on frames, and the priority it works at.
 ///
 /// One rule holds for every frame: one frame at a time, the newest first, at background
@@ -16,7 +26,9 @@ import Synchronization
 /// `WaitingWork`), a batch at a time until none is left; a batch stops before its next frame
 /// as soon as a captured frame waits. They are done at the priority of who asked, as a wait
 /// raises what it waits for, and so are the frames just captured that come before them: the
-/// system's scheduler asks at background priority.
+/// system's scheduler asks at background priority. A frame that failed is passed over
+/// for the rest of the request. Repeated model failures defer scheduled work and release
+/// queued images until another capture or request after a delay. A search can try at once.
 ///
 /// The rule has one exception, the raise, for the time someone looks for what was recorded
 /// in the last minutes (`raise(since:)`): until `lower()`, the frames captured since a given
@@ -29,22 +41,42 @@ import Synchronization
 /// waiting in the library.
 nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     /// What became of a batch of the frames that wait in the library.
-    enum BatchOutcome: Sendable {
+    enum BatchOutcome: Sendable, Equatable {
         /// Frames were done, or the batch stopped early: more may wait.
         case continuing
-        /// No frame waits.
+        /// This frame failed. Leave it waiting for the next request and try the others.
+        case skipped(Int64)
+        /// No more frames to try.
         case finished
         /// The work failed for a reason that is not the frame's, such as a busy Neural
         /// Engine, failing models or the library: it would fail for the next frame too.
         case failed
     }
 
+    /// Which stored frames to try in a run. A failure on one image cannot block every
+    /// older frame, or make the run select that image over and over.
+    struct Batch: Sendable {
+        let since: Date?
+        private(set) var skipped: [Int64] = []
+
+        /// Whether the run finished its work, or nil when it has another batch to do.
+        fileprivate mutating func result(after outcome: BatchOutcome) -> Bool? {
+            switch outcome {
+            case .continuing: return nil
+            case .skipped(let id):
+                skipped.append(id)
+                return nil
+            case .finished: return skipped.isEmpty
+            case .failed: return false
+            }
+        }
+    }
+
     /// Does a frame just captured.
     typealias CapturedWork = @Sendable (Job) async -> Void
-    /// Does up to `limit` of the frames that wait in the library, newest first, only those
-    /// captured since `since` when it is given, and stops before the next frame once
+    /// Does up to `limit` of the frames in the batch, newest first, and stops before the next frame once
     /// `shouldStop` returns `true`.
-    typealias WaitingWork = @Sendable (_ limit: Int, _ since: Date?, _ shouldStop: @escaping @Sendable () -> Bool) async -> BatchOutcome
+    typealias WaitingWork = @Sendable (_ limit: Int, _ batch: Batch, _ shouldStop: @escaping @Sendable () -> Bool) async -> BatchOutcome
 
     /// A request to do the frames that wait in the library.
     private struct Request: Sendable {
@@ -53,12 +85,13 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         let priority: TaskPriority
         let shouldDefer: @Sendable () -> Bool
         let continuation: CheckedContinuation<Bool, Never>
+        var batch = Batch(since: nil)
     }
 
     /// The raise in force.
     private struct Raise: Sendable {
         let identifier: Int
-        let since: Date
+        var batch: Batch
         /// Waits to hear that no frame captured since `since` waits in the library. `nil`
         /// once it has heard: from then on only frames just captured are raised.
         var continuation: CheckedContinuation<Bool, Never>?
@@ -76,6 +109,9 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         /// Whether the piece in work is a frame just captured.
         var isCapturedInWork = false
         var identifierCount = 0
+        /// The delay after the next model failure, and when the current delay ends.
+        var retry = FrameRetry()
+        var retryAt: Duration?
 
         mutating func makeIdentifier() -> Int {
             identifierCount += 1
@@ -86,11 +122,44 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     /// How many of the frames that wait in the library are looked up at a time.
     private static var batchSize: Int { 60 }
 
+    private let elapsed: @Sendable () -> Duration
     private let maximumCapturedCount: Int
     private let state = Mutex(State())
 
-    init(maximumCapturedCount: Int) {
+    init(maximumCapturedCount: Int, clock: some Clock<Duration>) {
         self.maximumCapturedCount = maximumCapturedCount
+        let start = clock.now
+        elapsed = { start.duration(to: clock.now) }
+    }
+
+    /// Tell an isolated failure from a service that cannot run on any frame. Try the next
+    /// frame as usual. On repeated failures apply capped exponential backoff, starting at
+    /// four seconds. The next capture or scheduled batch after the delay
+    /// tries again, without a timer or a pixel buffer held while waiting. A search always
+    /// gets its own immediate attempt.
+    func modelFailed() {
+        state.withLock { state in
+            guard !Task.isCancelled else { return }
+            if state.retry.delay > .zero {
+                state.retryAt = elapsed() + state.retry.delay
+                state.jobs.removeAll()
+            }
+            state.retry.advance()
+        }
+    }
+
+    /// Only a real frame runs the models on the inputs that failed. A successful warm-up
+    /// or a batch that found no frames says nothing about their recovery.
+    func modelSucceeded() {
+        state.withLock { state in
+            state.retry = FrameRetry()
+            state.retryAt = nil
+        }
+    }
+
+    private func isDeferring(_ state: borrowing State) -> Bool {
+        guard let retryAt = state.retryAt else { return false }
+        return elapsed() < retryAt
     }
 
     /// Gives the work. Called once, by the indexer that owns the queue, before anything else.
@@ -102,8 +171,10 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     }
 
     /// Adds a frame just captured. When too many are held, the oldest is let go.
+    /// During a delay all frames are left in the library.
     func enqueue(_ job: Job) {
         state.withLock { state in
+            guard !isDeferring(state) else { return }
             state.jobs.append(job)
             if state.jobs.count > maximumCapturedCount { state.jobs.removeFirst() }
             beginNext(&state)
@@ -132,9 +203,10 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     /// was given up, or the raise ended or was replaced by another before.
     func raise(since date: Date) async -> Bool {
         await withCheckedContinuation { continuation in
-            let replaced = state.withLock { state in
+            let replaced = state.withLock { state -> CheckedContinuation<Bool, Never>? in
+                guard !Task.isCancelled else { return continuation }
                 let replaced = state.raise?.continuation
-                state.raise = Raise(identifier: state.makeIdentifier(), since: date, continuation: continuation)
+                state.raise = Raise(identifier: state.makeIdentifier(), batch: Batch(since: date), continuation: continuation)
                 // Whatever frame is in work is in the way of the raised ones, or one of them.
                 state.inWork?.escalatePriority(to: .userInitiated)
                 beginNext(&state)
@@ -154,7 +226,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     }
 
     /// Gives up the work that waits, and cancels the frame in work. The frames stay waiting
-    /// in the library. Frames enqueued from here on are done as before.
+    /// in the library. A delay ends, so that the next frame is tried at once.
     func giveUp() {
         let (requests, raised) = state.withLock { state in
             defer {
@@ -162,6 +234,8 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
                 state.raise?.continuation = nil
             }
             state.jobs = []
+            state.retry = FrameRetry()
+            state.retryAt = nil
             state.inWork?.cancel()
             return (state.requests, state.raise?.continuation)
         }
@@ -203,17 +277,18 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
             }
         } else if let raise = state.raise, raise.continuation != nil {
             state.inWork = Task(priority: .userInitiated) { [self] in
-                let outcome = await waiting(Self.batchSize, raise.since) { [self] in
+                let outcome = await waiting(Self.batchSize, raise.batch) { [self] in
                     self.state.withLock { !$0.jobs.isEmpty || $0.raise?.identifier != raise.identifier || $0.raise?.continuation == nil }
                 }
                 ended(.raise(raise.identifier), outcome: outcome)
             }
         } else if let request = state.requests.first {
+            let deferred = isDeferring(state)
             state.inWork = Task(priority: asked) { [self] in
                 // What the system asks to stop is not begun again, and has failed for now.
                 var outcome = BatchOutcome.failed
-                if !request.shouldDefer() {
-                    outcome = await waiting(Self.batchSize, nil) { [self] in
+                if !deferred, !request.shouldDefer() {
+                    outcome = await waiting(Self.batchSize, request.batch) { [self] in
                         // A batch gives way to a frame just captured and to the raised frames.
                         self.state.withLock { state in
                             !state.jobs.isEmpty || state.raise?.continuation != nil || !state.requests.contains { $0.identifier == request.identifier }
@@ -228,26 +303,28 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
 
     /// Notes that the piece of work begun last has ended, tells who waited for it, and begins the next.
     private func ended(_ purpose: Purpose, outcome: BatchOutcome) {
-        let asker = state.withLock { state in
+        let answer = state.withLock { state -> (CheckedContinuation<Bool, Never>, Bool)? in
             state.inWork = nil
-            // Who asked may have gone meanwhile (the work given up, the raise ended): then nobody is told.
-            var asker: CheckedContinuation<Bool, Never>?
+            defer { beginNext(&state) }
+            // A search gets its immediate attempt, but a second consecutive model failure
+            // ends its run too. It must not make one failing request for each stored frame.
+            let result: BatchOutcome
+            if case .skipped = outcome, isDeferring(state) { result = .failed } else { result = outcome }
+            // The request may have been given up, or the raise ended, while the batch ran.
             switch purpose {
             case .captured:
-                break
+                return nil
             case .raise(let identifier):
-                if outcome != .continuing, state.raise?.identifier == identifier {
-                    asker = state.raise?.continuation
-                    state.raise?.continuation = nil
-                }
+                guard state.raise?.identifier == identifier, let asker = state.raise?.continuation,
+                      let done = state.raise?.batch.result(after: result) else { return nil }
+                state.raise?.continuation = nil
+                return (asker, done)
             case .request(let identifier):
-                if outcome != .continuing, let index = state.requests.firstIndex(where: { $0.identifier == identifier }) {
-                    asker = state.requests.remove(at: index).continuation
-                }
+                guard let index = state.requests.firstIndex(where: { $0.identifier == identifier }),
+                      let done = state.requests[index].batch.result(after: result) else { return nil }
+                return (state.requests.remove(at: index).continuation, done)
             }
-            beginNext(&state)
-            return asker
         }
-        asker?.resume(returning: outcome == .finished)
+        if let (asker, done) = answer { asker.resume(returning: done) }
     }
 }

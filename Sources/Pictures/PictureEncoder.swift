@@ -2,6 +2,7 @@ import CoreML
 import CryptoKit
 import Foundation
 import OSLog
+import Synchronization
 
 /// Runs the picture models for screens: finds the pictures on a screen, and turns them into
 /// unit vectors, in the space where `PictureQueryEncoder` puts the text of queries.
@@ -21,11 +22,19 @@ actor PictureEncoder {
         let hash: Data
     }
 
-    private struct ScreenModels {
-        let finder: LayoutFinder
-        let encoder: MLModel
-        let inputName: String
-        let outputName: String
+    /// The loaded models. Only this actor makes predictions or releases them.
+    nonisolated struct ScreenModels {
+        let find: (PixelImage) throws -> [PixelBox]
+        let encode: ([PixelImage]) throws -> [[Float]]
+    }
+
+    /// The placement verdict belongs to the model files. A failed prediction, on the
+    /// other hand, calls for a fresh instance of the models.
+    nonisolated struct Loader: Sendable {
+        let checkPlacement: @Sendable (URL) async throws -> Void
+        let load: @Sendable (URL) throws -> ScreenModels
+
+        static let coreML = Loader(checkPlacement: PictureEncoder.checkPlacement(ofEncoderAt:), load: PictureEncoder.loadModels(in:))
     }
 
     /// The version of the code that makes the stored pictures of a frame with the models'
@@ -42,21 +51,35 @@ actor PictureEncoder {
     let model: PictureModel
     private let directory: URL
     private var screenModels: ScreenModels?
-    /// Whether Core ML's plan puts the whole image encoder on the Neural Engine, asked once.
+    private let loader: Loader
+    /// Share the check, and keep the plan's verdict even when it rules the encoder out.
     private var encoderPlacement: Task<Void, any Error>?
+    /// A rejected placement lasts for this installation. Capture and search need to
+    /// see it without waiting on an actor that may be making a prediction.
+    private nonisolated let rejected = Atomic(false)
+    nonisolated var isSupported: Bool { !rejected.load(ordering: .relaxed) }
     private var screenUseCount = 0
     private let logger = Logger(subsystem: "Pictures", category: "PictureEncoder")
 
-    /// - Parameter directory: The folder of the installed models.
-    init(model: PictureModel, directory: URL) {
+    /// - Parameters:
+    ///   - directory: The folder of the installed models.
+    ///   - loader: Checks placement and opens the models.
+    init(model: PictureModel, directory: URL, loader: Loader) {
         self.model = model
         self.directory = directory
+        self.loader = loader
     }
 
     /// The whole screen and each picture found on it, the largest first.
     func cuts(of screen: PixelImage) async throws -> [Cut] {
         let models = try await loadScreenModels()
-        let regions = RegionList.regions(from: try models.finder.pictures(in: screen), screenWidth: screen.width, screenHeight: screen.height)
+        let regions: [PixelRegion]
+        do {
+            regions = RegionList.regions(from: try models.find(screen), screenWidth: screen.width, screenHeight: screen.height)
+        } catch {
+            screenModels = nil
+            throw error
+        }
 
         let whole = PixelRegion(x: 0, y: 0, width: screen.width, height: screen.height)
         let width = CGFloat(screen.width), height = CGFloat(screen.height)
@@ -73,15 +96,11 @@ actor PictureEncoder {
     func vectors(for inputs: [PixelImage]) async throws -> [[Float]] {
         guard !inputs.isEmpty else { return [] }
         let models = try await loadScreenModels()
-        let batch = try MLArrayBatchProvider(array: inputs.map {
-            try MLDictionaryFeatureProvider(dictionary: [models.inputName: MLFeatureValue(multiArray: Self.encoderInput($0))])
-        })
-        let results = try models.encoder.predictions(fromBatch: batch)
-        return try (0..<results.count).map {
-            guard let values = results.features(at: $0).featureValue(for: models.outputName)?.multiArrayValue else {
-                throw CocoaError(.featureUnsupported)
-            }
-            return Self.unitVector(values)
+        do {
+            return try models.encode(inputs)
+        } catch {
+            screenModels = nil
+            throw error
         }
     }
 
@@ -120,22 +139,51 @@ actor PictureEncoder {
             if screenUseCount == count { screenModels = nil }
         }
         if let screenModels { return screenModels }
-        let encoderURL = PictureModel.imageEncoderURL(in: directory)
-        let placement = encoderPlacement ?? Task { try await Self.checkPlacement(ofEncoderAt: encoderURL) }
-        encoderPlacement = placement
-        try await placement.value
+        try await ensurePlacement()
         // Another use may have loaded the models while this one waited.
         if let screenModels { return screenModels }
-        let encoder = try MLModel(contentsOf: encoderURL, configuration: Self.encoderConfiguration)
-        guard let inputName = encoder.modelDescription.inputDescriptionsByName.first(where: { $0.value.type == .multiArray })?.key,
-              let outputName = encoder.modelDescription.outputDescriptionsByName.first(where: { $0.value.type == .multiArray })?.key
-        else { throw CocoaError(.fileReadCorruptFile) }
-        let loaded = ScreenModels(
-            finder: try LayoutFinder(contentsOf: PictureModel.layoutFinderURL(in: directory)), encoder: encoder, inputName: inputName, outputName: outputName
-        )
+        let loaded = try loader.load(directory)
         screenModels = loaded
         logger.info("Loaded the picture models")
         return loaded
+    }
+
+    private static func loadModels(in directory: URL) throws -> ScreenModels {
+        let encoder = try MLModel(contentsOf: PictureModel.imageEncoderURL(in: directory), configuration: encoderConfiguration)
+        guard let inputName = encoder.modelDescription.inputDescriptionsByName.first(where: { $0.value.type == .multiArray })?.key,
+              let outputName = encoder.modelDescription.outputDescriptionsByName.first(where: { $0.value.type == .multiArray })?.key
+        else { throw CocoaError(.fileReadCorruptFile) }
+        let finder = try LayoutFinder(contentsOf: PictureModel.layoutFinderURL(in: directory))
+        return ScreenModels(find: finder.pictures(in:)) { inputs in
+            let batch = try MLArrayBatchProvider(array: inputs.map {
+                try MLDictionaryFeatureProvider(dictionary: [inputName: MLFeatureValue(multiArray: encoderInput($0))])
+            })
+            let results = try encoder.predictions(fromBatch: batch)
+            guard results.count == inputs.count else { throw CocoaError(.featureUnsupported) }
+            return try (0..<results.count).map {
+                guard let values = results.features(at: $0).featureValue(for: outputName)?.multiArrayValue else {
+                    throw CocoaError(.featureUnsupported)
+                }
+                return unitVector(values)
+            }
+        }
+    }
+
+    /// A plan can fail to load while the system is busy. A late waiter on that failure
+    /// must not forget a newer attempt that another caller has already begun.
+    func ensurePlacement() async throws {
+        let placement = encoderPlacement ?? Task { try await loader.checkPlacement(PictureModel.imageEncoderURL(in: directory)) }
+        encoderPlacement = placement
+        do {
+            try await placement.value
+        } catch {
+            if error is PlacementError {
+                rejected.store(true, ordering: .relaxed)
+            } else if encoderPlacement == placement {
+                encoderPlacement = nil
+            }
+            throw error
+        }
     }
 
     /// The image encoder runs on the Neural Engine and nowhere else: its 16-bit arithmetic
@@ -149,11 +197,11 @@ actor PictureEncoder {
     }
 
     /// An image encoder that Core ML would not run on the Neural Engine alone.
-    struct PlacementError: Error, CustomStringConvertible {
+    struct PlacementError: LocalizedError {
         /// The operations Core ML would run on another unit.
         let operations: [String]
 
-        var description: String {
+        var errorDescription: String? {
             "Core ML would run \(operations.count) operations of the image encoder off the Neural Engine: "
                 + operations.prefix(5).joined(separator: ", ")
         }

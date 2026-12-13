@@ -1,6 +1,7 @@
 import CoreText
 import CoreVideo
 import Foundation
+import Synchronization
 import Vision
 
 /// Reads the text of frames for `TextIndexer`.
@@ -8,7 +9,7 @@ nonisolated protocol TextReader: Sendable {
     /// What the text it reads is made by: the reader and the version of how it is set. The
     /// library reads every frame again when it changes (`Library.prepareText(for:)`).
     var provenance: String { get }
-    /// Gets ready to read, before the first frame.
+    /// Gets ready before the first frame and again after a service error.
     func prepare() async throws
     /// Reads a frame, captured just now or decoded from its chunk.
     /// - Parameters:
@@ -30,6 +31,8 @@ nonisolated struct FrameText: Sendable {
     let content: FrameContent
     /// The reader's own record of the frame, given back to it with the next frame.
     let record: (any Sendable)?
+    /// False for an image handled entirely by reusing unchanged lines or skipping blank tiles.
+    var usedModel = true
 }
 
 /// Finds the text in a captured frame, with Vision, in every script Vision has a model for.
@@ -118,7 +121,10 @@ nonisolated struct TextRecognizer: TextReader {
     }()
 
     func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) async throws -> FrameText {
-        try await Self.read(pixelBuffer, with: Self.passes, after: earlier?.record as? Record, noise: noise, limit: limit)
+        // If a parallel request was abandoned, a serial frame can still start. A raise
+        // during that frame must not send its remaining tiles to the busy reader.
+        let order: Order? = limit.hasWorkInFlight(inParallel: true) ? .oneAfterAnother : nil
+        return try await Self.read(pixelBuffer, with: Self.passes, after: earlier?.record as? Record, noise: noise, order: order, limit: limit)
     }
 
     /// How a tile is read.
@@ -147,22 +153,35 @@ nonisolated struct TextRecognizer: TextReader {
     }
 
     /// A request to read every script, with `languages` as the languages to expect.
-    static func request(languages: [Locale.Language]) -> VNRecognizeTextRequest {
+    private static func request(languages: [Locale.Language]) throws -> VNRecognizeTextRequest {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         request.automaticallyDetectsLanguage = true
         request.minimumTextHeight = 0
-        request.recognitionLanguages = languages.compactMap { language in supportedLanguages.first { Locale.Language(identifier: $0) == language } }
+        request.recognitionLanguages = try supportedLanguages.withLock { cache in
+            try cache.identifiers(for: languages) { try request.supportedRecognitionLanguages() }
+        }
         return request
     }
 
-    /// The identifiers of the languages Vision reads at the accurate level.
-    private static let supportedLanguages: [String] = {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        return (try? request.supportedRecognitionLanguages()) ?? []
-    }()
+    /// A failed language lookup must not leave later requests reading with no language preferences.
+    struct SupportedLanguages {
+        private var known: [String]?
+
+        mutating func identifiers(for languages: [Locale.Language], _ discover: () throws -> [String]) throws -> [String] {
+            let supported = try known ?? discover()
+            let found = languages.compactMap { language in supported.first { Locale.Language(identifier: $0) == language } }
+            guard found.count == languages.count else {
+                known = nil
+                throw CocoaError(.featureUnsupported)
+            }
+            known = supported
+            return found
+        }
+    }
+
+    private static let supportedLanguages = Mutex(SupportedLanguages())
 
     /// How the tiles of a frame still to be read are read.
     ///
@@ -199,17 +218,19 @@ nonisolated struct TextRecognizer: TextReader {
         _ languages: [Locale.Language], in part: CGRect, whole: Bool, with handler: VNImageRequestHandler
     ) async throws -> [RecognitionTiles.Reading] {
         try Task.checkCancellation()
-        let request = Self.request(languages: languages)
-        // Vision's origin is the bottom-left corner.
-        if !whole { request.regionOfInterest = CGRect(x: part.minX, y: 1 - part.maxY, width: part.width, height: part.height) }
-        try await withTaskExecutorPreference(thread) {
+        return try await withTaskExecutorPreference(thread) {
             try await withTaskPriorityEscalationHandler {
+                // A request can pass its deadline waiting behind another on this thread.
+                try Task.checkCancellation()
+                let request = try Self.request(languages: languages)
+                // Vision's origin is the bottom-left corner.
+                if !whole { request.regionOfInterest = CGRect(x: part.minX, y: 1 - part.maxY, width: part.width, height: part.height) }
                 try handler.perform([request])
+                return (request.results ?? []).compactMap { reading(of: $0, in: part) }
             } onPriorityEscalated: { _, priority in
                 thread.raise(to: priority)
             }
         }
-        return (request.results ?? []).compactMap { reading(of: $0, in: part) }
     }
 
     /// The lines Vision reads in the part `part` of a picture with its Swift API, with
@@ -226,6 +247,8 @@ nonisolated struct TextRecognizer: TextReader {
         request.usesLanguageCorrection = false
         request.automaticallyDetectsLanguage = true
         request.minimumTextHeightFraction = 0
+        let supported = request.supportedRecognitionLanguages
+        guard languages.allSatisfy(supported.contains) else { throw CocoaError(.featureUnsupported) }
         request.recognitionLanguages = languages
         // Vision's origin is the bottom-left corner.
         if !whole { request.regionOfInterest = NormalizedRect(x: part.minX, y: 1 - part.maxY, width: part.width, height: part.height) }
@@ -342,7 +365,7 @@ nonisolated struct TextRecognizer: TextReader {
         async let togetherReadings = read(together.map { parts[tiles[$0].part].region }, of: buffer, with: passes, order: order, limit: limit)
         async let aloneReadings = inOrder(alone.count, order: order) { item, order in
             try await read(tiles[alone[item]].rect, with: passes) { languages, rect in
-                try await limit.run { try await perform(languages, in: rect, whole: isWholeImage, of: buffer, order: order) }
+                try await limit.run(inParallel: order == .atOnce) { try await perform(languages, in: rect, whole: isWholeImage, of: buffer, order: order) }
             }
         }
         var readings = parts.map { [[RecognitionTiles.Reading]](repeating: [], count: $0.tiles.tiles.count) }
@@ -356,7 +379,7 @@ nonisolated struct TextRecognizer: TextReader {
             read: parts.indices.map { parts[$0].tiles.lines(from: readings[$0]) }, size: size
         )
         lines.sort { ($0.box.minY, $0.box.minX) < ($1.box.minY, $1.box.minX) }
-        return FrameText(content: FrameContent(lines: lines), record: Record(pixels: buffer.value, lines: lines))
+        return FrameText(content: FrameContent(lines: lines), record: Record(pixels: buffer.value, lines: lines), usedModel: !tiles.isEmpty)
     }
 
     /// The lines of a frame: the earlier lines `kept`, and of the lines each part read (`read`,
@@ -435,7 +458,7 @@ nonisolated struct TextRecognizer: TextReader {
         }
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
         let atlasReadings = try await inOrder(atlases.count, order: order) { index, order in
-            try await limit.run { try await perform(languages, in: unit, whole: true, of: pictures[index], order: order) }
+            try await limit.run(inParallel: order == .atOnce) { try await perform(languages, in: unit, whole: true, of: pictures[index], order: order) }
         }
         // Each line read goes back to the region it was read in, where that stands in the frame.
         var readings = [[RecognitionTiles.Reading]](repeating: [], count: regions.count)

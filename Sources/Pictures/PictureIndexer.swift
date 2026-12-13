@@ -18,21 +18,25 @@ actor PictureIndexer {
 
     private let library: Library
     private let encoder: PictureEncoder
-    private let queue = FrameWorkQueue<Job>(maximumCapturedCount: PictureIndexer.maximumPendingJobCount)
+    private let queue: FrameWorkQueue<Job>
     private let logger = Logger(subsystem: "Pictures", category: "PictureIndexer")
 
-    init(library: Library, encoder: PictureEncoder) {
+    init(library: Library, encoder: PictureEncoder, clock: any Clock<Duration>) {
         self.library = library
         self.encoder = encoder
+        queue = FrameWorkQueue(maximumCapturedCount: Self.maximumPendingJobCount, clock: clock)
         queue.start(
             captured: { [weak self] job in await self?.index(job) },
-            waiting: { [weak self] limit, since, shouldStop in
-                await self?.lookAtWaitingFrames(limit: limit, since: since, shouldStop: shouldStop) ?? .finished
+            waiting: { [weak self] limit, batch, shouldStop in
+                await self?.lookAtWaitingFrames(limit: limit, batch: batch, shouldStop: shouldStop) ?? .finished
             }
         )
     }
 
+    nonisolated var isSupported: Bool { encoder.isSupported }
+
     nonisolated func enqueue(frameID: Int64, pixelBuffer: CVReadOnlyPixelBuffer) {
+        guard isSupported else { return }
         queue.enqueue(Job(frameID: frameID, pixelBuffer: pixelBuffer))
     }
 
@@ -70,22 +74,27 @@ actor PictureIndexer {
     }
 
     private func index(_ job: Job) async {
-        guard !Task.isCancelled else { return }
-        guard let screen = try? PixelImage(job.pixelBuffer) else {
-            try? await library.setPictureState(.unreadable, forFrame: job.frameID)
-            return
+        guard !Task.isCancelled, isSupported else { return }
+        do {
+            try await store(job.pixelBuffer, forFrame: job.frameID)
+        } catch {
+            if !Task.isCancelled { logger.error("Could not store the pictures of a captured frame: \(error.localizedDescription)") }
         }
-        await store(picturesOf: screen, forFrame: job.frameID)
     }
 
-    private func lookAtWaitingFrames(limit: Int, since: Date?, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
-        let waiting: [FrameReference]
+    private func lookAtWaitingFrames(limit: Int, batch: FrameWorkQueue<Job>.Batch, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
         do {
-            waiting = try await library.framesAwaitingPictures(limit: limit, since: since)
+            return try await lookAtBatch(limit: limit, batch: batch, shouldStop: shouldStop)
         } catch {
-            logger.error("Could not look up the frames whose pictures are to be found: \(error.localizedDescription)")
+            // A failed state write leaves the same frame waiting. Do not select it again in this run.
+            if !Task.isCancelled { logger.error("Could not read or store the picture state of stored frames: \(error.localizedDescription)") }
             return .failed
         }
+    }
+
+    private func lookAtBatch(limit: Int, batch: FrameWorkQueue<Job>.Batch, shouldStop: @Sendable () -> Bool) async throws -> FrameWorkQueue<Job>.BatchOutcome {
+        guard isSupported else { return .finished }
+        let waiting = try await library.framesAwaitingPictures(limit: limit, since: batch.since, skipping: batch.skipped)
         guard let chunk = waiting.first?.chunkRelativePath else { return .finished }
         let ids = Dictionary(uniqueKeysWithValues: waiting.map { ($0.chunkIndex, $0.id) })
         let frames: ChunkFrames
@@ -94,7 +103,7 @@ actor PictureIndexer {
         } catch {
             if Task.isCancelled { return .continuing }
             logger.error("Could not decode a stored chunk, whose frames' pictures are given up on: \(error.localizedDescription)")
-            try? await library.setPictureState(.unreadable, forFrames: waiting.map(\.id), readFrom: chunk)
+            try await library.setPictureState(.unreadable, forFrames: waiting.map(\.id), readFrom: chunk)
             return .continuing
         }
         while !shouldStop() {
@@ -108,46 +117,54 @@ actor PictureIndexer {
             }
             guard let next, let id = ids[next.index] else {
                 // The file holds no more of the frames: they cannot be looked at.
-                try? await library.setPictureState(.unreadable, forFrames: frames.missing.compactMap { ids[$0] }, readFrom: chunk)
+                try await library.setPictureState(.unreadable, forFrames: frames.missing.compactMap { ids[$0] }, readFrom: chunk)
                 return .continuing
             }
-            guard let screen = try? PixelImage(next.pixelBuffer) else {
-                try? await library.setPictureState(.unreadable, forFrame: id)
-                continue
-            }
-            // When the models fail, the rest of the batch would fail the same way.
-            guard await store(picturesOf: screen, forFrame: id) else { return Task.isCancelled ? .continuing : .failed }
+            guard try await store(next.pixelBuffer, forFrame: id) else { return isSupported ? .skipped(id) : .finished }
         }
         return .continuing
     }
 
-    /// Stores the pictures of a frame. A failure is the models' or the library's, not the
-    /// frame's: the frame stays not looked at, to be done later.
+    /// Only an unreadable image is given up. A model or library failure leaves the frame
+    /// waiting. Only a model failure counts towards a delay before the next attempt.
     @discardableResult
-    private func store(picturesOf screen: PixelImage, forFrame frameID: Int64) async -> Bool {
-        do {
-            try await storeThrowing(picturesOf: screen, forFrame: frameID)
+    private func store(_ buffer: CVReadOnlyPixelBuffer, forFrame frameID: Int64) async throws -> Bool {
+        try Task.checkCancellation()
+        guard let screen = try? PixelImage(buffer) else {
+            try await library.setPictureState(.unreadable, forFrame: frameID)
             return true
-        } catch is CancellationError {
-            return false
+        }
+        let cuts: [PictureEncoder.Cut]
+        do {
+            cuts = try await encoder.cuts(of: screen)
         } catch {
-            logger.error("Could not find the pictures of a frame: \(error.localizedDescription)")
+            modelFailed(error, operation: "find pictures")
             return false
         }
-    }
-
-    private func storeThrowing(picturesOf screen: PixelImage, forFrame frameID: Int64) async throws {
-        // Each step first checks that the work was not given up; a frame given up stays waiting.
-        try Task.checkCancellation()
-        let cuts = try await encoder.cuts(of: screen)
         try Task.checkCancellation()
         // A picture that is already stored, from an earlier frame, is not encoded again.
         let known = try await library.knownPictures(amongHashes: cuts.map(\.hash))
         var new: [(hash: Data, input: PixelImage)] = []
         for cut in cuts where !known.contains(cut.hash) && !new.contains(where: { $0.hash == cut.hash }) { new.append((cut.hash, cut.input)) }
-        let vectors = try await encoder.vectors(for: new.map(\.input))
+        let vectors: [[Float]]
+        do {
+            vectors = try await encoder.vectors(for: new.map(\.input))
+        } catch {
+            modelFailed(error, operation: "encode pictures")
+            return false
+        }
+        // A frame of known pictures proves nothing about a failed encoder.
+        if !new.isEmpty { queue.modelSucceeded() }
         try Task.checkCancellation()
         let stored = Dictionary(uniqueKeysWithValues: zip(new.map(\.hash), vectors.map(encoder.model.vectorRanges.coded)))
         try await library.setPictures(cuts.map { FramePicture(hash: $0.hash, vector: stored[$0.hash], box: $0.box) }, forFrame: frameID)
+        return true
+    }
+
+    private func modelFailed(_ error: any Error, operation: String) {
+        guard !Task.isCancelled else { return }
+        if isSupported { queue.modelFailed() }
+        let failure = error as NSError
+        logger.error("Could not \(operation, privacy: .public): \(failure.domain, privacy: .public) \(failure.code, privacy: .public) \(failure.localizedDescription)")
     }
 }

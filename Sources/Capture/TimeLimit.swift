@@ -11,9 +11,25 @@ nonisolated enum TimeLimit {
         /// The clock `duration` is measured on; a test gives one it moves itself.
         let clock: any Clock<Duration>
 
-        /// The result of `operation`, within the limit (`run(_:on:_:)`).
-        func run<Value: Sendable>(_ operation: @escaping @Sendable () async throws -> Value) async throws -> Value {
-            try await TimeLimit.run(duration, on: clock, operation)
+        /// The waiter can give up while the operation is still running. Count the operation
+        /// until it actually returns, so the next frame need not queue behind abandoned work.
+        private let serial = OSAllocatedUnfairLock(initialState: 0)
+        private let parallel = OSAllocatedUnfairLock(initialState: 0)
+
+        func hasWorkInFlight(inParallel: Bool = false) -> Bool {
+            (inParallel ? parallel : serial).withLock { $0 != 0 }
+        }
+
+        /// Count each operation on the executor chosen for it. The order can change
+        /// between requests if the caller's priority changes.
+        func run<Value: Sendable>(inParallel: Bool = false, _ operation: @escaping @Sendable () async throws -> Value) async throws -> Value {
+            let operations = inParallel ? parallel : serial
+            operations.withLock { $0 += 1 }
+            return try await TimeLimit.run(duration, on: clock) {
+                defer { operations.withLock { $0 -= 1 } }
+                try Task.checkCancellation()
+                return try await operation()
+            }
         }
     }
 

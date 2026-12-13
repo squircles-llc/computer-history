@@ -1,9 +1,54 @@
+import CoreVideo
 import Foundation
 import Testing
 @testable import App
 
 /// What was recorded in the last minutes is indexed soon while search is open.
 @MainActor @Suite(.temporaryFolder) struct RecentIndexingTests {
+    private actor UnreadyReader: TextReader {
+        let provenance = "test"
+        let persistent: Bool
+
+        init(persistent: Bool) { self.persistent = persistent }
+
+        private(set) var attempts = 0
+
+        func prepare() throws {
+            attempts += 1
+            if persistent || attempts == 1 { throw TextRecognizer.NotReady() }
+        }
+
+        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) async throws -> FrameText {
+            try await TestReader().read(pixelBuffer, after: earlier, noise: noise, limit: limit)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false]) func anOpenSearchRetriesAnUnreadyReaderOnlyOnce(persistent: Bool) async throws {
+        let clock = TestClock()
+        let reader = UnreadyReader(persistent: persistent)
+        var system = SystemSources.test(clock: clock)
+        system.textReader = reader
+        let directory = TemporaryFolder.current.appending(path: "Library")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let date = Date.now.addingTimeInterval(-30)
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date))
+        try await library.insert(FrameRecord(id: 1, date: date, chunkID: 1, chunkIndex: 0, windowSpanID: nil))
+        try await library.sealChunk(id: 1, frameCount: 1, byteCount: 1)
+        let services = AppServices(
+            preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "RecentIndexingTests-\(UUID().uuidString)"))),
+            library: library, seeds: try await library.identifierSeeds(), system: system
+        )
+        let recent = services.recentIndexing
+        recent.begin()
+        await clock.advance(by: .seconds(4))
+        await recent.settled()
+        #expect(await reader.attempts == 2)
+        // Only a ready reader reaches the missing file. Otherwise the image waits.
+        #expect(try await library.framesAwaitingText(limit: 1).count == (persistent ? 1 : 0))
+        #expect(!recent.isLacking)
+        recent.end()
+    }
+
     @Test(.timeLimit(.minutes(1))) func theFramesOfTheLastMinutesAreDoneWhileSearchIsOpen() async throws {
         let directory = TemporaryFolder.current.appending(path: "RecentIndexingTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))

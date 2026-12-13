@@ -2247,8 +2247,8 @@ actor Library {
     /// the frames in the same state, tried as often, as that frame. So a frame whose reading
     /// never finishes waits behind every other. With `since`, only frames captured from then
     /// on count.
-    func framesAwaitingText(limit: Int, since: Date? = nil) throws -> [FrameAwaitingText] {
-        let bound = Self.frameBound(since)
+    func framesAwaitingText(limit: Int, since: Date? = nil, skipping skipped: [Int64] = []) throws -> [FrameAwaitingText] {
+        let bound = Self.frameBound(since, skipping: skipped)
         return try database.query(
             """
             WITH newest AS (
@@ -2272,9 +2272,19 @@ actor Library {
     /// the values it takes; nothing without a time. Frames are numbered in the order they are
     /// captured, so the condition is on the number, which the indexes of the frames that wait
     /// are in the order of: the first frame of that time is found once, by the index of dates.
-    private static func frameBound(_ since: Date?) -> (condition: String, values: [(any SQLiteBindable)?]) {
-        guard let since else { return ("", []) }
-        return ("AND frame.id >= (SELECT id FROM frame WHERE date >= ? ORDER BY date LIMIT 1)", [since])
+    /// Leave out the frames that failed earlier in this run, for this run only.
+    private static func frameBound(_ since: Date?, skipping skipped: [Int64] = []) -> (condition: String, values: [(any SQLiteBindable)?]) {
+        var condition = ""
+        var values: [(any SQLiteBindable)?] = []
+        if let since {
+            condition = "AND frame.id >= (SELECT id FROM frame WHERE date >= ? ORDER BY date LIMIT 1)"
+            values.append(since)
+        }
+        if !skipped.isEmpty {
+            condition += " AND frame.id NOT IN (SELECT value FROM json_each(?))"
+            values.append(jsonArray(skipped))
+        }
+        return (condition, values)
     }
 
     /// How many frames captured since `date` wait for their text to be read, and how many
@@ -4046,8 +4056,8 @@ actor Library {
     /// Frames in sealed chunks that nobody has looked at for pictures, from one chunk, in the
     /// order the chunk holds them, so that the chunk is decoded once for all of them: the
     /// chunk that holds the newest of them. With `since`, only frames captured from then on count.
-    func framesAwaitingPictures(limit: Int, since: Date? = nil) throws -> [FrameReference] {
-        let bound = Self.frameBound(since)
+    func framesAwaitingPictures(limit: Int, since: Date? = nil, skipping skipped: [Int64] = []) throws -> [FrameReference] {
+        let bound = Self.frameBound(since, skipping: skipped)
         return try database.query(
             """
             SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)

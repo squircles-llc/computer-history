@@ -162,17 +162,17 @@ final class CaptureController {
     }
 
     /// How many frames captured since `date` wait for their text to be read or, with the
-    /// picture models installed, for their pictures to be found.
+    /// picture models installed and supported, for their pictures to be found.
     func framesAwaiting(since date: Date) async -> Int {
         guard let waiting = try? await library.framesAwaiting(since: date) else { return 0 }
-        return max(waiting.text, pictureIndexer == nil ? 0 : waiting.pictures)
+        return max(waiting.text, pictureIndexer?.isSupported == true ? waiting.pictures : 0)
     }
 
     /// Has the pictures of frames found with installed models from now on, or no longer
     /// when `encoder` is `nil`.
     func setPictureEncoder(_ encoder: PictureEncoder?) async {
         let previous = pictureIndexer
-        pictureIndexer = encoder.map { PictureIndexer(library: library, encoder: $0) }
+        pictureIndexer = encoder.map { PictureIndexer(library: library, encoder: $0, clock: clock) }
         // A raise in force holds for the new indexer too.
         if let raisedSince, let pictureIndexer { Task { await pictureIndexer.raise(since: raisedSince) } }
         await pipeline.setPictureIndexer(pictureIndexer)

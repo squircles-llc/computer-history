@@ -25,17 +25,24 @@ actor TextIndexer {
     /// one request, not of a frame: a frame is read in up to a dozen requests, and while other
     /// work keeps the Neural Engine busy each waits, so a limit on the whole frame failed
     /// frames whose every request was in time. The time Vision takes to get its models ready
-    /// is not counted: that is done before the first frame.
+    /// is not counted: the sample has its own limit.
     static let recognitionTimeLimit: Duration = .seconds(10)
 
     private let library: Library
-    private let queue = FrameWorkQueue<Job>(maximumCapturedCount: TextIndexer.maximumPendingJobCount)
-    private let recognitionTimeLimit: Duration
-    /// Measures the time limit.
-    private let clock: any Clock<Duration>
+    private let queue: FrameWorkQueue<Job>
+    /// The two Vision APIs work independently. A long-running request on the serial
+    /// reader must not hold off the parallel reader when someone opens search.
+    private let preparationLimit: TimeLimit.Bound
+    private let limit: TimeLimit.Bound
+    private var busy: Bool {
+        limit.hasWorkInFlight(inParallel: TextRecognizer.Order(Task.currentPriority) == .atOnce)
+    }
+
     private let reader: any TextReader
-    /// Whether the reader is ready and the library's text is the reader's (`prepare()`).
-    private var isPrepared = false
+    /// A service error calls for a new sample. Neither that nor a library error calls
+    /// for repeating the other part of preparation.
+    private var readerPrepared = false
+    private var libraryPrepared = false
     /// The last reading stored per display. Consecutive frames often show the same text
     /// (a moving pointer, a playing video), and then share one reading.
     private var latestContent: [CGDirectDisplayID: FrameContent] = [:]
@@ -51,12 +58,14 @@ actor TextIndexer {
     ) {
         self.library = library
         self.reader = reader
-        self.recognitionTimeLimit = recognitionTimeLimit
-        self.clock = clock
+        // Compiling the models can itself take a minute. Allow twice that for the sample.
+        preparationLimit = TimeLimit.Bound(duration: .seconds(120), clock: clock)
+        limit = TimeLimit.Bound(duration: recognitionTimeLimit, clock: clock)
+        queue = FrameWorkQueue(maximumCapturedCount: Self.maximumPendingJobCount, clock: clock)
         queue.start(
             captured: { [weak self] job in await self?.index(job) },
-            waiting: { [weak self] limit, since, shouldStop in
-                await self?.readWaitingFrames(limit: limit, since: since, shouldStop: shouldStop) ?? .finished
+            waiting: { [weak self] limit, batch, shouldStop in
+                await self?.readWaitingFrames(limit: limit, batch: batch, shouldStop: shouldStop) ?? .finished
             }
         )
     }
@@ -107,9 +116,9 @@ actor TextIndexer {
 
     private func index(_ job: Job) async {
         do {
-            let reading = try await recognize { [earlier = latestReading[job.displayID]] in
-                try await $0.read(job.pixelBuffer, after: earlier, noise: 0, limit: $1)
-            }
+            guard await prepare(), case .read(let reading) = try await recognize(
+                job.pixelBuffer, frameID: job.frameID, after: latestReading[job.displayID], noise: 0
+            ) else { return }
             latestReading[job.displayID] = reading
             let recognized = reading.content
             guard !recognized.lines.isEmpty else {
@@ -125,25 +134,22 @@ actor TextIndexer {
                 try await library.setReading(content.reading, forFrame: job.frameID)
                 latestContent[job.displayID] = content
             }
-        } catch let failure as RecognitionFailure where failure.isCancellation {
-            // Given up: the frame stays waiting, and is read later from its chunk.
-        } catch let failure as RecognitionFailure {
-            logger.notice("Could not read the text of a captured frame now: \(failure.localizedDescription)")
-            try? await library.setTextState(.unfinished, forFrame: job.frameID)
         } catch {
             logger.error("Could not store the text of a captured frame: \(error.localizedDescription)")
         }
     }
 
-    private func readWaitingFrames(limit: Int, since: Date?, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
+    private func readWaitingFrames(limit: Int, batch: FrameWorkQueue<Job>.Batch, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
         // The reader is made ready first: that is when frames read by another reader start to wait.
+        guard await prepare() else { return .failed }
+        let outcome: FrameWorkQueue<Job>.BatchOutcome
         do {
-            try await prepare()
+            outcome = try await readBatch(limit: limit, batch: batch, shouldStop: shouldStop)
         } catch {
-            logger.notice("Could not get ready to read the frames that wait: \(error.localizedDescription)")
-            return .failed
+            // A failed state write leaves the same frame waiting. Do not select it again in this run.
+            logger.error("Could not read or store the text state of stored frames: \(error.localizedDescription)")
+            outcome = .failed
         }
-        let outcome = await readBatch(limit: limit, since: since, shouldStop: shouldStop)
         // The text that frames read again showed before goes once for the batch.
         do {
             try await library.deleteReplacedText()
@@ -154,14 +160,8 @@ actor TextIndexer {
     }
 
     /// Reads the frames of one chunk that wait in the library.
-    private func readBatch(limit: Int, since: Date?, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
-        let waiting: [FrameAwaitingText]
-        do {
-            waiting = try await library.framesAwaitingText(limit: limit, since: since)
-        } catch {
-            logger.error("Could not look up the frames whose text is to be read: \(error.localizedDescription)")
-            return .failed
-        }
+    private func readBatch(limit: Int, batch: FrameWorkQueue<Job>.Batch, shouldStop: @Sendable () -> Bool) async throws -> FrameWorkQueue<Job>.BatchOutcome {
+        let waiting = try await library.framesAwaitingText(limit: limit, since: batch.since, skipping: batch.skipped)
         guard let chunk = waiting.first?.frame.chunkRelativePath else { return .finished }
         let items = Dictionary(uniqueKeysWithValues: waiting.map { ($0.frame.chunkIndex, $0) })
         let frames: ChunkFrames
@@ -170,7 +170,7 @@ actor TextIndexer {
         } catch {
             if Task.isCancelled { return .continuing }
             logger.error("Could not decode a stored chunk, whose frames' text is given up on: \(error.localizedDescription)")
-            try? await library.setTextState(.unreadable, forFrames: waiting.map(\.frame.id), readFrom: chunk)
+            try await library.setTextState(.unreadable, forFrames: waiting.map(\.frame.id), readFrom: chunk)
             return .continuing
         }
         // The frames of a chunk are of one display, in the order they were captured.
@@ -186,69 +186,100 @@ actor TextIndexer {
             }
             guard let next, let item = items[next.index] else {
                 // The file holds no more of the frames: they cannot be read.
-                try? await library.setTextState(.unreadable, forFrames: frames.missing.compactMap { items[$0]?.frame.id }, readFrom: chunk)
+                try await library.setTextState(.unreadable, forFrames: frames.missing.compactMap { items[$0]?.frame.id }, readFrom: chunk)
                 return .continuing
             }
-            do {
-                let reading = try await recognize { [earlier] in
-                    try await $0.read(next.pixelBuffer, after: earlier, noise: ChunkFrames.decodingNoise, limit: $1)
-                }
-                earlier = reading
-                let recognized = reading.content
-                guard !recognized.lines.isEmpty else {
-                    try await library.setNoText(forFrame: item.frame.id)
-                    continue
-                }
-                // Where the window lay on the display is known only if the display is
-                // still there; without it no line counts as the front window's.
-                let display = item.frame.displayID.map(CGDisplayBounds) ?? .null
-                let window = item.windowFrame.flatMap { display.isEmpty ? nil : CapturePipeline.unitRect(of: $0, in: display) }
-                try await library.setReading(
-                    recognized.partitioned(byFrontWindow: window).reading, forFrame: item.frame.id
-                )
-            } catch let failure as RecognitionFailure where failure.isCancellation {
-                return .continuing
-            } catch let failure as RecognitionFailure {
-                logger.notice("Could not read the text of a stored frame now: \(failure.localizedDescription)")
-                try? await library.setTextState(.unfinished, forFrame: item.frame.id)
-                return .failed
-            } catch {
-                logger.error("Could not store the text of a stored frame: \(error.localizedDescription)")
-                return .failed
+            let reading: FrameText
+            switch try await recognize(next.pixelBuffer, frameID: item.frame.id, after: earlier, noise: ChunkFrames.decodingNoise) {
+            case .read(let frame): reading = frame
+            case .skip: return .skipped(item.frame.id)
+            case .stop: return .failed
             }
+            earlier = reading
+            let recognized = reading.content
+            guard !recognized.lines.isEmpty else {
+                try await library.setNoText(forFrame: item.frame.id)
+                continue
+            }
+            // Where the window lay on the display is known only if the display is
+            // still there; without it no line counts as the front window's.
+            let display = item.frame.displayID.map(CGDisplayBounds) ?? .null
+            let window = item.windowFrame.flatMap { display.isEmpty ? nil : CapturePipeline.unitRect(of: $0, in: display) }
+            try await library.setReading(
+                recognized.partitioned(byFrontWindow: window).reading, forFrame: item.frame.id
+            )
         }
         return .continuing
     }
 
-    /// Why the text of a frame was not read.
-    private struct RecognitionFailure: LocalizedError {
-        let reason: any Error
-        /// The work was given up, which says nothing about the frame.
-        var isCancellation: Bool { reason is CancellationError }
-        var errorDescription: String? {
-            reason is TimeLimit.Exceeded ? "it took longer than the time limit" : reason.localizedDescription
+    /// The sample gives the system time to load its models before timed requests begin.
+    /// A failed preparation has not tried a frame, so it changes no frame's state.
+    private func prepare() async -> Bool {
+        guard !Task.isCancelled, !busy else { return false }
+        if !readerPrepared {
+            guard !preparationLimit.hasWorkInFlight(), !limit.hasWorkInFlight() else { return false }
+            do {
+                try await preparationLimit.run { [reader] in try await reader.prepare() }
+                readerPrepared = true
+            } catch {
+                if !Task.isCancelled { readerFailed(error, preparing: true) }
+                return false
+            }
         }
-    }
-
-    /// Has the reader get ready, without a time limit, and has the frames that another
-    /// reader read wait to be read by this one, once.
-    private func prepare() async throws {
-        guard !isPrepared else { return }
-        try await reader.prepare()
-        try await library.prepareText(for: reader.provenance)
-        isPrepared = true
-    }
-
-    /// Recognizes the text of a frame with the time limit for each request, once the reader is ready.
-    private func recognize(
-        _ work: @escaping @Sendable (any TextReader, TimeLimit.Bound) async throws -> FrameText
-    ) async throws(RecognitionFailure) -> FrameText {
+        guard !libraryPrepared else { return true }
         do {
-            try await prepare()
-            return try await work(reader, TimeLimit.Bound(duration: recognitionTimeLimit, clock: clock))
+            try await library.prepareText(for: reader.provenance)
+            libraryPrepared = true
+            return true
         } catch {
-            throw RecognitionFailure(reason: error)
+            logger.error("Could not prepare the library for reading text: \(error.localizedDescription)")
+            return false
         }
+    }
+
+    private enum Attempt {
+        case read(FrameText)
+        case skip
+        case stop
+    }
+
+    /// A timeout can be specific to one costly image. A service error, including a request
+    /// cancelled by the service itself, calls for another warm-up on the next attempt.
+    private func recognize(
+        _ buffer: CVReadOnlyPixelBuffer, frameID: Int64, after earlier: FrameText?, noise: UInt8
+    ) async throws -> Attempt {
+        guard !Task.isCancelled, !busy else { return .stop }
+        do {
+            let reading = try await reader.read(buffer, after: earlier, noise: noise, limit: limit)
+            guard !Task.isCancelled else { return .stop }
+            if reading.usedModel { queue.modelSucceeded() }
+            return .read(reading)
+        } catch {
+            guard !Task.isCancelled else { return .stop }
+            let outcome: Attempt
+            if error is TimeLimit.Exceeded {
+                // Stop this run even if the request ends just after the deadline. On a
+                // busy engine a whole backlog could otherwise take ten seconds per frame.
+                logger.notice("A text request timed out. Further frames for that reader wait until the request returns.")
+                outcome = .stop
+            } else if error is TextRecognizer.PictureFailed {
+                logger.error("Could not make a picture of the regions to read")
+                outcome = .stop
+            } else {
+                readerFailed(error, preparing: false)
+                outcome = .skip
+            }
+            try await library.setTextState(.unfinished, forFrame: frameID)
+            return outcome
+        }
+    }
+
+    private func readerFailed(_ error: any Error, preparing: Bool) {
+        readerPrepared = false
+        queue.modelFailed()
+        let failure = error as NSError
+        let stage = preparing ? "prepare" : "read a frame"
+        logger.error("Text reader could not \(stage, privacy: .public): \(failure.domain, privacy: .public) \(failure.code, privacy: .public) \(failure.localizedDescription)")
     }
 }
 

@@ -1,0 +1,274 @@
+import CoreVideo
+import Foundation
+import Testing
+@testable import App
+
+/// Model faults never make a decodable image unreadable.
+@Suite(.temporaryFolder) struct TextIndexerTests {
+    private struct Offline: Error {}
+
+    private actor Reader: TextReader {
+        let provenance: String
+        private var preparationFailures: Int
+        private var failures: [any Error]
+        private(set) var preparations = 0
+        private(set) var readings = 0
+
+        init(provenance: String = "test", preparationFailures: Int = 0, failures: [any Error]) {
+            self.provenance = provenance
+            self.preparationFailures = preparationFailures
+            self.failures = failures
+        }
+
+        func prepare() throws {
+            preparations += 1
+            if preparationFailures > 0 {
+                preparationFailures -= 1
+                throw Offline()
+            }
+        }
+
+        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) throws -> FrameText {
+            readings += 1
+            if !failures.isEmpty { throw failures.removeFirst() }
+            let line = FrameContent.Line(text: "Recovered", box: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return FrameText(content: FrameContent(lines: [line]), record: nil)
+        }
+    }
+
+    private actor PreparingReader: TextReader {
+        let provenance = "preparing"
+        let start: AsyncStream<Void>.Continuation
+        let compilation: Task<Void, Never>
+        private(set) var preparations = 0
+
+        init(start: AsyncStream<Void>.Continuation, compilation: Task<Void, Never>) {
+            self.start = start
+            self.compilation = compilation
+        }
+
+        func prepare() async {
+            preparations += 1
+            start.yield()
+            await compilation.value
+        }
+
+        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) throws -> FrameText {
+            Issue.record("The frame should still be waiting for preparation")
+            throw Offline()
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false]) func aLongPreparationCanBeLeftWithoutStartingAnother(cancel: Bool) async throws {
+        let (starts, started) = AsyncStream.makeStream(of: Void.self)
+        let (releases, release) = AsyncStream.makeStream(of: Void.self)
+        defer { release.finish() }
+        let reader = PreparingReader(start: started, compilation: Task { for await _ in releases { break } })
+        let clock = TestClock()
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+        let indexer = TextIndexer(library: library, clock: clock, reader: reader)
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
+        let image = TestImages.pixelBuffer(lines: ["Page"], width: 640, height: 360)
+        pipeline.submit(CaptureSample(pixelBuffer: image, displayID: 1, date: start))
+        await pipeline.seal()
+        for await _ in starts { break }
+        if cancel {
+            indexer.giveUpWaitingFrames()
+        } else {
+            await clock.advance(by: .seconds(120))
+        }
+        await indexer.drain()
+        #expect(!(await indexer.readWaitingFrames()))
+        #expect(await reader.preparations == 1)
+        #expect(try await library.moment(at: start, reach: 1).frame?.textState == .notRead)
+    }
+
+    /// The first request runs past its deadline and, like Vision, ignores cancellation.
+    private actor CompilingReader: TextReader {
+        let provenance = "compiling"
+        let inParallel: Bool
+        let start: AsyncStream<Void>.Continuation
+        let compilation: Task<Void, Never>
+        private(set) var calls = 0
+        private(set) var firstRequest: TimeLimit.Bound?
+
+        init(start: AsyncStream<Void>.Continuation, inParallel: Bool, compilation: Task<Void, Never>) {
+            self.inParallel = inParallel
+            self.start = start
+            self.compilation = compilation
+        }
+
+        func prepare() async throws {}
+
+        func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) async throws -> FrameText {
+            calls += 1
+            if calls == 1 {
+                firstRequest = limit
+                try await limit.run(inParallel: inParallel) { [start, compilation] in
+                    start.yield()
+                    await compilation.value
+                }
+            }
+            return FrameText(content: FrameContent(lines: []), record: nil)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false]) func aTimeoutReservesOnlyTheReaderUsedByTheRequest(inParallel: Bool) async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+        let (starts, started) = AsyncStream.makeStream(of: Void.self)
+        let (releases, release) = AsyncStream.makeStream(of: Void.self)
+        defer { release.finish() }
+        let reader = CompilingReader(start: started, inParallel: inParallel, compilation: Task { for await _ in releases { break } })
+        let clock = TestClock()
+        let indexer = TextIndexer(library: library, clock: clock, reader: reader)
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
+        let image = TestImages.pixelBuffer(lines: ["Page"], width: 640, height: 360)
+        pipeline.submit(CaptureSample(pixelBuffer: image, displayID: 1, date: start))
+        await pipeline.seal()
+        for await _ in starts { break }
+        await clock.advance(by: .seconds(10))
+        await indexer.drain()
+        #expect(try await library.moment(at: start, reach: 1).frame?.textState == .unfinished)
+
+        let second = start.addingTimeInterval(2)
+        pipeline.submit(CaptureSample(pixelBuffer: image, displayID: 1, date: second))
+        await pipeline.seal()
+        // Awaiting a drain directly would raise the new frame to the test's priority.
+        let (drains, drained) = AsyncStream.makeStream(of: Void.self)
+        Task(priority: .background) { await indexer.drain(); drained.yield() }
+        for await _ in drains { break }
+        // A frame raised mid-read can have timed out on a parallel tile even though it
+        // started on the serial reader. The other reader is available in either case.
+        #expect(await reader.calls == (inParallel ? 2 : 1))
+        #expect(try await library.moment(at: second, reach: 1).frame?.textState == (inParallel ? .read : .notRead))
+        #expect(await indexer.raise(since: start) == !inParallel)
+        indexer.lower()
+        #expect(await reader.calls == (inParallel ? 2 : 3))
+
+        let first = try #require(await reader.firstRequest)
+        #expect(first.hasWorkInFlight(inParallel: inParallel))
+        #expect(!first.hasWorkInFlight(inParallel: !inParallel))
+        release.finish()
+        while first.hasWorkInFlight(inParallel: inParallel) {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
+        #expect(await indexer.raise(since: start))
+        indexer.lower()
+        #expect(try await library.textProgress() == (read: 2, total: 2))
+        pipeline.submit(CaptureSample(pixelBuffer: image, displayID: 1, date: start.addingTimeInterval(4)))
+        await pipeline.seal()
+        Task(priority: .background) { await indexer.drain(); drained.yield() }
+        for await _ in drains { break }
+        #expect(await reader.calls == 4)
+        #expect(try await library.textProgress() == (read: 3, total: 3))
+    }
+
+    private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    private func capture(_ count: Int, reader: Reader, clock: TestClock = TestClock()) async throws -> (Library, TextIndexer) {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+        let indexer = TextIndexer(library: library, clock: clock, reader: reader)
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
+        for index in 0..<count {
+            let date = start.addingTimeInterval(Double(index) * 2)
+            pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Page \(index)"], width: 640, height: 360), displayID: 1, date: date))
+            await pipeline.seal()
+            await indexer.drain()
+        }
+        return (library, indexer)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func failureBeforeTheFirstAttemptLeavesTheFrameUntried() async throws {
+        let reader = Reader(preparationFailures: 1, failures: [])
+        let (library, indexer) = try await capture(1, reader: reader)
+        #expect(try await library.moment(at: start, reach: 1).frame?.textState == .notRead)
+        #expect(await reader.readings == 0)
+        #expect(await indexer.readWaitingFrames())
+        #expect(await reader.preparations == 2)
+        #expect(try await library.textProgress() == (read: 1, total: 1))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func repeatedFailuresDeferCaptureButSearchRetriesThePendingFramesAtOnce() async throws {
+        // A successful warm-up between failed frames does not mean the reader has recovered.
+        let reader = Reader(failures: [Offline(), Offline()])
+        let (library, indexer) = try await capture(3, reader: reader)
+        #expect(!(await indexer.readWaitingFrames()))
+        #expect(await reader.readings == 2)
+        #expect(await reader.preparations == 2)
+        #expect(try await library.moment(at: start, reach: 1).frame?.textState == .unfinished)
+        #expect(try await library.moment(at: start.addingTimeInterval(4), reach: 1).frame?.textState == .notRead)
+        #expect(await indexer.raise(since: start))
+        indexer.lower()
+        #expect(await reader.preparations == 3)
+        #expect(await reader.readings == 5)
+        #expect(try await library.textProgress() == (read: 3, total: 3))
+        #expect(try await library.moment(at: start, reach: 1).frame?.text?.passages.map(\.text) == ["Recovered"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theNextScheduledRunAfterTheDelayClearsTheBacklog() async throws {
+        let reader = Reader(failures: [Offline(), Offline()])
+        let clock = TestClock()
+        let (library, indexer) = try await capture(5, reader: reader, clock: clock)
+        #expect(!(await indexer.readWaitingFrames()))
+        #expect(await reader.readings == 2)
+        let tick = Task { try await clock.sleep(for: .seconds(4)) }
+        await clock.advance(by: .seconds(4))
+        try await tick.value
+        #expect(await indexer.readWaitingFrames())
+        #expect(await reader.readings == 7)
+        #expect(try await library.textProgress() == (read: 5, total: 5))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func oneFailedFrameDoesNotEndTheRunOrRepeatWithinIt() async throws {
+        let (library, _) = try await capture(3, reader: Reader(failures: []))
+        let other = Reader(provenance: "replacement", failures: [Offline()])
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: other)
+        #expect(!(await indexer.readWaitingFrames()))
+        #expect(await other.readings == 3)
+        #expect(try await library.textProgress() == (read: 2, total: 3))
+        #expect(await indexer.readWaitingFrames())
+        #expect(await other.readings == 4)
+        #expect(try await library.textProgress() == (read: 3, total: 3))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aTimeoutEndsTheRunEvenIfTheRequestHasAlreadyReturned() async throws {
+        let (library, _) = try await capture(3, reader: Reader(failures: []))
+        let reader = Reader(provenance: "replacement", failures: [TimeLimit.Exceeded()])
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: reader)
+        #expect(!(await indexer.readWaitingFrames()))
+        #expect(await reader.readings == 1)
+        #expect(await indexer.readWaitingFrames())
+        #expect(try await library.textProgress() == (read: 3, total: 3))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anInterruptedRereadingPreservesTheEarlierText() async throws {
+        let (library, _) = try await capture(1, reader: Reader(failures: []))
+        let other = Reader(provenance: "replacement", failures: [Offline()])
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: other)
+        #expect(!(await indexer.readWaitingFrames()))
+        let frame = try #require(try await library.moment(at: start, reach: 1).frame)
+        #expect(frame.textState == .unfinished)
+        #expect(frame.text?.passages.map(\.text) == ["Recovered"])
+        #expect(await indexer.readWaitingFrames())
+    }
+
+    @Test(.timeLimit(.minutes(1))) func slowImagesDoNotDeferTheNextFrameOrReloadTheReader() async throws {
+        let reader = Reader(failures: [TimeLimit.Exceeded(), TimeLimit.Exceeded()])
+        let (library, indexer) = try await capture(3, reader: reader)
+        #expect(await reader.preparations == 1)
+        #expect(try await library.textProgress() == (read: 1, total: 3))
+        #expect(await indexer.readWaitingFrames())
+        #expect(try await library.textProgress() == (read: 3, total: 3))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellationByTheServiceStopsTheBatchInsteadOfImmediatelyReadingTheSameFrame() async throws {
+        let reader = Reader(failures: [TimeLimit.Exceeded(), CancellationError()])
+        let (library, indexer) = try await capture(1, reader: reader)
+        #expect(!(await indexer.readWaitingFrames()))
+        #expect(await reader.readings == 2)
+        #expect(try await library.moment(at: start, reach: 1).frame?.textState == .unfinished)
+        #expect(await indexer.readWaitingFrames())
+        #expect(await reader.preparations == 2)
+    }
+}
