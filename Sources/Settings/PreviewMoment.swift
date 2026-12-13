@@ -15,6 +15,10 @@ struct PreviewMoment {
         NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:])
     }.map { Artwork(data: $0, type: "image/png") }
 
+    static func artwork(named name: String) -> Artwork? {
+        artwork?.name == name ? artwork : nil
+    }
+
     init(strings: SettingsStrings, apps: AppCatalog) {
         let place = strings(.init("Juniper Bay", comment: "A fictional place name in Settings illustrations. It is also the name of the song about the place."))
         let name = strings(.init("Mira Chen", comment: "A fictional person in Settings illustrations. Write a natural full name in your language."))
@@ -60,8 +64,7 @@ struct PreviewMoment {
                 event(InputEventRecorder.clipboardKind, 4, json(["text": place])),
                 event(InputEventRecorder.clipboardKind, 9, json(["text": address])),
             ], markers: [],
-            devices: [2: DeviceRecord(id: 2, label: MomentDescription.platformName("iPhone"))],
-            artworks: Self.artwork.map { [$0.name: $0] } ?? [:]
+            devices: [2: DeviceRecord(id: 2, label: MomentDescription.platformName("iPhone"))]
         )
         details = MomentDescription(moment, formatter: formatter, appName: apps.name(for:))
     }

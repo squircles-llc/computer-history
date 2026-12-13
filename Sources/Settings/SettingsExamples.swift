@@ -54,7 +54,7 @@ final class SettingsExamples {
     func nowPlaying() -> SettingsPreview {
         let plays = moment.details.plays
         let width: CGFloat = 360, padding: CGFloat = 12
-        let rows = plays.map { PlayView($0, width: width - 2 * padding, apps: apps) }
+        let rows = plays.map { PlayView($0, width: width - 2 * padding, apps: apps, artwork: PreviewMoment.artwork(named:)) }
         let spoken = plays.flatMap { [$0.title, $0.subtitle, $0.applicationName].compactMap { $0 } }
         return .card(column(rows), on: .moonlight, description: LocalizedText.facts(spoken), width: width, padding: padding, margin: 40)
     }

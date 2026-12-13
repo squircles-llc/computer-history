@@ -156,7 +156,6 @@ import Testing
             #expect(!fields.contains("juniper.example"))
         case .nowPlaying:
             let view = try #require(preview.descendants(ofType: PlayView.self).first)
-            #expect(view.play.artwork?.type == "image/png")
             #expect(fields.contains("Juniper Bay") && fields.contains("Mira Chen") && fields.contains("Music"))
             #expect(view.descendants(ofType: NSTextField.self).allSatisfy { $0.toolTip == nil && !$0.isSelectable })
         case .otherDevices:
@@ -166,7 +165,7 @@ import Testing
         }
     }
 
-    @Test func theMomentHasBothSidesOfTheConversationAndActionsAroundIt() {
+    @Test func theMomentHasBothSidesOfTheConversationAndActionsAroundIt() throws {
         let example = PreviewMoment(strings: .app, apps: AppCatalog())
         let info = example.details
         #expect(info.header.host == "juniper.example")
@@ -175,8 +174,10 @@ import Testing
         #expect(info.actions.map(\.isAfter) == [false, true, true, true])
         #expect(info.texts.map(\.symbolName) == ["macwindow", "selection.pin.in.out"])
         #expect(info.texts.map(\.isInPart) == [true, false])
-        #expect(info.plays.map(\.title) == ["Juniper Bay"])
-        #expect(info.plays.first?.artwork != nil)
+        #expect(info.plays.compactMap(\.title) == ["Juniper Bay"])
+        let cover = try #require(info.plays.first?.artwork)
+        #expect(PreviewMoment.artwork(named: cover)?.type == "image/png")
+        #expect(PreviewMoment.artwork(named: "missing") == nil)
         #expect(info.reported.map(\.device) == ["iPhone"])
         #expect(info.reported.first?.items.isEmpty == false)
     }
