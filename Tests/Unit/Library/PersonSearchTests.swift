@@ -123,6 +123,24 @@ import Testing
         #expect(try await library.search(SearchQuery(period: query.period, people: query.people)).isEmpty)
     }
 
+    @Test(.timeLimit(.minutes(1))) func windowTextUsesTheEarlierCallWhenTheNextPictureIsBetweenCalls() async throws {
+        let (library, device) = try await makeLibrary()
+        try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: device, startDate: date(301), endDate: date(340), resolution: 0, identifier: nil,
+            value: StateReading.encoded(WindowContentValue(bundleID: "com.example.notes", elementCount: 1)), source: "test"
+        ), text: TextReading(windowLines: ["Hawfinch"]))
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: date(325)))
+        try await library.insert(FrameRecord(id: 4, date: date(325), chunkID: 2, chunkIndex: 0, windowSpanID: 2))
+        try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
+        for from in [305.0, 330.0] {
+            try await store(Self.call(with: Self.ana, name: nil), at: from, until: from + 10, in: library, device: device)
+        }
+        var query = SearchQuery(text: "hawfinch", people: [Self.person(Self.ana)])
+        #expect(try await library.search(query).compactMap(\.frame?.id) == [2])
+        query.period = DateInterval(start: date(315), end: date(340))
+        #expect(try await library.search(query).isEmpty)
+    }
+
     @Test(.timeLimit(.minutes(1))) func eachHandleIsRecordedWithWhatTheSystemGaveWithIt() async throws {
         let (library, device) = try await makeLibrary()
         // Ana writes from her number and her address, both of one contact; Ben has the same

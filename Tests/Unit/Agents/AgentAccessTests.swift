@@ -195,6 +195,80 @@ struct AgentAccessTests {
         #expect(hidden["results"]?.array?.isEmpty == true)
     }
 
+    @Test(.timeLimit(.minutes(1))) func titlesAndWindowTextKeepTheirLastPermittedPicture() async throws {
+        let (library, location) = try await makeLibrary()
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "editor", appName: "Editor", windowTitle: "Osprey", url: "https://example.org/page",
+            displayID: 1, startDate: start, endDate: start + 8
+        ))
+        for id in 1...2 {
+            try await library.insert(FrameRecord(id: Int64(id), date: start + Double(2 * id), chunkID: 1, chunkIndex: id, windowSpanID: 1))
+        }
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: device, startDate: start + 1, endDate: start + 8, resolution: 0, identifier: nil,
+            value: StateReading.encoded(WindowContentValue(bundleID: "editor", elementCount: 1)), source: "test"
+        ), text: TextReading(windowLines: ["Hawfinch"]))
+        let search = tools(library, location, excluding: ["private"])
+        func times(_ words: String) async throws -> [String]? {
+            let results = try await search.search(["query": .string(words), "apps": ["editor"], "sites": ["example.org"]])
+            return results["results"]?.array?.compactMap { $0["time"]?.string }
+        }
+        let hidden = tools(library, location, excluding: ["editor"])
+        for term in ["osprey", "hawfinch"] {
+            let matches = try await hidden.search(["query": .string(term)])
+            #expect(matches["results"]?.array?.isEmpty == true)
+        }
+        try await addExcludedWindow(in: library, from: start, to: start + 1)
+        #expect(try await times("osprey") == [AgentTools.format(start + 4)])
+        try await addExcludedWindow(in: library, from: start + 4, to: start + 6)
+        #expect(try await times("osprey") == [AgentTools.format(start + 2)])
+        #expect(try await times("osprey hawfinch") == [AgentTools.format(start + 2)])
+        try await addExcludedWindow(in: library, from: start + 2, to: start + 4)
+        #expect(try await times("osprey") == [])
+        #expect(try await times("hawfinch") == [])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aBlockedTitleCannotHideAnEarlierInsertWithALaterDate() async throws {
+        let (library, location) = try await makeLibrary()
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "editor", appName: "Editor", windowTitle: "Osprey", url: nil,
+            displayID: 1, startDate: start, endDate: start + 8
+        ))
+        try await library.insert(FrameRecord(id: 1, date: start + 6, chunkID: 1, chunkIndex: 0, windowSpanID: 1))
+        try await library.insert(FrameRecord(id: 2, date: start + 4, chunkID: 1, chunkIndex: 1, windowSpanID: 1))
+        try await addExcludedWindow(in: library, from: start + 4, to: start + 6)
+        let matches = try await tools(library, location, excluding: ["private"]).search(["query": "osprey"])
+        #expect(matches["results"]?.array?.compactMap { $0["time"]?.string } == [AgentTools.format(start + 6)])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aTitleCanReturnToAnEarlierVisitInsideThePeriod() async throws {
+        let (library, location) = try await makeLibrary()
+        for id in 1...2 {
+            let date = start + TimeInterval(id * 10)
+            try await library.insert(frontWindow(
+                id: Int64(id), bundleID: "editor", appName: "Editor", windowTitle: "Osprey", url: nil,
+                displayID: 1, startDate: date, endDate: date + 4
+            ))
+            try await library.insert(FrameRecord(id: Int64(id), date: date + 2, chunkID: 1, chunkIndex: id, windowSpanID: Int64(id)))
+        }
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        for offset in [11.0, 21] {
+            try await library.insert(SpanRecord(
+                kind: WindowContentSource.kind, deviceID: device, startDate: start + offset, endDate: start + offset + 3,
+                resolution: 0, identifier: nil, value: StateReading.encoded(WindowContentValue(bundleID: "editor", elementCount: 1)), source: "test"
+            ), text: TextReading(windowLines: ["Hawfinch"]))
+        }
+        try await addExcludedWindow(in: library, from: start + 22, to: start + 24)
+        let search = tools(library, location, excluding: ["private"])
+        let both = try await search.search(["query": "osprey", "from": .string(LibraryLink.format(start + 12))])
+        #expect(both["results"]?.array?.compactMap { $0["time"]?.string } == [AgentTools.format(start + 12)])
+        let text = try await search.search(["query": "hawfinch"])
+        #expect(text["results"]?.array?.compactMap { $0["time"]?.string } == [AgentTools.format(start + 12)])
+        let later = try await search.search(["query": "osprey", "from": .string(LibraryLink.format(start + 13))])
+        #expect(later["results"]?.array?.isEmpty == true)
+    }
+
     @Test(.timeLimit(.minutes(1))) func bothDatesOfAPassageOmitPicturesWithAnExcludedWindowBehind() async throws {
         let (library, location) = try await makeLibrary()
         try await record(1, in: library, minutes: 0, text: "Osprey")

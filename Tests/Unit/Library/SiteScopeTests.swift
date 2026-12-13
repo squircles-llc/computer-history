@@ -87,6 +87,85 @@ import Testing
         }
     }
 
+    @Test(.timeLimit(.minutes(1))) func aNewTitleCannotBorrowThePreviousAppsPictureWhileRecording() async throws {
+        let library = try await makeLibrary()
+        try await library.insert(frontWindow(
+            id: 20, bundleID: "com.example.reader", appName: "Reader", windowTitle: "Osprey", url: "https://books.example.com/",
+            displayID: 1, startDate: date(4000), endDate: nil
+        ))
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: date(4000)))
+        try await library.insert(FrameRecord(id: 5, date: date(4001), chunkID: 2, chunkIndex: 0, windowSpanID: 20))
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: device, startDate: date(4001), endDate: nil, resolution: 0, identifier: nil,
+            value: StateReading.encoded(WindowContentValue(bundleID: "com.example.reader", elementCount: 1)), source: "test"
+        ), text: TextReading(windowLines: ["Hawfinch"]))
+        let query = SearchQuery(text: "osprey", bundleIDs: ["com.example.reader"], hosts: ["books.example.com"])
+        let content = SearchQuery(text: "osprey hawfinch", hosts: ["books.example.com"])
+        #expect(try await library.search(query).isEmpty)
+        #expect(try await library.search(content).isEmpty)
+        #expect(try await library.search(SearchQuery(text: "osprey")).isEmpty)
+        try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
+        #expect(try await library.search(query).map(\.frame?.id) == [5])
+        #expect(try await library.search(content).map(\.frame?.id) == [5])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func windowTextKeepsItsPageWhenTheNextPageOpensBeforeTheNextRead() async throws {
+        let library = try await makeLibrary()
+        let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
+        try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: device, startDate: date(1), endDate: date(1020), resolution: 0, identifier: nil,
+            value: StateReading.encoded(WindowContentValue(bundleID: "com.example.browser", elementCount: 1)), source: "test"
+        ), text: TextReading(windowLines: ["Warbler"]))
+        var query = SearchQuery(text: "warbler", hosts: ["www.example.org"])
+        #expect(try await library.search(query).map(\.frame?.id) == [1])
+        query.period = DateInterval(start: date(11), end: date(1020))
+        #expect(try await library.search(query).isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theNextDisplaysOldStillDoesNotHideWindowTextOnTheFirstDisplay() async throws {
+        let library = try await makeLibrary()
+        let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
+        try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: device, startDate: date(3001), endDate: date(4100), resolution: 0, identifier: nil,
+            value: StateReading.encoded(WindowContentValue(bundleID: "com.example.browser", elementCount: 1)), source: "test"
+        ), text: TextReading(windowLines: ["Kingfisher"]))
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 2, width: 10, height: 10, startDate: date(900)))
+        try await library.insert(FrameRecord(id: 5, date: date(900), chunkID: 2, chunkIndex: 0, windowSpanID: nil))
+        try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
+        try await library.insert(frontWindow(
+            id: 20, bundleID: "com.example.notes", appName: "Notes", windowTitle: "Draft", url: nil,
+            displayID: 2, startDate: date(4000), endDate: nil
+        ))
+        var query = SearchQuery(text: "kingfisher", hosts: ["www.example.org"], period: DateInterval(start: date(3000), end: date(4100)))
+        #expect(try await library.search(query).compactMap(\.frame?.id) == [4])
+        query.period = DateInterval(start: date(3011), end: date(4100))
+        #expect(try await library.search(query).isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aWindowSeenOnlyBehindAnotherUsesItsActualVisit() async throws {
+        let library = try await makeLibrary()
+        let device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")
+        let other = WindowValue(bundleID: "com.example.reader", applicationName: "Reader", title: "Osprey", displayID: 1, isFront: false)
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.windowKind, deviceID: device, startDate: date(4), endDate: date(300), resolution: 0,
+            identifier: nil, value: StateReading.encoded(other), source: "test"
+        ))
+        let query = SearchQuery(text: "osprey")
+        #expect(try await library.search(query).compactMap(\.frame?.id) == [1])
+        // The search now names a window with its own visit in front. It
+        // cannot substitute the other app's frame while that visit is open.
+        try await library.insert(frontWindow(
+            id: 20, bundleID: "com.example.reader", appName: "Reader", windowTitle: "Osprey", url: nil,
+            displayID: 1, startDate: date(4000), endDate: nil
+        ))
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: date(4000)))
+        try await library.insert(FrameRecord(id: 5, date: date(4001), chunkID: 2, chunkIndex: 0, windowSpanID: 20))
+        #expect(try await library.search(query).isEmpty)
+        let earlier = SearchQuery(text: "osprey", period: DateInterval(start: date(4), end: date(300)))
+        #expect(try await library.search(earlier).compactMap(\.frame?.id) == [1])
+    }
+
     @Test(.timeLimit(.minutes(1))) func sitesAreListedMostRecentlyInFrontFirst() async throws {
         let library = try await makeLibrary()
         try await library.save(SiteRecord(host: "news.example.net", icon: Data([1, 2, 3]), checkedDate: start))
