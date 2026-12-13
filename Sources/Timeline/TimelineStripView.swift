@@ -22,17 +22,22 @@ import QuartzCore
 final class TimelineStripView: NSView {
     var layout: TimelineLayout {
         get { track.layout }
-        set {
-            // Offsets count from the start of the timeline, which a new layout may move.
-            let moment = track.layout.date(at: playheadOffset)
-            preservingPlayheadOffset { track.layout = newValue }
-            place(at: newValue.offset(for: moment))
+        set { setLayout(newValue, followingPresent: false) }
+    }
+
+    /// Resizing the document and placing the playhead are one move. A new layout
+    /// can move the start, so preserve a date, not an offset, away from Now.
+    func setLayout(_ layout: TimelineLayout, followingPresent: Bool) {
+        let date = track.layout.date(at: playheadOffset)
+        let offset = followingPresent ? layout.duration : layout.offset(for: date)
+        updateGeometry(at: offset, as: followingPresent ? .clock : .continuous) {
+            track.layout = layout
         }
     }
 
     var pointsPerSecond: CGFloat {
         get { track.pointsPerSecond }
-        set { preservingPlayheadOffset { track.pointsPerSecond = newValue } }
+        set { updateGeometry(at: playheadOffset) { track.pointsPerSecond = newValue } }
     }
 
     /// The offset under the playhead, at the horizontal center of the view. Setting it
@@ -232,7 +237,7 @@ final class TimelineStripView: NSView {
     private func updateGeometry() {
         // Half the visible width of empty track at each end lets both ends reach the playhead.
         if track.leadingInset != bounds.width / 2 || extent.frame.height != bounds.height {
-            preservingPlayheadOffset { track.leadingInset = bounds.width / 2 }
+            updateGeometry(at: playheadOffset) { track.leadingInset = bounds.width / 2 }
         }
     }
 
@@ -271,17 +276,15 @@ final class TimelineStripView: NSView {
         scrollView.reflectScrolledClipView(clipView)
     }
 
-    /// Runs a change to the track's geometry and scrolls so the same moment stays under
-    /// the playhead afterwards.
-    private func preservingPlayheadOffset(_ change: () -> Void) {
-        let offset = playheadOffset
+    /// Runs a change to the track's geometry and places the playhead afterwards.
+    private func updateGeometry(at offset: TimeInterval, as move: TimelineTrackView.Move = .continuous, _ change: () -> Void) {
         // Resizing the content makes the scroll view adjust its position, which must not
         // be taken for the user scrolling: the position means another moment until it is
         // restored below.
         isScrollingProgrammatically = true
         change()
         extent.setFrameSize(NSSize(width: track.contentWidth, height: bounds.height))
-        place(at: offset)
+        place(at: offset, as: move)
         placeGapButtons()
     }
 

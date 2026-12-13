@@ -132,6 +132,9 @@ import Testing
         #expect(shapes.shapes.map(\.tint) == Self.tints)
         #expect(shapes.shapes.map(\.bars.count) == [3, 3, 3])
         #expect(shapes.shapes[1].bars[0] == CGRect(x: 40, y: 18, width: 36, height: 8))
+        glass.extendLastBar(to: 51)
+        #expect(shapes.shapes[2].bars.last == CGRect(x: 320, y: 18, width: 51, height: 8))
+        #expect(shapes.shapes[2].bars.first?.width == 36)
         // SwiftUI draws them: its view holds the system's glass.
         func holdsBackdrop(_ layer: CALayer) -> Bool {
             NSStringFromClass(type(of: layer)) == "CABackdropLayer" || (layer.sublayers ?? []).contains(where: holdsBackdrop)

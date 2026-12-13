@@ -47,7 +47,9 @@ import Testing
 
     /// The overlay's contents over frames recorded at the times given, in a window that is
     /// never shown. Each window is on record from its first frame to its last.
-    private func makeOverlay(_ frames: [Recorded], width: CGFloat = 1920, system: SystemSources = .test()) async throws -> Overlay {
+    private func makeOverlay(
+        _ frames: [Recorded], width: CGFloat = 1920, system: SystemSources = .test(), wallTime: @escaping () -> Date = Date.init
+    ) async throws -> Overlay {
         let directory = TemporaryFolder.current.appending(path: "TimelineMomentTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "TimelineMomentTests-\(UUID().uuidString)")))
@@ -74,7 +76,9 @@ import Testing
         await indexer.drain()
 
         let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
-        let controller = TimelineViewController(services: services, toasts: ToastPresenter(motion: .test, screen: { nil }, orderIn: { _ in }))
+        let controller = TimelineViewController(
+            services: services, toasts: ToastPresenter(motion: .test, screen: { nil }, orderIn: { _ in }), wallTime: wallTime
+        )
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1080), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentViewController = controller
@@ -290,6 +294,138 @@ import Testing
         await overlay.controller.refreshPresent(at: end + 6)
         #expect(strip.layout.end == end + 6)
         #expect(abs(strip.layout.date(at: strip.playheadOffset).timeIntervalSince(end) + 12) < 0.1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theFirstRecordingAndItsMarkerAppearOnAnEmptyTimeline() async throws {
+        let overlay = try await makeOverlay([])
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .present)
+        let strip = overlay.strip
+        let start = strip.layout.end + 20
+        await overlay.controller.refreshPresent(at: start)
+        #expect(strip.layout.isEmpty && strip.markerOffsets.isEmpty)
+        try await overlay.library.insert(frontWindow(
+            id: 1, bundleID: "com.example.editor", appName: "Editor", windowTitle: nil, url: nil,
+            displayID: 1, startDate: start + 1, endDate: nil
+        ))
+        try await overlay.library.addMarker(at: start + 2)
+        await overlay.controller.refreshPresent(at: start + 10)
+        #expect(strip.layout.spans.first?.appName == "Editor")
+        #expect(abs(strip.layout.duration - 9) < 0.001)
+        #expect(strip.markerOffsets == [1])
+    }
+
+    /// A late wake does not delay the next second. A jump to a time after a clock
+    /// change and a tick then share one end, even when the wall clock goes back.
+    @Test(.timeLimit(.minutes(1))) func aClockChangeDoesNotStopTheEndOrMoveTheNextDeadline() async throws {
+        final class Wall { var date = Date() }
+        let wall = Wall()
+        let clock = TestClock()
+        let overlay = try await makeOverlay(
+            [Recorded(secondsAgo: 900), Recorded(secondsAgo: 5)], system: .test(clock: clock), wallTime: { wall.date }
+        )
+        defer { overlay.close() }
+        let controller = overlay.controller
+        let strip = overlay.strip
+        await controller.prepare(on: nil, opening: .present)
+        controller.didOpen(isVisible: true)
+        await clock.advance(by: .milliseconds(1750))
+        while strip.layout.end < wall.date + 1.75 { try await Task.sleep(for: .milliseconds(10)) }
+        wall.date += 3600
+        let forward = wall.date
+        controller.show(forward)
+        await controller.settle()
+        #expect(strip.layout.end == forward)
+        wall.date -= 7200
+        // The clock is at 1.75 s. Wake at 2 s, even with a late previous refresh.
+        let wake = Task { try await clock.sleep(for: .milliseconds(250)) }
+        await clock.advance(by: .milliseconds(250))
+        wake.cancel()
+        while strip.layout.end < forward + 0.25 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(strip.layout.end == forward + 0.25)
+        #expect(overlay.timeButton.title == "Now")
+        await controller.refreshPresent(at: wall.date)
+        #expect(strip.layout.end == forward + 0.25)
+    }
+
+    /// A marker at Now can move the end while a destination loads an older stretch.
+    /// Both changes must survive, regardless of which read finishes first.
+    @Test(.timeLimit(.minutes(1))) func aMarkerAndAnEarlierDestinationKeepBothEnds() async throws {
+        final class Wall { var date = Date() }
+        let wall = Wall()
+        let age: TimeInterval = 40 * 86_400
+        let overlay = try await makeOverlay([
+            Recorded(secondsAgo: age + 10), Recorded(secondsAgo: age), Recorded(secondsAgo: 5, window: 2)
+        ], wallTime: { wall.date })
+        defer { overlay.close() }
+        let controller = overlay.controller
+        await controller.prepare(on: nil, opening: .present)
+        controller.didOpen(isVisible: false)
+        let destination = overlay.date(secondsAgo: age + 5)
+        wall.date += 30
+        controller.toggleMarker()
+        controller.show(destination)
+        await controller.settle()
+        let strip = overlay.strip
+        while strip.layout.end < wall.date { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(abs(strip.layout.date(at: strip.playheadOffset).timeIntervalSince(destination)) < 0.001)
+        #expect(controller.shownPicture?.frame.id == 1)
+    }
+
+    /// The content is translated at Now. The same bar grows, and at a coarse zoom
+    /// several changes together have to make a pixel before the drawing moves.
+    @Test(.timeLimit(.minutes(1))) func theClockExtendsTheBarWithoutLayingOutTheStripAgain() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 5)])
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .present)
+        let strip = overlay.strip
+        let track = try #require(overlay.views.compactMap { $0 as? TimelineTrackView }.first)
+        let content = try #require(track.subviews.first)
+        let glass = try #require(content.subviews.compactMap { $0 as? TimelineBarGlass }.first)
+        let end = strip.layout.end
+        track.layoutContentIfNeeded()
+        let initialWidth = try #require(glass.bars.last?.width)
+        await overlay.controller.refreshPresent(at: end + 1)
+        track.layoutContentIfNeeded()
+        let width = try #require(glass.bars.last?.width)
+        #expect(abs(width - initialWidth - strip.pointsPerSecond) < 0.001)
+        #expect(abs((content.layer?.sublayerTransform.m41 ?? .nan) + strip.pointsPerSecond) < 0.001)
+
+        strip.pointsPerSecond = 0.047
+        track.layoutContentIfNeeded()
+        let before = glass.bars
+        await overlay.controller.refreshPresent(at: end + 2)
+        track.layoutContentIfNeeded()
+        #expect(glass.bars == before)
+        #expect(content.layer?.sublayerTransform.m41 == 0)
+        await overlay.controller.refreshPresent(at: end + 31)
+        track.layoutContentIfNeeded()
+        #expect(glass.bars != before)
+        #expect(abs(strip.playheadOffset - strip.layout.duration) < 0.001)
+        #expect(abs((content.layer?.sublayerTransform.m41 ?? .nan) + 30 * strip.pointsPerSecond) < 0.001)
+    }
+
+    /// Growing beyond the laid-out stretch changes nothing in it. Scrolling back
+    /// to the end must then draw the new part of the recording.
+    @Test(.timeLimit(.minutes(1))) func scrollingToAnEndThatGrewOffScreenShowsTheWholeBar() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 3600), Recorded(secondsAgo: 5)])
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 1800)))
+        let strip = overlay.strip
+        let track = try #require(overlay.views.compactMap { $0 as? TimelineTrackView }.first)
+        let content = try #require(track.subviews.first)
+        let glass = try #require(content.subviews.compactMap { $0 as? TimelineBarGlass }.first)
+        track.layoutContentIfNeeded()
+        let before = glass.bars
+        let end = strip.layout.end + 90
+        await overlay.controller.refreshPresent(at: end)
+        track.layoutContentIfNeeded()
+        #expect(glass.bars == before)
+        strip.playheadOffset = strip.layout.duration
+        track.layoutContentIfNeeded()
+        let bar = try #require(glass.bars.last)
+        #expect(abs(bar.minX + bar.width + content.frame.minX + 1 - strip.bounds.midX) < 0.001)
+        #expect(strip.layout.spans.last?.end == end)
     }
 
     @Test(.timeLimit(.minutes(1))) func theClockRunsOnlyWhileTheOpenOverlayCanBeSeen() async throws {

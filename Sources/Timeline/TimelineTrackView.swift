@@ -27,10 +27,11 @@ import AppKit
 final class TimelineTrackView: NSView {
     var layout = TimelineLayout() {
         didSet {
+            guard isContentValid, layout.extendedFrom == oldValue.end else { return invalidateContent() }
             // A growing end outside the laid-out stretch leaves the picture as it is.
-            if layout.extendedFrom == oldValue.end, layout.start == oldValue.start,
-               contentX(for: oldValue.duration) > content.frame.width + Self.barOverhang { return }
-            invalidateContent()
+            guard !layout.isEmpty, contentX(for: oldValue.duration) <= content.frame.width + Self.barOverhang else { return }
+            revealScale()
+            if layout.gaps.last?.upperBound != layout.duration { extendLastBar() }
         }
     }
     var pointsPerSecond: CGFloat = 8 { didSet { invalidateContent() } }
@@ -162,6 +163,8 @@ final class TimelineTrackView: NSView {
     private var isContentValid = false
     /// The scale's ticks, each at its own height.
     private let scaleView = PictureView()
+    /// The scale is drawn through the end of the content. Only the part up to Now shows.
+    private let scaleClip = NSView()
     /// The playhead tick, and the ticks settling behind it.
     private let raisedView = PictureView()
     /// The tick the raised view shows as the playhead tick.
@@ -190,7 +193,9 @@ final class TimelineTrackView: NSView {
         scaleView.drawContent = { [weak self] in self?.drawScale() }
         raisedView.drawContent = { [weak self] in self?.drawRaisedTicks() }
         // The ticks pass behind the glass bars, and the icons stand on them.
-        for subview in [scaleView, raisedView, barView, iconHolder] { content.addSubview(subview) }
+        scaleClip.clipsToBounds = true
+        scaleClip.addSubview(scaleView)
+        for subview in [scaleClip, raisedView, barView, iconHolder] { content.addSubview(subview) }
         content.wantsLayer = true
         addSubview(content)
     }
@@ -202,6 +207,8 @@ final class TimelineTrackView: NSView {
     enum Move {
         /// Through everything on the way: the ticks it passes leave their trail.
         case continuous
+        /// The present moved. No ticks were passed by a gesture or playback.
+        case clock
         /// At once: nothing on the way is passed, and no tick is raised for it.
         case jump
         /// At once, as `jump`, while the drawing stays where it is, or at most
@@ -214,6 +221,14 @@ final class TimelineTrackView: NSView {
         switch move {
         case .continuous:
             break
+        case .clock:
+            scrollX = x
+            // Keep the exact time in the scroll view. At a coarse zoom the drawing
+            // can stay put until the changes since the last translation add to a pixel.
+            if isContentValid, let layer = content.layer,
+               abs(contentMargin - visibleMinX - layer.sublayerTransform.m41) < pixel { return }
+            wake.reset()
+            shownPlayheadTick = nil
         case .jump:
             endWake()
         case .jumpLeavingDrawing:
@@ -339,6 +354,7 @@ final class TimelineTrackView: NSView {
         for subview in [barView, iconHolder] { subview.frame = content.bounds }
         // The scale's picture is no taller than its tallest tick.
         scaleView.frame = NSRect(x: 0, y: 0, width: content.bounds.width, height: Self.majorTickHeight)
+        revealScale()
         scaleView.needsDisplay = true
         layoutBars()
         placeIcons()
@@ -346,7 +362,32 @@ final class TimelineTrackView: NSView {
         followMiddle()
     }
 
+    private var pixel: CGFloat { 1 / (window?.backingScaleFactor ?? 1) }
+
     // MARK: Bars
+
+    /// A new frame or a growing gap does not move any earlier bars. When the same
+    /// session continues, extend only its bar, adding its icon when it first fits.
+    private func extendLastBar() {
+        guard let span = layout.spans.last, let index = bars.indices.last, bars[index].span.id == span.id else {
+            // A very short recording can start beyond the tick it will reach.
+            return invalidateContent()
+        }
+        let endX = contentX(for: layout.duration)
+        guard endX - bars[index].endX >= pixel else { return }
+        bars[index].span = span
+        bars[index].endX = endX
+        if !bars[index].hasIcon, showsIcon(for: span) {
+            bars[index].hasIcon = true
+            addIcon(for: span)
+        }
+        barView.extendLastBar(to: rect(of: bars[index], from: 0, to: content.frame.width).width)
+        placeIcon(for: bars[index])
+    }
+
+    private func showsIcon(for span: TimelineLayout.Span) -> Bool {
+        CGFloat(span.duration) * pointsPerSecond >= Self.iconSize + 10
+    }
 
     /// The sessions in the content.
     private func barsInContent() -> [Bar] {
@@ -385,7 +426,7 @@ final class TimelineTrackView: NSView {
             // The first recording can also be a single moment, with no preceding pause.
             let beginsTimeline = span.ordinal == 0 && span.offset == 0
             guard endX > startX || ((isFirst || beginsTimeline) && startX == high) else { return nil }
-            return Bar(span: span, startX: startX, endX: endX, hasIcon: CGFloat(span.duration) * pointsPerSecond >= Self.iconSize + 10)
+            return Bar(span: span, startX: startX, endX: endX, hasIcon: showsIcon(for: span))
         }
     }
 
@@ -428,11 +469,15 @@ final class TimelineTrackView: NSView {
         }
         for bar in bars {
             guard bar.hasIcon, iconViews[bar.span.id] == nil else { continue }
-            let view = spareIconViews.popLast() ?? makeIconView()
-            iconViews[bar.span.id] = (view, bar.span.bundleID)
-            view.image = catalog.icon(for: bar.span.bundleID)
-            view.isHidden = false
+            addIcon(for: bar.span)
         }
+    }
+
+    private func addIcon(for span: TimelineLayout.Span) {
+        let view = spareIconViews.popLast() ?? makeIconView()
+        iconViews[span.id] = (view, span.bundleID)
+        view.image = catalog.icon(for: span.bundleID)
+        view.isHidden = false
     }
 
     private func makeIconView() -> NSImageView {
@@ -446,17 +491,19 @@ final class TimelineTrackView: NSView {
     /// beyond the view, as near to it as the part of its bar in view allows. That part
     /// changes with the scroll position, so this follows it.
     private func placeIcons() {
+        for bar in bars where bar.hasIcon { placeIcon(for: bar) }
+    }
+
+    private func placeIcon(for bar: Bar) {
         let visible = visibleMinX
-        for bar in bars where bar.hasIcon {
-            guard let view = iconViews[bar.span.id]?.view else { continue }
-            let part = rect(of: bar, from: visible, to: visible + bounds.width)
-            let centerX = min(
-                max(contentX(for: bar.span.offset + bar.span.duration / 2), part.minX + Self.iconSize / 2 + 2),
-                part.maxX - Self.iconSize / 2 - 2
-            )
-            let origin = NSPoint(x: centerX - Self.iconSize / 2, y: bounds.midY - Self.iconSize / 2)
-            if view.frame.origin != origin { view.setFrameOrigin(origin) }
-        }
+        guard let view = iconViews[bar.span.id]?.view else { return }
+        let part = rect(of: bar, from: visible, to: visible + bounds.width)
+        let centerX = min(
+            max(contentX(for: bar.span.offset + bar.span.duration / 2), part.minX + Self.iconSize / 2 + 2),
+            part.maxX - Self.iconSize / 2 - 2
+        )
+        let origin = NSPoint(x: centerX - Self.iconSize / 2, y: bounds.midY - Self.iconSize / 2)
+        if view.frame.origin != origin { view.setFrameOrigin(origin) }
     }
 
     // MARK: Scale
@@ -479,6 +526,15 @@ final class TimelineTrackView: NSView {
         (0.2 + 0.3 * tick.prominence) * tick.opacity
     }
 
+    /// Reveal complete ticks as the clock advances without drawing the scale again.
+    private func revealScale() {
+        let edge = scale.lastTick(through: layout.end).map { contentX(for: $0.timeIntervalSince(layout.start)) + Self.tickWidth } ?? 0
+        let width = layout.isEmpty ? 0 : min(max(0, edge), content.bounds.width)
+        if scaleClip.frame.width != width {
+            scaleClip.setFrameSize(NSSize(width: width, height: Self.majorTickHeight))
+        }
+    }
+
     /// A scale of tick marks rising from the bottom edge, like the ruler of a dial. Each
     /// tick stands at a fixed moment of clock time (see `TimelineScale`); coarser ticks are
     /// taller and stronger. The scale runs evenly along the whole timeline, through
@@ -486,10 +542,10 @@ final class TimelineTrackView: NSView {
     /// stand taller for a while are drawn over these by the raised view.
     private func drawScale() {
         let from = max(TimeInterval((contentOrigin - leadingInset) / pointsPerSecond), 0)
-        let to = min(TimeInterval((contentOrigin + content.frame.width - leadingInset) / pointsPerSecond), layout.duration)
+        let to = TimeInterval((contentOrigin + content.frame.width - leadingInset) / pointsPerSecond)
         guard from <= to else { return }
         let marked = markerTicks
-        for tick in scale.ticks(from: layout.date(at: from), to: layout.date(at: to)) {
+        for tick in scale.ticks(from: layout.start + from, to: layout.start + to) {
             if marked.contains(tick.date) {
                 MarkerSymbol.color.setFill()
             } else {
@@ -497,7 +553,7 @@ final class TimelineTrackView: NSView {
             }
             // Flush with the bottom edge: the ticks grow out of the bar's boundary.
             NSRect(
-                x: contentX(for: layout.offset(for: tick.date)) - Self.tickWidth / 2, y: 0,
+                x: contentX(for: tick.date.timeIntervalSince(layout.start)) - Self.tickWidth / 2, y: 0,
                 width: Self.tickWidth, height: Self.height(of: tick)
             ).fill()
         }

@@ -160,7 +160,32 @@ final class TimelineBarGlass: NSView {
         placeElements()
     }
 
+    /// The same session is still in front. Its two layers alone need to grow.
+    func extendLastBar(to width: CGFloat) {
+        guard let index = bars.indices.last, bars[index].width != width else { return }
+        bars[index].width = width
+        guard usesElements else { return placeShapes() }
+        let bar = bars[index]
+        guard let element = elements[bar.id] else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        place(element, for: bar)
+        CATransaction.commit()
+    }
+
     // MARK: Elements
+
+    private func place(_ element: Element, for bar: Bar) {
+        // The glass's layers count from the top left.
+        let y = ((bounds.height - barHeight) / 2).rounded()
+        let frame = CGRect(x: bar.minX, y: y, width: bar.width, height: barHeight)
+        let radius = TimelineBarShapes.cornerRadius(of: frame, pixelsPerPoint: pixelsPerPoint)
+        guard element.shape.frame != frame || element.shape.cornerRadius != radius else { return }
+        for layer in [element.shape, element.tint] {
+            layer.frame = frame
+            layer.cornerRadius = radius
+        }
+    }
 
     /// Gives every bar whose tint the glass holds its two elements, at the bar's place.
     private func placeElements() {
@@ -178,8 +203,6 @@ final class TimelineBarGlass: NSView {
             spareElements[element.color, default: []].append(element)
             elements[id] = nil
         }
-        // The glass's layers count from the top left.
-        let y = ((bounds.height - barHeight) / 2).rounded()
         var holders: [NSColor: CALayer] = [:]
         for tint in layers.tints { holders[tint.color] = tint.elements }
         for bar in bars {
@@ -198,14 +221,7 @@ final class TimelineBarGlass: NSView {
                 }
                 elements[bar.id] = element
             }
-            guard let element else { continue }
-            let frame = CGRect(x: bar.minX, y: y, width: bar.width, height: barHeight)
-            let radius = TimelineBarShapes.cornerRadius(of: frame, pixelsPerPoint: pixelsPerPoint)
-            guard element.shape.frame != frame || element.shape.cornerRadius != radius else { continue }
-            for layer in [element.shape, element.tint] {
-                layer.frame = frame
-                layer.cornerRadius = radius
-            }
+            if let element { place(element, for: bar) }
         }
         // The tints from the lowest layer up, in the order the bars first show them, as
         // SwiftUI stacks one shape for each tint: the same bars give the same picture

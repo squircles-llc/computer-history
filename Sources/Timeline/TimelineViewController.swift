@@ -134,6 +134,8 @@ final class TimelineViewController: NSViewController {
 
     private var layout = TimelineLayout()
     private var now: Date { layout.end }
+    private let wallTime: () -> Date
+    private var presentDate: () -> Date
     /// The present follows the wall clock while the overlay is visible and the display awake.
     private var presentUpdates: Task<Void, Never>?
     var isFollowingPresent: Bool { presentUpdates != nil }
@@ -204,7 +206,9 @@ final class TimelineViewController: NSViewController {
     /// Height of the band along the bottom that holds the timeline and every floating control.
     private static let controlsHeight: CGFloat = 120
 
-    init(services: AppServices, toasts: ToastPresenter) {
+    init(services: AppServices, toasts: ToastPresenter, wallTime: @escaping () -> Date = Date.init) {
+        self.wallTime = wallTime
+        presentDate = wallTime
         self.services = services
         self.toasts = toasts
         frameView = FrameView(clock: services.clock, readText: services.readPictureText)
@@ -474,7 +478,8 @@ final class TimelineViewController: NSViewController {
         let resumedDate = isResuming && !isAtNow ? layout.date(at: playheadOffset) : nil
         // Opening at the present, the controls are matched to the screen while the timeline loads.
         if resumedDate == nil, opening == .present || isResuming { adaptToPresent() }
-        let openingDate = Date()
+        presentDate = Self.timelineClock(on: services.clock, wallTime: wallTime)
+        let openingDate = presentDate()
         await reloadLayout(through: openingDate, loadingBefore: isResuming ? nil : openingDate)
         if case .moment(let date) = opening, date < loadedStart { await loadEarlier(until: date) }
         if !isResuming {
@@ -562,16 +567,29 @@ final class TimelineViewController: NSViewController {
         followPresent(on: services.clock)
     }
 
-    /// Count from the wall time once, then use elapsed time so that ticks cannot
-    /// accumulate a delay or turn the timeline back when the clock is set back.
+    /// Every way to reach the present uses this clock while the overlay is open. A
+    /// forward clock change takes effect at once and becomes the new starting point.
+    /// Setting the clock back does not move the end back or stop its advance.
+    private static func timelineClock<C: Clock>(on clock: C, wallTime: @escaping () -> Date) -> () -> Date where C.Duration == Duration {
+        var instant = clock.now
+        var date = wallTime()
+        return {
+            let latest = clock.now
+            date = max(wallTime(), date + instant.duration(to: latest) / .seconds(1))
+            instant = latest
+            return date
+        }
+    }
+
     private func followPresent<C: Clock>(on clock: C) where C.Duration == Duration {
         let start = clock.now
-        let date = max(now, Date())
         presentUpdates = Task { [weak self] in
             while !Task.isCancelled {
-                let elapsed = start.duration(to: clock.now)
-                await self?.refreshPresent(at: date + elapsed / .seconds(1))
-                let next = clock.now.advanced(by: .seconds(1))
+                guard let date = self?.presentDate() else { return }
+                await self?.refreshPresent(at: date)
+                // Read time and coalescing can delay a tick, never the ones after it.
+                let seconds = start.duration(to: clock.now).components.seconds
+                let next = start.advanced(by: .seconds(seconds + 1))
                 guard (try? await clock.sleep(until: next, tolerance: .milliseconds(100))) != nil else { return }
             }
         }
@@ -580,32 +598,43 @@ final class TimelineViewController: NSViewController {
     /// Let a gesture finish on its own geometry. Read the position after the library
     /// answers, since a scroll, a jump or playback may have moved it in the meantime.
     func refreshPresent(at date: Date) async {
-        guard !stripView.isMoving, !isZooming, earlierLoad == nil else { return }
+        guard date > now, !stripView.isMoving, !isZooming, earlierLoad == nil else { return }
         await reloadLayout(through: date, advancing: true)
     }
 
     /// A new stretch reaches back from the last recording before its boundary. Counting
     /// from the boundary itself could leave the whole stretch inside a long pause.
     private func reloadLayout(through date: Date, loadingBefore boundary: Date? = nil, advancing: Bool = false) async {
+        let wasOpen = isOpen
         let previousEnd = now
         let previousStart = loadedStart
         var start = previousStart
         var complete = hasLoadedEverything
-        let next: TimelineLayout?
+        var end = date
+        var next: TimelineLayout?
         do {
             if let boundary {
                 let latest = try await services.library.lastFrontWindowDate(before: boundary)
                 start = (latest ?? boundary).addingTimeInterval(-Self.loadingInterval)
                 complete = latest == nil
             }
-            next = try await TimelineLayout.load(
-                from: services.library, since: start, through: date, extending: advancing && !hasLoadFailed ? layout : nil
-            )
+            // A jump back and a marker at Now can extend opposite ends concurrently.
+            // Whichever finishes second must cover both. A clock tick can simply wait.
+            repeat {
+                if isOpen, !advancing {
+                    start = min(start, loadedStart)
+                    end = max(end, now)
+                    complete = complete || hasLoadedEverything
+                }
+                next = try await TimelineLayout.load(
+                    from: services.library, since: start, through: end, extending: advancing && !hasLoadFailed ? layout : nil
+                )
+            } while isOpen && !advancing && !Task.isCancelled && (start > loadedStart || end < now)
         } catch {
             next = nil
         }
-        guard !Task.isCancelled, previousStart == loadedStart, !isOpen || date >= now else { return }
-        if advancing, previousEnd != now || stripView.isMoving || isZooming || earlierLoad != nil { return }
+        guard !Task.isCancelled, wasOpen == isOpen else { return }
+        if advancing, previousStart != loadedStart || previousEnd != now || stripView.isMoving || isZooming || earlierLoad != nil { return }
         guard let next else {
             // An empty timeline would say that nothing was recorded.
             hasLoadFailed = true
@@ -621,14 +650,9 @@ final class TimelineViewController: NSViewController {
         let oldStart = layout.start
         let oldPause = layout.gap(containing: playheadOffset)
         layout = next
-        stripView.layout = layout
-        if followsNow {
-            playheadOffset = layout.duration
-            stripView.playheadOffset = playheadOffset
-        } else {
-            playheadOffset = stripView.playheadOffset
-        }
-        if !advancing || oldStart != layout.start { await reloadMarkers() }
+        stripView.setLayout(layout, followingPresent: followsNow)
+        playheadOffset = followsNow ? layout.duration : stripView.playheadOffset
+        if !advancing || (oldStart != layout.start && !layout.isEmpty) { await reloadMarkers() }
         guard advancing, !isAtNow else { return }
         let pause = layout.gap(containing: playheadOffset)
         if oldPause != pause { showPause(pause) }
@@ -639,7 +663,11 @@ final class TimelineViewController: NSViewController {
 
     private func reloadMarkers() async {
         // A marker from before the loaded recordings has no place on this timeline yet.
-        markerDates = (try? await services.library.markerDates(from: max(loadedStart, layout.start), to: now)) ?? []
+        if layout.isEmpty {
+            markerDates = []
+        } else {
+            markerDates = (try? await services.library.markerDates(from: max(loadedStart, layout.start), to: now)) ?? []
+        }
         stripView.markerOffsets = markerDates.map { layout.offset(for: $0) }
     }
 
@@ -1069,7 +1097,7 @@ final class TimelineViewController: NSViewController {
             if let displayID {
                 brightness = await services.capture.withNewestImage(of: displayID, measure)
             }
-            if brightness == nil, let frame = try? await services.library.frame(at: Date()),
+            if brightness == nil, let frame = try? await services.library.frame(at: presentDate()),
                let image = try? await services.imageProvider.image(for: frame) {
                 brightness = measure(image)
             }
@@ -1535,7 +1563,7 @@ final class TimelineViewController: NSViewController {
             // one were read again toggles back.
             do {
                 if isAtNow {
-                    let date = Date()
+                    let date = presentDate()
                     try await library.addMarker(at: date)
                     change = .added(date)
                 } else {
@@ -1611,7 +1639,7 @@ final class TimelineViewController: NSViewController {
     /// A request for the present makes what was recorded up to it readable at once.
     private func extendToPresent() async {
         await services.capture.sealForViewing()
-        await reloadLayout(through: Date())
+        await reloadLayout(through: presentDate())
     }
 
     @objc private func copyImage() {
@@ -1750,7 +1778,7 @@ final class TimelineViewController: NSViewController {
         let controller = DateJumpViewController(
             // The chooser reaches the present, which has moved on since the timeline was loaded;
             // a time after the timeline's end extends it (`go(to:)`).
-            library: services.library, date: layout.date(at: playheadOffset), now: Date(), calendar: .current
+            library: services.library, date: layout.date(at: playheadOffset), now: presentDate(), calendar: .current
         )
         controller.onJump = { [weak self] in self?.jump(to: $0) }
         datePopover.show(controller, relativeTo: playbackControls.time.bounds, of: playbackControls.time, preferredEdge: .maxY)

@@ -18,6 +18,21 @@ import Testing
         #expect(ticks.contains { $0.date == tick && $0.opacity >= 0.5 })
     }
 
+    /// Extending the scale reveals the same ticks as drawing it anew. A moment can be
+    /// nearer its next tick while that tick is still in the future.
+    @Test func theScaleEndsAtTheLastCompleteTick() throws {
+        let second = Date(timeIntervalSince1970: 1_800_000_000)
+        for zone in [utc, try #require(TimeZone(identifier: "Asia/Kolkata"))] {
+            for zoom in [8.0, 2.0, 0.047, 0.02] {
+                let scale = TimelineScale(pointsPerSecond: zoom, timeZone: zone)
+                for date in [second - 0.01, second, second + 0.9] {
+                    let ticks = scale.ticks(from: second - 900, to: date)
+                    #expect(scale.lastTick(through: date) == ticks.last?.date)
+                }
+            }
+        }
+    }
+
     /// Moments closer together than a step share a tick; zooming in separates them.
     @Test func nearbyMomentsShareATickUntilZoomedIn() {
         let first = Date(timeIntervalSince1970: 1_000_001), second = Date(timeIntervalSince1970: 1_000_002)

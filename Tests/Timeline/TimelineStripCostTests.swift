@@ -2,7 +2,7 @@ import AppKit
 import Testing
 @testable import App
 
-/// What the timeline's strip costs the main thread when it is laid out again: at a jump
+/// What the timeline costs the main thread as time passes at Now, at a jump
 /// across a pause and at each step of a zoom, zoomed out so that a screen holds most of a
 /// day of short sessions. Prints the median of each; it measures and does not judge, so it
 /// runs only when `STRIP_MEASUREMENT_RUNS` says how many times. Run it in a Release build.
@@ -37,7 +37,7 @@ struct TimelineStripCostTests {
     /// 18 hours of sessions of 20 s to 5 min among six apps, a pause of 6 h, and 18 hours
     /// more, in a strip as wide as a 5K display's points. The pause is wider than the
     /// stretch laid out beyond the view, so a jump across it lays the bars out again.
-    private func makeStrip() async throws -> (TimelineStripView, NSWindow, pause: ClosedRange<TimeInterval>) {
+    private func makeStrip(recordingIn library: Library? = nil) async throws -> (TimelineStripView, NSWindow, pause: ClosedRange<TimeInterval>) {
         let start = Date(timeIntervalSinceReferenceDate: 0)
         let apps = Self.apps
         var random = SystemRandomNumberGenerator.Seeded(seed: 7)
@@ -49,11 +49,13 @@ struct TimelineStripCostTests {
                 let end = min(time + Double(random.next() % 280 + 20), range.upperBound)
                 windows.append(frontWindow(
                     id: Int64(windows.count + 1), bundleID: apps[Int(random.next() % 6)], appName: "App", windowTitle: nil, url: nil,
-                    displayID: 1, startDate: start.addingTimeInterval(time), endDate: start.addingTimeInterval(end)
+                    displayID: 1, startDate: start.addingTimeInterval(time),
+                    endDate: library != nil && end == pause.upperBound + 64_800 ? nil : start.addingTimeInterval(end)
                 ))
                 time = end
             }
         }
+        if let library, let last = windows.last { try await library.insert(last) }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 2560, height: 44), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 2560, height: 44), motion: .test)
@@ -107,6 +109,33 @@ struct TimelineStripCostTests {
     private func report(_ name: String, _ costs: [Cost]) {
         func median(_ values: [Double]) -> String { String(format: "%.2f", values.sorted()[values.count / 2]) }
         print("STRIP \(name), \(costs.count) times, median ms: total \(median(costs.map(\.total))) (change \(median(costs.map(\.change))), track \(median(costs.map(\.track))), layout pass \(median(costs.map(\.layoutPass))), display \(median(costs.map(\.display)))), max total \(String(format: "%.2f", costs.map(\.total).max() ?? 0))")
+    }
+
+    /// Each sample starts when the new layout reaches the main thread. The recording
+    /// keeps growing at Now, first at the usual zoom and then with most of a day in view.
+    @Test(.timeLimit(.minutes(5))) func timePassingAtNow() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Recording")))
+        let (strip, window, _) = try await makeStrip(recordingIn: library)
+        defer { window.close() }
+        let track = try #require(strip.subviews.compactMap { $0 as? TimelineTrackView }.first)
+        for zoom in [8.0, 0.047] {
+            strip.pointsPerSecond = zoom
+            strip.playheadOffset = strip.layout.duration
+            await track.barsMade()
+            _ = measure(window, track) {}
+            var costs: [Cost] = []
+            for _ in 0..<Self.runs {
+                let next = try await TimelineLayout.load(
+                    from: library, since: strip.layout.start, through: strip.layout.end + 1, extending: strip.layout
+                )
+                try #require(next.extendedFrom == strip.layout.end)
+                costs.append(measure(window, track) {
+                    strip.setLayout(next, followingPresent: true)
+                })
+            }
+            #expect(abs(strip.playheadOffset - strip.layout.duration) < 0.001)
+            report("second at Now, \(zoom) points per second", costs)
+        }
     }
 
     @Test(.timeLimit(.minutes(5))) func aJumpAcrossAPause() async throws {

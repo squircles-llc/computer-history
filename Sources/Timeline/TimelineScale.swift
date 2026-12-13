@@ -48,9 +48,19 @@ nonisolated struct TimelineScale {
         return Date(timeIntervalSince1970: ((date.timeIntervalSince1970 + zoneOffset) / step).rounded() * step - zoneOffset)
     }
 
+    private var finestLevel: Int? { Self.intervals.firstIndex { $0 * pointsPerSecond >= Self.minimumSpacing } }
+
+    /// The last tick the scale can show without showing part of a future tick.
+    func lastTick(through date: Date) -> Date? {
+        guard let finest = finestLevel else { return nil }
+        let step = Self.intervals[finest]
+        let zoneOffset = TimeInterval(timeZone.secondsFromGMT(for: date))
+        return Date(timeIntervalSince1970: ((date.timeIntervalSince1970 + zoneOffset) / step).rounded(.down) * step - zoneOffset)
+    }
+
     /// The ticks between two dates, in order.
     func ticks(from start: Date, to end: Date) -> [Tick] {
-        guard let finest = Self.intervals.firstIndex(where: { $0 * pointsPerSecond >= Self.minimumSpacing }), start <= end
+        guard let finest = finestLevel, start <= end
         else { return [] }
         // Counting in local clock time puts hour and day ticks on the hour and at midnight.
         let zoneOffset = TimeInterval(timeZone.secondsFromGMT(for: start))

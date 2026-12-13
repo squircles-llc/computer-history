@@ -46,6 +46,8 @@ nonisolated struct TimelineLayout {
     private(set) var duration: TimeInterval = 0
 
     var end: Date { start.addingTimeInterval(duration) }
+    /// A timeline consisting entirely of a pause still has a scale and room for markers.
+    var isEmpty: Bool { duration == 0 && spans.isEmpty }
     /// When the final bar or gap alone grew, how far the drawing already reaches.
     private(set) var extendedFrom: Date?
 
@@ -147,7 +149,7 @@ nonisolated struct TimelineLayout {
         if var layout = previous, now >= layout.end, now < layout.nextGap,
            try library.timelineContinues(from: layout.end, to: now, with: layout.continuing) {
             layout.extendedFrom = layout.end
-            if layout.duration == 0, layout.spans.isEmpty {
+            if layout.isEmpty {
                 layout.start = now
             } else if let last = layout.gaps.last, last.upperBound == layout.duration {
                 layout.gaps[layout.gaps.count - 1] = last.lowerBound...now.timeIntervalSince(layout.start)
