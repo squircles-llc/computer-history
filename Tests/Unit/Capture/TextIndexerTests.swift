@@ -180,6 +180,41 @@ import Testing
         return (library, indexer)
     }
 
+    @Test(.timeLimit(.minutes(1))) func nextReaderBatchRestoresSearchAfterATransientCleanupFailure() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library"))
+        let library = try Library(location: location, commitInterval: nil)
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: Reader(failures: []))
+        try await library.prepareText(for: "test")
+        let kept = Library.orderLength + 1
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.sealChunk(id: 1, frameCount: kept, byteCount: 0)
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "editor", appName: "Editor", windowTitle: "Journal", url: nil, displayID: 1, startDate: start, endDate: nil
+        ))
+        // Shorter passages rank ahead of the final one. If detached entries
+        // still take places, they can fill the entire order without a result.
+        for index in 1...kept {
+            let id = Int64(index)
+            try await library.insert(FrameRecord(
+                id: id, date: start.addingTimeInterval(Double(index)), chunkID: 1, chunkIndex: index - 1, windowSpanID: 1
+            ))
+            let text = index == kept ? "A single lapwing standing by the water at the far end of the field" : "lapwing \(index)"
+            try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: text)]), forFrame: id)
+        }
+        try await library.commit()
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try database.execute("CREATE TRIGGER refuse BEFORE DELETE ON passage BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        for id in 1..<kept { try await library.setNoText(forFrame: Int64(id)) }
+        try await library.commit()
+        #expect(await indexer.readWaitingFrames())
+        #expect(try database.query("SELECT COUNT(*) FROM entry WHERE passageID IS NOT NULL") { $0.integer(0) } == [Int64(kept)])
+        try database.execute("DROP TRIGGER refuse")
+        #expect(await indexer.readWaitingFrames())
+        #expect(try database.query("SELECT COUNT(*) FROM entry WHERE passageID IS NOT NULL") { $0.integer(0) } == [1])
+        #expect(try await library.search(SearchQuery(text: "lapwing")).compactMap(\.frame?.id) == [Int64(kept)])
+        try await library.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func lastFrameOnAnUnchangedDisplayCanBeReadAfterFiveMinutes() async throws {
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
         let reader = Reader(failures: [Offline()])

@@ -143,13 +143,21 @@ actor TextIndexer {
     private func readWaitingFrames(limit: Int, batch: FrameWorkQueue<Job>.Batch, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
         // The reader is made ready first: that is when frames read by another reader start to wait.
         guard await prepare() else { return .failed }
+        let outcome: FrameWorkQueue<Job>.BatchOutcome
         do {
-            return try await readBatch(limit: limit, batch: batch, shouldStop: shouldStop)
+            outcome = try await readBatch(limit: limit, batch: batch, shouldStop: shouldStop)
         } catch {
             // A failed state write leaves the same frame waiting. Do not select it again in this run.
             logger.error("Could not read or store the text state of stored frames: \(error.localizedDescription)")
-            return .failed
+            outcome = .failed
         }
+        // The text that frames read again showed before goes once for the batch.
+        do {
+            try await library.deleteReplacedText()
+        } catch {
+            logger.error("Could not delete the text that frames read again showed before: \(error.localizedDescription)")
+        }
+        return outcome
     }
 
     private struct Interrupted: Sendable {

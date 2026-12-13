@@ -53,7 +53,7 @@ actor Library {
     /// Possible orphans only. Recheck references at commit in case the same text
     /// was used again, an edit rolled back, or a recording was removed meanwhile.
     private var replacedReadings = Set<Int64>()
-    /// After a failure let background indexing retry, without accumulating IDs
+    /// After a failure let the reader or background indexing retry, without accumulating IDs
     /// or trying the same failing deletion on each recording commit.
     private var needsTextRecovery = false
     private let logger = Logger(subsystem: "Library", category: "Library")
@@ -2049,7 +2049,7 @@ actor Library {
             try? reconcilePictureVectors()
             throw error
         }
-        deleteReplacedText()
+        removeDetachedReadings()
         if checkpointIfDue && database.logPageCount >= Self.checkpointPageCount {
             // COMMIT has already succeeded. A maintenance failure cannot roll it back.
             do { try database.checkpoint() }
@@ -2482,9 +2482,16 @@ actor Library {
         "(SELECT relativePath FROM chunk WHERE chunk.id = frame.chunkID) = \(path)"
     }
 
+    /// Finish a batch before the next search. Detached entries could otherwise
+    /// take places in the ranked results until the next background indexing pass.
+    func deleteReplacedText() async throws {
+        if needsTextRecovery { await recoverReplacedText(atLaunch: false) }
+        if !replacedReadings.isEmpty { try commit() }
+    }
+
     /// Cleanup can run out of disk space and roll back even an outer transaction.
     /// Commit captures first, then remove the values they replaced.
-    private func deleteReplacedText() {
+    private func removeDetachedReadings() {
         guard !replacedReadings.isEmpty else { return }
         let removalsBeforeCleanup = entryRemovalCount
         defer { replacedReadings.removeAll() }
@@ -2521,7 +2528,7 @@ actor Library {
                 ) { $0.integer(0) }
                 replacedReadings.formUnion(detached)
                 // An open capture transaction does this itself after commit.
-                if database.isAutocommit { deleteReplacedText() }
+                if database.isAutocommit { removeDetachedReadings() }
                 cursor = end
                 await Task.yield()
             }
