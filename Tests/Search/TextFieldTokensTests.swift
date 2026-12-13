@@ -91,6 +91,22 @@ import Testing
         return words.map { CGFloat($0.max()! + 1) / CGFloat(scale) }
     }
 
+    @Test func aLongNameEndsInAnEllipsisAndKeepsItsFullAccessibilityLabel() throws {
+        try #require(TextFieldTokens.isAvailable)
+        let field = SearchPanelView.makeField()
+        field.frame = NSRect(x: 0, y: 0, width: 400, height: 30)
+        let name = "Mira Catherine Chen Smith"
+        TextFieldTokens.set([.init(key: "person", title: name, image: Self.images["picture"] ?? nil, accessibilityLabel: name)], in: field)
+        let text = field.attributedStringValue
+        let attachment = try #require(text.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment)
+        let cell = try #require(attachment.attachmentCell as? NSTextAttachmentCell)
+        let title = cell.attributedStringValue
+        let paragraph = try #require(title.attribute(.paragraphStyle, at: title.length - 1, effectiveRange: nil) as? NSParagraphStyle)
+        #expect(paragraph.lineBreakMode == .byTruncatingTail)
+        #expect(cell.accessibilityLabel() == name)
+        #expect(TextFieldTokens.keys(in: field) == ["person"])
+    }
+
     /// VoiceOver hears each token with the kind of thing it keeps the search to, while the
     /// field is shown and while it is typed in.
     @Test func eachTokenHasItsKindInItsAccessibilityLabel() throws {

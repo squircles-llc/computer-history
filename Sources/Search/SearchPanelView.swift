@@ -87,6 +87,9 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         field.drawsBackground = false
         field.focusRingType = .none
         field.usesSingleLineMode = true
+        // AppKit caps a token’s width even in an empty field. Its title inherits
+        // the field’s line break mode, which otherwise cuts through a letter.
+        field.lineBreakMode = .byTruncatingTail
         return field
     }
     private let glass = NSGlassEffectView()
