@@ -1,5 +1,6 @@
 # Settings: every page, the search, each list of apps empty and with apps, the sheet that
 # adds apps, every state of a permission, of a model and of the preparing for search.
+# Set STAGE_ARGUMENTS="-stageReduceMotion YES" to check the still forms of Screen and Shortcuts.
 # The app gives the stage its actions a moment after it launches.
 wait 3
 apps excluded
@@ -193,13 +194,15 @@ wait 2
 shot acknowledgments
 settings shortcuts
 film open-with-scroll 9
-wait 0.65
+wait 0.5
 shot shortcuts-hover
-wait 1.4
+wait 0.56
+shot shortcuts-held
+wait 0.75
 shot shortcuts
-wait 2.8
+wait 2.65
 shot shortcuts-return
-wait 2.8
+wait 2.40
 shot shortcuts-rest
 wait 1.6
 shortcut marker other
