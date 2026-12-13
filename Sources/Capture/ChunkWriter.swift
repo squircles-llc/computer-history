@@ -24,7 +24,7 @@ import VideoToolbox
 /// stored, nothing more is stored and every call fails: the movie holds the frames before
 /// it, without a gap.
 nonisolated final class ChunkWriter {
-    enum Failure: Error {
+    enum Failure: Error, Equatable {
         /// The compression session could not be made or set up, with VideoToolbox's status.
         case session(OSStatus)
         /// A frame could not be encoded, with VideoToolbox's status.
@@ -40,30 +40,29 @@ nonisolated final class ChunkWriter {
     private let session: VTCompressionSession
     private let writer: AVAssetWriter
     /// What the session gives, in order, for `storing`.
-    private let given: AsyncStream<Given>.Continuation
+    private let given: AsyncStream<Frame>.Continuation
     /// Stores what the session gives, as it is given, until `given` ends.
     private let storing: Task<Void, Never>
-    /// What `storing` has done.
+    /// The encoder and the file can each fail while the other is still working.
     private let stored = OSAllocatedUnfairLock(initialState: Stored())
 
-    /// What the session gives for a frame handed to it.
-    private enum Given: Sendable {
-        case frame(CMReadySampleBuffer<CMSampleBuffer.DynamicContent>)
-        /// The frame could not be encoded.
-        case failure(Failure)
-    }
+    typealias Frame = CMReadySampleBuffer<CMSampleBuffer.DynamicContent>
 
     private struct Stored: Sendable {
         /// How many frames are stored in the movie: the first ones handed to the encoder.
         var count = 0
-        /// Why the first frame that is not stored was not: from there on nothing is stored.
-        var failure: (any Error)?
-        /// The status of the first frame the session did not take: no frame is handed over
-        /// after it, and those it took before are stored.
-        var rejection: OSStatus?
+        private(set) var failure: (any Error)?
+
+        /// A later failure, including one while finishing, must not hide the first report.
+        mutating func fail(_ error: any Error) {
+            if failure == nil { failure = error }
+        }
     }
 
-    init(url: URL, width: Int, height: Int) async throws {
+    init(
+        url: URL, width: Int, height: Int,
+        store: @escaping @Sendable (AVAssetWriterInput.SampleBufferReceiver, Frame) async throws -> Void = { try await $0.append($1) }
+    ) async throws {
         self.url = url
         self.width = width
         self.height = height
@@ -115,19 +114,17 @@ nonisolated final class ChunkWriter {
             VTCompressionSessionInvalidate(session)
             throw error
         }
-        let (frames, given) = AsyncStream.makeStream(of: Given.self)
+        let (frames, given) = AsyncStream.makeStream(of: Frame.self)
         self.given = given
         storing = Task { [stored] in
-            for await item in frames where stored.withLock({ $0.failure == nil }) {
-                do {
-                    switch item {
-                    case .frame(let frame): try await receiver.append(frame)
-                    case .failure(let failure): throw failure
-                    }
+            do {
+                for await frame in frames {
+                    try await store(receiver, frame)
                     stored.withLock { $0.count += 1 }
-                } catch {
-                    stored.withLock { $0.failure = error }
                 }
+            } catch {
+                stored.withLock { $0.fail(error) }
+                given.finish()
             }
             receiver.finish()
         }
@@ -138,48 +135,65 @@ nonisolated final class ChunkWriter {
         VTCompressionSessionInvalidate(session)
     }
 
-    /// Hands a frame to the encoder, which gives it to be stored once it is encoded, and
-    /// returns the frame's index.
-    /// - Throws: When an earlier frame could not be encoded or stored, or this one not handed
-    ///   over: the movie then holds only the frames before the first that failed.
+    /// Each frame the session accepts uses one index, even if encoding it fails.
+    /// Returns the index only if no failure has been reported. A failure reported
+    /// after this call returns is seen by the next append or by `finish()`.
     func append(_ pixelBuffer: CVReadOnlyPixelBuffer) async throws -> Int {
-        try failIfAnyFailed()
-        let time = CMTime(value: CMTimeValue(frameCount), timescale: ChunkRecord.frameRate)
-        let duration = CMTime(value: 1, timescale: ChunkRecord.frameRate)
-        let (session, given) = (session, given)
-        // The session takes the frame at once, unless its encoder holds as many as it can:
-        // then the call waits for it (`AssetThread`).
-        let status = await AssetThread.writing.run {
+        try await append { session, time, duration, output in
             pixelBuffer.withUnsafeBuffer { buffer in
                 VTCompressionSessionEncodeFrame(
-                    session, imageBuffer: buffer, presentationTimeStamp: time, duration: duration, frameProperties: nil, infoFlagsOut: nil
-                ) { status, _, sample in
-                    // The session hands the encoded frame over and changes it no more.
-                    nonisolated(unsafe) let sample = sample
-                    if status == noErr, let frame = Self.ready(sample) {
-                        given.yield(.frame(frame))
-                    } else {
-                        given.yield(.failure(.encoding(status == noErr ? kVTVideoEncoderMalfunctionErr : status)))
-                    }
-                }
+                    session, imageBuffer: buffer, presentationTimeStamp: time, duration: duration, frameProperties: nil, infoFlagsOut: nil,
+                    outputHandler: output
+                )
             }
         }
-        if status != noErr {
-            stored.withLock { $0.rejection = $0.rejection ?? status }
-            throw Failure.encoding(status)
-        }
-        defer { frameCount += 1 }
-        return frameCount
     }
 
-    private static func ready(_ sample: sending CMSampleBuffer?) -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent>? {
+    /// The session can give a frame back before the call returns or after it.
+    func append(encoding encode: (VTCompressionSession, CMTime, CMTime, @escaping VTCompressionOutputHandler) -> OSStatus) async throws -> Int {
+        let index = frameCount
+        let time = CMTime(value: CMTimeValue(index), timescale: ChunkRecord.frameRate)
+        let duration = CMTime(value: 1, timescale: ChunkRecord.frameRate)
+        // The session takes the frame at once, unless its encoder holds as many as it can:
+        // then the call waits for it (`AssetThread`).
+        try await AssetThread.writing.run {
+            try failIfAnyFailed()
+            let status = encode(session, time, duration) { [given, stored] status, _, sample in
+                // The session hands the encoded frame over and changes it no more.
+                nonisolated(unsafe) let sample = sample
+                if status == noErr, let frame = Self.ready(sample) {
+                    given.yield(frame)
+                } else {
+                    // Callbacks arrive in order. Stop submissions now and end the stream
+                    // here, so all earlier frames still drain and no later one is stored.
+                    let failure = Failure.encoding(status == noErr ? kVTVideoEncoderMalfunctionErr : status)
+                    stored.withLock { $0.fail(failure) }
+                    given.finish()
+                }
+            }
+            if status == noErr {
+                frameCount += 1
+            } else {
+                // A rejected submission can precede the callbacks of accepted frames.
+                // Leave the stream open for those callbacks until finish().
+                stored.withLock { $0.fail(Failure.encoding(status)) }
+            }
+        }
+        try failIfAnyFailed()
+        return index
+    }
+
+    private static func ready(_ sample: sending CMSampleBuffer?) -> Frame? {
         guard let sample else { return nil }
         return CMReadySampleBuffer(unsafeBuffer: sample)
     }
 
     private func failIfAnyFailed() throws {
-        if let failure = stored.withLock({ $0.failure ?? $0.rejection.map(Failure.encoding) }) { throw failure }
-        if writer.status == .failed { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+        let writeFailure = writer.status == .failed ? writer.error ?? CocoaError(.fileWriteUnknown) : nil
+        try stored.withLock { state in
+            if let writeFailure { state.fail(writeFailure) }
+            if let failure = state.failure { throw failure }
+        }
     }
 
     /// Finishes the movie and returns its size in bytes.
@@ -191,12 +205,12 @@ nonisolated final class ChunkWriter {
         let completed = await AssetThread.writing.run { [session] in
             VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
         }
-        if completed != noErr { given.yield(.failure(.encoding(completed))) }
+        if completed != noErr { stored.withLock { $0.fail(Failure.encoding(completed)) } }
         VTCompressionSessionInvalidate(session)
         // Every frame is given by now; the input is finished once they are stored.
         given.finish()
         await storing.value
-        let (storedCount, failure) = stored.withLock { ($0.count, $0.failure ?? $0.rejection.map(Failure.encoding)) }
+        let (storedCount, failure) = stored.withLock { ($0.count, $0.failure) }
         if writer.status == .writing {
             // The movie ends after the last frame stored, so that its length counts them.
             // Ending the session waits for the writer to take every frame (`AssetThread`).

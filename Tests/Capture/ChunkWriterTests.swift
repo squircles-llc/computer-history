@@ -1,10 +1,125 @@
+import AVFoundation
 import CoreVideo
 import Foundation
 import IOSurface
 import Testing
+import VideoToolbox
 @testable import App
 
 @Suite(.temporaryFolder) struct ChunkWriterTests {
+    enum FailureAt: CaseIterable {
+        case submission, callbackDuringSubmission, callbackAfterSubmission, droppedFrame
+        case callbackDuringNextRejection, callbackDuringNextAcceptance
+
+        var submitted: Int {
+            switch self {
+            case .submission: 3
+            case .callbackDuringNextAcceptance: 5
+            default: 4
+            }
+        }
+    }
+
+    /// Hold the first file write. A later failure must stop submissions before that write
+    /// resumes, while every good frame ahead of the failure still belongs in the movie.
+    @Test(.timeLimit(.minutes(1)), arguments: FailureAt.allCases)
+    func encodingFailureStopsSubmissionsWhileEarlierFramesDrain(_ failureAt: FailureAt) async throws {
+        let url = TemporaryFolder.current.appending(path: "ChunkWriterTests-\(UUID().uuidString).mov")
+        let gate = TestSuspension()
+        defer { gate.release() }
+        let writer = try await ChunkWriter(url: url, width: 640, height: 360) { receiver, frame in
+            await gate.suspendOnce()
+            try await receiver.append(frame)
+        }
+        for index in 0..<3 {
+            let frame = TestImages.pixelBuffer(lines: ["Frame \(index)"], width: 640, height: 360)
+            #expect(try await writer.append(frame) == index)
+        }
+        let status: OSStatus = failureAt == .droppedFrame ? kVTVideoEncoderMalfunctionErr : kVTVideoEncoderNotAvailableNowErr
+        let failure = ChunkWriter.Failure.encoding(status)
+        var later: VTCompressionOutputHandler?
+        do {
+            let index = try await writer.append { session, time, duration, output in
+                #expect(time == CMTime(value: 3, timescale: ChunkRecord.frameRate))
+                #expect(duration == CMTime(value: 1, timescale: ChunkRecord.frameRate))
+                // A rejection can precede callbacks. A callback must follow the earlier ones.
+                if failureAt == .submission { return status }
+                #expect(VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid) == noErr)
+                if failureAt == .droppedFrame {
+                    output(noErr, .frameDropped, nil)
+                } else if failureAt == .callbackDuringSubmission {
+                    output(status, [], nil)
+                } else {
+                    later = output
+                }
+                return noErr
+            }
+            #expect(index == 3)
+            let report = try #require(later)
+            if failureAt == .callbackAfterSubmission {
+                report(status, [], nil)
+            } else {
+                // The next call is in flight when the previous frame fails. Neither a
+                // second error nor a successful callback may change the result.
+                let next = TestImages.pixelBuffer(lines: ["Later"], width: 640, height: 360)
+                await #expect(throws: failure) {
+                    _ = try await writer.append { session, time, duration, output in
+                        report(status, [], nil)
+                        if failureAt == .callbackDuringNextRejection { return kVTInvalidSessionErr }
+                        return next.withUnsafeBuffer { buffer in
+                            VTCompressionSessionEncodeFrame(
+                                session, imageBuffer: buffer, presentationTimeStamp: time, duration: duration, frameProperties: nil,
+                                infoFlagsOut: nil, outputHandler: output
+                            )
+                        }
+                    }
+                }
+            }
+        } catch let error as ChunkWriter.Failure {
+            #expect(later == nil)
+            #expect(error == failure)
+        }
+        #expect(writer.frameCount == failureAt.submitted)
+        await #expect(throws: failure) {
+            _ = try await writer.append { _, _, _, _ in
+                Issue.record("A frame reached the encoder after a failure")
+                return kVTInvalidSessionErr
+            }
+        }
+        #expect(writer.frameCount == failureAt.submitted)
+        gate.release()
+        await #expect(throws: failure) { _ = try await writer.finish() }
+        try await checkFirstThreeFrames(at: url)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFailedWriteEndsTheMovieBeforeTheFailedFrame() async throws {
+        let url = TemporaryFolder.current.appending(path: "ChunkWriterTests-\(UUID().uuidString).mov")
+        let gate = TestSuspension()
+        defer { gate.release() }
+        let writer = try await ChunkWriter(url: url, width: 640, height: 360) { receiver, frame in
+            await gate.suspendOnce()
+            if frame.presentationTimeStamp == CMTime(value: 3, timescale: ChunkRecord.frameRate) {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            try await receiver.append(frame)
+        }
+        for index in 0..<5 {
+            _ = try await writer.append(TestImages.pixelBuffer(lines: ["Frame \(index)"], width: 640, height: 360))
+        }
+        gate.release()
+        await #expect(throws: CocoaError(.fileWriteOutOfSpace)) { _ = try await writer.finish() }
+        try await checkFirstThreeFrames(at: url)
+    }
+
+    private func checkFirstThreeFrames(at url: URL) async throws {
+        #expect(await ChunkRecovery.measure(url).frameCount == 3)
+        let frames = try await ChunkFrames([0, 1, 2, 3, 4], ofChunkAt: url)
+        var indexes: [Int] = []
+        while let frame = try await frames.next() { indexes.append(frame.index) }
+        #expect(indexes == [0, 1, 2])
+        #expect(frames.missing == [3, 4])
+    }
+
     /// Captured frames are surfaces of the capture stream, which has only a few and stops
     /// delivering when none is free. So the writer must let go of earlier frames without
     /// waiting for later ones.
