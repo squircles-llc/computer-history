@@ -23,6 +23,14 @@ nonisolated struct ImportedFact: Sendable, Equatable {
     /// The app it is about, for leaving out apps the user has excluded.
     var app: App = .none
 
+    /// A call with an end after a pause began must wait too. Its complete span
+    /// can be stored only once the time of resumption is known.
+    func reaches(_ boundary: Date) -> Bool {
+        if date >= boundary { return true }
+        if case .shared(_, _, _, let duration?) = change { return date.addingTimeInterval(duration) > boundary }
+        return false
+    }
+
     enum App: Sendable, Equatable {
         /// It is not about an app.
         case none

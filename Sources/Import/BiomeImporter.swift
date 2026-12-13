@@ -281,8 +281,6 @@ actor BiomeImporter {
                     """
                 )
             }
-            // What was read before the pause began and holds still ends where it began.
-            if let since = pauses.ongoingSince { try await library.cutImportedStates(at: since, revision: revision) }
         } catch is CancellationError {
             return reports
         } catch {
@@ -304,7 +302,7 @@ actor BiomeImporter {
     /// Stores a run of records of a file with the file's new place.
     private func flush(
         _ records: inout [ImportBatch.Record], of file: (source: String, folder: String, name: String, deviceID: Int64), readTo recordCount: Int,
-        pauses: [DateInterval], turnedOff: [DateInterval], revision: Int, into report: inout StreamReport
+        pauses: RecordingPauses, turnedOff: [DateInterval], revision: Int, into report: inout StreamReport
     ) async throws {
         try library.importRevision.check(revision)
         let batch = ImportBatch(
@@ -422,7 +420,7 @@ actor BiomeImporter {
                 fault = error
                 break
             }
-            if let waitingFrom, let date = fact?.date, date >= waitingFrom {
+            if let waitingFrom, fact?.reaches(waitingFrom) == true {
                 isWaiting = true
                 break
             }
@@ -483,13 +481,13 @@ actor BiomeImporter {
                 records.append(ImportBatch.Record(offset: record.offset, length: record.length, fact: fact, excludedAt: exclusion?.start))
             }
             if records.count >= Self.batchSize {
-                try await flush(&records, of: file, readTo: index, pauses: pauses.ended, turnedOff: turnedOff, revision: revision, into: &report)
+                try await flush(&records, of: file, readTo: index, pauses: pauses, turnedOff: turnedOff, revision: revision, into: &report)
             }
         }
         // The closing entry is read with the records: the file is not read again.
         if fault == nil, !isWaiting { index = segment.readCount }
         if index > readCount {
-            try await flush(&records, of: file, readTo: index, pauses: pauses.ended, turnedOff: turnedOff, revision: revision, into: &report)
+            try await flush(&records, of: file, readTo: index, pauses: pauses, turnedOff: turnedOff, revision: revision, into: &report)
         }
         if let fault { throw fault }
         return isWaiting

@@ -1273,6 +1273,172 @@ import Testing
         ))
     }
 
+    @Test func upgradingRestoresTheOriginOfEachUnambiguousContinuation() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "PausedOrigins-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, through: "appExclusionIntervals", device: mac)
+            let id = try #require(try database.query("SELECT id FROM device WHERE identifier = ?", [mac.identifier]) { $0.integer(0) }.first)
+            try database.run(
+                "INSERT INTO importSegment (id, source, folder, name, deviceID, recordCount) VALUES (1, ?, 'local', '1', ?, 1)",
+                BiomeStream.focusMode.source, id
+            )
+            for (i, start) in [20.0, 30, 40, 50, 60].enumerated() {
+                let paused = !i.isMultiple(of: 2)
+                try database.run(
+                    """
+                    INSERT INTO span (id, kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
+                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, randomblob(16))
+                    """,
+                    i + 1, paused ? SpanRecord.unavailableKind : SpanRecord.focusKind, id, at(start), at(start + 10),
+                    paused ? ActivityRecorder.logIdentifier : "Focus", paused ? #"{"reason":"paused"}"# : "{}",
+                    paused ? "ActivityRecorder" : BiomeStream.focusMode.source
+                )
+            }
+            try database.run("INSERT INTO importOrigin (segmentID, offset, length, spanID) VALUES (1, 10, 20, 1)")
+        }
+        let library = try Library(location: location, device: mac)
+        let report = try #require(try await library.reportedDevices().first)
+        #expect(report.interval == DateInterval(start: at(20), end: at(70)))
+        #expect(report.recordCount == 1)
+        let database = try SQLiteDatabase.beside(library)
+        #expect(try database.query("SELECT spanID FROM importOrigin ORDER BY spanID") { $0.integer(0) } == [1, 3, 5])
+        try database.execute("PRAGMA foreign_keys = ON; DELETE FROM span WHERE id = 1")
+        #expect(try database.query("SELECT spanID FROM importOrigin ORDER BY spanID") { $0.integer(0) } == [3, 5])
+        #expect(try await library.reportedDevices().first?.interval == DateInterval(start: at(40), end: at(70)))
+    }
+
+    @Test func aPassInterruptedAfterItsFirstBatchLeavesNothingOpenInsideAPause() async throws {
+        let setup = try makeSetup()
+        let library = setup.library
+        let id = try await library.deviceID(identifier: mac.identifier, model: mac.model)
+        let pause = try await notRecording(library, from: at(30), to: nil, reason: ActivityRecorder.pausedReason)
+        let fact = ImportedFact(
+            change: .begin(kind: SpanRecord.focusKind, identifier: "mode", value: "{}", endsOthersExactly: true),
+            date: at(20)
+        )
+        let batch = ImportBatch(
+            source: BiomeStream.focusMode.source, folder: "local", segment: "1", deviceID: id, recordCount: 1,
+            records: [.init(offset: 0, length: 1, fact: fact)], pauses: try await library.recordingPauses(deviceID: id)
+        )
+        _ = try await library.store(batch, revision: library.importRevision.current)
+        #expect(try await spans(library, SpanRecord.focusKind).map(\.endDate) == [at(30)])
+        try await library.endSpan(id: pause, at: at(40), resolution: 0)
+        _ = await setup.importer.read()
+        #expect(try await spans(library, SpanRecord.focusKind).map(\.endDate) == [at(30), nil])
+    }
+
+    @Test func extendingAPausePreservesAStateThatHadBeenCutAtTheCheckpoint() async throws {
+        let setup = try makeSetup()
+        let id = try await setup.library.deviceID(identifier: mac.identifier, model: mac.model)
+        try await notRecording(setup.library, from: at(30), to: at(40), reason: ActivityRecorder.pausedReason)
+        try setup.fixture.write([Fixture.focus("5A5A5A5A-0000-0000-0000-000000000001", starting: true, at: at(20))], to: .focusMode)
+        _ = await setup.importer.read()
+        #expect(try await spans(setup.library, SpanRecord.focusKind).map(\.startDate) == [at(20), at(40)])
+        try await setup.library.setActivityCheckpoint(ActivityCheckpoint(date: at(40), resolution: 10))
+        try await setup.library.resumeActivity(at: at(65), deviceID: id, isPaused: true, source: "ActivityRecorder", application: .current)
+        #expect(try await spans(setup.library, SpanRecord.focusKind).map(\.endDate) == [at(30)])
+        try await notRecording(setup.library, from: at(65), to: at(80), reason: ActivityRecorder.pausedReason)
+        _ = await setup.importer.read()
+        #expect(try await spans(setup.library, SpanRecord.focusKind).map(\.startDate) == [at(20), at(80)])
+    }
+
+    @Test func aCallThatCrossesAnOngoingPauseWaitsForItsEnd() async throws {
+        let setup = try makeSetup()
+        let pause = try await notRecording(setup.library, from: at(30), to: nil, reason: ActivityRecorder.pausedReason)
+        try setup.fixture.write([
+            Fixture.interaction(type: "INStartCallIntent", contentHash: 1, duration: 10, at: at(20)),
+            Fixture.interaction(type: "INStartCallIntent", contentHash: 2, duration: 15, at: at(20)),
+        ], to: .callHistory)
+        let first = await setup.importer.read()
+        #expect(first[.callHistory]?.recordCount == 1)
+        #expect(try await spans(setup.library, SpanRecord.interactionKind).map(\.endDate) == [at(30)])
+        try await setup.library.endSpan(id: pause, at: at(40), resolution: 0)
+        _ = await setup.importer.read()
+        #expect(try await spans(setup.library, SpanRecord.interactionKind).map(\.endDate) == [at(30), at(30)])
+    }
+
+    @Test func resumingAPauseAfterACrashAlsoCutsTheRecoveredTime() async throws {
+        let setup = try makeSetup()
+        let id = try await setup.library.deviceID(identifier: mac.identifier, model: mac.model)
+        try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "PHONE", at: at(50))], to: .notificationUsage, device: phone)
+        try setup.fixture.write([Fixture.interaction(type: "INStartCallIntent", contentHash: 1, duration: 25, at: at(40))], to: .callHistory)
+        try setup.fixture.write([Fixture.nowPlaying("During", state: 1, storeIdentifier: "2", at: at(45))], to: .nowPlaying, device: phone)
+        _ = await setup.importer.read()
+        #expect(try await events(setup.library, EventRecord.notificationKind).count == 1)
+        #expect(try await spans(setup.library, SpanRecord.interactionKind).count == 1)
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).count == 1)
+        try await notRecording(setup.library, from: at(30), to: nil, reason: ActivityRecorder.pausedReason)
+        try await setup.library.setActivityCheckpoint(ActivityCheckpoint(date: at(40), resolution: 10))
+        try await setup.library.resumeActivity(at: at(65), deviceID: id, isPaused: true, source: "ActivityRecorder", application: .current)
+        #expect(try await setup.library.recordingPauses(deviceID: id).ended == [DateInterval(start: at(30), end: at(65))])
+        #expect(try await events(setup.library, EventRecord.notificationKind).isEmpty)
+        #expect(try await spans(setup.library, SpanRecord.interactionKind).isEmpty)
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).isEmpty)
+        try await setup.library.commit()
+        let database = try SQLiteDatabase.beside(setup.library)
+        #expect(try database.query("SELECT COUNT(*) FROM reading WHERE source = 'nowPlaying'") { $0.integer(0) } == [0])
+        #expect(try database.query("SELECT COUNT(*) FROM entry") { $0.integer(0) } == [0])
+    }
+
+    @Test(arguments: [false, true]) func aLateEndBeforeAPauseAlsoEndsTheContinuation(_ resumed: Bool) async throws {
+        let setup = try makeSetup()
+        let pause = try await notRecording(setup.library, from: at(30), to: nil, reason: ActivityRecorder.pausedReason)
+        let id = "5A5A5A5A-0000-0000-0000-000000000001"
+        let begin = Fixture.focus(id, starting: true, at: at(5))
+        try setup.fixture.write([begin], to: .focusMode)
+        _ = await setup.importer.read()
+        #expect(try await spans(setup.library, SpanRecord.focusKind).map(\.endDate) == [at(30)])
+        if resumed {
+            try await setup.library.endSpan(id: pause, at: at(40), resolution: 0)
+            _ = await setup.importer.read()
+            #expect(try await spans(setup.library, SpanRecord.focusKind).map(\.endDate) == [at(30), nil])
+        }
+        try setup.fixture.write([begin, Fixture.focus(id, starting: false, at: at(25))], to: .focusMode)
+        _ = await setup.importer.read()
+        if !resumed {
+            try await setup.library.endSpan(id: pause, at: at(40), resolution: 0)
+            _ = await setup.importer.read()
+        }
+        #expect(try await spans(setup.library, SpanRecord.focusKind).map(\.endDate) == [at(25)])
+    }
+
+    @Test func everyPieceNamesTheReportButTheReportCountsOnce() async throws {
+        let setup = try makeSetup()
+        try await notRecording(setup.library, from: at(30), to: at(40), reason: ActivityRecorder.pausedReason)
+        try await notRecording(setup.library, from: at(50), to: at(60), reason: ActivityRecorder.pausedReason)
+        let call = Fixture.interaction(type: "INStartCallIntent", contentHash: 1, duration: 50, at: at(20))
+        try setup.fixture.write([call], to: .callHistory)
+        _ = await setup.importer.read()
+        try setup.fixture.write([call], to: .callHistory, device: phone)
+        _ = await setup.importer.read()
+        let devices = try await setup.library.reportedDevices()
+        #expect(devices.count == 2)
+        for device in devices {
+            #expect(device.recordCount == 1)
+            #expect(device.interval == DateInterval(start: at(20), end: at(70)))
+        }
+        try await setup.library.commit()
+        let database = try SQLiteDatabase.beside(setup.library)
+        #expect(try database.query("SELECT COUNT(*) FROM importOrigin") { $0.integer(0) } == [6])
+    }
+
+    @Test func aPlayEntirelyInAPauseLeavesNoSearchEntry() async throws {
+        let setup = try makeSetup()
+        try await notRecording(setup.library, from: at(30), to: at(40), reason: ActivityRecorder.pausedReason)
+        try setup.fixture.write([
+            Fixture.nowPlaying("During", state: 1, storeIdentifier: "1", at: at(31)),
+            Fixture.nowPlaying("During", state: 2, storeIdentifier: "1", at: at(35)),
+        ], to: .nowPlaying)
+        _ = await setup.importer.read()
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).isEmpty)
+        try await setup.library.commit()
+        let database = try SQLiteDatabase.beside(setup.library)
+        #expect(try database.query("SELECT COUNT(*) FROM reading") { $0.integer(0) } == [0])
+        #expect(try database.query("SELECT COUNT(*) FROM entry") { $0.integer(0) } == [0])
+    }
+
     @Test func everyDevicesRecordsInAPauseAreLeftOutAndWhatCrossesItIsCut() async throws {
         let setup = try makeSetup()
         try await notRecording(setup.library, from: at(100), to: at(200), reason: ActivityRecorder.pausedReason)
