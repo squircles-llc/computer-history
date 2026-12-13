@@ -451,8 +451,6 @@ final class TimelineViewController: NSViewController {
         case present
         /// As it was left: the moment shown, the search.
         case resumed
-        /// Scrolled back from the present by this many points, by the gesture that opened it.
-        case scrolled(byPoints: CGFloat)
         /// At a moment a link named, with an empty search.
         case moment(Date)
     }
@@ -464,7 +462,8 @@ final class TimelineViewController: NSViewController {
     /// - Parameters:
     ///   - displayID: The display the overlay covers, whose screen stands behind it at "Now".
     ///   - opening: Where the overlay opens.
-    func prepare(on displayID: CGDirectDisplayID?, opening: Opening) async {
+    ///   - takeScrolls: Transfers the opening swipe to the strip once it has its extent.
+    func prepare(on displayID: CGDirectDisplayID?, opening: Opening, takeScrolls: () -> [NSEvent] = { [] }) async {
         self.displayID = displayID
         searchPanel.shownDisplayID = displayID
         let isResuming = opening == .resumed
@@ -502,14 +501,13 @@ final class TimelineViewController: NSViewController {
             setPlayheadOffset(layout.offset(for: resumedDate), showing: currentFrame)
         } else {
             switch opening {
-            case .scrolled(let points):
-                setPlayheadOffset(layout.skippingGaps(from: layout.duration, to: layout.duration - TimeInterval(points / pointsPerSecond)))
             case .moment(let date):
                 setPlayheadOffset(layout.offset(ofMoment: min(date, now)))
             case .present, .resumed:
                 setPlayheadOffset(layout.duration)
             }
         }
+        stripView.applyOpeningScrolls(takeScrolls())
         await settle()
         // The overlay appears with its bars, whose glass is made from a template once the
         // strip has its size.
@@ -1169,6 +1167,10 @@ final class TimelineViewController: NSViewController {
         destinations.request(.present)
     }
 
+    func isOverSearch(_ event: NSEvent) -> Bool {
+        isSearchExpanded && searchPanel.frame.contains(view.convert(event.locationInWindow, from: nil))
+    }
+
     /// Scrubs the timeline with a scroll event, or zooms it with a pinch, from anywhere on
     /// the overlay. Returns `false` for gestures that belong to the search panel.
     func handleGesture(_ event: NSEvent) -> Bool {
@@ -1180,7 +1182,7 @@ final class TimelineViewController: NSViewController {
             isZooming = false
             timelineDidRest()
         }
-        if !isZooming, isSearchExpanded, searchPanel.frame.contains(location) { return false }
+        if !isZooming, isOverSearch(event) { return false }
         if event.type == .magnify {
             isZooming = !ends && !event.phase.isEmpty
             timelineIsMoving(restIsAnnounced: !event.phase.isEmpty)
@@ -1212,11 +1214,10 @@ final class TimelineViewController: NSViewController {
         return true
     }
 
-    /// Scrolls the timeline by an amount of the open gesture that came while the overlay
-    /// was not yet key.
-    func scrub(byPoints points: CGFloat) {
-        let destination = playheadOffset - TimeInterval(points / pointsPerSecond)
-        setPlayheadOffset(layout.skippingGaps(from: playheadOffset, to: destination))
+    /// An opening swipe belongs to the strip even when the panel appears under
+    /// the pointer or a modifier is released. AppKit tracks it from its first event.
+    func scroll(_ events: [NSEvent]) {
+        for event in events { stripView.scroll(with: event) }
     }
 
     /// Zooms the timeline by a relative amount: positive zooms in, negative zooms out.
@@ -1701,6 +1702,7 @@ final class TimelineViewController: NSViewController {
         isOpen = false
         visibilityChanged(false)
         isZooming = false
+        stripView.cancelScroll()
         frameView.stopAnalysis()
         searchPanel.willClose()
         // A recording does not play on with nobody looking, nor start by itself at the next opening.

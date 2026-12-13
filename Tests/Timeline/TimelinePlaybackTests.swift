@@ -161,7 +161,7 @@ import Testing
         window.setContentSize(NSSize(width: 1920, height: 1080))
         controller.view.layoutSubtreeIfNeeded()
         await controller.prepare(on: nil, opening: .present)
-        controller.scrub(byPoints: 400 * 8)
+        try #require(controller.view.descendants(ofType: TimelineStripView.self).first).scroll(byPoints: -400 * 8)
         return Overlay(
             controller: controller, window: window, player: services.playback, output: output, clock: clock, displays: displays,
             workspace: workspace
@@ -287,7 +287,7 @@ import Testing
         try await advance(overlay, by: .milliseconds(300))
         // Two hundred seconds back, at once.
         let origin = overlay.strip.playheadOffset
-        overlay.controller.scrub(byPoints: 200 * 8)
+        overlay.strip.scroll(byPoints: -200 * 8)
         let landed = overlay.strip.playheadOffset
         #expect(abs((origin - landed) - 200) < 1e-6)
         // Until the player has begun the sound from there, the sound before does not move
@@ -504,7 +504,7 @@ import Testing
         let overlay = try await makeOverlay()
         defer { overlay.close() }
         // One second before the end of the timeline.
-        overlay.controller.scrub(byPoints: -399 * 8)
+        overlay.strip.scroll(byPoints: 399 * 8)
         let origin = overlay.strip.playheadOffset
         let layout = overlay.strip.layout
         let soundLength = Int(PlaybackTime.sample(at: layout.date(at: layout.duration)).rounded())
@@ -522,10 +522,10 @@ import Testing
         #expect(overlay.strip.playheadOffset == overlay.strip.layout.duration)
         // Nothing more can be heard: Play is off, and moving the timeline plays nothing.
         #expect(button.accessibilityLabel() == "Play")
-        overlay.controller.scrub(byPoints: 100 * 8)
+        overlay.strip.scroll(byPoints: -100 * 8)
         #expect(!overlay.controller.isFollowingPlayback)
         // Play at the end of the timeline, where nothing can be heard, turns off at once.
-        overlay.controller.scrub(byPoints: -200 * 8)
+        overlay.strip.scroll(byPoints: 200 * 8)
         button.performClick(nil)
         #expect(button.accessibilityLabel() == "Play")
         #expect(!overlay.controller.isFollowingPlayback)

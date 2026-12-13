@@ -16,6 +16,7 @@ import Testing
         let recordedAt: Date
         /// The clock the overlay waits on, which moves only when the test moves it.
         let clock: TestClock
+        var strip: TimelineStripView { controller.view.descendants(ofType: TimelineStripView.self)[0] }
         var frameView: FrameView { controller.view.subviews.compactMap { $0 as? FrameView }[0] }
         var edge: TimelineEdgeEffectView { controller.view.subviews.compactMap { $0 as? TimelineEdgeEffectView }[0] }
         /// The appearance of each glass button that floats over the picture near the screen's
@@ -113,7 +114,7 @@ import Testing
     /// before closing it, and draws it there, as it is on screen.
     private func openAtAnOldMoment(_ overlay: Overlay) async throws {
         await overlay.controller.prepare(on: nil, opening: .present)
-        overlay.controller.scrub(byPoints: 400 * Self.pointsPerSecond)
+        overlay.strip.scroll(byPoints: -400 * Self.pointsPerSecond)
         // The picture comes when it has been read from its chunk; the test's time limit ends a
         // wait for one that never comes.
         while overlay.controller.currentFrame == nil || !overlay.edge.isLight { try await Task.sleep(for: .milliseconds(10)) }
@@ -141,7 +142,7 @@ import Testing
         // Its reading waits on the overlay's clock, so it stays on its way until the test
         // moves the clock, however long the picture took to come.
         let first = frameView.image
-        overlay.controller.scrub(byPoints: -200 * Self.pointsPerSecond)
+        overlay.strip.scroll(byPoints: 200 * Self.pointsPerSecond)
         while frameView.image === first { try await Task.sleep(for: .milliseconds(10)) }
         #expect(frameView.isTextPending)
         #expect(button.isShowingProgress)
@@ -155,7 +156,7 @@ import Testing
 
         // Off while a picture's text is on its way: the symbol.
         let second = frameView.image
-        overlay.controller.scrub(byPoints: 200 * Self.pointsPerSecond)
+        overlay.strip.scroll(byPoints: -200 * Self.pointsPerSecond)
         while frameView.image === second { try await Task.sleep(for: .milliseconds(10)) }
         #expect(frameView.isTextPending)
         #expect(button.isShowingProgress)
@@ -206,7 +207,7 @@ import Testing
         let frameView = overlay.frameView
         button.performClick(nil)
         #expect(frameView.isTextPending)
-        overlay.controller.scrub(byPoints: -1_000_000)
+        overlay.strip.scroll(byPoints: 1_000_000)
         #expect(!button.isEnabled)
         while frameView.isTextPending {
             await overlay.clock.advance(by: FrameView.readingDelay)
@@ -216,7 +217,7 @@ import Testing
         #expect(shown.isEmpty)
         // Nor on the way back, while the picture shown is still the one from before: what its
         // reading came to is told once the moment's picture shows and is read.
-        overlay.controller.scrub(byPoints: 400 * Self.pointsPerSecond)
+        overlay.strip.scroll(byPoints: -400 * Self.pointsPerSecond)
         #expect(button.isEnabled && shown.isEmpty)
         while overlay.controller.currentFrame == nil { try await Task.sleep(for: .milliseconds(10)) }
         while frameView.isTextPending {
@@ -274,7 +275,9 @@ import Testing
         overlay.controller.willClose(animated: true)
 
         // 100 seconds back from the present: the white screen of 200 seconds ago.
-        await overlay.controller.prepare(on: nil, opening: .scrolled(byPoints: 100 * Self.pointsPerSecond))
+        let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: Int32(100 * Self.pointsPerSecond), wheel3: 0))
+        let initial = try #require(NSEvent(cgEvent: wheel))
+        await overlay.controller.prepare(on: nil, opening: .present) { [initial] }
         let frame = try #require(overlay.controller.currentFrame)
         #expect(abs(frame.date.timeIntervalSince(overlay.recordedAt) + 200) < 5)
         #expect(overlay.frameView.image != nil)
@@ -332,7 +335,7 @@ import Testing
         })
         defer { overlay.close() }
         await overlay.controller.prepare(on: nil, opening: .present)
-        overlay.controller.scrub(byPoints: 400 * Self.pointsPerSecond)
+        overlay.strip.scroll(byPoints: -400 * Self.pointsPerSecond)
         while overlay.controller.currentFrame == nil { try await Task.sleep(for: .milliseconds(10)) }
         overlay.draw()
 
@@ -364,7 +367,7 @@ import Testing
         let overlay = try await makeOverlay()
         defer { overlay.close() }
         await overlay.controller.prepare(on: nil, opening: .present)
-        overlay.controller.scrub(byPoints: 400 * Self.pointsPerSecond)
+        overlay.strip.scroll(byPoints: -400 * Self.pointsPerSecond)
         while overlay.controller.currentFrame == nil { try await Task.sleep(for: .milliseconds(10)) }
         // The test host's language is written from left to right: every view that takes the
         // app's direction is given the other one, as the app's own language would give it.

@@ -140,6 +140,11 @@ final class TimelineStripView: NSView {
     private var previousOffset: TimeInterval = 0
     /// Where the scroll under way, or the latest one, began.
     private var liveScrollOrigin: TimeInterval?
+    /// Keep the first axis through momentum. A diagonal tail must not briefly send
+    /// a horizontal swipe the opposite way as the horizontal delta approaches zero.
+    private var isVerticalSwipe: Bool?
+    private var initialMovement = CGPoint.zero
+    private var activeScroll: NSEvent?
 
     /// - Parameter motion: Whether jumps glide and ticks settle, or with Reduce Motion are drawn at once.
     init(frame frameRect: NSRect = .zero, motion: Motion) {
@@ -191,7 +196,7 @@ final class TimelineStripView: NSView {
             MainActor.assumeIsolated {
                 self?.isLiveScrolling = true
                 self?.onHold?()
-                self?.liveScrollOrigin = self?.playheadOffset
+                if self?.activeScroll == nil { self?.liveScrollOrigin = self?.playheadOffset }
             }
         }
         NotificationCenter.default.addObserver(
@@ -199,6 +204,7 @@ final class TimelineStripView: NSView {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.isLiveScrolling = false
+                self?.activeScroll = nil
                 self?.settleOutOfPause(scrolledFrom: self?.liveScrollOrigin)
                 self?.onRest?()
             }
@@ -230,8 +236,13 @@ final class TimelineStripView: NSView {
     // Geometry follows the view's size. (`layout` names the timeline layout here, so the
     // size is tracked where it is set instead of in the layout pass.)
     override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        updateGeometry()
+        // Growing the viewport can clamp the old document before it grows.
+        // Preserve the position from before AppKit resizes the scroll view.
+        guard newSize != frame.size else { return super.setFrameSize(newSize) }
+        updateGeometry(at: playheadOffset) {
+            super.setFrameSize(newSize)
+            track.leadingInset = bounds.width / 2
+        }
     }
 
     private func updateGeometry() {
@@ -260,7 +271,84 @@ final class TimelineStripView: NSView {
         // Fingers that come down while the momentum of the last swipe is still running
         // begin a new scroll, which the scroll view does not announce as one.
         if event.phase == .began { liveScrollOrigin = playheadOffset }
-        scrollView.scrollWheel(with: Self.horizontal(event))
+        let scroll = horizontal(event)
+        if event.phase == .began || event.momentumPhase == .began { activeScroll = scroll }
+        scrollView.scrollWheel(with: scroll)
+    }
+
+    /// A scroll that finishes before the first display refresh would lose all its
+    /// movement if its beginning and end were replayed together. Apply the movement
+    /// already made as one clip position. An unfinished swipe gives AppKit its
+    /// beginning without applying that movement a second time.
+    func applyOpeningScrolls(_ events: [NSEvent]) {
+        guard !events.isEmpty else { return }
+        let clip = scrollView.contentView
+        var x = clip.bounds.minX
+        let maximum = max(track.contentWidth - bounds.width, 0)
+        var origin = playheadOffset
+        var phases: [NSEvent] = []
+        for event in events {
+            let scroll = horizontal(event)
+            if event.phase == .began {
+                phases.removeAll()
+                origin = TimeInterval(x / pointsPerSecond)
+            }
+            if !event.phase.isEmpty && event.phase != .changed || !event.momentumPhase.isEmpty && event.momentumPhase != .changed {
+                phases.append(scroll)
+            }
+            let unit = scroll.hasPreciseScrollingDeltas ? 1 : scrollView.horizontalLineScroll
+            x = min(max(x - scroll.scrollingDeltaX * unit, 0), maximum)
+        }
+        clip.scroll(to: NSPoint(x: x, y: 0))
+        scrollView.reflectScrolledClipView(clip)
+        // AppKit owns the transition from fingers to momentum, including the wait
+        // after the fingers lift to learn whether momentum follows.
+        liveScrollOrigin = origin
+        if phases.isEmpty { settleOutOfPause(scrolledFrom: origin) }
+        for phase in phases {
+            if phase.phase == .began || phase.momentumPhase == .began { activeScroll = phase }
+            sendPhase(phase)
+        }
+    }
+
+    /// Closing takes the remaining events away from the strip. End AppKit's
+    /// tracking as well, or the next opening still has a live scroll.
+    func cancelScroll() {
+        guard let event = activeScroll else { return }
+        activeScroll = nil
+        sendPhase(event, cancelling: true)
+    }
+
+    private func sendPhase(_ event: NSEvent, cancelling: Bool = false) {
+        guard let copy = event.cgEvent?.copy() else { return }
+        for field: CGEventField in [.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2,
+                                    .scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis2,
+                                    .scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2] {
+            copy.setIntegerValueField(field, value: 0)
+        }
+        if cancelling {
+            copy.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(CGScrollPhase.cancelled.rawValue))
+            copy.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 0)
+        }
+        if let phase = NSEvent(cgEvent: copy) { scrollView.scrollWheel(with: phase) }
+    }
+
+    private func horizontal(_ event: NSEvent) -> NSEvent {
+        let discrete = event.phase.isEmpty && event.momentumPhase.isEmpty
+        if event.phase == .began || event.phase == .mayBegin || discrete {
+            isVerticalSwipe = nil
+            initialMovement = .zero
+        }
+        if let isVerticalSwipe { return isVerticalSwipe ? Self.turnHorizontal(event) : event }
+        // A single point across the swipe as the fingers touch down must not
+        // decide its axis. Use the same movement as a drag on the track.
+        initialMovement.x += event.scrollingDeltaX
+        initialMovement.y += event.scrollingDeltaY
+        let vertical = abs(initialMovement.y) > abs(initialMovement.x)
+        if max(abs(initialMovement.x), abs(initialMovement.y)) >= TimelineTrackView.dragThreshold {
+            isVerticalSwipe = vertical
+        }
+        return vertical ? Self.turnHorizontal(event) : event
     }
 
     /// Scrolls the timeline by a distance, for the arrow keys. A step that lands in a
@@ -420,8 +508,8 @@ final class TimelineStripView: NSView {
 
     /// The same event with its vertical movement turned into horizontal movement when
     /// the gesture is mostly vertical, so swiping up or down scrubs the timeline too.
-    static func horizontal(_ event: NSEvent) -> NSEvent {
-        guard abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX), let copy = event.cgEvent?.copy() else { return event }
+    static func turnHorizontal(_ event: NSEvent) -> NSEvent {
+        guard let copy = event.cgEvent?.copy() else { return event }
         // Read all three forms of the vertical delta before writing any: setting the line
         // delta makes the event recompute the other two, which would lose them.
         let lines = copy.getIntegerValueField(.scrollWheelEventDeltaAxis1)

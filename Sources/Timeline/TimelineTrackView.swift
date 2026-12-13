@@ -76,7 +76,7 @@ final class TimelineTrackView: NSView {
 
     private static let barHeight: CGFloat = 8
     private static let iconSize: CGFloat = 22
-    private static let dragThreshold: CGFloat = 3
+    static let dragThreshold: CGFloat = 3
     private static let tickWidth: CGFloat = 1.5
     private static let minorTickHeight: CGFloat = 4
     private static let majorTickHeight: CGFloat = 11

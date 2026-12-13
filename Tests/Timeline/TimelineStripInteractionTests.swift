@@ -31,6 +31,17 @@ import Testing
         ))
     }
 
+    @Test func aWiderViewportPreservesTheFirstSwipeNearNow() {
+        let (strip, window) = makeStrip()
+        defer { window.close() }
+        strip.playheadOffset = strip.layout.duration - 2
+        var reported: [TimeInterval] = []
+        strip.onScroll = { offset, _ in reported.append(offset) }
+        strip.setFrameSize(NSSize(width: 1400, height: 44))
+        #expect(strip.playheadOffset == strip.layout.duration - 2)
+        #expect(reported.isEmpty)
+    }
+
     @Test func draggingMovesTheTimelineByExactlyThePointerDistance() throws {
         let (strip, window) = makeStrip()
         defer { window.close() }
@@ -550,14 +561,66 @@ import Testing
             return try #require(NSEvent(cgEvent: event))
         }
         let vertical = try scrollEvent(horizontal: 0, vertical: 37)
-        let converted = TimelineStripView.horizontal(vertical)
+        let converted = TimelineStripView.turnHorizontal(vertical)
         let native = try scrollEvent(horizontal: 37, vertical: 0)
         #expect(converted.scrollingDeltaX == native.scrollingDeltaX && converted.scrollingDeltaY == 0)
         #expect(converted.deltaX == native.deltaX && converted.deltaY == 0)
         #expect(converted.hasPreciseScrollingDeltas == native.hasPreciseScrollingDeltas)
 
-        // A swipe that is already mostly horizontal is passed through untouched.
-        let mostlyHorizontal = try scrollEvent(horizontal: 30, vertical: 4)
-        #expect(TimelineStripView.horizontal(mostlyHorizontal) === mostlyHorizontal)
+    }
+
+    @Test func cancellingASwipeEndsLiveScrolling() async throws {
+        let (strip, window) = makeStrip()
+        defer { window.close() }
+        func wheel(_ x: Int32, _ y: Int32, phase: Int64) throws -> NSEvent {
+            let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0))
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            return try #require(NSEvent(cgEvent: event))
+        }
+        let start = strip.playheadOffset * pointsPerSecond
+        strip.applyOpeningScrolls([try wheel(0, 1, phase: 1), try wheel(12, 0, phase: 2)])
+        let travel = start - strip.playheadOffset * pointsPerSecond
+        #expect(travel == 13)
+        #expect(strip.announcesRest)
+        strip.cancelScroll()
+        let limit = ContinuousClock.now + .seconds(5)
+        while strip.announcesRest, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!strip.announcesRest)
+    }
+
+    /// A slight vertical movement in the opposite direction as the fingers slow
+    /// should not reverse the swipe. The next swipe may use the other axis.
+    @Test(arguments: [0, 1, 2]) func eachSwipeKeepsItsFirstAxis(eventsWhileOpening: Int) async throws {
+        let (strip, window) = makeStrip()
+        defer { window.close() }
+        func wheel(_ x: Int32, _ y: Int32, phase: Int64) throws -> NSEvent {
+            let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0))
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            return try #require(NSEvent(cgEvent: event))
+        }
+        for vertical in [false, true] {
+            let start = strip.playheadOffset * pointsPerSecond
+            let first = try vertical ? wheel(-1, 12, phase: 1) : wheel(12, -1, phase: 1)
+            let second = try vertical ? wheel(-5, 2, phase: 2) : wheel(2, -5, phase: 2)
+            let end = try wheel(0, 0, phase: 4)
+            if eventsWhileOpening == 2 {
+                strip.applyOpeningScrolls([first, second, end])
+            } else {
+                if eventsWhileOpening == 1 {
+                    strip.applyOpeningScrolls([first])
+                } else {
+                    strip.scroll(with: first)
+                }
+                strip.scroll(with: second)
+                // AppKit coalesces the changes until the next display refresh.
+                let limit = ContinuousClock.now + .seconds(5)
+                while start - strip.playheadOffset * pointsPerSecond < 14, ContinuousClock.now < limit {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                strip.scroll(with: end)
+            }
+            let travel = start - strip.playheadOffset * pointsPerSecond
+            #expect(abs(travel - 14) < 0.01, "Travel \(travel), vertical \(vertical)")
+        }
     }
 }

@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController.onOpenTimeline = { [weak self] in self?.timelineWindowController.show() }
         statusItemController.onToggleMarker = { [weak self] in self?.timelineWindowController.toggleMarker() }
         statusItemController.onOpenSettings = { [weak self] in self?.openSettings(at: $0) }
-        scrollGestureMonitor.onScroll = { [weak self] in self?.timelineWindowController.show(scrubbingByPoints: $0) }
+        scrollGestureMonitor.onScroll = { [weak self] in self?.timelineWindowController.takeScroll($0) ?? false }
         permissionsObserver = NotificationCenter.default.addObserver(forName: .permissionsDidChange, object: services.permissions, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.scrollGestureMonitor.permissionsDidChange() }
         }

@@ -11,8 +11,8 @@ import OSLog
 /// it, the gesture is only watched, as any app may watch scrolling, and also reaches the
 /// app under the pointer.
 final class ScrollGestureMonitor {
-    /// Called with the scroll distance in points; positive values move back in time.
-    var onScroll: ((CGFloat) -> Void)?
+    /// Returns whether the timeline took this event. The window can change during a swipe.
+    var onScroll: ((NSEvent) -> Bool)?
 
     var isEnabled = false {
         didSet {
@@ -48,7 +48,7 @@ final class ScrollGestureMonitor {
         } else if monitor == nil {
             logger.info("The scroll gesture is watched, not taken: no event tap without the Accessibility permission.")
             monitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                if let distance = Self.distance(of: event) { self?.onScroll?(distance) }
+                _ = self?.onScroll?(event)
             }
         }
     }
@@ -89,27 +89,73 @@ final class ScrollGestureMonitor {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return false
         default:
-            return Self.takes(event, ownProcess: ProcessInfo.processInfo.processIdentifier) { [weak self] in self?.onScroll?($0) }
+            return Self.takes(event, ownProcess: ProcessInfo.processInfo.processIdentifier) { [weak self] in self?.onScroll?($0) ?? false }
         }
     }
 
-    /// Whether the tap takes a scroll event: one of the gesture that goes to another app is
-    /// taken, and its distance given to `take`; any other goes on to its app.
-    static func takes(_ event: CGEvent, ownProcess: pid_t, take: (CGFloat) -> Void) -> Bool {
+    /// The panel receives events for this process itself. Deliver an event just once,
+    /// and keep the original event and all its phases when opening the overlay.
+    static func takes(_ event: CGEvent, ownProcess: pid_t, take: (NSEvent) -> Bool) -> Bool {
         guard event.type == .scrollWheel,
               event.getIntegerValueField(.eventTargetUnixProcessID) != Int64(ownProcess),
-              let scroll = NSEvent(cgEvent: event), let distance = distance(of: scroll) else { return false }
-        take(distance)
-        return true
+              let scroll = NSEvent(cgEvent: event) else { return false }
+        return take(scroll)
     }
 
-    /// The distance in points of a scroll that is the gesture; `nil` for any other scroll.
-    static func distance(of event: NSEvent) -> CGFloat? {
-        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        guard modifiers == [.control, .option] else { return nil }
-        // A swipe along either axis counts.
-        let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
-        guard delta != 0 else { return nil }
-        return event.hasPreciseScrollingDeltas ? delta : delta * 10
+    /// A swipe can start over another app and finish over the overlay, or stay addressed
+    /// to the other app throughout. Neither a change of destination nor lifting a modifier
+    /// starts a new gesture. In particular the last Option-up must not turn a swipe into zoom.
+    enum Gesture {
+        case idle, pending(NSEvent), fingers, awaitingMomentum, momentum, discarding
+
+        mutating func cancel() {
+            if case .idle = self { return }
+            self = .discarding
+        }
+
+        /// nil leaves the scroll with its original destination. An empty array takes
+        /// it without moving the timeline, as when two fingers come to rest.
+        mutating func take(_ event: NSEvent, canStart: Bool) -> [NSEvent]? {
+            guard event.type == .scrollWheel else { return nil }
+            let phase = event.phase
+            let momentum = event.momentumPhase
+            let discrete = phase.isEmpty && momentum.isEmpty
+            let moves = event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0
+            if phase == .mayBegin { self = .idle; return nil }
+            if phase == .began || discrete {
+                self = .idle
+                guard canStart, event.modifierFlags.intersection([.command, .shift, .option, .control]) == [.control, .option] else {
+                    return nil
+                }
+                if discrete { return moves ? [event] : nil }
+                self = moves ? .fingers : .pending(event)
+                return moves ? [event] : []
+            }
+
+            let finished = phase == .cancelled || momentum == .ended || momentum == .cancelled
+            switch self {
+            case .idle:
+                return nil
+            case .discarding:
+                if finished { self = .idle }
+                return []
+            case .pending(let beginning):
+                if finished || phase == .ended || !momentum.isEmpty {
+                    self = .idle
+                    return []
+                }
+                guard moves else { return [] }
+                self = .fingers
+                return [beginning, event]
+            case .awaitingMomentum, .momentum:
+                guard !momentum.isEmpty else { self = .idle; return nil }
+                self = finished ? .idle : .momentum
+            case .fingers:
+                if finished { self = .idle }
+                else if phase == .ended { self = .awaitingMomentum }
+                else if !momentum.isEmpty { self = .momentum }
+            }
+            return [event]
+        }
     }
 }

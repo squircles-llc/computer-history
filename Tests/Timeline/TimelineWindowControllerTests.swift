@@ -46,6 +46,40 @@ import Testing
         #expect(shown == 1)
     }
 
+    /// The first two movements arrive before the panel exists. The second is
+    /// slower and has more drift across the other axis. Lifting Control in
+    /// between must neither reverse the swipe nor zoom the timeline.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func theOpeningSwipeKeepsItsDirectionAcrossKeyRelease(vertical: Bool) async throws {
+        var panel: NSWindow?
+        let controller = try await makeController(withFrame: true) { panel = $0 }
+        func send(_ primary: Int32, _ drift: Int32, _ phase: Int64, _ flags: CGEventFlags) throws {
+            let scroll = try #require(CGEvent(
+                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                wheel1: vertical ? primary : drift, wheel2: vertical ? drift : primary, wheel3: 0
+            ))
+            scroll.flags = flags
+            scroll.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            let event = try #require(NSEvent(cgEvent: scroll))
+            #expect(controller.takeScroll(event))
+        }
+        try send(12, -1, 1, [.maskControl, .maskAlternate])
+        try send(2, -5, 2, .maskAlternate)
+        try send(0, 0, 4, [])
+        await controller.opening?.value
+        let window = try #require(panel)
+        panel = nil
+        let overlay = try #require(window.contentViewController as? TimelineViewController)
+        defer {
+            overlay.willClose(animated: false)
+            window.contentViewController = nil
+        }
+        let strip = try #require(overlay.view.descendants(ofType: TimelineStripView.self).first)
+        let travel = (strip.layout.duration - strip.playheadOffset) * strip.pointsPerSecond
+        #expect(abs(travel - 14) < 1, "Travel \(travel), duration \(strip.layout.duration), bounds \(strip.bounds), extent \(strip.scrollView.documentView?.frame ?? .zero), offset \(strip.playheadOffset)")
+        #expect(strip.pointsPerSecond == 8)
+    }
+
     @Test(.timeLimit(.minutes(1))) func escapeClosesTheOverlayFromSearchAndTheTimeline() async throws {
         var panel: NSWindow?
         let controller = try await makeController(withFrame: true) { panel = $0 }

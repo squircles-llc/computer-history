@@ -50,8 +50,9 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     /// Whether the overlay that is being opened is not to come on screen: the shortcut was
     /// pressed again while it was prepared, which asks for it to be closed.
     private var isOpeningCancelled = false
-    /// Scrolling of the open gesture that came after the overlay began to open.
-    private var scrubPointsWhileOpening: CGFloat = 0
+    private var gesture = ScrollGestureMonitor.Gesture.idle
+    /// Preserve phases, direction changes and momentum while the library is opening.
+    private var scrollsWhileOpening: [NSEvent]?
     /// When the overlay was last closed.
     private var closeInstant: ContinuousClock.Instant?
     /// Closed for longer than this, the overlay starts over at the present with an empty
@@ -90,7 +91,10 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         viewController.beginSavePanel = { [foreground] in foreground.begin($0, completion: $1) }
         viewController.presentError = { [foreground] in _ = foreground.runModal(NSAlert(error: $0)) }
         panel.keyHandler = { [viewController] in viewController.performKey(with: $0) }
-        panel.gestureHandler = { [viewController] in viewController.handleGesture($0) }
+        panel.gestureHandler = { [weak self] event in
+            guard let self else { return false }
+            return takeScroll(event, canStart: !viewController.isOverSearch(event)) || viewController.handleGesture(event)
+        }
         panel.shortcutHandler = { [viewController] in viewController.performShortcut(with: $0) }
     }
 
@@ -108,25 +112,25 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     }
 
     /// Opens the overlay on the screen under the pointer.
-    /// - Parameter scrubPoints: Scrolling already performed, when the scroll gesture opens
-    ///   the overlay. The gesture scrolls back from the present, so it always starts there.
-    func show(scrubbingByPoints scrubPoints: CGFloat? = nil) {
-        guard !isVisible else {
-            if let scrubPoints { viewController.scrub(byPoints: scrubPoints) }
-            return
+    func show() {
+        guard !isVisible, !isOpening else { return }
+        open(closeInstant.map { ContinuousClock.now - $0 < Self.resetDelay } ?? false ? .resumed : .present)
+    }
+
+    /// The event tap and the panel are two routes for one swipe. The strip takes the
+    /// entire gesture even if the pointer ends over the search panel.
+    func takeScroll(_ event: NSEvent, canStart: Bool = true) -> Bool {
+        guard let events = gesture.take(event, canStart: canStart) else { return false }
+        if !events.isEmpty {
+            if scrollsWhileOpening != nil {
+                scrollsWhileOpening?.append(contentsOf: events)
+            } else if isVisible || isOpening {
+                viewController.scroll(events)
+            } else {
+                open(.present, scrolls: events)
+            }
         }
-        guard !isOpening else {
-            // The gesture goes on while the overlay is prepared; none of it is lost.
-            if let scrubPoints { scrubPointsWhileOpening += scrubPoints }
-            return
-        }
-        // Reopened soon after closing, the overlay is as it was left; later, or when opened
-        // by scrolling, it starts over.
-        if let scrubPoints {
-            open(.scrolled(byPoints: scrubPoints))
-        } else {
-            open(closeInstant.map { ContinuousClock.now - $0 < Self.resetDelay } ?? false ? .resumed : .present)
-        }
+        return true
     }
 
     /// Opens the overlay at a moment a link named, or goes to it when the overlay is open.
@@ -138,9 +142,9 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func open(_ place: TimelineViewController.Opening) {
+    private func open(_ place: TimelineViewController.Opening, scrolls: [NSEvent] = []) {
         isOpeningCancelled = false
-        scrubPointsWhileOpening = 0
+        scrollsWhileOpening = scrolls
         let screen = foreground.pointerScreen
         let frame = screen?.frame ?? .zero
         // The overlay has exactly one size, its screen's, so no edge can be dragged.
@@ -151,11 +155,15 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         opening = Task {
             // The overlay is ordered in only once it shows the moment it opens on: its
             // fade-in is the one change the user sees.
-            await viewController.prepare(on: screen?.displayID, opening: place)
+            await viewController.prepare(on: screen?.displayID, opening: place) {
+                defer { scrollsWhileOpening = nil }
+                return isOpeningCancelled ? [] : scrollsWhileOpening ?? []
+            }
             guard !isOpeningCancelled else {
                 // Prepared but never shown: closed as it is, so the next opening within the
                 // reset delay finds it as this one left it.
                 opening = nil
+                gesture.cancel()
                 closeInstant = .now
                 viewController.willClose(animated: false)
                 signposter.endInterval("Open", interval)
@@ -168,7 +176,6 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
             foreground.showOverlay(panel)
             viewController.didOpen(isVisible: panel.occlusionState.contains(.visible))
             signposter.endInterval("Open", interval)
-            if scrubPointsWhileOpening != 0 { viewController.scrub(byPoints: scrubPointsWhileOpening) }
             opening = nil
             await withCheckedContinuation { (shown: CheckedContinuation<Void, Never>) in
                 services.motion.fade(0.15, { panel.animator().alphaValue = 1 }, { shown.resume() })
@@ -183,6 +190,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     /// - Parameter animated: Whether the overlay fades out; not when the app quits.
     func close(animated: Bool = true) {
         guard panel.isVisible else { return }
+        gesture.cancel()
         closeInstant = .now
         viewController.willClose(animated: animated)
         guard animated else { return panel.orderOut(nil) }
