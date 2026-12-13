@@ -20,6 +20,18 @@ nonisolated struct WindowCondition: Sendable, Equatable {
 
     var isEmpty: Bool { bundleIDs.isEmpty && hosts.isEmpty && excluded.identifiers.isEmpty }
 
+    /// SQLite compares the bound names byte for byte. Swift considers some
+    /// spellings equal even though they produce different rows in the index.
+    func hasSameBindings(as other: WindowCondition) -> Bool {
+        func same(_ names: Set<String>, _ others: Set<String>) -> Bool {
+            names.count == others.count && names.allSatisfy { name in
+                guard let index = others.firstIndex(of: name) else { return false }
+                return others[index].utf8.elementsEqual(name.utf8)
+            }
+        }
+        return same(bundleIDs, other.bundleIDs) && same(hosts, other.hosts) && same(excluded.identifiers, other.excluded.identifiers)
+    }
+
     /// Sound names the app that played it. It cannot identify a tab of that app.
     var includesSpeech: Bool { hosts.isEmpty }
 

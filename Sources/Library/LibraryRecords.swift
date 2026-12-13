@@ -218,7 +218,7 @@ nonisolated struct NameMatch: Sendable, Hashable {
 }
 
 /// What a search with apps, sites, a period or people is kept to, worked out once for the
-/// search (`Library.scope(of:withPictures:)`), so that every order ranks only what falls inside it.
+/// search (`Library.scope(of:periods:withPictures:)`), so that every order ranks only what falls inside it.
 nonisolated struct SearchScope: Sendable {
     /// The windows; empty for every window.
     let windows: WindowCondition

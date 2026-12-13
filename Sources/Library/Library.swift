@@ -21,6 +21,9 @@ actor Library {
     private let entryUses: EntryUseIndex
     /// The readings that the SQL function `readingIsInScope` holds true, while a scope is worked out.
     private let readingScope = ReadingScope()
+    /// The most recent period filter. Keep the frame bits too, so a late reading or
+    /// picture can invalidate the filter without looking up the frame's date.
+    private var periodFilter: (period: DateInterval, frames: IdentifierSet, scope: SearchScope)?
 
     private final class ReadingScope: @unchecked Sendable {
         var readings = IdentifierSet()
@@ -1931,6 +1934,15 @@ actor Library {
         case atOnce
     }
 
+    /// What a write can change in a period filter. Unless the writer can narrow
+    /// it down, discard the filter. The library sees writes before they commit.
+    private enum ScopeChange {
+        case any
+        case from(Date)
+        case frame(Int64)
+        case none
+    }
+
     /// Makes one change to the database: all of what `body` writes is kept, or none of it.
     ///
     /// Each commit writes every page it changed to the log of writes, whole, and the pages
@@ -1939,7 +1951,9 @@ actor Library {
     /// that is committed `commitInterval` after its first change, which writes each of those
     /// pages once for all of them. The library reads through the same connection and sees
     /// every change at once, committed or not.
-    private func change<T>(commit: Commit = .gathered, importing revision: Int? = nil, _ body: () throws -> T) throws -> T {
+    private func change<T>(
+        commit: Commit = .gathered, importing revision: Int? = nil, scope: ScopeChange = .any, _ body: () throws -> T
+    ) throws -> T {
         // A callback that outlives shutdown, such as a catalog lookup,
         // must not write after another copy can have the library.
         guard !isClosed else { throw LibraryClosedError() }
@@ -1948,6 +1962,16 @@ actor Library {
         if let failure = commitFailure {
             commitFailure = nil
             throw failure
+        }
+        if let filter = periodFilter {
+            switch scope {
+            case .any: periodFilter = nil
+            case .from(let date):
+                if date.timeIntervalSince1970 <= filter.period.end.timeIntervalSince1970 { periodFilter = nil }
+            case .frame(let id):
+                if filter.frames.contains(id) { periodFilter = nil }
+            case .none: break
+            }
         }
         let began = database.isAutocommit
         if began {
@@ -2056,6 +2080,7 @@ actor Library {
     /// Forgets what is held in memory of the blocks and of the rows by hash, after the
     /// changes it was read from were undone.
     private func forgetStoredRows() {
+        periodFilter = nil
         blocks.forgetAll()
         hashes.all.forEach { $0.forget() }
         entryUses.forget()
@@ -2139,7 +2164,7 @@ actor Library {
     /// the observation and this call may have let another window reuse the same row ID.
     func insert(_ frame: FrameRecord, observedUnder commit: ActivityCommit? = nil) throws {
         guard commit?.outcome != .rolledBack else { throw ActivityWriteLost() }
-        try change {
+        try change(scope: .from(frame.date)) {
             try database.run(
                 "INSERT INTO frame (id, date, chunkID, chunkIndex, windowSpanID) VALUES (?, ?, ?, ?, ?)",
                 frame.id, frame.date, frame.chunkID, frame.chunkIndex, frame.windowSpanID
@@ -2394,7 +2419,7 @@ actor Library {
     /// when the frame was deleted while it was read, which leaves the text unstored.
     @discardableResult
     func setReading(_ reading: TextReading, forFrame frameID: Int64) throws -> Int64? {
-        try change {
+        try change(scope: .frame(frameID)) {
             guard try frameExists(frameID) else { return nil }
             let id = try Self.store(reading, under: try Self.description(ofFrame: frameID, in: database), in: database, hashes: hashes)
             try show(readingID: id, inFrame: frameID)
@@ -2421,7 +2446,7 @@ actor Library {
 
     /// Notes that a frame was read and has no text: text it showed before goes.
     func setNoText(forFrame frameID: Int64) throws {
-        try change { try show(readingID: nil, inFrame: frameID) }
+        try change(scope: .frame(frameID)) { try show(readingID: nil, inFrame: frameID) }
     }
 
     /// Notes that reading a frame was given up, or that it cannot be read. Text it showed
@@ -3271,7 +3296,7 @@ actor Library {
     /// search among the markers goes through them: each with the frame shown at its time, kept
     /// when the text of that moment holds every word.
     /// Each order gives as many as `orderLength`. With apps or a period, what falls inside
-    /// them is worked out first (`scope(of:withPictures:)`), each order ranks only that, and
+    /// them is worked out first (`scope(of:periods:withPictures:)`), each order ranks only that, and
     /// each result opens inside them.
     ///
     /// With people, the results are about them, and of three kinds. The interactions that
@@ -3745,8 +3770,27 @@ actor Library {
         // apply when choosing occurrences in moments(of:windows:periods:). They do
         // not require a window, nor a scan of every frame for a whole-library search.
         let windows = WindowCondition(bundleIDs: query.bundleIDs, hosts: query.hosts)
-        guard !windows.isEmpty || periods != nil else { return nil }
-        if windows.isEmpty, let periods, periods.count == 1, let period = periods.first {
+        guard !windows.isEmpty || periods != nil else {
+            periodFilter = nil
+            return nil
+        }
+        let period = periods?.count == 1 ? periods?.first : nil
+        // A filter bitset cache with room for one filter. Typing another word
+        // changes the ranking, but the same rows still take part in it. A span
+        // with no end yet can enter a future period as the clock advances.
+        let now = Date()
+        let started = period.map { $0.start.timeIntervalSince1970 < now.timeIntervalSince1970 } ?? false
+        if started, let filter = periodFilter, filter.period == period, filter.scope.windows.hasSameBindings(as: windows) {
+            if (filter.scope.pictures != nil) == withPictures { return filter.scope }
+            let scope = SearchScope(
+                windows: windows, periods: periods, readings: filter.scope.readings, entries: filter.scope.entries,
+                pictures: withPictures ? try values(of: "pictureID", in: "framePicture", whereKeyIsIn: filter.frames, key: "frameID") : nil
+            )
+            if withPictures { periodFilter?.scope = scope }
+            return scope
+        }
+        periodFilter = nil
+        if windows.isEmpty, let period {
             let reach = try database.query(
                 """
                 SELECT MIN((SELECT MIN(date) FROM frame), (SELECT MIN(startDate) FROM span)),
@@ -3759,7 +3803,7 @@ actor Library {
         let during: [(any SQLiteBindable)?] = [Self.jsonPeriods(periods)]
         let window = windows.sql(span: "window", firstParameter: 3)
         let held = windows.sql(span: "held", firstParameter: 3)
-        let bindings = during + [Date()] + window.bindings
+        let bindings = during + [now] + window.bindings
         var frames = IdentifierSet()
         var readings = IdentifierSet()
         _ = try database.query(
@@ -3782,7 +3826,6 @@ actor Library {
             // The spans that hold a reading, by the index of their readings, which holds
             // their dates too: a third of the spans, read without their rows. The stretches,
             // in order and apart, are matched here.
-            let now = Date()
             let starts = periods?.map(\.start) ?? []
             _ = try database.query(
                 """
@@ -3817,10 +3860,12 @@ actor Library {
             ) { readings.insert($0.integer(0)) }
         }
         let entries = try self.entries(shownBy: readings)
-        return SearchScope(
+        let scope = SearchScope(
             windows: windows, periods: periods, readings: readings, entries: entries,
             pictures: withPictures ? try values(of: "pictureID", in: "framePicture", whereKeyIsIn: frames, key: "frameID") : nil
         )
+        if started, let period { periodFilter = (period, frames, scope) }
+        return scope
     }
 
     /// The entries that the readings show: the entry of each passage they hold, and the entry
@@ -4461,7 +4506,7 @@ actor Library {
         guard let pictureVectors else { throw PictureStorageError.notPrepared }
         let vectorSize = pictureVectors.dimension
         guard pictures.allSatisfy({ $0.vector == nil || $0.vector?.count == vectorSize }) else { throw PictureStorageError.vectorOfAnotherSize }
-        try change {
+        try change(scope: .frame(frameID)) {
             // Pictures of a frame deleted while they were found are not stored.
             guard try frameExists(frameID) else { return }
             var state = FramePictureState.lookedAt
@@ -4821,7 +4866,10 @@ actor Library {
         // reaching the library. The next attempt starts with the lost changes.
         guard previous?.outcome != .rolledBack else { throw ActivityWriteLost() }
         let immediate = transition.reconcileImports || transition.checkpoint != nil
-        let ids = try change(commit: immediate ? .atOnce : .gathered) {
+        // The nested calls report the dates of the spans they change. Import
+        // boundaries and the separation of plays can also change older spans.
+        let changesPast = transition.reconcileImports || transition.ends.contains { $0.reading.kind == SpanRecord.nowPlayingKind }
+        let ids = try change(commit: immediate ? .atOnce : .gathered, scope: changesPast ? .any : .none) {
             var ids = open
             for (reading, date, resolution) in transition.ends {
                 if let id = ids.removeValue(forKey: reading) {
@@ -4852,7 +4900,7 @@ actor Library {
     ///   keeps once and the span's value names.
     @discardableResult
     func insert(_ span: SpanRecord, text: TextReading? = nil, artwork: Artwork? = nil) throws -> Int64 {
-        try change {
+        try change(scope: .from(span.startDate)) {
             var value = span.value
             if span.kind == SpanRecord.windowKind {
                 // A window's description is text like any other: it is stored as a reading,
@@ -4889,7 +4937,7 @@ actor Library {
 
     /// Ends a span. Its resolution becomes the coarser of its start's and its end's.
     func endSpan(id: Int64, at date: Date, resolution: TimeInterval) throws {
-        try change {
+        try change(scope: .from(date)) {
             try database.run(
                 "UPDATE span SET endDate = MAX(?, startDate), resolution = MAX(resolution, ?) WHERE id = ? AND endDate IS NULL",
                 date, resolution, id
@@ -4898,7 +4946,7 @@ actor Library {
     }
 
     func insert(_ event: EventRecord) throws {
-        try change {
+        try change(scope: .none) {
             try database.run(
                 "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES (?, ?, ?, ?, ?, ?)",
                 event.kind, event.deviceID, event.date, event.identifier, event.value, event.source
@@ -4909,7 +4957,7 @@ actor Library {
     /// Notes that the activity log was writing at `checkpoint`, for `resumeActivity` to
     /// find after a launch.
     func setActivityCheckpoint(_ checkpoint: ActivityCheckpoint) throws {
-        try change {
+        try change(scope: .none) {
             try database.run(
                 "INSERT OR REPLACE INTO property (name, value) VALUES ('activityCheckpoint', ?)",
                 "\(checkpoint.date.timeIntervalSince1970) \(checkpoint.resolution)"
