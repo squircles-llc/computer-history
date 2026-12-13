@@ -112,6 +112,46 @@ struct TextRecognizerPartsTests {
         #expect(lines.map(\.text).sorted() == ["kept", "new"])
     }
 
+    /// The margin can give a single reading of two unchanged lines on opposite sides of a window edge.
+    @Test func linesReadTogetherOnlyInTheMarginKeepTheirPlaces() throws {
+        let a = CGRect(x: 208, y: 152, width: 36, height: 16), b = CGRect(x: 260, y: 152, width: 36, height: 16)
+        let kept = [line("A", a), line("B", b)]
+        let change = CGRect(x: 184, y: 124, width: 136, height: 20)
+        let found = plan(after: [a, b], lines: kept, now: [a, b, change])
+        let part = try #require(found.parts.first)
+        let together = a.union(b)
+        #expect(found.parts.count == 1 && found.kept == kept)
+        #expect(part.region.contains(together) && !part.core.intersects(together))
+        let new = line("new", change)
+        let lines = TextRecognizer.lines(
+            kept: found.kept, cores: [line("", part.core).box], read: [[new, line("A B", together)]],
+            size: CGSize(width: width, height: height)
+        )
+        #expect(lines == kept + [new])
+        let window = CGRect(x: 0, y: 0, width: 250 / Double(width), height: 1)
+        #expect(FrameContent(lines: lines).partitioned(byFrontWindow: window).frontText == "A")
+    }
+
+    /// Scaling the top and height separately puts the bottom of this core just past the next line.
+    @Test func touchingACoreIsNotOverlappingIt() {
+        let core = line("", CGRect(x: 180, y: 300, width: 120, height: 50)).box
+        let a = line("A", CGRect(x: 200, y: 350, width: 40, height: 16))
+        let b = line("B", CGRect(x: 251, y: 350, width: 40, height: 16))
+        let joined = line("A B", CGRect(x: 200, y: 350, width: 91, height: 16))
+        let lines = TextRecognizer.lines(kept: [a, b], cores: [core], read: [[joined]], size: CGSize(width: width, height: height))
+        #expect(lines == [a, b])
+    }
+
+    /// Even a full stop at the bottom of the line can join earlier text to the change.
+    @Test func aLineExtendingIntoANarrowChangeReplacesItsPieces() {
+        let a = line("A", CGRect(x: 208, y: 152, width: 36, height: 16))
+        let b = line("B", CGRect(x: 260, y: 152, width: 36, height: 16))
+        let core = line("", CGRect(x: 304, y: 166, width: 2, height: 2)).box
+        let updated = line("A B.", CGRect(x: 208, y: 152, width: 98, height: 16))
+        let lines = TextRecognizer.lines(kept: [a, b], cores: [core], read: [[updated]], size: CGSize(width: width, height: height))
+        #expect(lines == [updated])
+    }
+
     @Test func anUnchangedFrameHasNoParts() throws {
         let block = CGRect(x: 100, y: 100, width: 300, height: 20)
         let found = plan(after: [block], lines: [line("same", block)], now: [block])

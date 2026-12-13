@@ -427,12 +427,11 @@ nonisolated struct TextRecognizer: TextReader {
     /// in the order of `cores`, unit rectangles), those that the cores hold most of.
     ///
     /// A kept line that lies mostly in the cores is replaced. A line read that lies mostly in a
-    /// kept line is that line read again, at a part's edge, and is left out. A line read whose
-    /// box lies mostly in the cores, together with the kept lines it takes in (more than half
-    /// of each is inside it), is taken, and replaces those lines: new text Vision read as one
-    /// line with a line beside it. The cores do not meet, so a line's share in them is the sum
-    /// of its shares, and a line across two cores is held by both together. A line two parts
-    /// read is taken once, from the part whose core holds most of it.
+    /// kept line is that line read again, at a part's edge, and is left out. A line that crosses
+    /// into a core can take in kept lines beside it (more than half of each is inside it).
+    /// It replaces them when most of it lies in the cores and those lines together.
+    /// The cores do not meet, so a line across two cores is held by both together.
+    /// A line two parts read is taken once, from the part whose core holds most of it.
     static func lines(kept: [FrameContent.Line], cores: [CGRect], read: [[FrameContent.Line]], size: CGSize) -> [FrameContent.Line] {
         func inCores(_ box: CGRect) -> Double { cores.reduce(0) { $0 + share(of: box, in: $1) } }
         var staying = kept.filter { inCores($0.box) <= 0.5 }
@@ -441,9 +440,13 @@ nonisolated struct TextRecognizer: TextReader {
         var taken: [(line: FrameContent.Line, part: Int, held: Double, replaces: [Int])] = []
         for (part, partLines) in read.enumerated() {
             for line in partLines {
+                // The margin alone can read two unchanged lines as one. Only a line that
+                // overlaps a core can replace earlier text.
+                let covered = inCores(line.box)
+                guard covered > 0 else { continue }
                 guard !staying.contains(where: { share(of: line.box, in: $0.box.insetBy(dx: -slack.width, dy: -slack.height)) > 0.5 }) else { continue }
                 let replaces = staying.indices.filter { share(of: staying[$0].box, in: line.box) > 0.5 }
-                let held = inCores(line.box) + replaces.reduce(0) { $0 + share(of: line.box, in: staying[$1].box) }
+                let held = covered + replaces.reduce(0) { $0 + share(of: line.box, in: staying[$1].box) }
                 guard held > 0.5 else { continue }
                 taken.append((line, part, share(of: line.box, in: cores[part]), replaces))
             }
@@ -452,8 +455,9 @@ nonisolated struct TextRecognizer: TextReader {
             let shared = a.intersection(b)
             return !shared.isNull && shared.width * shared.height > min(a.width * a.height, b.width * b.height) / 2
         }
+        // Only distinct parts can compete for a line. A single part can hold the entire frame.
         let chosen = taken.indices.filter { index in
-            !taken.indices.contains { other in
+            read.count == 1 || !taken.indices.contains { other in
                 other != index && taken[other].part != taken[index].part && isSameLine(taken[other].line.box, taken[index].line.box)
                     && (taken[other].held, -taken[other].part) > (taken[index].held, -taken[index].part)
             }
@@ -672,7 +676,10 @@ nonisolated struct TextRecognizer: TextReader {
     /// The share of `a` that lies in `b`.
     private static func share(of a: CGRect, in b: CGRect) -> Double {
         let shared = a.intersection(b)
-        return shared.isNull || a.width * a.height == 0 ? 0 : shared.width * shared.height / (a.width * a.height)
+        // In unit coordinates, adding an origin and a length can put a shared edge
+        // a rounding step past the same edge scaled directly.
+        guard shared.width > .ulpOfOne, shared.height > .ulpOfOne else { return 0 }
+        return shared.width * shared.height / (a.width * a.height)
     }
 
     /// The lines of one tile, read once or twice (`Passes`) with `perform`.
