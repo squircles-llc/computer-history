@@ -56,6 +56,9 @@ enum AudioRecording: String, CaseIterable {
 /// The user's settings, stored in the user defaults. Posts `preferencesDidChange` on every change.
 final class Preferences {
     private let defaults: UserDefaults
+    /// Agent replies on background queues must see each change before a
+    /// notification can start work on capture or playback.
+    let agentExclusions = AgentExclusions()
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -87,6 +90,7 @@ final class Preferences {
         // Every source is recorded until the user turns it off.
         for source in RecordingSwitch.allCases { registered[Key.records(source)] = true }
         defaults.register(defaults: registered)
+        agentExclusions.set(excludedBundleIDs)
     }
 
     private enum Key {
@@ -168,7 +172,10 @@ final class Preferences {
 
     var excludedBundleIDs: Set<String> {
         get { Set(defaults.stringArray(forKey: Key.excludedBundleIDs) ?? []) }
-        set { set(newValue.sorted(), for: Key.excludedBundleIDs) }
+        set {
+            agentExclusions.set(newValue)
+            set(newValue.sorted(), for: Key.excludedBundleIDs)
+        }
     }
 
     var retentionPeriod: RetentionPeriod {

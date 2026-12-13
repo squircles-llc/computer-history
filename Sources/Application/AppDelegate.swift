@@ -257,6 +257,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Brings shortcuts, the Dock icon and agents' access in line with the preferences.
     private func applyPreferences() {
         let preferences = services.preferences
+        // Also pick up a value already in the defaults when applying preferences.
+        preferences.agentExclusions.set(preferences.excludedBundleIDs)
         foreground.showsInDock = preferences.showsInDock
         #if DEBUG
         // On the stage the user's shortcuts and scrolling are the user's own: they open nothing.
@@ -264,7 +266,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #else
         applyShortcuts()
         #endif
-        services.agentExclusions.set(preferences.excludedBundleIDs)
         if preferences.allowsAgents { services.agents.start() } else { services.agents.stop() }
     }
 

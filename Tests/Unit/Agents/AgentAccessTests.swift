@@ -13,7 +13,7 @@ struct AgentAccessTests {
     /// A library with one sealed chunk, ready for frames.
     private func makeLibrary() async throws -> (library: Library, location: LibraryLocation) {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "AgentAccessTests-\(UUID().uuidString)"))
-        let library = try Library(location: location)
+        let library = try Library(location: location, device: DeviceIdentity(identifier: "test-device", model: "Test"))
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
         try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
         return (library, location)
@@ -428,7 +428,8 @@ struct AgentAccessTests {
     }
 
     private func reply(_ handler: AgentProtocol, _ message: AgentMessage, in session: AgentSession = AgentSession()) async throws -> JSONValue {
-        let data = try #require(await handler.reply(to: message, in: session))
+        let answer = try #require(await handler.reply(to: message, in: session, revision: handler.tools.exclusions.revision))
+        let data = handler.encoded(answer, at: handler.tools.exclusions.revision)
         #expect(!data.contains(UInt8(ascii: "\n")))
         return try JSONDecoder().decode(JSONValue.self, from: data)
     }
@@ -458,7 +459,7 @@ struct AgentAccessTests {
         #expect(try await reply(handler, request("resources/list"))["error"]?["code"] == -32601)
         #expect(try await reply(handler, request("tools/call", params: ["name": "erase"]))["error"]?["code"] == -32602)
         // A notification is not answered.
-        #expect(await handler.reply(to: AgentMessage(id: nil, method: "notifications/initialized"), in: AgentSession()) == nil)
+        #expect(await handler.reply(to: AgentMessage(id: nil, method: "notifications/initialized"), in: AgentSession(), revision: 0) == nil)
         // A version of the handshake's era named in _meta needs the handshake.
         #expect(try await reply(handler, request("tools/list", version: "2025-11-25"))["error"]?["code"] == -32602)
     }

@@ -93,9 +93,17 @@ nonisolated final class AgentServer: Sendable {
         setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         let connection = AgentConnection(descriptor: descriptor, protocolHandler: protocolHandler)
         let key = ObjectIdentifier(connection)
-        state.withLock { $0.connections[key] = connection }
-        connection.start { [weak self] in
-            _ = self?.state.withLock { $0.connections.removeValue(forKey: key) }
+        state.withLock { state in
+            // A stop can race with accept. Publish only a started connection,
+            // and only if this listener is still serving requests.
+            guard state.listener?.descriptor == listener else {
+                Darwin.close(descriptor)
+                return
+            }
+            connection.start { [weak self] in
+                _ = self?.state.withLock { $0.connections.removeValue(forKey: key) }
+            }
+            state.connections[key] = connection
         }
     }
 }
@@ -121,13 +129,22 @@ nonisolated final class AgentConnection: Sendable {
         var isClosed = false
         var requests: [String: Task<Void, Never>] = [:]
         var batches: [UUID: Batch] = [:]
-        var onClose: (@Sendable () -> Void)?
     }
 
     /// A batch whose answers are being gathered.
-    private struct Batch {
-        var left: Int
-        var answers: [Data] = []
+    struct Batch {
+        private var left: Int
+        private var answers: [AgentProtocol.Reply] = []
+
+        init(left: Int) { self.left = left }
+
+        /// A notification or a cancelled request counts toward completion
+        /// without taking a place in the answer.
+        mutating func finish(_ answer: AgentProtocol.Reply?) -> [AgentProtocol.Reply]? {
+            if let answer { answers.append(answer) }
+            left -= 1
+            return left == 0 ? answers : nil
+        }
     }
 
     init(descriptor: Int32, protocolHandler: AgentProtocol) {
@@ -138,23 +155,23 @@ nonisolated final class AgentConnection: Sendable {
     func start(onClose: @escaping @Sendable () -> Void) {
         let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
         source.setEventHandler { [self] in read() }
-        state.withLock {
-            $0.source = source
-            $0.onClose = onClose
+        // The descriptor cannot be reused until Dispatch has finished with it.
+        source.setCancelHandler { [descriptor] in
+            Darwin.close(descriptor)
+            onClose()
         }
+        state.withLock { $0.source = source }
         source.resume()
     }
 
     /// Ends the connection now: answers still in work are dropped.
     func end() {
-        queue.async { [self] in
-            let requests = state.withLock { state in
-                state.inputEnded = true
-                return Array(state.requests.values)
-            }
-            for request in requests { request.cancel() }
-            close()
+        // A slow reader can have the queue waiting for room. Wake it while the
+        // descriptor still belongs to this connection. Only the queue closes it.
+        state.withLock {
+            if !$0.isClosed { _ = shutdown(descriptor, SHUT_RDWR) }
         }
+        queue.async { [self] in close() }
     }
 
     private func read() {
@@ -162,11 +179,12 @@ nonisolated final class AgentConnection: Sendable {
         let count = Darwin.read(descriptor, &bytes, bytes.count)
         guard count > 0 else {
             if count < 0, errno == EINTR || errno == EAGAIN { return }
-            // The agent closed its end: what it asked is still answered, then the connection ends.
+            // Stop reading after EOF, but keep the descriptor for outstanding
+            // answers. Closing the connection balances this suspension.
             state.withLock {
+                guard !$0.inputEnded else { return }
                 $0.inputEnded = true
-                $0.source?.cancel()
-                $0.source = nil
+                $0.source?.suspend()
             }
             closeWhenAnswered()
             return
@@ -188,6 +206,7 @@ nonisolated final class AgentConnection: Sendable {
     }
 
     private func receive(_ line: Data) {
+        let revision = protocolHandler.tools.exclusions.revision
         let received = protocolHandler.read(line, in: session)
         let batch = received.isBatch ? UUID() : nil
         if let batch {
@@ -195,9 +214,10 @@ nonisolated final class AgentConnection: Sendable {
             state.withLock { $0.batches[batch] = Batch(left: received.elements.count) }
         }
         for element in received.elements {
+            guard !state.withLock({ $0.isClosed }) else { return }
             switch element {
             case .answer(let answer):
-                deliver(answer, batch: batch)
+                deliver(.fixed(answer), batch: batch)
             case .message(let message) where message.method == AgentProtocol.cancelledMethod:
                 // A cancelled request is not answered (the protocol's rule for cancellation).
                 if let identifier = message.params?["requestId"] {
@@ -210,7 +230,7 @@ nonisolated final class AgentConnection: Sendable {
                 // the socket; without one the task would take the priority of whatever thread
                 // read the line.
                 let task = Task(priority: .userInitiated) { [self] in
-                    let reply = await protocolHandler.reply(to: message, in: session)
+                    let reply = await protocolHandler.reply(to: message, in: session, revision: revision)
                     let isCancelled = Task.isCancelled
                     queue.async { [self] in
                         deliver(isCancelled ? nil : reply, batch: batch)
@@ -226,26 +246,77 @@ nonisolated final class AgentConnection: Sendable {
     /// Writes an answer on a line of its own, or keeps it for its batch until the batch's
     /// last element is done, when the batch's answers are written as one array. `nil` is
     /// an element done without an answer.
-    private func deliver(_ answer: Data?, batch: UUID?) {
+    private func deliver(_ answer: AgentProtocol.Reply?, batch: UUID?) {
         guard let batch else {
-            if let answer { write(answer) }
+            if let answer { write([answer], asBatch: false) }
             return
         }
-        let answers = state.withLock { state -> [Data]? in
-            guard var done = state.batches[batch] else { return nil }
-            if let answer { done.answers.append(answer) }
-            done.left -= 1
-            state.batches[batch] = done.left > 0 ? done : nil
-            return done.left > 0 ? nil : done.answers
+        let answers = state.withLock { state -> [AgentProtocol.Reply]? in
+            let answers = state.batches[batch]?.finish(answer)
+            if answers != nil { state.batches[batch] = nil }
+            return answers
         }
         // A batch of notifications alone is not answered.
         guard let answers, !answers.isEmpty else { return }
-        write(Data("[".utf8) + Data(answers.joined(separator: Data(",".utf8))) + Data("]".utf8))
+        write(answers, asBatch: true)
     }
 
-    private func write(_ answer: Data) {
+    private func write(_ replies: [AgentProtocol.Reply], asBatch: Bool) {
         guard !state.withLock({ $0.isClosed }) else { return }
-        UnixSocket.write(answer + Data("\n".utf8), to: descriptor)
+        let complete = Self.write(replies, asBatch: asBatch, using: protocolHandler, send: { bytes in
+            UnixSocket.send(bytes, to: descriptor)
+        }, wait: {
+            UnixSocket.waitToWrite(descriptor)
+        })
+        if !complete { close() }
+    }
+
+    /// A batch can wait for another task, and even a single reply can wait for
+    /// room on the socket. Recheck at each transfer, without holding up Settings.
+    /// The send closure runs under the exclusions lock. It must not wait or read
+    /// the exclusions. No complete batch can follow a truncated line.
+    static func write(
+        _ replies: [AgentProtocol.Reply], asBatch: Bool, using handler: AgentProtocol,
+        send: (UnsafeRawBufferPointer) -> UnixSocket.Transfer, wait: () -> Bool
+    ) -> Bool {
+        let exclusions = handler.tools.exclusions
+        while true {
+            let revision = exclusions.revision
+            var line = Data()
+            var needsCheck = false
+            if asBatch { line.append(UInt8(ascii: "[")) }
+            for (index, reply) in replies.enumerated() {
+                if index > 0 { line.append(UInt8(ascii: ",")) }
+                if case .tool(_, let original, _, _) = reply, original == revision { needsCheck = true }
+                line.append(handler.encoded(reply, at: revision))
+            }
+            if asBatch { line.append(UInt8(ascii: "]")) }
+            line.append(UInt8(ascii: "\n"))
+            let complete = line.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) -> Bool? in
+                var offset = 0
+                while offset < buffer.count {
+                    let part = UnsafeRawBufferPointer(rebasing: buffer[offset...])
+                    let transfer = needsCheck ? exclusions.ifCurrent(revision) { send(part) } : send(part)
+                    switch transfer {
+                    case .sent(let count):
+                        guard count > 0 else { return false }
+                        offset += count
+                    case .interrupted:
+                        continue
+                    case .blocked:
+                        guard wait() else { return false }
+                    case .failed:
+                        return false
+                    case nil:
+                        // Before the first byte, rebuild the line with refusals. Once a
+                        // line has begun, close without sending any more of its data.
+                        return offset == 0 ? nil : false
+                    }
+                }
+                return true
+            }
+            if let complete { return complete }
+        }
     }
 
     private static func key(of identifier: JSONValue) -> String {
@@ -258,16 +329,16 @@ nonisolated final class AgentConnection: Sendable {
     }
 
     private func close() {
-        let onClose = state.withLock { state -> (@Sendable () -> Void)? in
-            guard !state.isClosed else { return nil }
+        let requests = state.withLock { state -> [Task<Void, Never>] in
+            guard !state.isClosed else { return [] }
             state.isClosed = true
             state.source?.cancel()
+            if state.inputEnded { state.source?.resume() }
             state.source = nil
-            defer { state.onClose = nil }
-            return state.onClose
+            state.batches.removeAll()
+            defer { state.requests.removeAll() }
+            return Array(state.requests.values)
         }
-        guard let onClose else { return }
-        Darwin.close(descriptor)
-        onClose()
+        for request in requests { request.cancel() }
     }
 }

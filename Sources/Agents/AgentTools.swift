@@ -7,11 +7,31 @@ import UniformTypeIdentifiers
 /// The apps the user excluded from recording, as they are now. What the library still holds
 /// of them, from before they were excluded, is not given to agents.
 nonisolated final class AgentExclusions: Sendable {
-    private let bundleIDs = Mutex<Set<String>>([])
+    private struct State {
+        var bundleIDs: Set<String> = []
+        var revision = 0
+    }
 
-    func set(_ bundleIDs: Set<String>) { self.bundleIDs.withLock { $0 = bundleIDs } }
+    private let state = Mutex(State())
 
-    var current: Set<String> { bundleIDs.withLock { $0 } }
+    func set(_ bundleIDs: Set<String>) {
+        state.withLock {
+            guard $0.bundleIDs != bundleIDs else { return }
+            $0.bundleIDs = bundleIDs
+            $0.revision += 1
+        }
+    }
+
+    var current: Set<String> { state.withLock { $0.bundleIDs } }
+
+    /// Comparing the sets alone would miss an exclusion added and removed during a read.
+    var revision: Int { state.withLock { $0.revision } }
+
+    /// Only the immediate, nonblocking transfer belongs inside this check. Encoding
+    /// and waiting for a slow reader must leave the list free to change.
+    func ifCurrent<T: Sendable>(_ revision: Int, _ transfer: () -> T) -> T? {
+        state.withLock { $0.revision == revision ? transfer() : nil }
+    }
 }
 
 /// The tools an agent may call: each reads the library and none writes to it.
@@ -223,8 +243,21 @@ nonisolated struct AgentTools: Sendable {
 
     // MARK: Calls
 
+    static let exclusionsChanged: [String: JSONValue] = [
+        "content": [["type": "text", "text": "The list of excluded apps changed. Ask again."]],
+        "isError": true,
+    ]
+
     /// The result of a call, as the protocol's `CallToolResult`.
     func call(_ name: String, arguments: [String: JSONValue]) async -> [String: JSONValue] {
+        // Check the result for direct callers too. The connection keeps its
+        // own earlier revision until it has written the complete reply.
+        let revision = exclusions.revision
+        let answer = await perform(name, arguments: arguments)
+        return exclusions.revision == revision ? answer : Self.exclusionsChanged
+    }
+
+    private func perform(_ name: String, arguments: [String: JSONValue]) async -> [String: JSONValue] {
         do {
             switch name {
             case "search": return Self.text(try await search(arguments))

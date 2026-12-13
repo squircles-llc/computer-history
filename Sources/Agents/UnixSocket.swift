@@ -63,6 +63,36 @@ nonisolated enum UnixSocket {
         }
     }
 
+    /// Result of a single attempt, separate from waiting for room.
+    enum Transfer: Sendable {
+        case sent(Int)
+        case interrupted
+        case blocked
+        case failed
+    }
+
+    /// Make one nonblocking write. A short write leaves the remainder to be
+    /// checked again before another transfer.
+    static func send(_ bytes: UnsafeRawBufferPointer, to descriptor: Int32) -> Transfer {
+        // Bound the work under the exclusions lock to one relay buffer.
+        let count = Darwin.send(descriptor, bytes.baseAddress, min(bytes.count, 65536), MSG_DONTWAIT)
+        if count >= 0 { return .sent(count) }
+        switch errno {
+        case EINTR: return .interrupted
+        case EAGAIN: return .blocked
+        default: return .failed
+        }
+    }
+
+    /// A timeout gives the caller a chance to reconsider a stale line even
+    /// while the socket stays full. The timeout alone never ends a response.
+    static func waitToWrite(_ descriptor: Int32) -> Bool {
+        var socket = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
+        let result = poll(&socket, 1, 1000)
+        if result == 0 { return true }
+        return result > 0 ? socket.revents & Int16(POLLOUT) != 0 : errno == EINTR
+    }
+
     private static func make() throws -> Int32 {
         let socket = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard socket >= 0 else { throw Failure(operation: "socket", code: errno) }

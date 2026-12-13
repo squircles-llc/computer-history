@@ -47,7 +47,6 @@ final class AppServices {
     var stageIndexingProgress: IndexingProgress?
     var stageMissingModels = Set<SearchReadiness.Kind>()
     #endif
-    let agentExclusions = AgentExclusions()
     /// Reads what the system reported of the user's devices, while the system lets it.
     let importer: BiomeImporter
     /// The people the user messaged or called, joined by the user's contacts.
@@ -216,7 +215,7 @@ final class AppServices {
         )
         agents = AgentServer(protocolHandler: AgentProtocol(tools: AgentTools(
             library: library, people: people, semanticIndex: semanticIndex, pictureSearch: pictureSearch, reranker: reranker, imageProvider: imageProvider,
-            exclusions: agentExclusions
+            exclusions: preferences.agentExclusions
         )), path: system.agentSocketPath)
         transcriptionModel = ModelStore(
             package: TranscriptionModel.package, location: library.location, conditions: system.modelDownloads, preferences: preferences,

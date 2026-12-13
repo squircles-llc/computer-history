@@ -147,37 +147,44 @@ nonisolated struct AgentProtocol: Sendable {
 
     // MARK: Answering
 
-    /// The answer to a message, as one line of JSON; `nil` when it needs none.
-    func reply(to message: AgentMessage, in session: AgentSession) async -> Data? {
+    /// A tool result keeps the revision from receipt of its request through the
+    /// last write. Other replies carry no tool data and need no such check.
+    enum Reply: Sendable {
+        case fixed(Data)
+        case tool(Data, revision: Int, id: JSONValue, stateless: Bool)
+    }
+
+    /// The answer to a message; `nil` when it needs none.
+    func reply(to message: AgentMessage, in session: AgentSession, revision: Int) async -> Reply? {
         guard let id = message.id else { return nil }
         let meta = message.params?["_meta"]
         if Self.isStateless(message), let version = meta?[Self.versionKey] {
             guard let version = version.string, Self.statelessVersions.contains(version) else {
-                return Self.error(id: id, .unsupportedVersion, "Unsupported protocol version", data: [
+                return .fixed(Self.error(id: id, .unsupportedVersion, "Unsupported protocol version", data: [
                     "supported": .array(Self.supportedVersions.map(JSONValue.string)), "requested": version,
-                ])
+                ]))
             }
             guard meta?[Self.capabilitiesKey]?.object != nil else {
-                return Self.error(id: id, .invalidParameters, "Every request names the client's capabilities in _meta.\(Self.capabilitiesKey).")
+                return .fixed(Self.error(id: id, .invalidParameters, "Every request names the client's capabilities in _meta.\(Self.capabilitiesKey)."))
             }
-            return await answer(message.method, message.params, id: id, stateless: true)
+            return await answer(message.method, message.params, id: id, stateless: true, revision: revision)
         }
         if message.method == "initialize" {
             let version = Self.settle(message, in: session)
-            return Self.result(id: id, [
+            return .fixed(Self.result(id: id, [
                 "protocolVersion": .string(version),
                 "capabilities": ["tools": [:]],
                 "serverInfo": serverInfo,
                 "instructions": .string(await tools.instructions()),
-            ])
+            ]))
         }
         guard session.handshakeVersion.withLock({ $0 }) != nil else {
-            return Self.error(
+            return .fixed(Self.error(
                 id: id, .invalidParameters,
                 "Name the protocol version in _meta.\(Self.versionKey) (supported: \(Self.statelessVersions.joined(separator: ", "))), or open with initialize."
-            )
+            ))
         }
-        return await answer(message.method, message.params, id: id, stateless: false)
+        return await answer(message.method, message.params, id: id, stateless: false, revision: revision)
     }
 
     /// Whether a request is of 2026-07-28's era: it names a version in `_meta`, and not one
@@ -197,8 +204,8 @@ nonisolated struct AgentProtocol: Sendable {
         return version
     }
 
-    private func answer(_ method: String, _ params: JSONValue?, id: JSONValue, stateless: Bool) async -> Data {
-        var result: [String: JSONValue]
+    private func answer(_ method: String, _ params: JSONValue?, id: JSONValue, stateless: Bool, revision: Int) async -> Reply {
+        let result: [String: JSONValue]
         switch method {
         case "server/discover" where stateless:
             result = [
@@ -213,19 +220,37 @@ nonisolated struct AgentProtocol: Sendable {
             result = ["tools": .array(AgentTools.definitions)]
         case "tools/call":
             guard let name = params?["name"]?.string else {
-                return Self.error(id: id, .invalidParameters, "tools/call names a tool.")
+                return .fixed(Self.error(id: id, .invalidParameters, "tools/call names a tool."))
             }
             guard AgentTools.definitions.contains(where: { $0["name"]?.string == name }) else {
-                return Self.error(id: id, .invalidParameters, "Unknown tool: \(name)")
+                return .fixed(Self.error(id: id, .invalidParameters, "Unknown tool: \(name)"))
             }
             result = await tools.call(name, arguments: params?["arguments"]?.object ?? [:])
         default:
-            return Self.error(id: id, .methodNotFound, "Method not found: \(method)")
+            return .fixed(Self.error(id: id, .methodNotFound, "Method not found: \(method)"))
         }
+        let data = encode(result, method: method, id: id, stateless: stateless)
+        if method == "tools/call" {
+            return .tool(data, revision: revision, id: id, stateless: stateless)
+        }
+        return .fixed(data)
+    }
+
+    func encoded(_ reply: Reply, at revision: Int) -> Data {
+        switch reply {
+        case .fixed(let data): return data
+        case .tool(let data, let original, let id, let stateless):
+            guard original != revision else { return data }
+            return encode(AgentTools.exclusionsChanged, method: "tools/call", id: id, stateless: stateless)
+        }
+    }
+
+    private func encode(_ value: [String: JSONValue], method: String, id: JSONValue, stateless: Bool) -> Data {
+        var result = value
         if stateless {
             result["resultType"] = "complete"
             result["_meta"] = [Self.serverInfoKey: serverInfo]
-            if let hint = Self.cacheHints[method] {
+            if let hint = Self.cacheHints[method], result["isError"] != true {
                 result["ttlMs"] = .integer(hint.ttlMs)
                 result["cacheScope"] = .string(hint.scope)
             }
