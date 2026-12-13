@@ -1,4 +1,5 @@
 import AppKit
+import os
 import Synchronization
 
 extension Notification.Name {
@@ -32,6 +33,55 @@ nonisolated final class PermissionStates: Sendable {
     }
 }
 
+/// Only the wait is bounded. A system function may ignore cancellation, so
+/// leave at most one outstanding call per permission until it actually returns.
+private final class PermissionPreflight {
+    private let system: PermissionSystem
+    private let limit: TimeLimit.Bound
+    private var running: Set<Permission> = []
+    private var waits: [Permission: Task<PermissionState?, Never>] = [:]
+    private let logger = Logger(subsystem: "Permissions", category: "Preflight")
+
+    init(system: PermissionSystem, limit: TimeLimit.Bound) {
+        self.system = system
+        self.limit = limit
+    }
+
+    func read(_ permissions: [Permission] = Permission.allCases) async -> [Permission: PermissionState] {
+        // A click that arrived during another check needs an answer taken
+        // after the click. Concurrent waiters can then share that new check.
+        let earlier = permissions.compactMap { waits[$0] }
+        for pending in earlier { _ = await pending.value }
+        let tasks = permissions.map { permission in (permission, check(permission)) }
+        var answers: [Permission: PermissionState] = [:]
+        for (permission, task) in tasks { answers[permission] = await task.value }
+        return answers
+    }
+
+    private func check(_ permission: Permission) -> Task<PermissionState?, Never> {
+        if let wait = waits[permission] { return wait }
+        guard !running.contains(permission) else { return Task { nil } }
+        let wait = Task<PermissionState?, Never> {
+            defer { waits[permission] = nil }
+            do {
+                return try await limit.run { [self] in try await readSystem(permission) }
+            } catch {
+                logger.error("Permission service did not answer for \(permission.identifier, privacy: .public)")
+                return nil
+            }
+        }
+        waits[permission] = wait
+        return wait
+    }
+
+    private func readSystem(_ permission: Permission) async throws -> PermissionState {
+        try Task.checkCancellation()
+        running.insert(permission)
+        defer { running.remove(permission) }
+        return await system.state(permission)
+    }
+}
+
 /// Notices when the user gives or takes away a permission while the app runs, so that
 /// what depends on it starts or stops without a relaunch, and the interface says what
 /// is missing.
@@ -51,6 +101,8 @@ final class PermissionMonitor {
     /// The permissions not given, as last asked.
     private(set) var missing: Set<Permission>
     private let system: PermissionSystem
+    private let preflight: PermissionPreflight
+    private var unavailable: Set<Permission> = []
     private var checks: [Int: Task<Void, Never>] = [:]
     private var nextCheck = 0
     private var published: [Permission: Int] = [:]
@@ -66,11 +118,17 @@ final class PermissionMonitor {
     nonisolated static let settingsBundleID = "com.apple.systempreferences"
 
     /// - Parameter workspace: Where the workspace announces the apps that launch and quit.
-    init(system: PermissionSystem, workspace: NotificationCenter) async {
+    init(
+        system: PermissionSystem, workspace: NotificationCenter,
+        limit: TimeLimit.Bound = .init(duration: .seconds(2), clock: ContinuousClock())
+    ) async {
         self.system = system
-        let asked = await Self.read(system)
+        let preflight = PermissionPreflight(system: system, limit: limit)
+        self.preflight = preflight
+        let asked = await preflight.read()
         states = PermissionStates(asked)
-        missing = Set(asked.filter { !$0.value.isGranted }.keys)
+        unavailable = Set(Permission.allCases).subtracting(asked.keys)
+        missing = Set(Permission.allCases.filter { asked[$0]?.isGranted != true })
         schedule()
         observe(.default, NSApplication.didBecomeActiveNotification) { $0.check() }
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
@@ -99,6 +157,7 @@ final class PermissionMonitor {
     func ask(_ permission: Permission) async -> PermissionState {
         if let request = requests[permission] { return await request.value }
         await check(permission).value
+        guard !unavailable.contains(permission) else { return .notDecided }
         return await promptIfNeeded(permission)
     }
 
@@ -119,6 +178,7 @@ final class PermissionMonitor {
     /// The system may have stopped offering a request since the row was drawn.
     func allow(_ permission: Permission) async {
         await check(permission).value
+        guard !unavailable.contains(permission) else { return }
         for step in permission.steps(in: state(of: permission)) {
             switch step {
             case .ask: _ = await promptIfNeeded(permission)
@@ -139,18 +199,25 @@ final class PermissionMonitor {
         nextCheck += 1
         let number = nextCheck
         let task = Task {
-            let asked = await Self.read(system, permissions: permissions)
+            let asked = await preflight.read(permissions)
             var updated = Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, state(of: $0)) })
-            for (permission, answer) in asked where number > published[permission, default: 0] {
-                updated[permission] = answer
+            for permission in permissions where number > published[permission, default: 0] {
                 published[permission] = number
+                if let answer = asked[permission] {
+                    updated[permission] = answer
+                    unavailable.remove(permission)
+                } else {
+                    // Do not act on a stale grant, open Settings or show a request.
+                    unavailable.insert(permission)
+                    updated[permission] = .notDecided
+                }
             }
             if states.set(updated) {
                 missing = Set(updated.filter { !$0.value.isGranted }.keys)
                 NotificationCenter.default.post(name: .permissionsDidChange, object: self)
             }
             checks[number] = nil
-            action()
+            if asked.count == permissions.count, unavailable.isDisjoint(with: permissions) { action() }
         }
         checks[number] = task
         return task
@@ -161,12 +228,6 @@ final class PermissionMonitor {
         let pending = Array(requests.values)
         for check in checks.values { await check.value }
         for request in pending { _ = await request.value }
-    }
-
-    private static func read(_ system: PermissionSystem, permissions: [Permission] = Permission.allCases) async -> [Permission: PermissionState] {
-        var states: [Permission: PermissionState] = [:]
-        for permission in permissions { states[permission] = await system.state(permission) }
-        return states
     }
 
     /// A timer tick has no new information to add while a check is in progress.

@@ -7,6 +7,96 @@ import UserNotifications
 /// the pane in Settings that shows them. Images go to the preview folder when one is
 /// given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
 @MainActor @Suite(.temporaryFolder) struct PermissionTests {
+    @Test(.timeLimit(.minutes(1))) func launchDoesNotWaitForeverForOnePermission() async throws {
+        let clock = TestClock()
+        let held = TestSuspension()
+        defer { held.release() }
+        var reads = 0
+        var system = PermissionSystem.test { _ in true }
+        system.state = { permission in
+            if permission == .notifications {
+                reads += 1
+                await held.suspendOnce()
+            }
+            return .allowed
+        }
+        let launch = Task {
+            await PermissionMonitor(system: system, workspace: NotificationCenter(), limit: .init(duration: .seconds(1), clock: clock))
+        }
+        try await held.waitForArrival(during: launch)
+        await clock.advance(by: .seconds(1))
+        let monitor = await launch.value
+        #expect(!monitor.isGranted(.notifications))
+        for _ in 0..<5 {
+            monitor.checkIfIdle()
+            await monitor.settle()
+        }
+        #expect(reads == 1)
+        #expect(monitor.isGranted(.screenRecording))
+        held.release()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aStalledCheckCannotActOnAStaleGrant() async throws {
+        let clock = TestClock()
+        let held = TestSuspension()
+        defer { held.release() }
+        let finished = AsyncStream<Void>.makeStream()
+        var calls = 0
+        var actions = 0
+        var system = PermissionSystem.test { _ in true }
+        system.state = { permission in
+            guard permission == .microphone else { return .allowed }
+            calls += 1
+            if calls == 2 {
+                await held.suspendOnce()
+                finished.continuation.yield()
+            }
+            return calls > 2 ? .refused : .allowed
+        }
+        system.ask = { _ in actions += 1 }
+        system.openSettings = { _ in actions += 1 }
+        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter(), limit: .init(duration: .seconds(1), clock: clock))
+        let click = monitor.check(permissions: [.microphone]) { actions += 1 }
+        try await held.waitForArrival(during: click)
+        await clock.advance(by: .seconds(1))
+        await click.value
+        #expect(!monitor.isGranted(.microphone))
+        await monitor.allow(.microphone)
+        _ = await monitor.ask(.microphone)
+        #expect(calls == 2 && actions == 0)
+        held.release()
+        var iterator = finished.stream.makeAsyncIterator()
+        _ = await iterator.next()
+        #expect(!monitor.isGranted(.microphone))
+        await monitor.check(.microphone).value
+        #expect(monitor.state(of: .microphone) == .refused)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aClickDoesNotReuseAnAnswerTakenBeforeIt() async throws {
+        let held = TestSuspension()
+        defer { held.release() }
+        var decision = PermissionState.allowed
+        var system = PermissionSystem.test { _ in true }
+        system.state = { permission in
+            guard permission == .microphone else { return .allowed }
+            let answer = decision
+            if answer == .notDecided { await held.suspendOnce() }
+            return answer
+        }
+        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter())
+        decision = .notDecided
+        let check = monitor.check(.microphone)
+        try await held.waitForArrival(during: check)
+        decision = .refused
+        var clicked: PermissionState?
+        let click = monitor.check(permissions: [.microphone]) { clicked = monitor.state(of: .microphone) }
+        held.release()
+        await click.value
+        await check.value
+        #expect(clicked == .refused)
+        #expect(monitor.state(of: .microphone) == .refused)
+    }
+
     @Test(.timeLimit(.minutes(1))) func concurrentAsksShareTheSameAnswer() async throws {
         let held = TestSuspension()
         defer { held.release() }

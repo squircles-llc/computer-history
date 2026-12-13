@@ -61,15 +61,14 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         }
     }
 
-    /// Preflight can block waiting for the system permission service.
-    private static let executor = QueueTaskExecutor(label: "Permissions.Preflight")
-
     /// Whether the user lets the app have the permission, as the system says now. Where the
     /// public call says only whether it is given, the permission service tells a permission
     /// never asked about from one turned off; it is asked only when the permission is not
     /// given, since that is the only case where the two differ.
     @concurrent func readState() async -> PermissionState {
-        await withTaskExecutorPreference(Self.executor) { await preflight() }
+        // A stalled system call must not queue every other permission behind it.
+        let executor = QueueTaskExecutor(label: "Permissions.\(identifier)")
+        return await withTaskExecutorPreference(executor) { await preflight() }
     }
 
     private func preflight() async -> PermissionState {
