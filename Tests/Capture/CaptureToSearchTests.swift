@@ -60,7 +60,9 @@ import Testing
         let start = Date()
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["First"]), displayID: 1, date: start))
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Later"]), displayID: 2, date: start + 2))
+        #expect(pipeline.unreadableFrom == start)
         await pipeline.seal(through: start + 1)
+        #expect(pipeline.unreadableFrom == start + 2)
         #expect(try await library.frame(id: 1) != nil)
         #expect(try await library.frame(id: 2) == nil)
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Last"]), displayID: 2, date: start + 4))
@@ -68,6 +70,15 @@ import Testing
         await indexer.drain()
         let later = try #require(try await library.frame(id: 2))
         #expect(try await library.frame(id: 3)?.chunkRelativePath == later.chunkRelativePath)
+        #expect(pipeline.unreadableFrom == .distantFuture)
+
+        // A late sample can be older than a moment already made readable.
+        pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Late"]), displayID: 1, date: start + 1))
+        #expect(pipeline.unreadableFrom == start + 1)
+        await pipeline.seal(through: start + 1)
+        #expect(try await library.frame(id: 4) != nil)
+        #expect(pipeline.unreadableFrom == .distantFuture)
+        await indexer.drain()
     }
 
     @Test(.timeLimit(.minutes(1))) func identicalScreensShareOneContentRow() async throws {

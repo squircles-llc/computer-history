@@ -55,7 +55,6 @@ final class CaptureController {
     private let onStateChange: () -> Void
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
     private let pipeline: CapturePipeline
-    private var readableThrough = Date.distantPast
     private let indexer: TextIndexer
     /// Absent while the picture models are not installed.
     private var pictureIndexer: PictureIndexer?
@@ -224,10 +223,7 @@ final class CaptureController {
     /// Makes the captured frames needed for a moment readable from disk. A scroll
     /// through older recordings does not wait on capture or cut short a newer movie.
     func sealForViewing(through date: Date = .distantFuture) async {
-        let requested = Date()
-        guard date > readableThrough || requested < readableThrough else { return }
         await pipeline.seal(through: date)
-        readableThrough = min(date, requested)
     }
 
     /// Stops capture and finishes all files. Frames that wait for their text or their

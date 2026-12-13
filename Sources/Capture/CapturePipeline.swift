@@ -27,7 +27,14 @@ actor CapturePipeline {
     private var pictureIndexer: PictureIndexer?
     private let frontWindow: @Sendable (Date) -> Task<FrontWindow.Observation, Never>
     private let work = OrderedTasks(priority: .utility)
-    private let pendingSampleCount = Atomic<Int>(0)
+    /// A sample counts as unreadable as soon as it is submitted, including a late sample
+    /// taken before a recent seal. A scroll to any earlier moment can skip the queue.
+    private struct Pending {
+        var count = 0
+        var earliest = Date.distantFuture
+    }
+    private let pending = Mutex(Pending())
+    nonisolated var unreadableFrom: Date { pending.withLock { $0.earliest } }
     private let logger = Logger(subsystem: "Capture", category: "CapturePipeline")
     /// Whether frames are stored, and why not.
     nonisolated enum Storage: Equatable, Sendable {
@@ -68,8 +75,13 @@ actor CapturePipeline {
 
     /// Accepts a captured sample. Callable from any thread; never blocks.
     nonisolated func submit(_ sample: CaptureSample) {
-        guard pendingSampleCount.load(ordering: .relaxed) < Self.maximumPendingSampleCount else { return }
-        pendingSampleCount.add(1, ordering: .relaxed)
+        let accepted = pending.withLock { pending in
+            guard pending.count < Self.maximumPendingSampleCount else { return false }
+            pending.count += 1
+            pending.earliest = min(pending.earliest, sample.date)
+            return true
+        }
+        guard accepted else { return }
         let observation = frontWindow(sample.date)
         work.add { await self.store(sample, observation: observation) }
     }
@@ -82,11 +94,13 @@ actor CapturePipeline {
     /// Finishes the open chunks holding frames through the requested date, all by default.
     /// The samples submitted before it are stored first, at the priority of the caller.
     nonisolated func seal(through date: Date = .distantFuture) async {
+        guard date >= unreadableFrom else { return }
         await work.add { await self.sealOpenChunks(through: date) }.value
     }
 
     private func store(_ sample: CaptureSample, observation: Task<FrontWindow.Observation, Never>) async {
-        pendingSampleCount.subtract(1, ordering: .relaxed)
+        pending.withLock { $0.count -= 1 }
+        defer { updateUnreadableFrom() }
         guard case .observed(let window) = await observation.value else { return }
         do {
             try await record(sample, window: window)
@@ -108,6 +122,14 @@ actor CapturePipeline {
         for (displayID, chunk) in openChunks where !kept.contains(displayID) && chunk.record.startDate <= date {
             await sealChunk(of: displayID)
         }
+        updateUnreadableFrom()
+    }
+
+    /// Only this ordered work can change the open chunks. A sample submitted during
+    /// that work can move the boundary back. Leave it there until the last one is stored.
+    private func updateUnreadableFrom() {
+        let earliest = openChunks.values.lazy.map { $0.record.startDate }.min() ?? .distantFuture
+        pending.withLock { if $0.count == 0 { $0.earliest = earliest } }
     }
 
     private func record(_ sample: CaptureSample, window: FrontWindow?) async throws {
@@ -157,6 +179,7 @@ actor CapturePipeline {
         if let open = openChunks[sample.displayID] {
             let isReusable = open.writer.width == width && open.writer.height == height
                 && open.writer.frameCount < Self.maximumChunkFrameCount
+                && sample.date >= open.record.startDate
                 && sample.date.timeIntervalSince(open.record.startDate) < Self.maximumChunkDuration
             if isReusable { return open }
             await sealChunk(of: sample.displayID)
