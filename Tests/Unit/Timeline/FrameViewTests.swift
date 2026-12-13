@@ -126,6 +126,89 @@ import VisionKit
         return context.makeImage()!
     }
 
+    @Test func switchingTheaterModeStartsAtTheVisiblePicture() throws {
+        let full = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let inset = CGRect(x: 184, y: 180, width: 1072, height: 670)
+        for anchor in [CGPoint.zero, CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0, y: 1)] {
+            for (from, to) in [(full, inset), (inset, full)] {
+                let view = NSView(frame: full)
+                view.wantsLayer = true
+                let layer = try #require(view.layer)
+                layer.anchorPoint = anchor
+                Theater.transition(on: view, from: from, to: to)
+                let animation = try #require(layer.animation(forKey: "theater") as? CABasicAnimation)
+                let transform = try #require((animation.fromValue as? NSValue)?.caTransform3DValue)
+                let x = anchor.x * full.width, y = anchor.y * full.height
+                for (before, after) in [(from.minX, to.minX), (from.maxX, to.maxX)] {
+                    #expect(abs((after - x) * transform.m11 + x + transform.m41 - before) < 0.001)
+                }
+                for (before, after) in [(from.minY, to.minY), (from.maxY, to.maxY)] {
+                    #expect(abs((after - y) * transform.m22 + y + transform.m42 - before) < 0.001)
+                }
+            }
+        }
+    }
+
+    @Test func reversingASwitchReusesTheLightAndACutStopsBothAnimations() throws {
+        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 500), clock: ContinuousClock()) { _ in nil }
+        let layer = try #require(view.layer)
+        view.show(picture(gray: 1, width: 800, height: 500), scale: 1)
+        let initial = layer.sublayers?.count ?? 0
+        view.configureTheater(enabled: true, controlsInset: 102, animated: true)
+        view.layoutSubtreeIfNeeded()
+        let light = try #require(layer.sublayers?.first)
+        #expect(layer.animation(forKey: "theater") != nil)
+        view.configureTheater(enabled: false, controlsInset: 102, animated: true)
+        #expect(layer.sublayers?.first === light)
+        #expect(light.opacity == 0)
+        view.configureTheater(enabled: true, controlsInset: 102, animated: true)
+        #expect(layer.sublayers?.first === light)
+        #expect(light.opacity == 1)
+        #expect(layer.sublayers?.count == initial + 1)
+        view.configureTheater(enabled: false, controlsInset: 102, animated: false)
+        #expect(layer.animation(forKey: "theater") == nil)
+        #expect(layer.sublayers?.count == initial)
+        #expect(light.superlayer == nil)
+    }
+
+    /// The reflected Dock is light on the floor. Only the actual Dock can be selected.
+    @Test func theReflectionFollowsThePictureWithoutStartingAnotherReading() async throws {
+        let reader = Reader()
+        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 500), clock: ContinuousClock()) { reader.read($0) }
+        let white = picture(gray: 1, width: 800, height: 500)
+        view.show(white, scale: 1)
+        view.resumeAnalysis()
+        await view.settled()
+        let readings = reader.count
+        let layer = try #require(view.layer)
+        let count = layer.sublayers?.count ?? 0
+        view.configureTheater(enabled: true, controlsInset: 102, animated: false)
+        view.layoutSubtreeIfNeeded()
+        let light = try #require(layer.sublayers?.first)
+        let screen = try #require(layer.sublayers?.first { $0.contents != nil })
+        #expect(screen.frame.minY > 102)
+        #expect(abs(screen.frame.width / screen.frame.height - 1.6) < 0.001)
+        #expect(layer.animation(forKey: "theater") == nil)
+        let reflection = try #require(light.sublayers?.first { $0.transform.m22 < 0 && $0.contents != nil })
+        #expect((reflection.contents as AnyObject?) === white)
+        #expect(reflection.contentsRect.minY == 0)
+        #expect(reflection.contentsRect.height < 1)
+        #expect(view.hitTest(NSPoint(x: 400, y: 95)) === view)
+        #expect(reader.count == readings)
+        let black = picture(gray: 0, width: 800, height: 500)
+        view.show(black, scale: 1)
+        #expect((reflection.contents as AnyObject?) === black)
+        view.show(nil)
+        #expect(light.isHidden)
+        #expect(reflection.contents == nil)
+        view.configureTheater(enabled: false, controlsInset: 102, animated: false)
+        view.show(white, scale: 1)
+        view.layoutSubtreeIfNeeded()
+        #expect(layer.sublayers?.count == count)
+        #expect(screen.frame == view.bounds)
+        view.stopAnalysis()
+    }
+
     /// A white picture of a display smaller than the screen is shown at its own size in the
     /// middle, on black. What floats near the screen's bottom edge is over the black; what
     /// floats over the picture is over white.

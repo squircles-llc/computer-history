@@ -21,6 +21,25 @@ import Testing
         #expect(blurred.width == 480 && blurred.height == 300)
     }
 
+    @Test func aTheaterPauseKeepsItsCaptionAboveTheControlsAfterResizing() throws {
+        let view = PauseView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), motion: .test)
+        view.configureTheater(enabled: true, controlsInset: 120, animated: false)
+        view.show(before: nil, after: nil, duration: 300)
+        let caption = try #require(view.subviews.compactMap { $0 as? NSStackView }.first)
+        let screen = try #require(view.subviews.first)
+        for width in [900, 1280] {
+            view.setFrameSize(CGSize(width: width, height: 600))
+            view.layoutSubtreeIfNeeded()
+            #expect(screen.frame.minY > 120)
+            #expect(abs(screen.frame.midY - caption.frame.midY) < 1)
+            #expect(screen.frame.midX == view.bounds.midX)
+            #expect(screen.frame.contains(caption.frame))
+        }
+        view.configureTheater(enabled: false, controlsInset: 120, animated: false)
+        view.layoutSubtreeIfNeeded()
+        #expect(screen.frame == view.bounds)
+    }
+
     /// The pictures cover the whole view wherever the playhead is when the view is laid out.
     @Test func thePicturesCoverTheViewAtAnyProgress() throws {
         let view = PauseView(frame: NSRect(x: 0, y: 0, width: 400, height: 250), motion: .test)

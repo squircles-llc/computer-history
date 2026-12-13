@@ -252,6 +252,29 @@ final class SearchWalkthroughTests: Walkthrough {
     override var permissions: String? { "microphone=refused systemSound=allowed" }
     override var includesMarkedFrame: Bool { true }
 
+    @MainActor func testTheaterModeKeepsTheRecordingOpen() {
+        continueAfterFailure = false
+        openTimeline()
+        app.checkBoxes["Marked"].firstMatch.click()
+        let grid = app.descendants(matching: .any)["search.results"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        grid.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 110, dy: 80)).click()
+        let now = app.buttons["Return to Now"].firstMatch
+        XCTAssertTrue(now.waitForExistence(timeout: 3))
+        let more = app.buttons["More"].firstMatch
+        let theater = app.menuItems["Theater Mode"].firstMatch
+        more.click()
+        XCTAssertTrue(theater.waitForExistence(timeout: 3))
+        theater.click()
+        XCTAssertTrue(theater.waitForNonExistence(timeout: 3))
+        pause(0.6)
+        // A click below the picture must not select text or take Escape away.
+        screenPoint(x: screenSize.width * 0.35, y: screenSize.height * 0.84).click()
+        XCTAssertTrue(now.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(more.waitForNonExistence(timeout: 3))
+    }
+
     @MainActor func testClickingAndDraggingAMarkedResult() {
         continueAfterFailure = false
         openTimeline()

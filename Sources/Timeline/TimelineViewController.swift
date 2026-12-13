@@ -39,6 +39,8 @@ final class TimelineViewController: NSViewController {
     /// picture about to be replaced.
     private var isPictureOfPlayhead = false
     private let frameView: FrameView
+    /// The space reserved below a recorded picture at the last layout, or nil in the ordinary view.
+    private var theaterInset: CGFloat?
     private lazy var pauseView = PauseView(motion: services.motion)
     /// Stands in for the frame when it cannot be read, and for the timeline when it
     /// cannot be loaded.
@@ -441,6 +443,27 @@ final class TimelineViewController: NSViewController {
         searchPanel.bottomInset = Self.controlsHeight
         root.addSubview(searchPanel)
         view = root
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        updateTheaterMode(animated: false)
+    }
+
+    /// Keep the same space for the caption even when it disappears, so scrubbing across
+    /// a short stretch without recording never changes the size of the picture.
+    private func updateTheaterMode(animated: Bool) {
+        let enabled = services.preferences.isTheaterModeEnabled
+        let inset = max(Self.controlsHeight, pictureLabel.frame.maxY)
+        let reserved = enabled ? inset : nil
+        guard reserved != theaterInset else { return }
+        theaterInset = reserved
+        frameView.configureTheater(enabled: enabled, controlsInset: inset, animated: animated && frameView.alphaValue > 0)
+        for cover in [pauseView, noticeView] {
+            cover.configureTheater(enabled: enabled, controlsInset: inset, animated: animated && cover.alphaValue > 0)
+        }
+        // At Now the live desktop still fills the display.
+        if !isAtNow { adaptToBackdropShown() }
     }
 
     // MARK: Opening
@@ -1525,10 +1548,16 @@ final class TimelineViewController: NSViewController {
     // MARK: Moment actions
 
     @objc private func showMoreMenu() {
+        moreMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 6), in: moreButton)
+    }
+
+    /// Built when opened so checks and available actions follow the displayed moment.
+    func moreMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        func add(_ title: String, _ action: Selector, key: KeyCommand? = nil, isEnabled: Bool = true, image: NSImage? = nil) {
+        func add(_ title: String, _ action: Selector, key: KeyCommand? = nil, isEnabled: Bool = true, image: NSImage? = nil, checked: Bool = false) {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: key?.character ?? "")
+            if checked { item.state = .on }
             item.image = image
             // AppKit hides an item's image unless the item asks for it.
             if image != nil { item.preferredImageVisibility = .visible }
@@ -1546,12 +1575,21 @@ final class TimelineViewController: NSViewController {
         add(String(localized: "Copy Image", comment: "A command that copies the picture of the screen shown."), #selector(copyImage), key: .copyImage, isEnabled: hasFrame)
         add(Self.getInfoTitle, #selector(showMomentInfo), key: .getInfo, isEnabled: !isAtNow)
         menu.addItem(.separator())
+        add(String(localized: "Theater Mode", comment: "A checkmarked command in the timeline’s More menu. It shows the whole recorded screen above the controls in a dark theater."),
+            #selector(toggleTheaterMode), checked: services.preferences.isTheaterModeEnabled)
+        menu.addItem(.separator())
         add(services.preferences.isRecordingEnabled ? String(localized: "Pause Recording", comment: "A command that stops recording until the user resumes it.") : String(localized: "Resume Recording", comment: "A command that starts recording again after a pause."), #selector(toggleRecording))
         add(SystemString.settings.text, #selector(openSettings))
         menu.addItem(.separator())
         // "Close" plus the name of what closes, as in Apple's "Close Quick Look".
         add(String(localized: "Close Timeline", comment: "A command that closes the timeline."), #selector(closeOverlay), key: .closeOverlay)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 6), in: moreButton)
+        return menu
+    }
+
+    @objc private func toggleTheaterMode() {
+        view.layoutSubtreeIfNeeded()
+        services.preferences.isTheaterModeEnabled.toggle()
+        updateTheaterMode(animated: !services.motion.reducesMotion())
     }
 
     @objc private func closeOverlay() {

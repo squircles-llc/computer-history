@@ -227,6 +227,43 @@ import Testing
         #expect(shown.count == 1)
     }
 
+    /// Changing the presentation keeps the recording for Copy Image. The edge matches
+    /// the dark floor instead of the white frame, even upon reopening.
+    @Test(.timeLimit(.minutes(1))) func theaterModeFollowsTheRecordingAndLeavesTheDesktopAlone() async throws {
+        let overlay = try await makeOverlay()
+        defer { overlay.close() }
+        let controller = overlay.controller
+        let moment = overlay.recordedAt.addingTimeInterval(-390)
+        await controller.prepare(on: nil, opening: .moment(moment))
+        let picture = try #require(controller.shownPicture?.image)
+        #expect(overlay.edge.isLight)
+
+        func toggle(from state: NSControl.StateValue) throws {
+            let menu = controller.moreMenu()
+            let index = try #require(menu.items.firstIndex { $0.title == "Theater Mode" })
+            #expect(menu.items[index].state == state)
+            #expect(menu.items[index].isEnabled)
+            menu.performActionForItem(at: index)
+            overlay.draw()
+        }
+
+        try toggle(from: .off)
+        #expect(!overlay.edge.isLight)
+        #expect(controller.shownPicture?.image === picture)
+        controller.willClose(animated: true)
+        await controller.prepare(on: nil, opening: .present)
+        #expect(overlay.frameView.alphaValue == 0)
+        #expect(controller.shownPicture == nil)
+        #expect(controller.moreMenu().item(withTitle: "Theater Mode")?.state == .on)
+        controller.willClose(animated: true)
+        await controller.prepare(on: nil, opening: .moment(moment))
+        #expect(overlay.frameView.alphaValue == 1)
+        #expect(!overlay.edge.isLight)
+        #expect(overlay.animatedLayers.isEmpty)
+        try toggle(from: .on)
+        #expect(overlay.edge.isLight)
+    }
+
     /// Closed on an old moment and opened again after the reset delay, the overlay starts
     /// over at the present. When it is ordered in, the old picture is neither shown nor
     /// fading out, and the controls are already matched to the present.

@@ -4,6 +4,8 @@ import VisionKit
 /// Shows a recorded frame, lets its text be selected, and highlights search matches.
 final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     private let imageLayer = CALayer()
+    private var theater: Theater?
+    private var lighting: TheaterLight?
     private let dimmingLayer = CAShapeLayer()
     private let outlineLayer = CAShapeLayer()
     /// The text layers, one for each part of the picture whose text is read alone
@@ -163,6 +165,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         self.image = image
         self.scale = scale
         imageLayer.contents = image
+        lighting?.show(image)
         for overlay in textOverlays { overlay.analysis = nil }
         textParts = image.map { RecognitionTiles(pixelWidth: $0.width, pixelHeight: $0.height).tiles.map(\.zone) } ?? []
         makeTextOverlays(count: textParts.count)
@@ -273,20 +276,62 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         }
     }
 
+    /// Switch the display without reloading the picture or dropping a selection.
+    func configureTheater(enabled: Bool, controlsInset: CGFloat, animated: Bool) {
+        let old = imageRect
+        theater = enabled ? Theater(controlsInset: controlsInset) : nil
+        let animate = animated && image != nil && old != imageRect
+        if enabled && lighting == nil, let layer {
+            let light = TheaterLight()
+            layer.insertSublayer(light.layer, below: imageLayer)
+            light.show(image)
+            lighting = light
+        }
+        needsLayout = true
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        if !enabled, let lighting {
+            if animate {
+                CATransaction.setCompletionBlock { [weak self, weak lighting] in
+                    Task { @MainActor in
+                        guard let self, self.theater == nil, self.lighting === lighting else { return }
+                        self.removeLighting()
+                    }
+                }
+            } else {
+                removeLighting()
+            }
+        }
+        lighting?.fade(visible: enabled, animated: animate)
+        if animate {
+            Theater.transition(on: self, from: old, to: imageRect)
+        } else {
+            layer?.removeAnimation(forKey: "theater")
+        }
+    }
+
+    private func removeLighting() {
+        lighting?.layer.removeFromSuperlayer()
+        lighting = nil
+    }
+
     /// The part of the view covered by the image.
     private var imageRect: CGRect {
         guard let image else { return bounds }
+        let available = theater?.available(in: bounds) ?? bounds
         let size = Self.fittedSize(
             pixelWidth: image.width, pixelHeight: image.height,
-            scale: scale ?? Double(window?.backingScaleFactor ?? 1), in: bounds.size
+            scale: scale ?? Double(window?.backingScaleFactor ?? 1), in: available.size
         )
-        return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
+        return CGRect(x: available.midX - size.width / 2, y: available.midY - size.height / 2, width: size.width, height: size.height)
     }
 
     /// The average brightness, from 0 to 1, of what the view draws behind a rectangle of
     /// it: the picture where the picture lies, the view's black around it, and over both
     /// the veil that dims everything but the highlights. The openings in the veil are
     /// small beside anything that floats over the view and are counted as veiled.
+    /// In Theater Mode the controls lie outside the picture. Treat the floor
+    /// as black so its reflection alone cannot change the controls’ appearance.
     func brightness(behind rect: CGRect) -> Double? {
         guard let brightness = BackdropTone.brightness(behind: rect, of: image, drawnIn: imageRect, onGround: 0) else { return nil }
         return highlights.isEmpty ? brightness : brightness * (1 - Self.dimmingOpacity)
@@ -304,6 +349,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     override func layout() {
         super.layout()
         imageLayer.frame = imageRect
+        lighting?.layout(screen: imageRect, bounds: bounds)
         dimmingLayer.frame = bounds
         outlineLayer.frame = bounds
         for (index, overlay) in textOverlays.enumerated() {
@@ -351,8 +397,9 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// the whole view and would otherwise take every press. A selection stays within the part
     /// it began in.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard textOverlays.count > 1 else { return super.hitTest(point) }
         let local = convert(point, from: superview)
+        if theater != nil, bounds.contains(local), !imageRect.contains(local) { return self }
+        guard textOverlays.count > 1 else { return super.hitTest(point) }
         guard bounds.contains(local) else { return nil }
         let index = textParts.indices.first { viewRect(ofPart: $0).contains(local) }
             ?? textParts.indices.min { abs(viewRect(ofPart: $0).midX - local.x) < abs(viewRect(ofPart: $1).midX - local.x) }

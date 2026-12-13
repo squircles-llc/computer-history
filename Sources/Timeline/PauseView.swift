@@ -17,6 +17,7 @@ final class PauseView: NSView {
     private let dimmingLayer = CALayer()
     /// Holds the layers, under the caption.
     private let pictureView = NSView()
+    private var theater: Theater?
     private let titleLabel = NSTextField(labelWithString: PauseView.noRecordingTitle)
     /// What is said of a stretch of the timeline where nothing was recorded.
     static var noRecordingTitle: String { String(localized: "No Recording", comment: "Over a stretch of the timeline where nothing was recorded.") }
@@ -41,7 +42,7 @@ final class PauseView: NSView {
         layer?.masksToBounds = true
         pictureView.wantsLayer = true
         pictureView.frame = bounds
-        pictureView.autoresizingMask = [.width, .height]
+        pictureView.layer?.masksToBounds = true
         addSubview(pictureView)
         // The pictures are dark whatever was on the screen.
         appearance = NSAppearance(named: .darkAqua)
@@ -66,7 +67,7 @@ final class PauseView: NSView {
         addSubview(caption)
         NSLayoutConstraint.activate([
             caption.centerXAnchor.constraint(equalTo: centerXAnchor),
-            caption.centerYAnchor.constraint(equalTo: centerYAnchor),
+            caption.centerYAnchor.constraint(equalTo: pictureView.centerYAnchor),
         ])
         update()
     }
@@ -110,13 +111,36 @@ final class PauseView: NSView {
         progress = 0.5
     }
 
+    /// Pauses and notices keep their blurred pictures inside the same screen.
+    /// No light from the last readable frame belongs under a missing recording.
+    func configureTheater(enabled: Bool, controlsInset: CGFloat, animated: Bool) {
+        let old = pictureRect
+        theater = enabled ? Theater(controlsInset: controlsInset) : nil
+        layer?.backgroundColor = enabled ? NSColor.black.cgColor : nil
+        needsLayout = true
+        if animated {
+            Theater.transition(on: self, from: old, to: pictureRect)
+        } else {
+            layer?.removeAnimation(forKey: "theater")
+        }
+    }
+
+    private var pictureRect: CGRect {
+        guard let theater, !bounds.isEmpty else { return bounds }
+        let available = theater.available(in: bounds)
+        let scale = min(available.width / bounds.width, available.height / bounds.height)
+        let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        return CGRect(x: available.midX - size.width / 2, y: available.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
     override func layout() {
+        pictureView.frame = pictureRect
         super.layout()
         // Not `frame`, which for a layer that is scaled means its scaled size: the
         // pictures would be laid out smaller by however much they had drifted.
         for sublayer in [beforeLayer, afterLayer, dimmingLayer] {
-            sublayer.bounds = bounds
-            sublayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            sublayer.bounds = pictureView.bounds
+            sublayer.position = CGPoint(x: pictureView.bounds.midX, y: pictureView.bounds.midY)
         }
     }
 

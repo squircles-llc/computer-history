@@ -337,6 +337,7 @@ final class Stage {
     private static let help = """
     display               where the stage's display is among the displays, in points: x,y,width,height, for a picture taken from outside the app
     timeline              open the overlay
+    more <title>          run an enabled command from the timeline’s More menu by title
     marker                add a marker, or delete the one under the playhead, as the shortcut does
     settings [pane [row …]]  open Settings, at a pane or at rows of it, by their identifiers, as the menu points at the permissions a source needs
     menu                  open the menu bar item's menu on the stage
@@ -409,6 +410,15 @@ final class Stage {
             var lines: [String] = []
             for window in windows { list(window, depth: 0, into: &lines) }
             return lines.joined(separator: "\n")
+        case "more":
+            // A popup on an inactive display can close when the user switches
+            // apps. Use the same menu without requiring it to stay on screen.
+            guard let timeline = windows.compactMap({ $0.contentViewController as? TimelineViewController }).first else { return "no timeline" }
+            let menu = timeline.moreMenu()
+            guard let index = menu.items.firstIndex(where: { !$0.isHidden && $0.isEnabled && Self.isNamed($0.title, rest) }) else {
+                return "no available command named \(rest)"
+            }
+            menu.performActionForItem(at: index)
         case "press":
             for window in windows {
                 // An alert's buttons are not among its window's accessibility children.
