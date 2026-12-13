@@ -273,7 +273,10 @@ import Testing
         #expect(values.map(\.reading) == [reading, reading])
         #expect(try await library.reading(id: reading)?.passages.map(\.text) == ["Harbour Lights\nThe Moorings\nTides"])
         #expect(try await library.reading(id: reading)?.source == .nowPlaying)
-        #expect(try await library.search(SearchQuery(text: "moorings")).compactMap(\.frame?.id) == [1])
+        let found = try await library.search(SearchQuery(text: "moorings"))
+        #expect(found.compactMap(\.frame?.id) == [1])
+        // The picture of the screen does not show what played: the result says why it was found.
+        #expect(found.map(\.reasons) == [[.nowPlaying]])
     }
 
     /// The stretches the log guessed Now Playing could not be read are dropped, and so are

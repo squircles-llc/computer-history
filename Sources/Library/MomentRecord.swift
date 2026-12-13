@@ -66,6 +66,8 @@ nonisolated struct MomentRecord: Sendable, Equatable {
     let markers: [Date]
     /// The devices of the spans and events that the system reported, by their rows.
     var devices: [Int64: DeviceRecord] = [:]
+    /// The pictures of what played at the moment, by the names the spans give them (`Artwork.name`).
+    var artworks: [String: Artwork] = [:]
 
     /// The windows on screen at the moment, the one in front first.
     var windows: [(span: SpanRecord, value: WindowValue)] {

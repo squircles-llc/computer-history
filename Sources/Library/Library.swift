@@ -3351,9 +3351,9 @@ actor Library {
     }
 
     /// Why a moment was found, where its frame does not mark the query's words: a picture,
-    /// text matched by meaning alone, what was said, or text the window held but did not
-    /// show. Text on screen whose lines are marked needs no reason, nor a window's title,
-    /// address or file, which the moment shows.
+    /// text matched by meaning alone, what was said, text the window held but did not show,
+    /// or what played. Text on screen whose lines are marked needs no reason, nor a window's
+    /// title, address or file, which the moment shows.
     nonisolated static func reasons(for moment: SearchMoment, marksLines: Bool) -> [SearchResult.MatchReason] {
         if moment.isFoundByPicture { return [.picture] }
         guard let source = moment.source else { return [] }
@@ -3362,7 +3362,8 @@ actor Library {
         switch source {
         case .transcription: reasons.append(.speech)
         case .accessibility where !marksLines: reasons.append(.hiddenWindowText)
-        case .accessibility, .recognition, .window, .nowPlaying: break
+        case .nowPlaying: reasons.append(.nowPlaying)
+        case .accessibility, .recognition, .window: break
         }
         return reasons
     }
@@ -5682,11 +5683,15 @@ actor Library {
         let reported = try self.spans(from: surroundings.start, to: surroundings.end, kinds: [SpanRecord.interactionKind])
             .filter { span in !spans.contains { $0.id == span.id } }
         let imported = Set((spans + reported).filter(\.isImported).map(\.deviceID) + events.filter(\.isImported).map(\.deviceID))
+        let artworkNames = Set(spans.lazy.filter { $0.kind == SpanRecord.nowPlayingKind }.compactMap {
+            (try? JSONDecoder().decode(NowPlayingValue.self, from: Data($0.value.utf8)))?.artwork
+        })
         return MomentRecord(
             date: date, frame: frame, spans: spans + reported, windowText: windowText, surroundings: surroundings,
             sounds: sounds, speech: speech, site: site, events: events,
             markers: try markerDates(from: surroundings.start, to: surroundings.end),
-            devices: imported.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: try devices().filter { imported.contains($0.id) }.map { ($0.id, $0) })
+            devices: imported.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: try devices().filter { imported.contains($0.id) }.map { ($0.id, $0) }),
+            artworks: Dictionary(uniqueKeysWithValues: try artworkNames.compactMap { name in try artwork(named: name).map { (name, $0) } })
         )
     }
 

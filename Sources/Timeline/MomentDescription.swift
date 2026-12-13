@@ -58,6 +58,24 @@ struct MomentDescription: Equatable {
         var saysNothingWasRecorded = false
     }
 
+    /// What played on this Mac at the moment, as Control Center's Now Playing shows it: the
+    /// item's picture, its title, its artist and album, and the app that played it.
+    struct Play: Equatable {
+        /// The span the play was read from.
+        let spanID: Int64
+        /// The app that played, by the bundle identifier the user knows it by.
+        let bundleID: String
+        /// The title, or the app's name when the app gave none.
+        let title: String
+        /// The artist and the album, as far as the app gave them.
+        let subtitle: String?
+        let applicationName: String
+        /// What else is said of the play: that macOS reported it rather than the app recording it.
+        let note: String?
+        /// The item's picture, when the app gave one; else the app's icon stands in its place.
+        let artwork: Artwork?
+    }
+
     /// A group of the info after the first lines, shown closed as one row with its title.
     struct Group: Equatable {
         enum Kind: String, CaseIterable {
@@ -209,6 +227,8 @@ struct MomentDescription: Equatable {
 
     let header: Header
     let headline: Headline?
+    /// What played on this Mac at the moment: the app's own record of it, else macOS's report.
+    let plays: [Play]
     /// The states of the Mac that change what the moment was, but the one in the headline.
     let stateLines: [StateLine]
     let quotes: [Quote]
@@ -223,7 +243,8 @@ struct MomentDescription: Equatable {
     let texts: [Text]
     let otherWindows: [Window]
     let details: [Detail]
-    /// What macOS reported of the user's devices, this Mac among them, each with its device.
+    /// What macOS reported of the user's devices, each with its device. What played on this
+    /// Mac is in `plays`.
     let reported: [DeviceReport]
     /// The sources that were not available at the moment, which Not Recorded lists.
     let missing: [Missing]
@@ -310,7 +331,7 @@ struct MomentDescription: Equatable {
         for span in moment.spans where !span.isImported {
             switch span.kind {
             case SpanRecord.windowKind, WindowContentSource.kind, SelectionStateSource.kind, SpanRecord.unavailableKind,
-                 SystemStateSource.displayKind, SpanRecord.speechKind:
+                 SystemStateSource.displayKind, SpanRecord.speechKind, SpanRecord.nowPlayingKind:
                 continue
             default:
                 if let line = Self.stateLine(for: span, since: since(span), appName: appName) {
@@ -436,6 +457,7 @@ struct MomentDescription: Equatable {
         }
 
         self.details = details
+        plays = Self.plays(in: moment, appName: appName)
         reported = Self.reported(in: moment, time: time, since: since, appName: appName)
 
         // What could not be recorded then.
@@ -743,11 +765,36 @@ struct MomentDescription: Equatable {
 
     // MARK: States
 
+    /// What played on this Mac at the moment, the app's own record of a play first: macOS
+    /// reports the same play, and the app's record holds its picture.
+    private static func plays(in moment: MomentRecord, appName: (String) -> String) -> [Play] {
+        let spans = moment.spans.filter { $0.kind == SpanRecord.nowPlayingKind && isThisMac($0, in: moment) }
+        var values: [NowPlayingValue] = []
+        var plays: [Play] = []
+        for span in spans.filter({ !$0.isImported }) + spans.filter(\.isImported) {
+            guard let value = decode(NowPlayingValue.self, span.value), !values.contains(where: { $0.isSameItem(as: value) }) else { continue }
+            values.append(value)
+            let name = appName(value.applicationBundleID)
+            let subtitle: String? = switch (value.artist, value.album) {
+            case let (artist?, album?): LocalizedText.artistAndAlbum(artist, album)
+            case let (artist, album): artist ?? album
+            }
+            plays.append(Play(
+                spanID: span.id, bundleID: value.applicationBundleID, title: value.title ?? name, subtitle: subtitle, applicationName: name,
+                note: span.isImported ? reportedSource : nil, artwork: value.artwork.flatMap { moment.artworks[$0] }
+            ))
+        }
+        return plays
+    }
+
+    /// Whether a span is of this Mac: the app's own record, or what macOS reported of the Mac
+    /// the app records on.
+    static func isThisMac(_ span: SpanRecord, in moment: MomentRecord) -> Bool {
+        !span.isImported || moment.devices[span.deviceID]?.identifier != nil
+    }
+
     /// A state worth seeing at a glance: one that changes what the moment was.
     private static func stateLine(for span: SpanRecord, since: String, appName: (String) -> String) -> StateLine? {
-        if span.kind == SpanRecord.nowPlayingKind {
-            return decode(NowPlayingValue.self, span.value).map { StateLine(spanID: span.id, symbolName: "music.note", text: $0.summary(appName: appName)) }
-        }
         let value = object(span.value) ?? [:]
         // Sound in use is named by the app the process worked for, and by the process where it worked for none.
         let name = (value["bundleID"] as? String).map(appName) ?? value["processName"] as? String ?? value["name"] as? String

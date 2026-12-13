@@ -361,34 +361,160 @@ import Testing
         #expect(phoneItems.dropFirst().map { $0.contains("Sam Example") } == [false, true, false], "\(phoneItems)")
     }
 
-    /// What the app read playing on this Mac is a state of the Mac, in the words used for
-    /// what macOS reported, and a stretch in which it could not be read is said by name.
-    @Test(.timeLimit(.minutes(1))) func whatPlayedOnThisMacIsAStateOfTheMac() async throws {
+    /// What played on this Mac is a play with its picture and app, once, whether the app
+    /// recorded it, macOS reported it or both; a stretch in which it could not be read is
+    /// said by name.
+    @Test(.timeLimit(.minutes(1))) func whatPlayedOnThisMacIsAPlay() async throws {
         let library = try makeLibrary()
-        let playing = NowPlayingValue(bundleID: "com.apple.WebKit.GPU", parentBundleID: "com.apple.Safari", title: "A Song", artist: "A Band")
+        let picture = Artwork(data: Data([1, 2, 3]), type: "image/png")
+        var playing = NowPlayingValue(bundleID: "com.apple.WebKit.GPU", parentBundleID: "com.apple.Safari", title: "A Song", artist: "A Band", album: "An Album")
+        playing.artwork = picture.name
         try await library.insert(SpanRecord(
             kind: SpanRecord.nowPlayingKind, deviceID: 1, startDate: date(60), endDate: date(300), resolution: 0,
             identifier: nil, value: json(playing), source: NowPlayingSource.Method.helper.rawValue
+        ), artwork: picture)
+        // macOS reports the same play on this Mac: it is not shown twice.
+        let thisMac: Int64 = 1
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.nowPlayingKind, deviceID: thisMac, startDate: date(55), endDate: date(310), resolution: 0,
+            value: json(NowPlayingValue(bundleID: "com.apple.Safari", title: "A Song", artist: "A Band")), source: "Biome.Test"
         ))
         try await library.insert(span(
-            SpanRecord.unavailableKind, from: 0, to: nil, identifier: NowPlayingSource.identifier, value: #"{"reason":"notAnswering"}"#
+            SpanRecord.unavailableKind, from: 0, to: nil, identifier: BiomeStream.nowPlaying.source, value: #"{"reason":"formatChanged"}"#
         ))
-        let details = MomentDescription(try await library.moment(at: date(100)))
-        #expect(details.stateLines.map(\.text) == ["Playing “A Song” by A Band"])
-        #expect(details.stateLines.map(\.symbolName) == ["music.note"])
+        let names = ["com.apple.Safari": "Safari"]
+        let details = MomentDescription(try await library.moment(at: date(100)), appName: { names[$0] ?? $0 })
+        #expect(details.plays.map(\.title) == ["A Song"])
+        #expect(details.plays.map(\.subtitle) == ["A Band — An Album"])
+        #expect(details.plays.map(\.applicationName) == ["Safari"])
+        #expect(details.plays.map(\.note) == [nil])
+        #expect(details.plays.first?.artwork == picture)
+        #expect(details.stateLines.isEmpty)
         #expect(details.reported.isEmpty)
         #expect(!details.details.contains { $0.label.hasPrefix("nowPlaying") })
         #expect(details.missing.map(\.source) == ["Now Playing"])
-        #expect(details.missing.map(\.reason) == ["Can’t be read on this version of macOS"])
 
-        // Without a title, the app it played for is named.
-        let untitled = NowPlayingValue(bundleID: "com.apple.WebKit.GPU", parentBundleID: "com.apple.Safari")
+        // What macOS alone reported is said to be its report; without a title the app is named.
         try await library.insert(SpanRecord(
-            kind: SpanRecord.nowPlayingKind, deviceID: 1, startDate: date(400), endDate: date(500), resolution: 0,
-            identifier: nil, value: json(untitled), source: NowPlayingSource.Method.script.rawValue
+            kind: SpanRecord.nowPlayingKind, deviceID: thisMac, startDate: date(400), endDate: date(500), resolution: 0,
+            value: json(NowPlayingValue(bundleID: "com.apple.Safari")), source: "Biome.Test"
         ))
-        let named = MomentDescription(try await library.moment(at: date(450)), appName: { $0 == "com.apple.Safari" ? "Safari" : $0 })
-        #expect(named.stateLines.map(\.text) == ["Playing in Safari"])
+        let reported = MomentDescription(try await library.moment(at: date(450)), appName: { names[$0] ?? $0 })
+        #expect(reported.plays.map(\.title) == ["Safari"])
+        #expect(reported.plays.map(\.note) == ["Reported by macOS"])
+        #expect(reported.plays.first?.artwork == nil)
+        let card = PlayView(try #require(reported.plays.first), width: 348, apps: .shared)
+        func visible(in view: NSView) -> [NSView] {
+            view.isHidden ? [] : [view] + view.subviews.flatMap { visible(in: $0) }
+        }
+        let shown = visible(in: card)
+        #expect(shown.compactMap { $0 as? NSImageView }.count == 1)
+        #expect(shown.compactMap { ($0 as? NSTextField)?.stringValue } == ["Safari", "Reported by macOS"])
+    }
+
+    /// A picture of `width` by `height` pixels, as an app gives one: PNG bytes.
+    private func pictureData(width: Int, height: Int) throws -> Data {
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        return try #require(bitmap.representation(using: .png, properties: [:]))
+    }
+
+    /// The info shows each play under the line of what was happening, on a plate with its
+    /// texts and its app, and VoiceOver names it; the next moment of the same play keeps the
+    /// view, another play replaces it, and no play leaves no place for one. A title of many
+    /// lines is cut after two, with all of it in its help tag.
+    @Test(.timeLimit(.minutes(1))) func aPlayIsShownOnceAndKeptWhileItPlays() async throws {
+        let library = try makeLibrary()
+        let picture = Artwork(data: try pictureData(width: 300, height: 300), type: "image/png")
+        let longTitle = Array(repeating: "A title that goes on for a good while", count: 8).joined(separator: ", ")
+        for (title, from, to) in [("Harbour Lights", 60.0, 300.0), (longTitle, 300.0, 500.0)] {
+            try await library.insert(SpanRecord(
+                kind: SpanRecord.nowPlayingKind, deviceID: 1, startDate: date(from), endDate: date(to), resolution: 0, identifier: nil,
+                value: json(NowPlayingValue(bundleID: "com.apple.Music", title: title, artist: "The Moorings", album: "Tides")),
+                source: NowPlayingSource.Method.helper.rawValue
+            ), artwork: picture)
+        }
+        func details(at seconds: TimeInterval) async throws -> MomentDescription {
+            MomentDescription(try await library.moment(at: date(seconds)), appName: { $0 == "com.apple.Music" ? "Music" : $0 })
+        }
+        func views<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
+            ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+        }
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
+        let controller = Self.makeController(details: try await details(at: 100), preferences: preferences)
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.layoutIfNeeded()
+
+        let play = try #require(views(PlayView.self, in: controller.view).first)
+        #expect(views(PlayView.self, in: controller.view).count == 1)
+        #expect(views(NSTextField.self, in: play).map(\.stringValue) == ["Harbour Lights", "The Moorings — Tides", "Music"])
+        #expect(play.accessibilityRole() == NSAccessibility.Role.group)
+        #expect(play.accessibilityLabel() == "Now Playing")
+        // The info is 380 points wide, with 16 at each side.
+        #expect(play.frame.width == 348)
+        // The picture is square, and the plate is as high as the picture and its padding.
+        let pictureView = try #require(views(PlayPictureView.self, in: play).first)
+        #expect(pictureView.frame.size == CGSize(width: PlayView.artworkSide, height: PlayView.artworkSide))
+        #expect(play.frame.height >= PlayView.artworkSide + 2 * PlayView.padding)
+
+        // Another app plays for a moment too. The first item keeps its view.
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.nowPlayingKind, deviceID: 1, startDate: date(150), endDate: date(250), resolution: 0, identifier: nil,
+            value: json(NowPlayingValue(bundleID: "com.apple.Safari", title: "Waves")), source: NowPlayingSource.Method.helper.rawValue
+        ))
+        controller.show(try await details(at: 200), siteIcon: nil)
+        let together = views(PlayView.self, in: controller.view)
+        #expect(together.count == 2)
+        #expect(together.contains { $0 === play })
+        controller.show(try await details(at: 260), siteIcon: nil)
+        #expect(views(PlayView.self, in: controller.view).first === play)
+
+        // The next item: another view, whose title is cut after two lines.
+        controller.show(try await details(at: 400), siteIcon: nil)
+        window.layoutIfNeeded()
+        let next = try #require(views(PlayView.self, in: controller.view).first)
+        #expect(next !== play)
+        #expect(views(PlayView.self, in: controller.view).count == 1)
+        let title = try #require(views(NSTextField.self, in: next).first)
+        #expect(title.stringValue == longTitle)
+        #expect(title.toolTip == longTitle)
+        #expect(title.maximumNumberOfLines == 2)
+        let lineHeight = NSLayoutManager().defaultLineHeight(for: PlayView.titleFont)
+        #expect(title.frame.height <= 2 * lineHeight + 1, "\(title.frame.height)")
+        #expect(next.frame.maxX <= controller.view.bounds.maxX)
+        for label in views(NSTextField.self, in: next) {
+            let frame = next.convert(label.bounds, from: label)
+            #expect(frame.minY >= PlayView.padding - 1 && frame.maxY <= next.bounds.height - PlayView.padding + 1)
+        }
+
+        // Nothing played: no play is left.
+        controller.show(try await details(at: 600), siteIcon: nil)
+        #expect(views(PlayView.self, in: controller.view).isEmpty)
+    }
+
+    /// A play's picture is made so that its shorter side fills the square it is shown in: one
+    /// that is not square keeps its shape and is cropped by the view, a small one is not
+    /// enlarged, and bytes that are no picture give none.
+    @Test func aPlaysPictureFillsItsSquare() throws {
+        let wide = try #require(PlayPictureView.picture(from: try pictureData(width: 400, height: 200), side: 88))
+        #expect(CGSize(width: wide.width, height: wide.height) == CGSize(width: 176, height: 88))
+        let tall = try #require(PlayPictureView.picture(from: try pictureData(width: 300, height: 900), side: 88))
+        #expect(CGSize(width: tall.width, height: tall.height) == CGSize(width: 88, height: 264))
+        let small = try #require(PlayPictureView.picture(from: try pictureData(width: 40, height: 40), side: 88))
+        #expect(CGSize(width: small.width, height: small.height) == CGSize(width: 40, height: 40))
+        #expect(PlayPictureView.picture(from: Data([1, 2, 3]), side: 88) == nil)
+    }
+
+    /// Two readings are of one item when the app is the same, whichever process each names.
+    @Test func oneItemIsToldByItsAppNotItsProcess() {
+        let helper = NowPlayingValue(bundleID: "com.apple.WebKit.GPU", parentBundleID: "com.apple.Safari", title: "A Song", artist: "A Band")
+        #expect(helper.isSameItem(as: NowPlayingValue(bundleID: "com.apple.Safari", title: "A Song", artist: "A Band")))
+        #expect(!helper.isSameItem(as: NowPlayingValue(bundleID: "com.google.Chrome", title: "A Song", artist: "A Band")))
+        #expect(!helper.isSameItem(as: NowPlayingValue(bundleID: "com.apple.Safari", title: "Another Song", artist: "A Band")))
     }
 
     /// A library with the moment at 100 s after a run of shortcuts: ⌘W nine times with ⌘⇥

@@ -31,7 +31,8 @@ extension MomentDescription {
         var states: [(deviceID: Int64, item: DeviceReport.Item)] = []
         // A call is a span and a message an event; both happened at a time, and go in its order.
         var happenings: [(date: Date, deviceID: Int64, item: DeviceReport.Item)] = []
-        for span in moment.spans where span.isImported {
+        // What played on this Mac is shown as a play (`plays`).
+        for span in moment.spans where span.isImported && !(span.kind == SpanRecord.nowPlayingKind && isThisMac(span, in: moment)) {
             guard let text = text(ofSpan: span, appName: appName) else { continue }
             if span.kind == SpanRecord.interactionKind {
                 happenings.append((span.startDate, span.deviceID, .init(text: text, time: time(span.startDate))))

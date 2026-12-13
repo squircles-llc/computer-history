@@ -203,10 +203,11 @@ nonisolated struct NowPlayingValue: Sendable, Codable, Equatable {
     /// The app the user knows as the one that played.
     var applicationBundleID: String { parentBundleID ?? bundleID }
 
-    /// Whether two values are of one item: the same process, and the same item of the store
-    /// when both name one, else the same title and artist.
+    /// Whether two values are of one item: the same app, and the same item of the store when
+    /// both name one, else the same title and artist. The app, not the process: one reading
+    /// can name the process that plays for a browser and another the browser itself.
     func isSameItem(as other: NowPlayingValue) -> Bool {
-        guard bundleID == other.bundleID else { return false }
+        guard applicationBundleID == other.applicationBundleID else { return false }
         if let storeIdentifier, let other = other.storeIdentifier { return storeIdentifier == other }
         return title == other.title && artist == other.artist
     }

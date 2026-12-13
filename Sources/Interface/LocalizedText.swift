@@ -20,6 +20,12 @@ nonisolated enum LocalizedText {
         String(localized: "“\(text)”", comment: "A text that was said, typed, copied or selected, quoted. Use the quotation marks of your language.")
     }
 
+    /// The artist and the album of what played, as Music writes them under a song's title:
+    /// "The Moorings — Tides".
+    static func artistAndAlbum(_ artist: String, _ album: String) -> String {
+        String(localized: "\(artist) — \(album)", comment: "Under the title of what played: its artist, then its album, as the Music app writes them under a song's title.")
+    }
+
     /// Facts about one thing side by side, as "macOS 27.3 · Dark appearance".
     static func facts(_ items: [String]) -> String {
         guard var text = items.first else { return "" }

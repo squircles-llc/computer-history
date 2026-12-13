@@ -28,7 +28,7 @@ private enum Metrics {
 }
 
 /// The contents of the moment's info popover (`MomentDescription`), in levels. First what
-/// the moment is: the header, and one line of what was happening. Then one row for each group
+/// the moment is: the header, one line of what was happening and what was playing. Then one row for each group
 /// that holds something, closed, with its title only; a group opens in place under its row, and the groups the user
 /// opened stay open for the next moment. A text can be read in full on a page of its own,
 /// which takes the info's place at once, as a level in System Settings does.
@@ -46,6 +46,8 @@ final class MomentInfoViewController: NSViewController {
     private let header = HeaderView()
     /// The line of what was happening, with what it says.
     private var headline: (shown: MomentDescription.Headline, view: NSView)?
+    /// What played on this Mac at the moment, under the line of what was happening.
+    private let playList = RowList<MomentDescription.Play>(spacing: 8)
     private let separator = NSBox()
     private let groupList = NSStackView()
     private var groupViews: [MomentDescription.Group.Kind: GroupView] = [:]
@@ -90,7 +92,7 @@ final class MomentInfoViewController: NSViewController {
         groupList.orientation = .vertical
         groupList.alignment = .leading
         groupList.spacing = 6
-        for part in [header, separator, groupList] { stack.addArrangedSubview(part) }
+        for part in [header, playList, separator, groupList] { stack.addArrangedSubview(part) }
         separator.widthAnchor.constraint(equalToConstant: Metrics.contentWidth).isActive = true
         showDetails()
         content.addSubview(stack)
@@ -134,6 +136,10 @@ final class MomentInfoViewController: NSViewController {
             headline = details.headline.map { ($0, makeHeadline($0)) }
             if let headline { stack.insertInOrder(headline.view, at: 1) }
         }
+        // A play that the next moment has too keeps its view and its picture.
+        playList.show(details.plays) { PlayView($0, width: Metrics.contentWidth, apps: .shared) }
+        // Hidden, a stack view gives it no place and no spacing.
+        playList.isHidden = details.plays.isEmpty
         let groups = details.groups
         // Hidden, a stack view gives them no place and no spacing.
         separator.isHidden = groups.isEmpty
@@ -958,8 +964,8 @@ private extension NSStackView {
 /// The rows of a group, one under the other. Shown other rows, it changes by their difference
 /// from the rows it shows (`CollectionDifference`): a row that is in both keeps its view, a row
 /// that is gone loses it, and a new row gets one, in its place.
-private final class RowList: NSStackView {
-    private var rows: [MomentInfoViewController.Row] = []
+private final class RowList<Row: Equatable>: NSStackView {
+    private var rows: [Row] = []
 
     init(spacing: CGFloat) {
         super.init(frame: .zero)
@@ -971,7 +977,7 @@ private final class RowList: NSStackView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(_ rows: [MomentInfoViewController.Row], make: (MomentInfoViewController.Row) -> NSView) {
+    func show(_ rows: [Row], make: (Row) -> NSView) {
         // The difference lists what to take out from the end backward, then what to put in
         // from the start forward, so each offset holds when its turn comes.
         for change in rows.difference(from: self.rows) {
@@ -1462,7 +1468,7 @@ private final class GroupView: NSStackView {
     /// The group's contents, indented under the row.
     let contents: RevealView
     /// The rows of the contents.
-    private let list: RowList
+    private let list: RowList<MomentInfoViewController.Row>
 
     /// What takes the keyboard focus for the group: its disclosure triangle.
     var focusTarget: NSView { disclosure }

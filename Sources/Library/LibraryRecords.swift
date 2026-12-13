@@ -380,6 +380,8 @@ nonisolated struct SearchResult: Sendable, Identifiable {
         case speech
         /// Text that the window held but did not show matched.
         case hiddenWindowText
+        /// What played then matched: its title, artist or album.
+        case nowPlaying
     }
 
     init(
