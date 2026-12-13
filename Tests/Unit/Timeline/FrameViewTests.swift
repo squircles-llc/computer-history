@@ -232,10 +232,11 @@ import VisionKit
         #expect(mask.startPoint.y == 0 && mask.endPoint.y == 1)
         try #require(stops.count == colors.count)
         #expect(stops.first == 0)
-        #expect(colors.first?.alpha == 0 && colors.last?.alpha == 0)
-        let peak = try #require(colors.firstIndex { $0.alpha > 0.8 })
-        let location = stops[peak].doubleValue
-        #expect(location > 0 && location <= 0.05)
+        #expect(colors.first?.alpha == 1 && colors.last?.alpha == 0)
+        for index in colors.indices.dropFirst() {
+            #expect(stops[index - 1].doubleValue < stops[index].doubleValue)
+            #expect(colors[index - 1].alpha > colors[index].alpha)
+        }
         #expect(mask.frame == reflection.bounds)
         let margin = CGFloat(radius.doubleValue) * 3
         #expect(strip.frame.minX - mask.frame.minX >= margin)

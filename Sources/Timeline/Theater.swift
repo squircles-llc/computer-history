@@ -114,10 +114,8 @@ final class TheaterLight {
         let fade = CAGradientLayer()
         fade.startPoint = CGPoint(x: 0.5, y: 0)
         fade.endPoint = CGPoint(x: 0.5, y: 1)
-        // Feather the near edge over the first 5% of the strip. A full
-        // strength mask here cuts straight across the blurred picture.
-        fade.colors = [0, 0.16, 0.76, 0.92, 0.48, 0].map { NSColor.black.withAlphaComponent($0).cgColor }
-        fade.locations = [0, 0.0125, 0.0375, 0.05, 0.31, 0.96]
+        fade.colors = [NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.48).cgColor, NSColor.clear.cgColor]
+        fade.locations = [0, 0.31, 0.96]
         reflection.mask = fade
         reflection.anchorPoint = CGPoint(x: 0.5, y: 0)
         reflection.transform = CATransform3DMakeScale(1, -1, 1)
