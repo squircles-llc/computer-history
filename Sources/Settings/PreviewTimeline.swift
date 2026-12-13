@@ -1,6 +1,6 @@
 import AppKit
 
-/// The same recording in Screen and Shortcuts. One position moves the recorded picture,
+/// Screen and Shortcuts share a timeline. One position moves the recorded picture,
 /// the real timeline strip and the time on its glass button.
 final class PreviewTimeline: NSView {
     /// Distance into the past, and how much of the overlay is visible over the desktop.
@@ -12,10 +12,10 @@ final class PreviewTimeline: NSView {
         /// A nil time asks for a single still in the middle of the sweep.
         static func screen(at elapsed: TimeInterval?) -> Position {
             guard let elapsed else { return Position(secondsBack: 42) }
-            return Position(secondsBack: 42 - 12 * cos(elapsed * .pi / 3))
+            return Position(secondsBack: 42 + 11 * cos(elapsed * .pi / 3))
         }
 
-        /// The desktop is wider than the display. Moving the crop instead of the view
+        /// In Shortcuts the desktop is wider than the display. Moving the crop instead of the view
         /// keeps the picture sharp and lets the compositor pan by fractions of a point.
         var crop: CGRect {
             let width: CGFloat = 0.625
@@ -30,6 +30,8 @@ final class PreviewTimeline: NSView {
     private let transport: NSStackView
     private let formatter: MomentFormatter
     private let desktop = CALayer()
+    private let recording: PreviewDesktop?
+    private(set) var frameShown: PreviewDesktop.Frame?
     private let motion: Motion
     private let sample: @MainActor (TimeInterval?) -> Position
     private var link: CADisplayLink?
@@ -40,13 +42,15 @@ final class PreviewTimeline: NSView {
     var isAnimating: Bool { link != nil }
 
     /// Shortcuts supplies the position of its fingers at the same display time.
-    init(apps: AppCatalog, motion: Motion, sample: @escaping @MainActor (TimeInterval?) -> Position = Position.screen) {
+    init(apps: AppCatalog, motion: Motion, recording: PreviewDesktop? = nil, sample: @escaping @MainActor (TimeInterval?) -> Position = Position.screen) {
         self.motion = motion
+        self.recording = recording
         self.sample = sample
         position = sample(nil)
         let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
         formatter = MomentFormatter(now: now)
-        track = TimelineTrackView(motion: motion, apps: apps)
+        track = TimelineTrackView(motion: motion)
+        track.catalog = apps
         let buttons = TimelineViewController.makeTransport(in: nil)
         time = buttons.time
         forward = buttons.now
@@ -56,6 +60,7 @@ final class PreviewTimeline: NSView {
         super.init(frame: .zero)
         userInterfaceLayoutDirection = .leftToRight
         transport.userInterfaceLayoutDirection = .leftToRight
+        for button in [buttons.play, time, forward] { button.userInterfaceLayoutDirection = .leftToRight }
         track.userInterfaceLayoutDirection = .leftToRight
         track.appearance = NSAppearance(named: .darkAqua)
         wantsLayer = true
@@ -67,14 +72,15 @@ final class PreviewTimeline: NSView {
         transport.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             transport.centerXAnchor.constraint(equalTo: centerXAnchor),
-            transport.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -50),
+            transport.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -58),
             transport.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -20),
             buttons.play.heightAnchor.constraint(equalTo: time.heightAnchor),
             forward.heightAnchor.constraint(equalTo: time.heightAnchor),
         ])
 
-        let sessions = ["com.apple.finder", "com.apple.Safari", "com.apple.mail", "com.apple.Music",
-                        "com.apple.MobileSMS", "com.apple.Safari", "com.apple.Photos", "com.apple.finder"]
+        let sessions = ["com.apple.finder", "com.apple.Safari", "com.apple.mail"]
+            + PreviewDesktop.Window.allCases.map(\.rawValue)
+            + ["com.apple.Photos", "com.apple.finder"]
         let windows = sessions.enumerated().map { index, app in
             let start = now.addingTimeInterval(Double(index - sessions.count) * 12)
             return FrontWindowRecord(id: Int64(index), bundleID: app, appName: apps.name(for: app), windowTitle: nil, url: nil,
@@ -102,8 +108,8 @@ final class PreviewTimeline: NSView {
             CATransaction.commit()
             needsDisplay = true
         }
-        edge.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 32)
-        let strip = NSRect(x: 0, y: 0, width: bounds.width, height: 44)
+        edge.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 40)
+        let strip = NSRect(x: 0, y: 8, width: bounds.width, height: 44)
         if track.frame != strip { track.frame = strip }
         if track.leadingInset != bounds.midX { track.leadingInset = bounds.midX }
     }
@@ -111,9 +117,15 @@ final class PreviewTimeline: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        let size = NSSize(width: bounds.width / position.crop.width, height: bounds.height)
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let image = PreviewLandscape.image(sky: .twilight, sun: .at(0.5), size: size, scale: window?.backingScaleFactor ?? 2, dark: dark)
+        let scale = window?.backingScaleFactor ?? 2
+        let image: CGImage?
+        if let recording, let frameShown {
+            image = recording.image(frameShown, scale: scale, dark: dark)
+        } else {
+            let size = NSSize(width: bounds.width / position.crop.width, height: bounds.height)
+            image = PreviewLandscape.image(sky: .twilight, sun: .at(0.5), size: size, scale: scale, dark: dark)
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         desktop.contents = image
@@ -181,7 +193,13 @@ final class PreviewTimeline: NSView {
         } else if x != track.scrollX {
             track.scroll(to: x, move)
         }
-        if desktop.contentsRect != position.crop {
+        if recording != nil {
+            let frame = PreviewDesktop.Frame(at: track.layout.duration - seconds, in: track.layout)
+            if frameShown != frame {
+                frameShown = frame
+                needsDisplay = true
+            }
+        } else if desktop.contentsRect != position.crop {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             desktop.contentsRect = position.crop

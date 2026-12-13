@@ -137,8 +137,8 @@ import Testing
             ("size", SettingsPage.State(value: "2.1 GB", actions: [action]), [SettingsRowView.controlGap]),
             ("ring", SettingsPage.State(progress: .circle(0.4), actions: [cancel]), [SettingsRowView.controlGap]),
             ("paused", SettingsPage.State(progress: .paused(0.4), reason: reason, actions: [action, cancel]), [SettingsRowView.controlGap, SettingsRowView.controlGap]),
-            ("failed", SettingsPage.State(symbol: ("exclamationmark.triangle.fill", nil), reason: reason, actions: [action]), [SettingsRowView.controlGap]),
-            ("symbolValue", SettingsPage.State(symbol: ("exclamationmark.triangle.fill", nil), value: "Not Allowed", actions: [action]), [SettingsRowView.symbolGap, SettingsRowView.controlGap]),
+            ("failed", SettingsPage.State(showsWarning: true, reason: reason, actions: [action]), [SettingsRowView.controlGap]),
+            ("symbolValue", SettingsPage.State(showsWarning: true, value: "Not Allowed", actions: [action]), [SettingsRowView.symbolGap, SettingsRowView.controlGap]),
             ("spinner", SettingsPage.State(progress: .spinning(label: "Preparing"), actions: [SettingsPage.Action(title: "Delete…", isEnabled: false) { _ in }]), [SettingsRowView.controlGap]),
         ]
         for (name, state, gaps) in states {

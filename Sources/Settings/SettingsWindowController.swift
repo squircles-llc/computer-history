@@ -113,7 +113,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSU
         for subpage in subpageControllers.keys {
             switch subpage {
             case .acknowledgments, .component, .license: subpageControllers[subpage] = nil
-            case .devices: break
+            case .devices, .audioNotSuggested: break
             }
         }
         if let shown, !subpageControllers.values.contains(where: { $0 === shown }), !pageControllers.values.contains(where: { $0 === shown }) {

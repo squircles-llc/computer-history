@@ -4,6 +4,8 @@ import Foundation
 /// As with a recorded moment, Get Info supplies the words, symbols, quotations and times.
 struct PreviewMoment {
     let name: String
+    let place: String
+    let question: String
     let date: Date
     let formatter: MomentFormatter
     let details: MomentDescription
@@ -15,6 +17,8 @@ struct PreviewMoment {
         let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
         self.date = date
         self.name = name
+        self.place = place
+        self.question = question
         formatter = MomentFormatter(now: date.addingTimeInterval(600), locale: strings.locale)
 
         func json(_ value: some Encodable) -> String {

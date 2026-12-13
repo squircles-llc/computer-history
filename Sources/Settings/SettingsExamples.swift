@@ -15,8 +15,9 @@ final class SettingsExamples {
     }
 
     func screen() -> SettingsPreview {
-        let timeline = PreviewTimeline(apps: apps, motion: motion)
-        timeline.heightAnchor.constraint(equalToConstant: 184).isActive = true
+        let recording = PreviewDesktop(moment: moment, apps: apps, strings: strings)
+        let timeline = PreviewTimeline(apps: apps, motion: motion, recording: recording)
+        timeline.heightAnchor.constraint(equalToConstant: PreviewDesktop.size.height).isActive = true
         return SettingsPreview(timeline)
     }
 
@@ -27,7 +28,7 @@ final class SettingsExamples {
     func windowText() -> SettingsPreview {
         let texts = moment.details.texts
         let lines = texts.map { MomentInfoViewController.makeText($0, in: nil) }
-        return .card(column(lines), on: .day, description: LocalizedText.facts(texts.flatMap { [$0.title, $0.value] }))
+        return .card(column(lines), on: .day, description: LocalizedText.facts(texts.flatMap { [$0.title, $0.value] }), margin: 32)
     }
 
     func audio() -> SettingsPreview {
@@ -58,8 +59,10 @@ final class SettingsExamples {
 
     func otherDevices() -> SettingsPreview {
         let reported = moment.details.reported
-        let lines = column(reported.map(MomentInfoViewController.makeDetail))
-        return .card(lines, on: .day, description: LocalizedText.facts(reported.flatMap { [$0.label, $0.value] }))
+        let rows = [MomentInfoViewController.makeNote(MomentDescription.reportedSource)]
+            + reported.flatMap { [MomentInfoViewController.makeDevice($0.device)] + $0.items.map(MomentInfoViewController.makeReported) }
+        let spoken = reported.flatMap { [$0.device] + $0.items.flatMap { [$0.text, $0.time] } }
+        return .card(column(rows), on: .day, description: LocalizedText.facts(spoken))
     }
 
     /// An ordinary collapsed banner. This never creates a notice or asks for permission.

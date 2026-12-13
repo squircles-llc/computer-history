@@ -79,7 +79,7 @@ final class ScrollGesturePreview: NSView {
     private final class Trackpad: NSView {
         var step = Step.still { didSet { needsDisplay = true } }
         private let legends: [String]
-        private let symbols = ["control", "option"].map { LayeredSymbol.system($0).adding(.init(pointSize: 13, weight: .medium)) }
+        private let symbols = ["control", "option"].map { LayeredSymbol.system($0).adding(.init(pointSize: 10, weight: .regular)) }
 
         init(strings: SettingsStrings) {
             legends = [strings(.controlKey), strings(.optionKey)].map { $0.lowercased(with: strings.locale) }
@@ -124,10 +124,10 @@ final class ScrollGesturePreview: NSView {
         /// The face moves toward a fixed bottom edge. Resolve the fills in the drawing
         /// appearance so switching between light and dark also changes a held key.
         private func drawKeys(dark: Bool) {
-            let font = NSFont.systemFont(ofSize: 10, weight: .medium)
+            let font = NSFont.systemFont(ofSize: 9, weight: .regular)
             let longest = legends.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-            let width = min((bounds.width - 18) / 2, max(45, (longest + 12).rounded(.up)))
-            let fitted = NSFont.systemFont(ofSize: font.pointSize * min(1, (width - 8) / max(1, longest)), weight: .medium)
+            let width = min((bounds.width - 18) / 2, max(44, (longest + 14).rounded(.up)))
+            let fitted = NSFont.systemFont(ofSize: font.pointSize * min(1, (width - 14) / max(1, longest)), weight: .regular)
             let background = NSColor.controlBackgroundColor
             let face = background.blended(withFraction: dark ? 0.16 : 0, of: .white) ?? background
             for (index, legend) in legends.enumerated() {
@@ -142,11 +142,13 @@ final class ScrollGesturePreview: NSView {
                 NSColor.labelColor.withAlphaComponent(0.16).setStroke()
                 cap.lineWidth = 0.75
                 cap.stroke()
+                // The two keys left of the space bar have both legends on the left.
+                let left = rect.minX + 7
                 let symbol = symbols[index].adding(.init(hierarchicalColor: .labelColor))
-                symbol.draw(at: NSPoint(x: rect.maxX - symbol.size.width - 5, y: rect.maxY - symbol.size.height / 2 - 12),
+                symbol.draw(at: NSPoint(x: left - symbol.alignmentRect.minX, y: rect.maxY - symbol.size.height / 2 - 10.5),
                             from: .zero, operation: .sourceOver, fraction: 1)
                 let size = (legend as NSString).size(withAttributes: [.font: fitted])
-                let origin = NSPoint(x: rect.midX - size.width / 2, y: rect.minY + 11 - size.height / 2)
+                let origin = NSPoint(x: left, y: rect.minY + 10 - size.height / 2)
                 (legend as NSString).draw(at: origin, withAttributes: [.font: fitted, .foregroundColor: NSColor.labelColor])
             }
         }

@@ -91,7 +91,9 @@ final class PreviewLandscape: NSView {
         return context.makeImage()
     }
 
-    private static func paint(sky: Sky, sun position: Sun, size: NSSize, dark: Bool) {
+    static let albumCover = image(sky: .sunset, sun: .at(0.68), size: NSSize(width: 96, height: 96), scale: 2, dark: false)
+
+    static func paint(sky: Sky, sun position: Sun, size: NSSize, dark: Bool) {
         let w = size.width, h = size.height
         guard w > 0 && h > 0 else { return }
         let colors = sky.palette(dark: dark)

@@ -55,13 +55,10 @@ final class SettingsStatusButton: NSButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// Shows a symbol in a colour, or in its own colours (its multicolour rendering) where
-    /// none is given.
-    func show(symbol name: String, color: NSColor?, reason: SettingsPage.Reason?) {
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: Self.side - 2, weight: .regular).applying(color == nil ? .preferringMulticolor() : .init()))
-        self.image = image
-        contentTintColor = color
+    /// A failed download and a refused permission use the same system warning.
+    func showWarning(reason: SettingsPage.Reason?) {
+        image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: Self.side - 2, weight: .regular).applying(.preferringMulticolor()))
         circleView?.isHidden = true
         set(reason: reason, value: nil)
     }

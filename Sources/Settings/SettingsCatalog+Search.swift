@@ -93,7 +93,7 @@ extension SettingsCatalog {
                 case .notDownloaded:
                     if let error = store.lastError {
                         SettingsPage.State(
-                            symbol: ("exclamationmark.triangle.fill", nil), reason: SettingsPage.Reason(label: failed, text: ModelStatusView.shortMessage(for: error)),
+                            showsWarning: true, reason: SettingsPage.Reason(label: failed, text: ModelStatusView.shortMessage(for: error)),
                             actions: [SettingsPage.Action(title: s(.init("Try Again", comment: "In Settings, Search: the button that downloads a model again after its download failed."))) { _ in store.download() }]
                         )
                     } else {

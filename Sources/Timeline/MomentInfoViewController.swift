@@ -362,9 +362,9 @@ final class MomentInfoViewController: NSViewController {
         case .stateLine(let line): Self.makeState(line)
         case .missing(let missing): makeNotRecorded(missing)
         case .detail(let detail): Self.makeDetail(detail)
-        case .note(let text): Self.quietLabel(text, width: Metrics.groupWidth)
-        case .device(let name): makeDevice(name)
-        case .reported(let item): makeReported(item)
+        case .note(let text): Self.makeNote(text)
+        case .device(let name): Self.makeDevice(name)
+        case .reported(let item): Self.makeReported(item)
         }
     }
 
@@ -580,8 +580,13 @@ final class MomentInfoViewController: NSViewController {
         return row
     }
 
+    /// A line over the rows of a group that says something of all of them.
+    static func makeNote(_ text: String) -> NSView {
+        quietLabel(text, width: Metrics.groupWidth)
+    }
+
     /// A device in Your Devices, as a heading over what it reported.
-    private func makeDevice(_ name: String) -> NSView {
+    static func makeDevice(_ name: String) -> NSView {
         let label = NSTextField(labelWithString: name)
         label.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
         label.textColor = .secondaryLabelColor
@@ -593,7 +598,7 @@ final class MomentInfoViewController: NSViewController {
     }
 
     /// One thing a device reported, with when under it.
-    private func makeReported(_ item: MomentDescription.DeviceReport.Item) -> NSView {
+    static func makeReported(_ item: MomentDescription.DeviceReport.Item) -> NSView {
         let value = NSTextField(wrappingLabelWithString: item.text)
         value.font = Metrics.small
         value.isSelectable = true

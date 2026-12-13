@@ -364,10 +364,10 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             restore?.isEnabled = isEnabled && KeyboardShortcuts.getShortcut(for: name) != name.initialShortcut
         case .state(let read):
             let state = read()
-            switch (state.symbol, state.progress) {
+            switch (state.showsWarning, state.progress) {
             case (_, .circle(let fraction)): status.show(fraction: fraction, isPaused: false, reason: state.reason)
             case (_, .paused(let fraction)): status.show(fraction: fraction, isPaused: true, reason: state.reason)
-            case (let symbol?, _): status.show(symbol: symbol.name, color: symbol.color, reason: state.reason)
+            case (true, _): status.showWarning(reason: state.reason)
             default: status.clear()
             }
             status.isHidden = !status.isShowing

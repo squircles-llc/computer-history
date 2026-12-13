@@ -101,8 +101,7 @@ struct SettingsPage {
     /// a symbol that asks for attention, a value in words, how far work has come, and the
     /// buttons that act on it now. A part that is `nil` or empty is not shown.
     struct State {
-        /// Without a colour, the symbol has its own colours (its multicolour rendering).
-        var symbol: (name: String, color: NSColor?)?
+        var showsWarning = false
         var value: String?
         var progress: Progress?
         /// Why the state is as it is, shown in a popover from the symbol or the circle.

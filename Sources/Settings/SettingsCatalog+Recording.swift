@@ -87,7 +87,7 @@ extension SettingsCatalog {
                     )
                 case .refused:
                     return SettingsPage.State(
-                        symbol: ("exclamationmark.triangle.fill", .systemOrange),
+                        showsWarning: true,
                         value: s(.init("Not Allowed", comment: "In Settings: beside a permission’s name, when the user has not given it.")),
                         actions: [Self.allow(permission, monitor: monitor, ask: ask, strings: s)]
                     )

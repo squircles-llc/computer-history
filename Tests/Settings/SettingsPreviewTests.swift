@@ -86,6 +86,8 @@ import Testing
                     #expect(!timeline.isAnimating)
                     #expect(timeline.position == (id == .shortcuts ? ScrollGesturePreview.Step.still.timeline : .screen(at: nil)))
                     let strip = try #require(timeline.descendants(ofType: TimelineTrackView.self).first)
+                    #expect(strip.frame.minY > 0)
+                    #expect(timeline.frameShown?.window == (id == .screen ? .messages : nil))
                     let time = try #require(timeline.descendants(ofType: TitledButton.self).first)
                     let seconds = timeline.position.secondsBack
                     let scrollX = CGFloat(strip.layout.duration - seconds) * strip.pointsPerSecond
@@ -171,8 +173,8 @@ import Testing
         #expect(info.texts.map(\.symbolName) == ["macwindow", "selection.pin.in.out"])
         #expect(info.texts.map(\.isInPart) == [true, false])
         #expect(info.stateLines.map(\.symbolName) == ["music.note", "speaker.wave.2"])
-        #expect(info.reported.map(\.label) == ["iPhone"])
-        #expect(info.reported.first?.detail?.contains(MomentDescription.reportedSource) == true)
+        #expect(info.reported.map(\.device) == ["iPhone"])
+        #expect(info.reported.first?.items.isEmpty == false)
     }
 
     @Test func theKeysAndTheTimelineEncloseOneContinuousTouch() {
@@ -216,20 +218,30 @@ import Testing
         #expect(Step.at(3.72).timeline.secondsBack == 0)
     }
 
-    @Test func screenSweepsBackAndReturnsWithoutACut() {
+    @Test func screenShowsTheRecordedWindowUnderThePlayhead() throws {
+        let apps = AppCatalog()
+        let moment = PreviewMoment(strings: .app, apps: apps)
+        let recording = PreviewDesktop(moment: moment, apps: apps, strings: .app)
+        let timeline = PreviewTimeline(apps: apps, motion: .test, recording: recording)
+        let strip = try #require(timeline.descendants(ofType: TimelineTrackView.self).first)
         typealias Position = PreviewTimeline.Position
-        #expect(Position.screen(at: 0) == Position(secondsBack: 30))
-        #expect(Position.screen(at: 3) == Position(secondsBack: 54))
+        #expect(Position.screen(at: 0) == Position(secondsBack: 53))
+        #expect(Position.screen(at: 3) == Position(secondsBack: 31))
         #expect(Position.screen(at: 6) == Position.screen(at: 0))
         #expect(Position.screen(at: nil) == Position(secondsBack: 42))
         var last = Position.screen(at: 0)
+        var windows: [PreviewDesktop.Window] = []
         for frame in 1...360 {
             let next = Position.screen(at: Double(frame) / 60)
-            #expect((next.secondsBack > last.secondsBack) == (frame <= 180))
-            #expect(next.crop.minX >= 0 && next.crop.maxX <= 1)
-            #expect(abs(next.crop.minX - last.crop.minX) < 0.002)
+            #expect((next.secondsBack < last.secondsBack) == (frame <= 180))
+            let offset = strip.layout.duration - next.secondsBack
+            let picture = try #require(PreviewDesktop.Frame(at: offset, in: strip.layout))
+            #expect(picture.date <= strip.layout.start.addingTimeInterval(offset))
+            #expect(strip.layout.start.addingTimeInterval(offset).timeIntervalSince(picture.date) < 2)
+            if windows.last != picture.window { windows.append(picture.window) }
             last = next
         }
+        #expect(windows == [.music, .messages, .safari, .messages, .music])
     }
 
     @Test func onlyATimelineInAWindowRuns() {
