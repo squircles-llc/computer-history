@@ -100,6 +100,38 @@ struct ScreenRecorderTests {
     /// The interval is long: the tests take the turns themselves.
     private let configuration = CaptureConfiguration(interval: 3600)
 
+    @Test(.timeLimit(.minutes(1))) func aFailedSampleOnlyInvalidatesItsOwnDisplayImage() async throws {
+        let screens = Screens()
+        screens.state.withLock { $0.displayIDs = [1, 2] }
+        let submissions = OSAllocatedUnfairLock(initialState: [CGDirectDisplayID: [CaptureSample.Outcome]]())
+        let recorder = ScreenRecorder(
+            clock: TestClock(), displays: { screens.displays($0) }, onTurn: {},
+            sink: { sample in submissions.withLock { $0[sample.displayID, default: []].append(sample.outcome) } },
+            onInterruption: { _ in Issue.record("Unexpected interruption") }
+        )
+        try await recorder.start(configuration)
+        let first = try #require(submissions.withLock { $0[1]?.first })
+        screens.state.withLock { $0.marks[1] = 2 }
+        await turn(recorder)
+        first.fail()
+        await turn(recorder)
+        #expect(submissions.withLock { $0.mapValues(\.count) } == [1: 2, 2: 1])
+        let latest = try #require(submissions.withLock { $0[1]?.last })
+        latest.fail()
+        await turn(recorder)
+        await turn(recorder)
+        #expect(submissions.withLock { $0.mapValues(\.count) } == [1: 3, 2: 1])
+
+        let old = try #require(submissions.withLock { $0[2]?.first })
+        await recorder.stop()
+        await turn(recorder)
+        try await recorder.start(configuration)
+        old.fail()
+        await turn(recorder)
+        #expect(submissions.withLock { $0.mapValues(\.count) } == [1: 4, 2: 2])
+        await recorder.stop()
+    }
+
     @Test(.timeLimit(.minutes(1))) func onlyTheCurrentRoundCanSubmitImagesOrStopCapture() async throws {
         let screens = Screens()
         let recorder = screens.recorder()

@@ -52,10 +52,12 @@ nonisolated struct ChangeFilter {
 
     /// The image as kept when the filter keeps it, nil when not. What is returned is the
     /// filter's own copy, and holds this image only until the next is given to the filter.
-    mutating func keep(_ image: ScreenImage) throws -> KeptImage? {
+    /// After a failed submission, replace every row with the fresh image. Reuse
+    /// the surface, but ignore both the old pixels and any partial changes.
+    mutating func keep(_ image: ScreenImage, replacingFailedSample: Bool = false) throws -> KeptImage? {
         // The rows below the menu bar in which the image differs from the last kept one, where the comparison counted them all.
         var changedRows: [Int]?
-        if let lastKept, let changed = Self.changedPixels(from: lastKept, to: image, below: menuBarHeight, fewerThan: largeChangePixelCount) {
+        if !replacingFailedSample, let lastKept, let changed = Self.changedPixels(from: lastKept, to: image, below: menuBarHeight, fewerThan: largeChangePixelCount) {
             let earlier = recentChanges.suffix(Self.persistenceImageCount - 1)
             if earlier.count < Self.persistenceImageCount - 1 || Self.persisting(changed, through: earlier).isEmpty {
                 recentChanges = Array((earlier + [changed]).suffix(Self.persistenceImageCount - 1))

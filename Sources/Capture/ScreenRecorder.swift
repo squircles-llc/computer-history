@@ -24,6 +24,7 @@ actor ScreenRecorder {
     private struct Target {
         let display: CaptureDisplay
         var changeFilter: ChangeFilter
+        var latest: CaptureSample.Outcome?
         var isTakingImage = false
     }
 
@@ -193,11 +194,15 @@ actor ScreenRecorder {
         guard var target = targets[displayID], let converter else { return }
         target.isTakingImage = false
         defer { targets[displayID] = target }
-        guard let kept = try target.changeFilter.keep(image) else { return }
+        // A lost sample cannot stand for a still screen. Use the current pixels and
+        // window permissions even when the display has not visibly changed.
+        guard let kept = try target.changeFilter.keep(image, replacingFailedSample: target.latest?.didFail == true) else { return }
         let buffer = try converter.pixelBuffer(from: kept)
         requested.withLock { current in
             guard current == round else { return }
-            sink(CaptureSample(pixelBuffer: buffer, displayID: displayID, date: Date(), scale: target.display.scale))
+            let sample = CaptureSample(pixelBuffer: buffer, displayID: displayID, date: Date(), scale: target.display.scale)
+            target.latest = sample.outcome
+            sink(sample)
         }
     }
 }

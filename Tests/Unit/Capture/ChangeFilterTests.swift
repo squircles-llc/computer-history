@@ -43,6 +43,19 @@ struct ChangeFilterTests {
         #expect(reshaped)
     }
 
+    @Test func replacingAFailedSampleUsesAllTheFreshPixels() throws {
+        var filter = ChangeFilter(menuBarHeight: 20, scale: 2)
+        let original = try #require(try filter.keep(screen()))
+        let letter = rect(100, 80, 6, 10)
+        #expect(!keeps(&filter, screen([letter])))
+        // A new menu and a very small change would both be ignored normally.
+        let fresh = screen([rect(0, 0, 400, 20), letter])
+        let replacement = try #require(try filter.keep(fresh, replacingFailedSample: true))
+        #expect(original === replacement)
+        #expect(samePixels(replacement, fresh))
+        #expect(!keeps(&filter, fresh))
+    }
+
     @Test func keepsALargeChangeAtOnce() {
         // 250 square points: 1000 pixels at two pixels a point, 250 at one.
         var retina = ChangeFilter(menuBarHeight: 0, scale: 2)

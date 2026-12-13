@@ -14,6 +14,7 @@ actor CapturePipeline {
         let record: ChunkRecord
         let writer: ChunkWriter
         let deadline: Duration
+        var lastInChunk: CaptureSample.Outcome?
     }
 
     /// A chunk is sealed once it holds this many frames or has been open this long.
@@ -29,7 +30,7 @@ actor CapturePipeline {
     /// Absent while the picture models are not installed.
     private var pictureIndexer: PictureIndexer?
     private let frontWindow: @Sendable (Date) -> Task<FrontWindow.Observation, Never>
-    private let work = OrderedTasks(priority: .utility)
+    private let work: OrderedTasks
     /// A sample counts as unreadable as soon as it is submitted, including a late sample
     /// taken before a recent seal. A scroll to any earlier moment can skip the queue.
     private struct Pending {
@@ -64,12 +65,13 @@ actor CapturePipeline {
     /// - Parameter frontWindow: Reports the window in front at the time a sample was taken.
     init(
         library: Library, indexer: TextIndexer, seeds: IdentifierSeeds, clock: some Clock<Duration>,
-        frontWindow: @escaping @Sendable (Date) -> Task<FrontWindow.Observation, Never>
+        work: OrderedTasks = OrderedTasks(priority: .utility), frontWindow: @escaping @Sendable (Date) -> Task<FrontWindow.Observation, Never>
     ) {
         let start = clock.now
         elapsed = { start.duration(to: clock.now) }
         self.library = library
         self.indexer = indexer
+        self.work = work
         self.frontWindow = frontWindow
         nextChunkID = seeds.chunk + 1
         nextFrameID = seeds.frame + 1
@@ -88,7 +90,10 @@ actor CapturePipeline {
             pending.earliest = min(pending.earliest, sample.date)
             return true
         }
-        guard accepted else { return }
+        guard accepted else {
+            sample.outcome.fail()
+            return
+        }
         let captured = elapsed()
         let observation = frontWindow(sample.date)
         work.add { await self.store(sample, at: captured, observation: observation) }
@@ -134,11 +139,15 @@ actor CapturePipeline {
     private func store(_ sample: CaptureSample, at captured: Duration, observation: Task<FrontWindow.Observation, Never>) async {
         pending.withLock { $0.count -= 1 }
         defer { updateUnreadableFrom() }
-        guard case .observed(let window) = await observation.value else { return }
+        guard case .observed(let window) = await observation.value else {
+            sample.outcome.fail()
+            return
+        }
         do {
             try await record(sample, at: captured, window: window)
             storage = .storing
         } catch {
+            sample.outcome.fail()
             logger.error("Failed to record frame: \(error.localizedDescription)")
             storage = .notStoring(StorageFailure(error))
         }
@@ -185,14 +194,18 @@ actor CapturePipeline {
         func frame(_ spanID: Int64?) -> FrameRecord {
             FrameRecord(id: id, date: sample.date, chunkID: chunk.record.id, chunkIndex: index, windowSpanID: spanID)
         }
+        let commit: Library.ActivityCommit
         do {
-            try await library.insert(frame(observed?.spanID), observedUnder: observed?.commit)
+            commit = try await library.insert(frame(observed?.spanID), observedUnder: observed?.commit)
         } catch is Library.ActivityWriteLost {
             // The transaction rolled back while the encoder took the image.
             // The movie already has it. Retry only its row, with a committed ID.
             guard let restored = try await observed?.afterRollbackIfNeeded() else { throw Library.ActivityWriteLost() }
-            try await library.insert(frame(restored.spanID))
+            commit = try await library.insert(frame(restored.spanID))
         }
+        sample.outcome.inserted(in: commit, at: index)
+        // All seals run on the same ordered queue, so this is still the chunk we appended to.
+        openChunks[sample.displayID]?.lastInChunk = sample.outcome
         indexer.enqueue(
             frameID: id, displayID: sample.displayID, pixelBuffer: sample.pixelBuffer,
             frontWindow: window?.frame.map { Self.unitRect(of: $0, in: CGDisplayBounds(sample.displayID)) }
@@ -254,6 +267,7 @@ actor CapturePipeline {
             logger.error("Failed to finish chunk \(open.record.id): \(error.localizedDescription)")
             storage = .notStoring(StorageFailure(error))
             (frameCount, byteCount) = await ChunkRecovery.measure(library.location.chunkURL(relativePath: open.record.relativePath))
+            open.lastInChunk?.recovered(frameCount: frameCount)
         }
         do {
             try await library.sealChunk(id: open.record.id, frameCount: frameCount, byteCount: byteCount)

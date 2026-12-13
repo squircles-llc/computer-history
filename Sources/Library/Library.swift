@@ -2027,6 +2027,16 @@ actor Library {
         if !keepingChanges { finishActivityCommit(.rolledBack) }
     }
 
+    /// A window or frame written in this transaction can be lost together with
+    /// the other gathered changes, even after its insertion returned.
+    private func currentActivityCommit() -> ActivityCommit {
+        assert(!database.isAutocommit)
+        if let activityCommit { return activityCommit }
+        let commit = ActivityCommit()
+        activityCommit = commit
+        return commit
+    }
+
     private func finishActivityCommit(_ outcome: ActivityCommit.Outcome) {
         activityCommit?.finish(outcome)
         activityCommit = nil
@@ -2174,7 +2184,9 @@ actor Library {
 
     /// A frame and an uncommitted window share this connection. A rollback between
     /// the observation and this call may have let another window reuse the same row ID.
-    func insert(_ frame: FrameRecord, observedUnder commit: ActivityCommit? = nil) throws {
+    /// The returned transaction reports any later rollback of the frame itself.
+    @discardableResult
+    func insert(_ frame: FrameRecord, observedUnder commit: ActivityCommit? = nil) throws -> ActivityCommit {
         guard commit?.outcome != .rolledBack else { throw ActivityWriteLost() }
         try change(scope: .from(frame.date)) {
             try database.run(
@@ -2182,6 +2194,7 @@ actor Library {
                 frame.id, frame.date, frame.chunkID, frame.chunkIndex, frame.windowSpanID
             )
         }
+        return currentActivityCommit()
     }
 
     /// Gives every window span the reading of its description, and takes the window's title
@@ -5300,8 +5313,7 @@ actor Library {
             if let checkpoint = transition.checkpoint { try setActivityCheckpoint(checkpoint) }
             return ids
         }
-        if !immediate, activityCommit == nil { activityCommit = ActivityCommit() }
-        return (ids, activityCommit)
+        return (ids, immediate ? nil : currentActivityCommit())
     }
 
     struct ActivityWriteLost: Error {}

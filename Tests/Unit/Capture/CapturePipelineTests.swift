@@ -1,8 +1,102 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import App
 
 @Suite(.temporaryFolder) struct CapturePipelineTests {
+    enum Loss: CaseIterable, Sendable { case queueFull, invalidatedWindow, writeFailure }
+
+    /// A newly taken black image must reach the library even if it looks exactly like
+    /// the one that failed. A third unchanged image should be suppressed as usual.
+    @Test(.timeLimit(.minutes(1)), arguments: Loss.allCases)
+    func aStillDisplayRecoversFromALostSample(_ loss: Loss) async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Recovery")))
+        let clock = TestClock()
+        let indexer = TextIndexer(library: library, clock: clock, reader: TestReader())
+        let work = OrderedTasks(priority: .utility)
+        let invalid = Mutex(loss == .invalidatedWindow)
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: clock, work: work) { _ in
+            let result: FrontWindow.Observation = invalid.withLock { $0 } ? .invalidated : .observed(nil)
+            return Task { result }
+        }
+        let held = TestSuspension()
+        defer { held.release() }
+        let database = try SQLiteDatabase.beside(library)
+        switch loss {
+        case .queueFull:
+            // Fill exactly the four waiting slots. The writer cannot take one
+            // until released, even if the rest of the test is preempted.
+            work.add { await held.suspendOnce() }
+            let image = TestImages.pixelBuffer(lines: ["Waiting"], width: 400, height: 300)
+            for _ in 0..<4 {
+                pipeline.submit(CaptureSample(pixelBuffer: image, displayID: 1, date: Date()))
+            }
+        case .invalidatedWindow:
+            break
+        case .writeFailure:
+            try database.execute("CREATE TRIGGER refuse BEFORE INSERT ON chunk BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        }
+
+        let attempts = Mutex<[CaptureSample.Outcome]>([])
+        let recorder = ScreenRecorder(clock: clock, displays: { _ in
+            [CaptureDisplay(id: 2, scale: 2, menuBarHeight: 0) {
+                try ScreenImage(TestImages.screenImage { context in
+                    context.setFillColor(gray: 0, alpha: 1)
+                    context.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+                })
+            }]
+        }, onTurn: {}, sink: { sample in
+            attempts.withLock { $0.append(sample.outcome) }
+            pipeline.submit(sample)
+        }, onInterruption: { _ in Issue.record("Unexpected interruption") })
+        try await recorder.start(CaptureConfiguration(interval: 3600))
+        held.release()
+        await pipeline.seal()
+        let prior: Int64 = loss == .queueFull ? 4 : 0
+        #expect(try await library.identifierSeeds().frame == prior)
+        #expect(attempts.withLock { $0.first?.didFail } == true)
+
+        invalid.withLock { $0 = false }
+        if loss == .writeFailure { try database.execute("DROP TRIGGER refuse") }
+        for _ in 0..<2 {
+            for task in await recorder.takeImages().values { await task.value }
+            await pipeline.seal()
+        }
+        #expect(attempts.withLock { $0.map(\.didFail) } == [true, false])
+        #expect(try await library.identifierSeeds().frame == prior + 1)
+        #expect(try await library.frame(id: prior + 1)?.displayID == 2)
+        await recorder.stop()
+        await indexer.drain()
+        try await library.close()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anInsertedSampleCanStillLoseItsRowOrItsEndOfTheMovie() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Lost")), commitInterval: nil)
+        let start = Date()
+        try await library.insert(ChunkRecord(id: 1, relativePath: "test.mov", displayID: 1, width: 400, height: 300, startDate: start))
+        let database = try SQLiteDatabase.beside(library)
+        try database.execute("CREATE TRIGGER refuse BEFORE INSERT ON frame WHEN NEW.id = 4 BEGIN SELECT RAISE(ROLLBACK, 'refused'); END")
+        func frame(_ index: Int) -> FrameRecord {
+            FrameRecord(id: Int64(index + 1), date: start + Double(index), chunkID: 1, chunkIndex: index, windowSpanID: nil)
+        }
+        let saved = CaptureSample.Outcome()
+        saved.inserted(in: try await library.insert(frame(0)), at: 0)
+        let lostTail = CaptureSample.Outcome()
+        lostTail.inserted(in: try await library.insert(frame(1)), at: 1)
+        try await library.commit()
+        let lostRow = CaptureSample.Outcome()
+        lostRow.inserted(in: try await library.insert(frame(2)), at: 2)
+        #expect(!lostRow.didFail)
+        await #expect(throws: SQLiteError.self) { try await library.insert(frame(3)) }
+        #expect(lostRow.didFail)
+        #expect(!lostTail.didFail)
+        saved.recovered(frameCount: 1)
+        lostTail.recovered(frameCount: 1)
+        #expect(!saved.didFail)
+        #expect(lostTail.didFail)
+        try await library.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func overdueChunksAreSealedOnceBehindPendingSamples() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library"))
         let library = try Library(location: location)
