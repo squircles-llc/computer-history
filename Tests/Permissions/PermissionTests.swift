@@ -319,7 +319,13 @@ import UserNotifications
         states[.systemAudio] = .notDecided
         var system = SystemSources.test()
         system.permissions.state = { states[$0] ?? .refused }
-        system.permissions.ask = { record.asked.append($0) }
+        let requests = AsyncStream<Permission>.makeStream()
+        defer { requests.continuation.finish() }
+        var asked = requests.stream.makeAsyncIterator()
+        system.permissions.ask = {
+            record.asked.append($0)
+            requests.continuation.yield($0)
+        }
         let directory = TemporaryFolder.current.appending(path: "PermissionTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PermissionTests-\(UUID().uuidString)")))
@@ -330,7 +336,8 @@ import UserNotifications
         // Audio is off, as at a first launch.
         #expect(!preferences.audioRecording.isOn)
         services.audio.synchronize()
-        for _ in 0..<100 { await Task.yield() }
+        // Turning sound off retires the inputs and publishes the status synchronously.
+        #expect(!services.audio.status.current.isOn)
         #expect(record.asked.isEmpty)
         #expect(missing().isEmpty)
         #expect(!controller.icon.needsAttention)
@@ -343,22 +350,22 @@ import UserNotifications
         #expect(rows.map(\.valueText) == ["Not Asked", "Not Asked"])
         let microphone = try #require(rows[0].actionButtons.first)
         try #require(!microphone.isHidden)
-        microphone.sendAction(microphone.action, to: microphone.target)
-        while record.asked.isEmpty { await Task.yield() }
+        try #require(microphone.sendAction(microphone.action, to: microphone.target))
+        #expect(await asked.next() == .microphone)
         #expect(record.asked == [.microphone])
         #expect(missing().isEmpty && !controller.icon.needsAttention)
 
         // Audio on: the microphone is asked for, and what is missing is said.
         record.asked = []
         preferences.audioRecording = .on
-        while record.asked.isEmpty { await Task.yield() }
+        #expect(await asked.next() == .microphone)
         #expect(record.asked == [.microphone])
         #expect(missing() == [.systemAudio, .microphone])
         #expect(controller.icon.needsAttention)
 
         // Audio off again: nothing is said to be missing.
         preferences.audioRecording = .off
-        while services.audio.status.current.isOn { await Task.yield() }
+        #expect(!services.audio.status.current.isOn)
         #expect(missing().isEmpty && !controller.icon.needsAttention)
         await services.audio.stop()
     }

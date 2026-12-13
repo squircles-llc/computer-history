@@ -32,10 +32,9 @@ struct MomentFormatterTests {
         #expect(Self.plain(formatter.time(Self.date(2026, 12, 9, 0, 0, 0), beside: moment)) == "12:00:00 AM")
     }
 
-    /// "Today" and "Yesterday" count from the present, not from the moment shown. Relative
-    /// date formatting counts from the system's present, so these times are around it.
+    /// "Today" and "Yesterday" count from the present, not from the moment shown.
     @Test func todayAndYesterdayCountFromThePresent() {
-        let now = Date()
+        let now = Self.date(2026, 12, 13, 12, 0, 0)
         let formatter = Self.formatter(now: now)
         let today = Self.utc.startOfDay(for: now)
         // The moment is today; a state began yesterday.
@@ -43,7 +42,16 @@ struct MomentFormatterTests {
         #expect(Self.plain(formatter.time(lastNight, beside: today.addingTimeInterval(10))) == "Yesterday at 11:02:13 PM")
         // The moment is yesterday; something after it happened today.
         #expect(Self.plain(formatter.time(today.addingTimeInterval(5), beside: today.addingTimeInterval(-10))) == "Today at 12:00:05 AM")
-        #expect(Self.plain(formatter.string(for: today.addingTimeInterval(-3467))) == "Yesterday at 11:02 PM")
+        #expect(Self.plain(formatter.string(for: lastNight)) == "Yesterday at 11:02 PM")
+    }
+
+    /// Crossing midnight does not change how the time button names the last hour.
+    @Test func theLastHourCanBeginYesterday() {
+        let lastNight = Self.date(2026, 12, 12, 23, 2, 13)
+        let within = Self.formatter(now: lastNight.addingTimeInterval(3599))
+        let boundary = Self.formatter(now: lastNight.addingTimeInterval(3600))
+        #expect(within.string(for: lastNight) == "59 minutes ago")
+        #expect(Self.plain(boundary.string(for: lastNight)) == "Yesterday at 11:02 PM")
     }
 
     /// Across midnight, a moment of an earlier week: the weekday within the last week, the
@@ -90,7 +98,7 @@ struct MomentFormatterTests {
     /// Days alone, as a period token writes them: a day in the words of a time's day, several
     /// as the locale writes a range of dates.
     @Test func daysAloneAndRangesOfDays() {
-        let now = Date()
+        let now = Self.date(2026, 12, 13, 12, 0, 0)
         let formatter = Self.formatter(now: now)
         let today = Self.utc.startOfDay(for: now)
         let day: TimeInterval = 86_400
