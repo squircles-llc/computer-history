@@ -73,17 +73,18 @@ final class AudioDeviceInput {
     }
 
     func stop() {
-        let connected = device != kAudioObjectUnknown && AudioObjectProperty.values(
-            of: AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices, as: AudioObjectID.self
-        ).contains(device)
-        if connected, let listener {
+        if let listener {
             for (selector, scope) in Self.watchedProperties {
                 var address = AudioObjectProperty.address(selector, scope: scope)
-                AudioObjectRemovePropertyListenerBlock(device, &address, .main, listener)
+                if AudioObjectHasProperty(device, &address) {
+                    AudioObjectRemovePropertyListenerBlock(device, &address, .main, listener)
+                }
             }
         }
         listener = nil
-        if connected, let procedure {
+        // A device may be private, or a read of the device list may fail. Neither
+        // tells us whether this procedure is still hearing the microphone.
+        if let procedure {
             AudioDeviceStop(device, procedure)
             AudioDeviceDestroyIOProcID(device, procedure)
         }

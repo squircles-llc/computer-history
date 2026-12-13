@@ -257,6 +257,70 @@ import Testing
         #expect(try await library.soundsAwaitingText(limit: 1).map(\.track) == [.microphone])
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    @MainActor func pendingMicrophoneSoundIsCheckedAtAStopOrADeletion(settle: Bool) async throws {
+        final class Input: MicrophoneRecording {
+            let device = MicrophoneDevice(id: 1, uid: "test", name: "Test", transport: "bltn")
+            var sink: AudioDeviceInput.Sink?
+            var excludedIsListening = false
+            func start(sink: @escaping AudioDeviceInput.Sink, onInterruption: @escaping @MainActor () -> Void) throws { self.sink = sink }
+            func stop() { sink = nil }
+        }
+        let input = Input()
+        let clock = TestClock()
+        var system = SystemSources.test(clock: clock)
+        system.sound.makeMicrophoneInput = { _ in input }
+        system.sound.microphoneChoice = { _ in input.excludedIsListening ? .leftOut : .record([input.device]) }
+        let defaults = try #require(UserDefaults(suiteName: "SoundTests-\(UUID().uuidString)"))
+        let preferences = Preferences(defaults: defaults)
+        preferences.audioRecording = .on
+        preferences.excludedBundleIDs = ["com.example.excluded"]
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
+        let controller = AudioCaptureController(
+            library: library, preferences: preferences, permissions: PermissionMonitor(system: system.permissions, workspace: NotificationCenter()),
+            sources: system.sound, clock: clock, onSoundWritten: { _ in }, onStatusChange: { _ in }
+        )
+        let syllable = second(noise: 0, burst: 0.3)
+        controller.synchronize()
+        while input.sink == nil { await Task.yield() }
+        // The device sent a buffer. An excluded app opened it before the next check.
+        input.sink?(syllable, Double(SoundTrack.sampleRate), 0)
+        input.excludedIsListening = true
+        if settle { await controller.settle() }
+        await controller.stop()
+        #expect(input.sink == nil)
+        #expect(try await library.soundsAwaitingText(limit: 5).isEmpty)
+
+        // The excluded app has gone by the time recording resumes.
+        input.excludedIsListening = false
+        controller.synchronize()
+        while input.sink == nil { await Task.yield() }
+        input.sink?(syllable, Double(SoundTrack.sampleRate), 0)
+        await controller.stop()
+        #expect(try await library.soundsAwaitingText(limit: 5).map(\.track) == [.microphone])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aPartialSecondOfTheEchoReferenceBelongsToOneFileAtATime() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
+        let recorder = Self.recorder(library, at: 0) { _ in }
+        let rate = SoundTrack.sampleRate
+        let mic = SoundSource.microphone("test")
+        let quiet = SoundGate.silentSecondsToEnd
+        func at(_ second: Int) -> UInt64 { UInt64(Double(second) / AVAudioTime.seconds(forHostTime: 1)) }
+        recorder.start()
+        recorder.submit(second(noise: 0, burst: 0.3), from: mic, sampleRate: Double(rate), hostTime: 0)
+        // The final half-second of the first recording ends the gate. The other
+        // half of what was played belongs to the next recording's echo history.
+        recorder.submit([Float](repeating: 0, count: rate / 2), from: mic, sampleRate: Double(rate), hostTime: at(quiet))
+        recorder.submit([Float](repeating: 0.2, count: rate), from: .played, sampleRate: Double(rate), hostTime: at(quiet))
+        recorder.submit(second(noise: 0, burst: 0.3), from: mic, sampleRate: Double(rate), hostTime: at(quiet + 1))
+        await recorder.stop()
+        let references = try await library.sounds(from: .distantPast, to: .distantFuture).filter { $0.track == .played }
+        try #require(references.count == 2)
+        #expect(references[0].endDate == references[1].startDate)
+        #expect(references[1].startDate.timeIntervalSince(references[0].startDate) == 0.5)
+    }
+
     @Test(.timeLimit(.minutes(1))) func secondsAwaitingTheirTurnToBeWrittenAreNotAGap() async throws {
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
         let start = mach_absolute_time()

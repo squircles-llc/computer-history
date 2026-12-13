@@ -80,7 +80,7 @@ actor SoundRecorder {
     private var inputs: [SoundSource: Input] = [:]
     private var excluded = ExcludedApps.none
     private var allowedFrom: [String: Int] = [:]
-    private var playbackHistory: [[Float]] = []
+    private var playbackHistory: [(samples: [Float], offset: Int)] = []
     private static let historyLength = secondsBeforeSound + EchoDelay.longest / SoundTrack.sampleRate
     /// The next second to close, counted from the origin.
     private var nextSecond = 0
@@ -424,7 +424,7 @@ actor SoundRecorder {
         let recording = tracks[.microphone]?.file != nil
         if (recording || wasRecording) && microphoneCount > 0 {
             for (index, previous) in playbackHistory.enumerated() {
-                await writeReference(previous, at: nextSecond - playbackHistory.count + index)
+                await writeReference(previous.samples, at: nextSecond - playbackHistory.count + index, offset: previous.offset)
             }
             await writeReference(playback, at: nextSecond, count: microphoneCount)
             playbackHistory = []
@@ -433,15 +433,15 @@ actor SoundRecorder {
         // A microphone may return within the echo delay. Hold the unrecorded part
         // of this second until then, without extending the file on its behalf.
         if microphoneCount < length || !(recording || wasRecording) {
-            playbackHistory.append(playback)
+            playbackHistory.append((playback, recording || wasRecording ? microphoneCount : 0))
             if playbackHistory.count > Self.historyLength { playbackHistory.removeFirst() }
         }
     }
 
-    private func writeReference(_ samples: [Float], at second: Int, count: Int = SoundTrack.sampleRate) async {
+    private func writeReference(_ samples: [Float], at second: Int, offset: Int = 0, count: Int = SoundTrack.sampleRate) async {
         if tracks[.played]?.file == nil {
-            guard samples.prefix(count).contains(where: { $0 != 0 }) else { return }
-            await beginFile(of: .played, at: second)
+            guard samples[offset..<count].contains(where: { $0 != 0 }) else { return }
+            await beginFile(of: .played, at: second, offset: offset)
         }
         await write(samples, to: .played, at: second, count: count)
     }
@@ -454,14 +454,15 @@ actor SoundRecorder {
         ].filter { !$0.isEmpty }
     }
 
-    private func beginFile(of track: SoundTrack, at second: Int) async {
+    private func beginFile(of track: SoundTrack, at second: Int, offset: Int = 0) async {
         guard let origin else { return }
-        let date = origin.date.addingTimeInterval(TimeInterval(second))
+        let start = second * SoundTrack.sampleRate + offset
+        let date = origin.date.addingTimeInterval(Double(start) / Double(SoundTrack.sampleRate))
         do {
             let record = try await library.beginSound(track, at: date)
             do {
                 let writer = try await SoundFileWriter(url: library.location.soundURL(relativePath: record.relativePath))
-                tracks[track, default: Track()].file = OpenFile(record: record, writer: writer, start: second * SoundTrack.sampleRate)
+                tracks[track, default: Track()].file = OpenFile(record: record, writer: writer, start: start)
             } catch {
                 try await library.deleteEmptySound(record)
                 throw error

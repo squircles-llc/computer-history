@@ -185,6 +185,7 @@ final class AudioCaptureController {
     /// just excluded have ended.
     func settle() async {
         applyExclusions()
+        updateMicrophones()
         await recorder.settle()
     }
 
@@ -198,6 +199,9 @@ final class AudioCaptureController {
     private func stopInputs() {
         guard let run else { return }
         run.stop()
+        // Settling or stopping closes even the seconds younger than the latency.
+        // Take the last look after the last buffer, without opening a new device.
+        if !microphones.isEmpty { _ = chooseMicrophones() }
         self.run = nil
         playedSink.withLock { $0 = nil }
         checkTask?.cancel()
@@ -280,32 +284,34 @@ final class AudioCaptureController {
         return assignment
     }
 
-    /// Opens the microphones that are chosen now, and closes the others. While an excluded
-    /// app listens, none is open, and the microphone track is left out back to the last
-    /// look that found none listening, since the app may have begun at any time after it.
-    private func updateMicrophones() {
-        guard let run else { return }
+    /// Leave out microphone sound back to the last clear look. An excluded app
+    /// may have started listening at any time since then.
+    private func chooseMicrophones() -> [MicrophoneDevice] {
         let look = (hostTime: sources.hostTime(), date: Date())
-        let allowed = permissions.isGranted(.microphone)
-        let choice = allowed ? sources.microphoneChoice(excludedApps.identifiers) : .record([])
-        let chosen: [MicrophoneDevice]
+        let granted = permissions.isGranted(.microphone)
+        let choice = granted || !microphones.isEmpty ? sources.microphoneChoice(excludedApps.identifiers) : .record([])
         switch choice {
         case .leftOut:
-            chosen = []
             hasMicrophone = nil
             if microphonesLeftOutSince == nil {
                 recorder.leaveOut(.microphone, from: lastClearLook.hostTime)
                 microphonesLeftOutSince = lastClearLook.date
             }
+            return []
         case .record(let devices):
-            chosen = devices
-            hasMicrophone = allowed ? !devices.isEmpty : nil
+            hasMicrophone = granted ? !devices.isEmpty : nil
             if microphonesLeftOutSince != nil {
                 recorder.keep(.microphone, from: look.hostTime)
                 microphonesLeftOutSince = nil
             }
             lastClearLook = look
+            return granted ? devices : []
         }
+    }
+
+    private func updateMicrophones() {
+        guard let run else { return }
+        let chosen = chooseMicrophones()
         let chosenIDs = Set(chosen.map(\.uid))
         for (uid, microphone) in microphones where !chosenIDs.contains(uid) || microphone.device != chosen.first(where: { $0.uid == uid }) {
             microphone.stop()
