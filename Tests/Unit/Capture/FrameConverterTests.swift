@@ -56,6 +56,24 @@ struct FrameConverterTests {
         #expect(other.withUnsafeBuffer { CVPixelBufferGetWidth($0) } == 64)
     }
 
+    @Test func skippedBytesAreOpaqueBeforeColorMatching() throws {
+        let converter = FrameConverter()
+        for name in [CGColorSpace.sRGB, CGColorSpace.displayP3] {
+            let space = try #require(CGColorSpace(name: name))
+            let explicit = try TestImages.screenPixels(.premultipliedFirst, fourth: 255, space: space)
+            let reference = try converter.pixelBuffer(from: KeptImage(explicit))
+            for fourth: UInt8 in [0, 120, 255] {
+                let image = try TestImages.screenPixels(.noneSkipFirst, fourth: fourth, space: space)
+                let buffer = try converter.pixelBuffer(from: KeptImage(image))
+                for x in [0, image.width - 1] {
+                    let wanted = sample(reference, x: x, y: 12)
+                    let found = sample(buffer, x: x, y: 12)
+                    #expect(found.luma == wanted.luma && found.blue == wanted.blue && found.red == wanted.red)
+                }
+            }
+        }
+    }
+
     @Test func anImageInAnotherLayoutIsRefused() throws {
         let context = CGContext(
             data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),

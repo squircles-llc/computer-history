@@ -57,7 +57,9 @@ nonisolated struct ChangeFilter {
     mutating func keep(_ image: ScreenImage, replacingFailedSample: Bool = false) throws -> KeptImage? {
         // The rows below the menu bar in which the image differs from the last kept one, where the comparison counted them all.
         var changedRows: [Int]?
-        if !replacingFailedSample, let lastKept, let changed = Self.changedPixels(from: lastKept, to: image, below: menuBarHeight, fewerThan: largeChangePixelCount) {
+        // Equal RGB components can describe different colors after a profile switch.
+        if !replacingFailedSample, let lastKept, lastKept.colorSpace == image.colorSpace,
+           let changed = Self.changedPixels(from: lastKept, to: image, below: menuBarHeight, fewerThan: largeChangePixelCount) {
             let earlier = recentChanges.suffix(Self.persistenceImageCount - 1)
             if earlier.count < Self.persistenceImageCount - 1 || Self.persisting(changed, through: earlier).isEmpty {
                 recentChanges = Array((earlier + [changed]).suffix(Self.persistenceImageCount - 1))
@@ -98,6 +100,7 @@ nonisolated struct ChangeFilter {
     static func changedPixels(from old: some ScreenPixels, to new: some ScreenPixels, below top: Int, fewerThan limit: Int) -> [ChangedPixel]? {
         guard old.width == new.width, old.height == new.height else { return nil }
         let width = new.width
+        let oldMask = old.opaqueMask, newMask = new.opaqueMask
         return old.withPixels { oldBytes in
             new.withPixels { newBytes in
                 guard let oldBase = oldBytes.baseAddress, let newBase = newBytes.baseAddress else { return nil }
@@ -105,8 +108,11 @@ nonisolated struct ChangeFilter {
                 for row in min(max(0, top), new.height)..<new.height {
                     let oldRow = oldBase + row * old.bytesPerRow, newRow = newBase + row * new.bytesPerRow
                     // Most rows of most images are the same; those are settled without looking at pixels.
-                    guard memcmp(oldRow, newRow, width * 4) != 0 else { continue }
-                    guard collectChangedPixels(from: oldRow, to: newRow, in: 0..<width, firstOffset: row * width, into: &changed, fewerThan: limit) else { return nil }
+                    if KeptImage.samePixels(oldRow, newRow, width: width, oldMask: oldMask, newMask: newMask) { continue }
+                    guard collectChangedPixels(
+                        from: oldRow, to: newRow, oldMask: oldMask, newMask: newMask,
+                        in: 0..<width, firstOffset: row * width, into: &changed, fewerThan: limit
+                    ) else { return nil }
                 }
                 return changed
             }
@@ -115,16 +121,17 @@ nonisolated struct ChangeFilter {
 
     /// Adds the pixels in `columns` of a row in which `new` differs from `old`, in order,
     /// to `changed`; false once there are `limit` of them. The span is halved until the halves
-    /// that differ are short, so most of a row with a few changed pixels is settled by
-    /// `memcmp` a span at a time instead of a pixel at a time.
+    /// that differ are short, so most of a row with a few changed pixels is settled
+    /// a span at a time instead of a pixel at a time.
     private static func collectChangedPixels(
-        from old: UnsafeRawPointer, to new: UnsafeRawPointer, in columns: Range<Int>, firstOffset: Int,
+        from old: UnsafeRawPointer, to new: UnsafeRawPointer, oldMask: UInt32, newMask: UInt32,
+        in columns: Range<Int>, firstOffset: Int,
         into changed: inout [ChangedPixel], fewerThan limit: Int
     ) -> Bool {
         guard columns.count > 16 else {
             for x in columns {
-                let value = new.loadUnaligned(fromByteOffset: x * 4, as: UInt32.self)
-                guard old.loadUnaligned(fromByteOffset: x * 4, as: UInt32.self) != value else { continue }
+                let value = new.loadUnaligned(fromByteOffset: x * 4, as: UInt32.self) | newMask
+                guard (old.loadUnaligned(fromByteOffset: x * 4, as: UInt32.self) | oldMask) != value else { continue }
                 changed.append(ChangedPixel(offset: firstOffset + x, value: value))
                 if changed.count >= limit { return false }
             }
@@ -132,8 +139,13 @@ nonisolated struct ChangeFilter {
         }
         let middle = (columns.lowerBound + columns.upperBound) / 2
         func collect(_ half: Range<Int>) -> Bool {
-            memcmp(old + half.lowerBound * 4, new + half.lowerBound * 4, half.count * 4) == 0
-                || collectChangedPixels(from: old, to: new, in: half, firstOffset: firstOffset, into: &changed, fewerThan: limit)
+            if KeptImage.samePixels(
+                old + half.lowerBound * 4, new + half.lowerBound * 4, width: half.count, oldMask: oldMask, newMask: newMask
+            ) { return true }
+            return collectChangedPixels(
+                from: old, to: new, oldMask: oldMask, newMask: newMask,
+                in: half, firstOffset: firstOffset, into: &changed, fewerThan: limit
+            )
         }
         return collect(columns.lowerBound..<middle) && collect(middle..<columns.upperBound)
     }

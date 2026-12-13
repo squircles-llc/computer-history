@@ -25,6 +25,7 @@ nonisolated final class ScreenImage: ScreenPixels, Sendable {
         }
     }
 
+    let hasAlpha: Bool
     let width: Int
     let height: Int
     let bytesPerRow: Int
@@ -37,11 +38,12 @@ nonisolated final class ScreenImage: ScreenPixels, Sendable {
 
     init(_ image: CGImage) throws {
         let alpha = image.alphaInfo
-        guard image.bitsPerPixel == 32, image.bitsPerComponent == 8, image.bitmapInfo.contains(.byteOrder32Little),
+        guard image.bitsPerPixel == 32, image.bitsPerComponent == 8, image.byteOrderInfo == .order32Little,
               alpha == .premultipliedFirst || alpha == .noneSkipFirst
         else { throw Failure.unexpectedImageLayout }
         guard let provider = image.dataProvider else { throw Failure.noPixels }
         guard let lending = Self.lending, let bytes = lending.lend(provider) else { throw Failure.bytesNotLent }
+        hasAlpha = alpha == .premultipliedFirst
         width = image.width
         height = image.height
         bytesPerRow = image.bytesPerRow
@@ -55,7 +57,7 @@ nonisolated final class ScreenImage: ScreenPixels, Sendable {
     }
 
     func withPixels<Result>(_ body: (UnsafeRawBufferPointer) throws -> Result) rethrows -> Result {
-        try body(UnsafeRawBufferPointer(start: bytes, count: bytesPerRow * height))
+        try body(UnsafeRawBufferPointer(start: bytes, count: bytesPerRow * (height - 1) + width * 4))
     }
 
     private typealias Lend = @convention(c) (CGDataProvider) -> UnsafeRawPointer?

@@ -12,6 +12,8 @@ nonisolated final class KeptImage: ScreenPixels {
         case noPixelBuffer(CVReturn)
     }
 
+    /// The source layout. Skipped bytes are always stored as opaque.
+    private(set) var hasAlpha = false
     let width: Int
     let height: Int
     let bytesPerRow: Int
@@ -60,6 +62,7 @@ nonisolated final class KeptImage: ScreenPixels {
     /// by copying those of them that differ.
     func replaceRows(with image: ScreenImage, among rows: some Sequence<Int>) {
         precondition(image.width == width && image.height == height)
+        hasAlpha = image.hasAlpha
         colorSpace = image.colorSpace
         CVPixelBufferLockBaseAddress(pixelBuffer, [])
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
@@ -69,9 +72,31 @@ nonisolated final class KeptImage: ScreenPixels {
             guard let sourceBase = source.baseAddress else { return }
             for row in rows {
                 let from = sourceBase + row * image.bytesPerRow, to = base + row * bytesPerRow
-                // Writing only the rows that differ spares the rest; a row that differs is told from its first bytes.
-                if memcmp(from, to, rowLength) != 0 { memcpy(to, from, rowLength) }
+                // Check actual destination alpha even if the input skips it.
+                // A previous image could have left translucent pixels here.
+                if Self.samePixels(to, from, width: width, oldMask: 0, newMask: image.opaqueMask) { continue }
+                if image.hasAlpha {
+                    memcpy(to, from, rowLength)
+                } else {
+                    Self.copyOpaqueRow(from: from, to: to, width: width)
+                }
             }
+        }
+    }
+
+    /// The destination is BGRA. In a color conversion an unused byte left here
+    /// would be treated as premultiplied alpha before the frame is made opaque.
+    private static func copyOpaqueRow(from: UnsafeRawPointer, to: UnsafeMutableRawPointer, width: Int) {
+        var x = 0
+        while x + 16 <= width {
+            let pixels = from.loadUnaligned(fromByteOffset: x * 4, as: SIMD16<UInt32>.self)
+            to.storeBytes(of: pixels | 0xff00_0000, toByteOffset: x * 4, as: SIMD16<UInt32>.self)
+            x += 16
+        }
+        while x < width {
+            let pixel = from.loadUnaligned(fromByteOffset: x * 4, as: UInt32.self)
+            to.storeBytes(of: pixel | 0xff00_0000, toByteOffset: x * 4, as: UInt32.self)
+            x += 1
         }
     }
 }

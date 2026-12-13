@@ -56,6 +56,43 @@ struct ChangeFilterTests {
         #expect(!keeps(&filter, fresh))
     }
 
+    @Test func skippedBytesDoNotCountOrHideAPersistentEdit() throws {
+        var filter = ChangeFilter(menuBarHeight: 4, scale: 2)
+        let original = try TestImages.screenPixels(.noneSkipFirst, fourth: 0)
+        #expect(keeps(&filter, original))
+        for fourth: UInt8 in [128, 0, 255] {
+            let same = try TestImages.screenPixels(.noneSkipFirst, fourth: fourth, padding: fourth, menu: 80)
+            #expect(!keeps(&filter, same))
+        }
+        let edit = try [UInt8(128), 0, 255].map { fourth in
+            try TestImages.screenPixels(.noneSkipFirst, fourth: fourth, menu: 80, lastBlue: 29)
+        }
+        #expect(edit.map { keeps(&filter, $0) } == [false, false, true])
+        let kept = try #require(filter.lastKept)
+        #expect(samePixels(kept, edit[2]))
+        #expect(kept.withPixels { $0[0] == 80 && $0[3] == 255 })
+    }
+
+    @Test func realAlphaCountsEvenWhenAllTheBytesMatch() throws {
+        let opaque = try TestImages.screenPixels(.noneSkipFirst, fourth: 120)
+        let explicit = try TestImages.screenPixels(.premultipliedFirst, fourth: 255)
+        let translucent = try TestImages.screenPixels(.premultipliedFirst, fourth: 120)
+        #expect(samePixels(opaque, explicit))
+        #expect(!samePixels(opaque, translucent))
+        var filter = ChangeFilter(menuBarHeight: 4, scale: 2)
+        let states = [opaque, explicit, translucent, translucent, opaque, explicit]
+        #expect(states.map { keeps(&filter, $0) } == [true, false, true, false, true, false])
+        let kept = try #require(filter.lastKept)
+        #expect(kept.withPixels { $0[3] } == 255)
+    }
+
+    @Test func equalComponentsInDifferentColorSpacesCanLookDifferent() throws {
+        var filter = ChangeFilter(menuBarHeight: 4, scale: 2)
+        let standard = try TestImages.screenPixels(.noneSkipFirst, fourth: 0)
+        let wide = try TestImages.screenPixels(.noneSkipFirst, fourth: 0, space: CGColorSpace(name: CGColorSpace.displayP3)!)
+        #expect([standard, wide, wide, standard].map { keeps(&filter, $0) } == [true, true, false, true])
+    }
+
     @Test func keepsALargeChangeAtOnce() {
         // 250 square points: 1000 pixels at two pixels a point, 250 at one.
         var retina = ChangeFilter(menuBarHeight: 0, scale: 2)

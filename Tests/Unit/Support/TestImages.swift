@@ -60,6 +60,31 @@ enum TestImages {
         return CVReadOnlyPixelBuffer(unsafeBuffer: pixelBuffer)
     }
 
+    /// The width leaves two pixels beyond a 16-pixel span. The last can
+    /// differ by one level of blue. Padding and unused bytes vary independently.
+    nonisolated static func screenPixels(
+        _ alpha: CGImageAlphaInfo, fourth: UInt8, padding: UInt8 = 0, menu: UInt8 = 28,
+        lastBlue: UInt8 = 28, space: CGColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    ) throws -> ScreenImage {
+        let width = 34, height = 36, stride = width * 4 + 8
+        var bytes = Data(repeating: padding, count: height * stride)
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = y * stride + 4 * x
+                bytes[i] = y < 4 ? menu : 28
+                bytes[i + 1] = 56
+                bytes[i + 2] = 84
+                bytes[i + 3] = fourth
+            }
+        }
+        bytes[(height - 1) * stride + 4 * (width - 1)] = lastBlue
+        let info = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | alpha.rawValue)
+        return try ScreenImage(CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: stride, space: space,
+            bitmapInfo: info, provider: CGDataProvider(data: bytes as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        )!)
+    }
+
     /// A screen image as the system gives one: 32-bit BGRA, white with whatever `draw` adds,
     /// in a context whose origin is bottom-left.
     nonisolated static func screenImage(width: Int = 400, height: Int = 300, draw: (CGContext) -> Void = { _ in }) -> CGImage {
