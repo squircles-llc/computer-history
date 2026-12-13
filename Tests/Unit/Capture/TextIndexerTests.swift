@@ -1,5 +1,6 @@
 import CoreVideo
 import Foundation
+import Synchronization
 import Testing
 @testable import App
 
@@ -177,6 +178,92 @@ import Testing
             await indexer.drain()
         }
         return (library, indexer)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func lastFrameOnAnUnchangedDisplayCanBeReadAfterFiveMinutes() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+        let reader = Reader(failures: [Offline()])
+        let clock = TestClock()
+        let indexer = TextIndexer(library: library, clock: clock, reader: reader)
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: clock) { _ in nil }
+        let images = Mutex(0)
+        let recorder = ScreenRecorder(
+            clock: clock,
+            displays: { _ in
+                [CaptureDisplay(id: 1, scale: 1, menuBarHeight: 0) {
+                    images.withLock { $0 += 1 }
+                    return try ScreenImage(TestImages.screenImage())
+                }]
+            },
+            onTurn: { pipeline.sealOverdue() },
+            sink: { pipeline.submit($0) },
+            onInterruption: { _ in Issue.record("The display should stay available") }
+        )
+        let origin = clock.now
+        try await recorder.start(CaptureConfiguration(interval: 3600))
+        // Wait for storage without closing this display's file.
+        await pipeline.sealChunks(except: [1])
+        await indexer.drain()
+        #expect(await reader.readings == 1)
+        #expect(try await library.textProgress() == (read: 0, total: 1))
+        let movie = try #require(try await library.unsealedChunks().first)
+        for seconds in [298, 300, 302] {
+            clock.advance(to: origin.advanced(by: .seconds(seconds)))
+            for image in await recorder.takeImages().values { await image.value }
+            await pipeline.sealChunks(except: [1])
+            #expect(try await library.framesAwaitingText(limit: 1).count == (seconds < 300 ? 0 : 1))
+        }
+        await recorder.stop()
+        #expect(images.withLock { $0 } == 4)
+        #expect(try await library.identifierSeeds().chunk == movie.id)
+        let url = library.location.chunkURL(relativePath: movie.relativePath)
+        #expect(await ChunkRecovery.measure(url).frameCount == 1)
+        #expect(try await library.textProgress() == (read: 0, total: 1))
+        #expect(await reader.readings == 1)
+        #expect(await indexer.readWaitingFrames())
+        #expect(await reader.readings == 2)
+        #expect(try await library.search(SearchQuery(text: "Recovered")).count == 1)
+        #expect(try await library.textProgress() == (read: 1, total: 1))
+        try await library.close()
+    }
+
+    @Test(.timeLimit(.minutes(1))) @MainActor func aScheduledReadCanRecoverWhileCaptureCannotRestart() async throws {
+        let clock = TestClock()
+        let origin = clock.now
+        var system = SystemSources.test(clock: clock)
+        let offline = Mutex(false)
+        system.screen.displays = { _ in
+            if offline.withLock({ $0 }) { throw Offline() }
+            return [CaptureDisplay(id: 1, scale: 1, menuBarHeight: 0) { try ScreenImage(TestImages.screenImage()) }]
+        }
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+        let defaults = try #require(UserDefaults(suiteName: "TextIndexerTests-\(UUID().uuidString)"))
+        let preferences = Preferences(defaults: defaults)
+        preferences.captureInterval = 3600
+        let permissions = await PermissionMonitor(system: system.permissions, workspace: system.announcements.workspace)
+        let controller = CaptureController(
+            library: library, seeds: try await library.identifierSeeds(), preferences: preferences, permissions: permissions,
+            screen: system.screen, announcements: system.announcements, clock: clock, textReader: Reader(failures: [Offline()]),
+            stateBox: CaptureStateBox(), counterparts: { _ in [] }, onStateChange: {}, frontWindow: { _ in Task { .observed(nil) } }
+        )
+        await controller.restart(after: .zero).value
+        await controller.finishFrameInWork()
+        #expect(try await library.textProgress() == (read: 0, total: 1))
+        clock.advance(to: origin.advanced(by: .seconds(299)))
+        offline.withLock { $0 = true }
+        await controller.restart(after: .zero).value
+        #expect(controller.state == .couldNotStart)
+        clock.advance(to: origin.advanced(by: .seconds(300)))
+        let cancelled = Task { await controller.readWaitingFrames { false } }
+        cancelled.cancel()
+        #expect(!(await cancelled.value))
+        #expect(!(await controller.readWaitingFrames { true }))
+        #expect(try await library.unsealedChunks().count == 1)
+        #expect(await controller.readWaitingFrames { false })
+        #expect(try await library.unsealedChunks().isEmpty)
+        #expect(try await library.textProgress() == (read: 1, total: 1))
+        await controller.shutDown()
+        try await library.close()
     }
 
     @Test(.timeLimit(.minutes(1))) func failureBeforeTheFirstAttemptLeavesTheFrameUntried() async throws {

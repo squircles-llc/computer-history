@@ -94,12 +94,13 @@ final class CaptureController {
         self.library = library
         self.clock = clock
         indexer = TextIndexer(library: library, clock: clock, reader: textReader)
-        pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds, frontWindow: frontWindow)
+        pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds, clock: clock, frontWindow: frontWindow)
         pipeline.observeStorage { [weak self] storage in
             Task { @MainActor in self?.storageDidChange(storage) }
         }
         recorder = ScreenRecorder(
             clock: clock, displays: screen.displays,
+            onTurn: { [pipeline] in pipeline.sealOverdue() },
             sink: { [pipeline] in pipeline.submit($0) },
             onInterruption: { [weak self] round in
                 Task { @MainActor in
@@ -136,7 +137,11 @@ final class CaptureController {
     /// Has the text of the frames that wait in the library read, until none waits or
     /// `shouldDefer` says to stop. Returns whether none waits.
     func readWaitingFrames(shouldDefer: @escaping @Sendable () -> Bool) async -> Bool {
-        await indexer.readWaitingFrames(shouldDefer: shouldDefer)
+        // A scheduled read can fall between capture turns, or while capture cannot restart.
+        guard !Task.isCancelled, !shouldDefer() else { return false }
+        await pipeline.sealOverdue()?.value
+        guard !Task.isCancelled else { return false }
+        return await indexer.readWaitingFrames(shouldDefer: shouldDefer)
     }
 
     /// Has the pictures of the frames that wait in the library found, until none waits or

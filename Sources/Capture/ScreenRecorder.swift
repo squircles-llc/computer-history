@@ -27,6 +27,7 @@ actor ScreenRecorder {
         var isTakingImage = false
     }
 
+    private let onTurn: @Sendable () -> Void
     private let sink: @Sendable (CaptureSample) -> Void
     private let onInterruption: @Sendable (Int) -> Void
     private let displays: @Sendable (CaptureConfiguration) async throws -> [CaptureDisplay]
@@ -43,6 +44,7 @@ actor ScreenRecorder {
     private var round = 0
 
     /// - Parameters:
+    ///   - onTurn: Called even if no display has changed. Must not wait for storage.
     ///   - sink: Receives every kept frame.
     ///   - onInterruption: Called when an image could not be taken, for example because a display went away.
     ///   - displays: Lists the displays to take images of.
@@ -50,11 +52,13 @@ actor ScreenRecorder {
     init(
         imageTimeLimit: Duration = ScreenRecorder.imageTimeLimit, clock: any Clock<Duration>,
         displays: @escaping @Sendable (CaptureConfiguration) async throws -> [CaptureDisplay],
+        onTurn: @escaping @Sendable () -> Void,
         sink: @escaping @Sendable (CaptureSample) -> Void, onInterruption: @escaping @Sendable (Int) -> Void
     ) {
         self.imageTimeLimit = imageTimeLimit
         self.clock = clock
         self.displays = displays
+        self.onTurn = onTurn
         self.sink = sink
         self.onInterruption = onInterruption
     }
@@ -79,6 +83,7 @@ actor ScreenRecorder {
         guard isCurrent(round) else { throw CancellationError() }
         reset()
         self.round = round
+        onTurn()
         var request = configuration
         request.isCurrent = { [weak self] in self?.isCurrent(round) == true }
         let found = try await displays(request)
@@ -140,6 +145,7 @@ actor ScreenRecorder {
     func takeImages(in requestedRound: Int? = nil) -> [CGDirectDisplayID: Task<Void, Never>] {
         let round = requestedRound ?? self.round
         guard round == self.round, isCurrent(round) else { return [:] }
+        onTurn()
         var begun: [CGDirectDisplayID: Task<Void, Never>] = [:]
         for target in targets.values where !target.isTakingImage {
             let displayID = target.display.id

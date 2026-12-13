@@ -20,6 +20,7 @@ struct ScreenRecorderTests {
             var holding: Set<CGDirectDisplayID> = []
             var failing: Set<CGDirectDisplayID> = []
             var samples: [(displayID: CGDirectDisplayID, width: Int, height: Int, scale: Double?)] = []
+            var turns = 0
             var interruptionCount = 0
         }
         struct Refused: Error {}
@@ -58,6 +59,7 @@ struct ScreenRecorderTests {
         func recorder(imageTimeLimit: Duration = .seconds(10), clock: TestClock = TestClock()) -> ScreenRecorder {
             ScreenRecorder(
                 imageTimeLimit: imageTimeLimit, clock: clock, displays: { [self] in displays($0) },
+                onTurn: { [state] in state.withLock { $0.turns += 1 } },
                 sink: { [state] sample in
                     let (width, height) = sample.pixelBuffer.withUnsafeBuffer { (CVPixelBufferGetWidth($0), CVPixelBufferGetHeight($0)) }
                     state.withLock { $0.samples.append((sample.displayID, width, height, sample.scale)) }
@@ -127,6 +129,7 @@ struct ScreenRecorderTests {
         let recorder = screens.recorder()
         try await recorder.start(configuration)
         // Starting takes one image of each display, and a first image is always kept.
+        #expect(screens.state.withLock { $0.turns } == 1)
         #expect(Set(screens.sampleDisplays) == [1, 2])
         let samples = screens.state.withLock { $0.samples }
         #expect(samples.first { $0.displayID == 1 }.map { [$0.width, $0.height] } == [400, 300])
@@ -135,6 +138,7 @@ struct ScreenRecorderTests {
 
         // Nothing changed: each display is asked once more and nothing is passed on.
         await turn(recorder)
+        #expect(screens.state.withLock { $0.turns } == 2)
         #expect(screens.state.withLock { $0.requestCounts } == [1: 2, 2: 2])
         #expect(screens.sampleDisplays.count == 2)
         // One display changed: only its frame is passed on.

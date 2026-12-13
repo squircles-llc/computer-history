@@ -44,11 +44,11 @@ extension Library {
 extension CapturePipeline {
     /// The fixture supplies the observation directly, in submission order as in the log.
     init(
-        library: Library, indexer: TextIndexer, seeds: IdentifierSeeds,
+        library: Library, indexer: TextIndexer, seeds: IdentifierSeeds, clock: TestClock = TestClock(),
         frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
     ) {
         let work = OrderedTasks(priority: .utility)
-        self.init(library: library, indexer: indexer, seeds: seeds) { date in
+        self.init(library: library, indexer: indexer, seeds: seeds, clock: clock) { date in
             work.add { FrontWindow.Observation.observed(await frontWindow(date)) }
         }
     }

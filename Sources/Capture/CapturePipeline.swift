@@ -13,6 +13,7 @@ actor CapturePipeline {
     private struct OpenChunk {
         let record: ChunkRecord
         let writer: ChunkWriter
+        let deadline: Duration
     }
 
     /// A chunk is sealed once it holds this many frames or has been open this long.
@@ -21,6 +22,8 @@ actor CapturePipeline {
     /// Samples waiting beyond this are dropped rather than queued without bound.
     private static let maximumPendingSampleCount = 4
 
+    /// Chunk age does not run backward if the system date changes.
+    private nonisolated let elapsed: @Sendable () -> Duration
     private let library: Library
     private let indexer: TextIndexer
     /// Absent while the picture models are not installed.
@@ -32,6 +35,8 @@ actor CapturePipeline {
     private struct Pending {
         var count = 0
         var earliest = Date.distantFuture
+        var nextDeadline: Duration?
+        var overdueSeal: Task<Void, Never>?
     }
     private let pending = Mutex(Pending())
     nonisolated var unreadableFrom: Date { pending.withLock { $0.earliest } }
@@ -58,9 +63,11 @@ actor CapturePipeline {
 
     /// - Parameter frontWindow: Reports the window in front at the time a sample was taken.
     init(
-        library: Library, indexer: TextIndexer, seeds: IdentifierSeeds,
+        library: Library, indexer: TextIndexer, seeds: IdentifierSeeds, clock: some Clock<Duration>,
         frontWindow: @escaping @Sendable (Date) -> Task<FrontWindow.Observation, Never>
     ) {
+        let start = clock.now
+        elapsed = { start.duration(to: clock.now) }
         self.library = library
         self.indexer = indexer
         self.frontWindow = frontWindow
@@ -82,8 +89,9 @@ actor CapturePipeline {
             return true
         }
         guard accepted else { return }
+        let captured = elapsed()
         let observation = frontWindow(sample.date)
-        work.add { await self.store(sample, observation: observation) }
+        work.add { await self.store(sample, at: captured, observation: observation) }
     }
 
     /// Has the pictures of the frames to come found by `indexer`, or by nobody.
@@ -98,12 +106,37 @@ actor CapturePipeline {
         await work.add { await self.sealOpenChunks(through: date) }.value
     }
 
-    private func store(_ sample: CaptureSample, observation: Task<FrontWindow.Observation, Never>) async {
+    /// A display can stop changing before the last frame has been read. Check the age
+    /// on turns the recorder already takes, without waiting on the writer or queuing
+    /// another seal while it is busy. A background read can wait for the same seal.
+    @discardableResult
+    nonisolated func sealOverdue() -> Task<Void, Never>? {
+        pending.withLock { pending in
+            guard let deadline = pending.nextDeadline, elapsed() >= deadline else { return nil }
+            if let seal = pending.overdueSeal { return seal }
+            // OrderedTasks only submits work under its lock. The work itself, including
+            // clearing this task, takes the pending lock after submission.
+            let seal = work.add { await self.sealOverdueChunks() }
+            pending.overdueSeal = seal
+            return seal
+        }
+    }
+
+    private func sealOverdueChunks() async {
+        // A second display can reach its deadline while the first writer finishes.
+        while let oldest = openChunks.min(by: { $0.value.deadline < $1.value.deadline }), oldest.value.deadline <= elapsed() {
+            await sealChunk(of: oldest.key)
+        }
+        updateUnreadableFrom()
+        pending.withLock { $0.overdueSeal = nil }
+    }
+
+    private func store(_ sample: CaptureSample, at captured: Duration, observation: Task<FrontWindow.Observation, Never>) async {
         pending.withLock { $0.count -= 1 }
         defer { updateUnreadableFrom() }
         guard case .observed(let window) = await observation.value else { return }
         do {
-            try await record(sample, window: window)
+            try await record(sample, at: captured, window: window)
             storage = .storing
         } catch {
             logger.error("Failed to record frame: \(error.localizedDescription)")
@@ -129,12 +162,16 @@ actor CapturePipeline {
     /// that work can move the boundary back. Leave it there until the last one is stored.
     private func updateUnreadableFrom() {
         let earliest = openChunks.values.lazy.map { $0.record.startDate }.min() ?? .distantFuture
-        pending.withLock { if $0.count == 0 { $0.earliest = earliest } }
+        let deadline = openChunks.values.lazy.map { $0.deadline }.min()
+        pending.withLock {
+            if $0.count == 0 { $0.earliest = earliest }
+            $0.nextDeadline = deadline
+        }
     }
 
-    private func record(_ sample: CaptureSample, window: FrontWindow?) async throws {
+    private func record(_ sample: CaptureSample, at captured: Duration, window: FrontWindow?) async throws {
         let observed = try await window?.afterRollbackIfNeeded()
-        let chunk = try await chunk(for: sample)
+        let chunk = try await chunk(for: sample, at: captured)
         let index: Int
         do {
             index = try await chunk.writer.append(sample.pixelBuffer)
@@ -174,11 +211,12 @@ actor CapturePipeline {
 
     /// Returns the open chunk for the sample's display, sealing the previous one when it is
     /// full, too old, or no longer matches the display's size.
-    private func chunk(for sample: CaptureSample) async throws -> OpenChunk {
+    private func chunk(for sample: CaptureSample, at captured: Duration) async throws -> OpenChunk {
         let (width, height) = sample.pixelBuffer.withUnsafeBuffer { (CVPixelBufferGetWidth($0), CVPixelBufferGetHeight($0)) }
         if let open = openChunks[sample.displayID] {
             let isReusable = open.writer.width == width && open.writer.height == height
                 && open.writer.frameCount < Self.maximumChunkFrameCount
+                && captured < open.deadline
                 && sample.date >= open.record.startDate
                 && sample.date.timeIntervalSince(open.record.startDate) < Self.maximumChunkDuration
             if isReusable { return open }
@@ -199,7 +237,7 @@ actor CapturePipeline {
             try await library.sealChunk(id: record.id, frameCount: 0, byteCount: 0)
             throw error
         }
-        let open = OpenChunk(record: record, writer: writer)
+        let open = OpenChunk(record: record, writer: writer, deadline: captured + .seconds(Self.maximumChunkDuration))
         openChunks[sample.displayID] = open
         return open
     }

@@ -78,6 +78,12 @@ nonisolated final class TestClock: Clock, Sendable {
             }
             if isSleeping { continuation.resume() }
         }
+        advance(to: until)
+    }
+
+    /// Move the clock without waiting for a sleeper, for a deadline checked by a caller
+    /// that takes its own turns.
+    func advance(to until: Instant) {
         let due = state.withLock { state in
             state.now = until
             defer { state.sleepers.removeAll { $0.deadline <= until } }

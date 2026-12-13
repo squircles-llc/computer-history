@@ -94,7 +94,7 @@ import Testing
         // before the encoder takes it and must not be consulted again.
         source.readings = [window(2, app: "mail", title: "Inbox", isFront: true)]
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
-        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) { _ in
             Task { .observed(front) }
         }
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Notes"]), displayID: 1, date: start))
@@ -189,7 +189,7 @@ import Testing
         defer { held.release() }
         let editor = ChangingWindow(held: held, current: window(2, app: "editor", title: "Notes", isFront: true))
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
-        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) { date in
             recorder.frontWindow(editor, at: date)
         }
         let date = Date()
@@ -216,7 +216,7 @@ import Testing
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
         let held = TestSuspension()
         defer { held.release() }
-        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { date in
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) { date in
             let observation = recorder.frontWindow(source, at: date)
             return Task {
                 let answer = await observation.value
