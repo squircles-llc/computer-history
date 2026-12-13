@@ -296,8 +296,77 @@ import Testing
         controller.synchronize()
         while input.sink == nil { await Task.yield() }
         input.sink?(syllable, Double(SoundTrack.sampleRate), 0)
+        await clock.advance(by: .seconds(1))
         await controller.stop()
         #expect(try await library.soundsAwaitingText(limit: 5).map(\.track) == [.microphone])
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    @MainActor func settlingNeverOpensANewMicrophone(exclusionsChanged: Bool) async throws {
+        let clock = TestClock()
+        var system = SystemSources.test(clock: clock)
+        var looks = 0
+        var opens = 0
+        let device = MicrophoneDevice(id: 1, uid: "test", name: "Test", transport: "bltn")
+        let make = system.sound.makeMicrophoneInput
+        system.sound.makeMicrophoneInput = { opens += 1; return make($0) }
+        system.sound.microphoneChoice = { _ in
+            looks += 1
+            return .record(looks == 1 ? [] : [device])
+        }
+        let defaults = try #require(UserDefaults(suiteName: "SoundTests-\(UUID().uuidString)"))
+        let preferences = Preferences(defaults: defaults)
+        preferences.audioRecording = .on
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
+        let controller = AudioCaptureController(
+            library: library, preferences: preferences, permissions: PermissionMonitor(system: system.permissions, workspace: NotificationCenter()),
+            sources: system.sound, clock: clock, onSoundWritten: { _ in }, onStatusChange: { _ in }
+        )
+        controller.synchronize()
+        while looks == 0 { await Task.yield() }
+        if exclusionsChanged { preferences.excludedBundleIDs = ["com.example.excluded"] }
+        await controller.settle()
+        #expect(looks == 2)
+        #expect(opens == 0)
+        await controller.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aLateMicrophoneCheckCannotLetUncheckedSoundReachDisk(excluded: Bool) async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
+        let clock = TestClock()
+        let ticks = 1 / AVAudioTime.seconds(forHostTime: 1)
+        let recorder = SoundRecorder(library: library, clock: clock, hostTime: { UInt64(clock.hostTime * ticks) }) { _ in }
+        recorder.start()
+        recorder.checkedMicrophone(through: 0)
+        recorder.submit(second(noise: 0, burst: 0.3), from: .microphone("test"), sampleRate: Double(SoundTrack.sampleRate), hostTime: 0)
+        // The first tick has been sent before the second one can start waiting.
+        await clock.advance(by: .seconds(5))
+        await clock.advance(by: .seconds(1))
+        if excluded { recorder.leaveOut(.microphone, from: 0) }
+        recorder.checkedMicrophone(through: UInt64(clock.hostTime * ticks))
+        await recorder.stop()
+        let kept = try await library.soundsAwaitingText(limit: 5)
+        #expect(kept.map(\.track) == (excluded ? [] : [.microphone]))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFinalBufferKeepsOnlyTheMicrophoneSamplesThatWereChecked() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
+        let recorder = Self.recorder(library, at: 0) { _ in }
+        let tone = second(noise: 0, burst: 0.3)
+        recorder.start()
+        recorder.checkedMicrophone(through: UInt64(0.75 / AVAudioTime.seconds(forHostTime: 1)))
+        for source in [Self.player, .microphone("test")] {
+            recorder.submit(tone, from: source, sampleRate: Double(SoundTrack.sampleRate), hostTime: 0)
+        }
+        await recorder.settle()
+        await recorder.stop()
+        let sounds = try await library.sounds(from: .distantPast, to: .distantFuture)
+        try #require(sounds.count == 2)
+        for sound in sounds {
+            let end = try #require(sound.endDate)
+            #expect(end.timeIntervalSince(sound.startDate) == (sound.track == .microphone ? 0.75 : 1))
+        }
     }
 
     @Test(.timeLimit(.minutes(1))) func aPartialSecondOfTheEchoReferenceBelongsToOneFileAtATime() async throws {

@@ -132,6 +132,8 @@ import Testing
 
     /// Check the aggregate device's clock on an empty tap. Count frames before delivery to
     /// the recorder, where the silent buffers of such a tap would all have been skipped.
+    /// This exercises TapDevice directly. The handover between devices is tested with
+    /// synthetic host times, without reading any process's audio.
     @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] != nil))
     @MainActor func theTapDeviceDeliversFramesWithoutInterruption() async throws {
         let seconds = try #require(Double(ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] ?? ""))

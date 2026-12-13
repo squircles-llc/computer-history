@@ -136,14 +136,17 @@ final class AudioCaptureController {
 
     /// Takes the excluded apps of the preferences: their processes go to no source from now
     /// on, their tracks end, and the tracks of apps no longer excluded are kept again.
-    private func applyExclusions() {
-        guard excludedBundleIDs != preferences.excludedBundleIDs else { return }
-        excludedBundleIDs = preferences.excludedBundleIDs
-        excludedApps = ExcludedApps(excludedBundleIDs, counterparts: counterparts)
-        recorder.exclude(excludedApps, at: sources.hostTime())
+    private func applyExclusions(settling: Bool = false) {
+        let changed = excludedBundleIDs != preferences.excludedBundleIDs
+        guard changed || settling else { return }
+        if changed {
+            excludedBundleIDs = preferences.excludedBundleIDs
+            excludedApps = ExcludedApps(excludedBundleIDs, counterparts: counterparts)
+            recorder.exclude(excludedApps, at: sources.hostTime())
+        }
         guard isRunning else { return }
-        updateMicrophones()
-        reassign()
+        updateMicrophones(openNew: !settling && isWanted)
+        if changed { reassign() }
     }
 
     /// Brings the recording of sound in line with the preferences. Called at launch and
@@ -184,8 +187,7 @@ final class AudioCaptureController {
     /// Returns once what the recorder was given before is written, and the tracks of apps
     /// just excluded have ended.
     func settle() async {
-        applyExclusions()
-        updateMicrophones()
+        applyExclusions(settling: true)
         await recorder.settle()
     }
 
@@ -297,6 +299,7 @@ final class AudioCaptureController {
                 recorder.leaveOut(.microphone, from: lastClearLook.hostTime)
                 microphonesLeftOutSince = lastClearLook.date
             }
+            recorder.checkedMicrophone(through: nil)
             return []
         case .record(let devices):
             hasMicrophone = granted ? !devices.isEmpty : nil
@@ -305,11 +308,13 @@ final class AudioCaptureController {
                 microphonesLeftOutSince = nil
             }
             lastClearLook = look
+            let watchesUse = granted && !devices.isEmpty && !excludedApps.identifiers.isEmpty
+            recorder.checkedMicrophone(through: watchesUse ? look.hostTime : nil)
             return granted ? devices : []
         }
     }
 
-    private func updateMicrophones() {
+    private func updateMicrophones(openNew: Bool = true) {
         guard let run else { return }
         let chosen = chooseMicrophones()
         let chosenIDs = Set(chosen.map(\.uid))
@@ -318,7 +323,8 @@ final class AudioCaptureController {
             microphones[uid] = nil
             recorder.remove(.microphone(uid))
         }
-        for device in chosen where microphones[device.uid] == nil {
+        // A deletion can close a microphone, but opening a device is a recording decision.
+        for device in chosen where openNew && microphones[device.uid] == nil {
             let input = sources.makeMicrophoneInput(device)
             let source = SoundSource.microphone(device.uid)
             do {

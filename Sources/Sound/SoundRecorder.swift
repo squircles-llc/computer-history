@@ -13,10 +13,8 @@ import OSLog
 /// (`OrderedTasks`), so a second is closed only after the samples that came before it.
 actor SoundRecorder {
     /// How long after a second it is closed while sources run. Samples of a second that
-    /// arrive later are dropped. It is longer than the look at which apps use microphones
-    /// takes to come round, so that sound heard while an excluded app listened is still
-    /// open to be left out when that is found. At a stop the sources have stopped first,
-    /// so every second that holds samples is closed at once.
+    /// arrive later are dropped. While a microphone must be checked for excluded apps,
+    /// closing a second also waits for a check that covers it, even if a check runs late.
     static let latency: TimeInterval = 3
     /// A longer stretch without closing seconds (the Mac slept) ends the recording in
     /// progress instead of filling the stretch with silence.
@@ -37,6 +35,7 @@ actor SoundRecorder {
         case remove(SoundSource)
         case leaveOut(SoundTrack, hostTime: UInt64)
         case keep(SoundTrack, hostTime: UInt64)
+        case checkedMicrophone(through: UInt64?)
         case exclude(ExcludedApps, hostTime: UInt64)
         case settle(hostTime: UInt64)
         case tick(hostTime: UInt64)
@@ -84,6 +83,8 @@ actor SoundRecorder {
     private static let historyLength = secondsBeforeSound + EchoDelay.longest / SoundTrack.sampleRate
     /// The next second to close, counted from the origin.
     private var nextSecond = 0
+    /// The last host time covered by the microphone check. Nil when no further check is needed.
+    private var microphoneCheckedThrough: UInt64?
     private var tracks: [SoundTrack: Track] = [:]
     /// Up to when every track is settled.
     private let settled: SettledSound
@@ -153,6 +154,12 @@ actor SoundRecorder {
         send(.keep(track, hostTime: hostTime))
     }
 
+    /// The microphone samples up to this host time have been checked for excluded apps.
+    /// Send nil after leaving the microphone out or when there are no exclusions to check.
+    nonisolated func checkedMicrophone(through hostTime: UInt64?) {
+        send(.checkedMicrophone(through: hostTime))
+    }
+
     /// Exclusions also cover tracks whose last process has already gone away.
     nonisolated func exclude(_ apps: ExcludedApps, at hostTime: UInt64) {
         send(.exclude(apps, hostTime: hostTime))
@@ -211,6 +218,8 @@ actor SoundRecorder {
             guard origin != nil, let last = tracks[track]?.leftOut.last, last.upperBound == Int.max else { return }
             let position = position(ofHostSeconds: AVAudioTime.seconds(forHostTime: hostTime))
             tracks[track]!.leftOut[tracks[track]!.leftOut.count - 1] = last.lowerBound..<max(position, last.lowerBound)
+        case .checkedMicrophone(let through):
+            microphoneCheckedThrough = through
         case .exclude(let apps, let hostTime):
             let prior = excluded
             excluded = apps
@@ -234,13 +243,15 @@ actor SoundRecorder {
             // A queued tick can run much later. It may only close the seconds that
             // were due when it joined the queue, before the next buffers.
             guard let origin else { return }
-            let elapsed = AVAudioTime.seconds(forHostTime: hostTime) - origin.hostSeconds - Self.latency
-            await closeSeconds(before: Int(elapsed.rounded(.down)))
+            var until = AVAudioTime.seconds(forHostTime: hostTime) - Self.latency
+            if let microphoneCheckedThrough { until = min(until, AVAudioTime.seconds(forHostTime: microphoneCheckedThrough)) }
+            await closeSeconds(before: Int((until - origin.hostSeconds).rounded(.down)))
         case .stop:
             ticker?.cancel()
             ticker = nil
             await seal(at: hostTime())
             origin = nil
+            microphoneCheckedThrough = nil
             // A new run makes its own microphone choice. A deletion or wake within
             // this run, in contrast, must keep an existing exclusion.
             tracks = [:]
@@ -255,6 +266,12 @@ actor SoundRecorder {
         for source in inputs.keys { endStream(of: &inputs[source]!) }
         let heard = inputs.compactMap { $0.key == .played ? nil : $0.value.timeline.end }.max() ?? 0
         let rate = SoundTrack.sampleRate
+        // A wake can seal the previous run before another microphone check. A device can
+        // also deliver a buffer while the last check is in progress. Keep only checked audio.
+        if let microphoneCheckedThrough, tracks[.microphone]?.leftOut.last?.upperBound != Int.max {
+            let safe = max(0, position(ofHostSeconds: AVAudioTime.seconds(forHostTime: microphoneCheckedThrough)))
+            if safe < heard { tracks[.microphone, default: Track()].leftOut.append(safe..<heard) }
+        }
         await closeSeconds(before: (heard + rate - 1) / rate)
         let muted = tracks[.microphone]?.leftOut.last?.upperBound == Int.max
         for track in tracks.keys { await finishFile(of: track) }
