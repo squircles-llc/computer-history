@@ -205,8 +205,10 @@ extension PauseReminderTests {
             try #require(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute)))
         }
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "PauseReminderTests-\(UUID().uuidString)")))
+        let log = TestNotices()
+        defer { withExtendedLifetime(log) {} } // The notice callbacks hold the log weakly.
         let reminder = PauseReminder(
-            preferences: preferences, permissions: await permissions(), notices: TestNotices().notices, pausedSince: { nil },
+            preferences: preferences, permissions: await permissions(), notices: log.notices, pausedSince: { nil },
             formatter: { MomentFormatter(now: Date(), calendar: calendar, locale: Locale(identifier: "en_US")) }
         )
         let delivery = try date(11, 15, 30)
