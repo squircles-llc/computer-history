@@ -166,6 +166,63 @@ struct AgentAccessTests {
         #expect(try await library.moment(at: date).spans.contains { $0.uuid == other.uuid })
     }
 
+    private func addExcludedWindow(in library: Library, from first: Date, to last: Date) async throws {
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        let value = WindowValue(
+            bundleID: "Private", applicationName: "Private", title: nil, url: nil, displayID: 1, frame: nil, isFront: false
+        )
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.windowKind, deviceID: device, startDate: first, endDate: last, resolution: 0, identifier: nil,
+            value: StateReading.encoded(value), source: "test"
+        ))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func bothDatesOfAPassageOmitPicturesWithAnExcludedWindowBehind() async throws {
+        let (library, location) = try await makeLibrary()
+        try await record(1, in: library, minutes: 0, text: "Osprey")
+        let clear = try await record(2, in: library, minutes: 1, text: "Osprey")
+        let last = try await record(3, in: library, minutes: 2, text: "Osprey")
+        for date in [start, last] {
+            try await addExcludedWindow(in: library, from: date, to: date.addingTimeInterval(1))
+        }
+        let search = tools(library, location, excluding: ["private"])
+        let result = try #require(try await search.search(["query": "osprey"])["results"]?.array?.first)
+        #expect(result["time"]?.string == AgentTools.format(clear))
+        let link = try #require(result["passage"]?["link"])
+        let opened = try answer(await search.call("moment", arguments: ["link": link]))
+        #expect(opened["passage"]?["first"]?.string == AgentTools.format(clear))
+        #expect(opened["passage"]?["last"]?.string == AgentTools.format(clear))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func bothDatesOfASpokenPassageCheckItsPictureAndWholeSentence() async throws {
+        let (library, location) = try await makeLibrary()
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        func date(_ seconds: Double) -> Date { start.addingTimeInterval(seconds) }
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "editor", appName: "Editor", windowTitle: nil, url: nil, displayID: 1,
+            startDate: start, endDate: date(20)
+        ))
+        try await library.insert(FrameRecord(id: 1, date: start, chunkID: 1, chunkIndex: 0, windowSpanID: 1))
+        try await library.insert(FrameRecord(id: 2, date: date(5), chunkID: 1, chunkIndex: 1, windowSpanID: 1))
+        let sound = try await library.beginSound(.microphone, at: start)
+        try await library.endSound(id: sound.id, at: date(20), byteCount: 1)
+        let lines = [2.0, 6, 10, 14].map { HeardSpeech(startDate: date($0), endDate: date($0 + 2), text: "Osprey") }
+        try await library.storeTestSpeech(lines, forSound: sound.id, deviceID: device)
+        // The first picture and the middle of the second and last sentences were private.
+        for time in [0.0, 7, 15] {
+            try await addExcludedWindow(in: library, from: date(time), to: date(time + 0.5))
+        }
+        let search = tools(library, location, excluding: ["private"])
+        let result = try #require(try await search.search(["query": "osprey"])["results"]?.array?.first)
+        #expect(result["time"]?.string == AgentTools.format(date(10)))
+        #expect(result["foundBy"] == "speech")
+        #expect(result["playbackBundleID"] == nil)
+        let link = try #require(result["passage"]?["link"])
+        let opened = try answer(await search.call("moment", arguments: ["link": link]))
+        #expect(opened["passage"]?["first"]?.string == AgentTools.format(date(10)))
+        #expect(opened["passage"]?["last"]?.string == AgentTools.format(date(10)))
+    }
+
     // MARK: Search by period
 
     @Test(.timeLimit(.minutes(1))) func aSpeechLinkOpensItsTimeAndChecksTheWholeSentenceAndTheFrame() async throws {
@@ -601,9 +658,14 @@ struct AgentAccessTests {
         let device = try await library.deviceID(identifier: "test-device", model: "Test")
         let words = HeardSpeech(startDate: start, endDate: start.addingTimeInterval(1), text: "confidential conversation")
         try await library.storeTestSpeech([words], forSound: sound.id, deviceID: device)
+        try await record(4, in: library, minutes: 2, app: "com.example.call", text: "presentation")
         let allowed = tools(library, location)
-        let found = try answer(await allowed.call("search", arguments: ["query": "confidential"]))
-        let link = try #require(found["results"]?.array?.first?["passage"]?["link"])
+        let found = try answer(await allowed.call("search", arguments: ["query": "confidential", "apps": ["com.example.call"]]))
+        let result = try #require(found["results"]?.array?.first)
+        #expect(result["bundleID"] == "editor")
+        #expect(result["playbackBundleID"] == "com.example.call")
+        #expect(result["foundBy"] == "speech")
+        let link = try #require(result["passage"]?["link"])
         let excluded = tools(library, location, excluding: ["COM.example.CALL"])
         let hidden = try answer(await excluded.call("search", arguments: ["query": "confidential"]))
         #expect(hidden["results"] == [])

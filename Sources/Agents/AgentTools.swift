@@ -80,6 +80,8 @@ nonisolated struct AgentTools: Sendable {
             Searches what was on screen and what was said, by words and by meaning, as the app's own search does. \
             Each result is a moment, with the passage of text that led to it and a link to that passage. \
             Give words, apps, sites, a period, people, or any of these together: a result is of one of the apps, one of the sites and the period. Results come best first. \
+            On a spoken match (foundBy: speech), app and bundleID describe the screen. playbackBundleID names the app that played the words, when known. \
+            An app filter matches only that playback source. A site filter leaves out speech because the recording identifies no tab. \
             With people, the results are about any of them. The messages and calls that list one of their handles, from any of the user's devices, are the system's records: \
             a message to a group they were in is among them, and each has its conversation when the system gave one (a message sent may have none). \
             With words as well, the words are searched in what was on screen and what was said while those took place \
@@ -309,7 +311,12 @@ nonisolated struct AgentTools: Sendable {
             if let passageID = result.passageID, let hash = hashes[passageID], let text = texts[passageID] {
                 item["passage"] = ["link": link(.passage(hash)), "text": Self.cut(text, to: Self.excerptLength)]
             }
-            if result.pictureBox != nil { item["foundBy"] = "picture" }
+            if case .speech = result.id {
+                item["foundBy"] = "speech"
+                if let app = result.playbackBundleID { item["playbackBundleID"] = .string(app) }
+            } else if result.pictureBox != nil {
+                item["foundBy"] = "picture"
+            }
             if isJudged { item["judgedClose"] = .bool(result.isJudgedClose) }
             return .object(item)
         })]

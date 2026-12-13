@@ -61,7 +61,10 @@ import Testing
         #expect(result.date == date(10))
         #expect(result.frame?.date == start)
         #expect(result.frame?.bundleID == "call")
-        #expect(try await library.search(SearchQuery(text: "ferry")).map(\.date) == [date(30)])
+        #expect(result.playbackBundleID == "player")
+        let microphone = try #require(try await library.search(SearchQuery(text: "ferry")).first)
+        #expect(microphone.date == date(30))
+        #expect(microphone.playbackBundleID == nil)
         #expect(try await library.search(SearchQuery(text: "ferry", bundleIDs: ["call"])).isEmpty)
         var query = SearchQuery(text: "ferry", excluded: ExcludedApps(["OTHER"]))
         query.period = DateInterval(start: date(11), end: date(24))
@@ -72,18 +75,18 @@ import Testing
         #expect(try await library.search(query).isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aSiteMatchesOnlySpeechPlayedByItsApp() async throws {
+    @Test(.timeLimit(.minutes(1))) func aSiteDoesNotIdentifyWhichBrowserTabPlayedTheSentence() async throws {
         let (library, device) = try await recording()
         try await say("The ferry", from: 10, to: 14, in: library, on: device, track: .application("call"))
         try await say("The ferry", from: 19, to: 23, in: library, on: device, track: .application("player"))
         var query = SearchQuery(text: "ferry", hosts: ["example.com"])
-        #expect(try await library.search(query).map(\.date) == [date(10)])
-        query.period = DateInterval(start: date(11), end: date(24))
-        query.bundleIDs = ["call", "player"]
-        query.excluded = ExcludedApps(["other"])
-        #expect(try await library.search(query).map(\.date) == [date(11)])
-        query.bundleIDs = ["player"]
         #expect(try await library.search(query).isEmpty)
+        query.period = DateInterval(start: date(11), end: date(24))
+        query.bundleIDs = ["call"]
+        query.excluded = ExcludedApps(["other"])
+        #expect(try await library.search(query).isEmpty)
+        query.hosts = []
+        #expect(try await library.search(query).map(\.date) == [date(11)])
     }
 
     @Test(.timeLimit(.minutes(1))) func repeatedSpeechUsesTheLatestOccurrenceInsideThePeriod() async throws {

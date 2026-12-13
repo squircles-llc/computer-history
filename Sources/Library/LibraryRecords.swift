@@ -360,6 +360,8 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     /// The passage of the entry that led to the result, when text did and the entry has
     /// one: a window found by its description alone has none.
     var passageID: Int64?
+    /// The app that played a matched sentence, when known. The frame can show another app.
+    var playbackBundleID: String?
     /// The ranking model's probability that the text of the entry that led to the result
     /// answers the query, when the model judged it.
     var answerProbability: Float?
@@ -465,6 +467,8 @@ nonisolated struct SearchMoment: Sendable {
     var isFoundByMeaningAlone = false
     /// The sentence that matched, regardless of when the screen changed.
     var speechID: Int64?
+    /// The source app of the matching sentence, for an app's own sound track.
+    var playbackBundleID: String?
 
     /// Shared by the orders of search that found the same moment.
     var id: SearchResult.ID { speechID.map(SearchResult.ID.speech) ?? .frame(frame.id) }

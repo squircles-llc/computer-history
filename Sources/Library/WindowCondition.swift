@@ -20,12 +20,16 @@ nonisolated struct WindowCondition: Sendable, Equatable {
 
     var isEmpty: Bool { bundleIDs.isEmpty && hosts.isEmpty && excluded.identifiers.isEmpty }
 
+    /// Sound names the app that played it. It cannot identify a tab of that app.
+    var includesSpeech: Bool { hosts.isEmpty }
+
     /// The SQL that holds for a window, its content or an app’s speech, named `span` in the
     /// statement, that is inside, with what it binds. The values are bound as JSON arrays, so
     /// that the statement is the same whatever their number; there is one parameter for each
     /// kind asked for, numbered from `firstParameter` in the order apps, exclusions and sites. `1` when
-    /// nothing is asked for.
-    func sql(span: String, firstParameter: Int) -> (sql: String, bindings: [(any SQLiteBindable)?]) {
+    /// nothing is asked for. For a recorded screen, pass its date to test the other
+    /// visible windows as well as the one in front.
+    func sql(span: String, firstParameter: Int, screenAt date: String? = nil) -> (sql: String, bindings: [(any SQLiteBindable)?]) {
         var conditions: [String] = []
         var bindings: [(any SQLiteBindable)?] = []
         if !bundleIDs.isEmpty {
@@ -36,6 +40,9 @@ nonisolated struct WindowCondition: Sendable, Equatable {
             // A Now Playing reading can name both a helper and the app it plays for.
             for key in ["bundleID", "parentBundleID"] {
                 conditions.append("lower(COALESCE(json_extract(\(span).value, '$.\(key)'), '')) NOT IN (SELECT value FROM json_each(?\(firstParameter + bindings.count)))")
+            }
+            if let date {
+                conditions.append(Self.excludedWindow(from: date, to: date, apps: firstParameter + bindings.count) + " IS NULL")
             }
             bindings.append(Self.jsonArray(excluded.identifiers))
         }
@@ -60,6 +67,18 @@ nonisolated struct WindowCondition: Sendable, Equatable {
             bindings.append(Self.jsonArray(self.hosts))
         }
         return (conditions.isEmpty ? "1" : conditions.map { "(\($0))" }.joined(separator: " AND "), bindings)
+    }
+
+    /// The earliest start of an excluded window visible during the given interval,
+    /// including windows behind the one in front. The time tree narrows the rows
+    /// before reading any bundle identifiers.
+    static func excludedWindow(from start: String, to end: String, apps: Int) -> String {
+        """
+        (SELECT MIN(visible.startDate) FROM spanTime AS edge CROSS JOIN span AS visible ON visible.id = edge.id
+         WHERE edge.startDate <= \(end) AND edge.endDate >= \(start) AND visible.kind = 'window'
+            AND visible.startDate <= \(end) AND (visible.endDate IS NULL OR visible.endDate > \(start))
+            AND lower(json_extract(visible.value, '$.bundleID')) IN (SELECT value FROM json_each(?\(apps))))
+        """
     }
 
     /// The library's SQL function that gives the host of a page's address as sites are kept,
