@@ -134,20 +134,31 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// hangul, else the first where it holds more Chinese characters and kana, else the second.
     /// Without languages the analyzer reads a line of English that holds a Chinese phrase as
     /// Latin letters.
-    /// The first reading's failure is the reading's; a second reading that fails leaves the first.
+    /// The first reading's failure is the reading's. A second reading that fails or finds
+    /// no text leaves the first.
     static func systemReader() -> @MainActor (CGImage) async throws -> ImageAnalysis? {
         let analyzer = ImageAnalyzer()
         return { image in
             let first = try await analyzer.analyze(image, orientation: .up, configuration: textConfiguration(languages: TextRecognizer.firstLanguages))
-            func count(_ analysis: ImageAnalysis, _ script: (Unicode.Scalar) -> Bool) -> Int { analysis.transcript.unicodeScalars.filter(script).count }
-            let chosen = if first.transcript.isEmpty || first.transcript.unicodeScalars.contains(where: Script.isLetterOutsideLatin),
-                            let second = try? await analyzer.analyze(image, orientation: .up, configuration: textConfiguration(languages: TextRecognizer.secondLanguages)) {
-                count(second, Script.isHangul) > count(first, Script.isHangul) || count(first, Script.isHanOrKana) <= count(second, Script.isHanOrKana) ? second : first
+            let second: ImageAnalysis?
+            if first.transcript.isEmpty || first.transcript.unicodeScalars.contains(where: Script.isLetterOutsideLatin) {
+                second = try? await analyzer.analyze(image, orientation: .up, configuration: textConfiguration(languages: TextRecognizer.secondLanguages))
             } else {
-                first
+                second = nil
             }
-            return chosen.hasResults(for: .text) ? chosen : nil
+            return selectableReading(first: first, second: second) { $0.hasResults(for: .text) ? $0.transcript : nil }
         }
+    }
+
+    /// Keep the whole analysis, including the placement of the text. Compare scripts only
+    /// when both have text. A missing transcript means the analysis has no selectable text.
+    nonisolated static func selectableReading<Analysis>(first: Analysis, second: Analysis?, transcript: (Analysis) -> String?) -> Analysis? {
+        let text = transcript(first)
+        guard let second, let other = transcript(second) else { return text == nil ? nil : first }
+        guard let text else { return second }
+        if other.isEmpty && !text.isEmpty { return first }
+        func count(_ string: String, _ script: (Unicode.Scalar) -> Bool) -> Int { string.unicodeScalars.filter(script).count }
+        return count(other, Script.isHangul) > count(text, Script.isHangul) || count(text, Script.isHanOrKana) <= count(other, Script.isHanOrKana) ? second : first
     }
 
     /// What the analyzer is asked for: text, with those of `languages` it reads, in their order.
