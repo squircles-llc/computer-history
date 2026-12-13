@@ -87,7 +87,8 @@ import Testing
                     #expect(timeline.position == (id == .shortcuts ? ScrollGesturePreview.Step.still.timeline : .screen(at: nil)))
                     let strip = try #require(timeline.descendants(ofType: TimelineTrackView.self).first)
                     #expect(strip.frame.minY == 0)
-                    #expect(timeline.frameShown?.window == (id == .screen ? .messages : nil))
+                    #expect(timeline.frameShown?.window == .messages)
+                    #expect(timeline.bounds.size == PreviewDesktop.size)
                     let time = try #require(timeline.descendants(ofType: TitledButton.self).first)
                     let seconds = timeline.position.secondsBack
                     let scrollX = CGFloat(strip.layout.duration - seconds) * strip.pointsPerSecond
@@ -180,7 +181,7 @@ import Testing
         #expect(info.reported.first?.items.isEmpty == false)
     }
 
-    @Test func theKeysAndTheTimelineEncloseOneContinuousTouch() {
+    @Test func aScrollWithBothKeysOpensTheTimelineAndContinuesWithoutThem() {
         typealias Step = ScrollGesturePreview.Step
         let beginning = Step.at(0)
         #expect(beginning.visibility == 0 && beginning.held == 0 && beginning.overlay == 0)
@@ -188,37 +189,42 @@ import Testing
         let hovering = Step.at(0.71)
         #expect(hovering.visibility == 1 && hovering.contact == 0 && hovering.held == 1)
         #expect(abs(Step.at(0.82).contact - 0.5) < 0.001)
-        for time in [1.2, 1.9, 2.5, 3.22, 3.72] {
+        let touching = Step.at(0.92)
+        #expect(touching.contact == 1 && touching.position == 0 && touching.overlay == 0)
+        let opening = Step.at(1.12)
+        #expect(opening.held == 1 && opening.position > 0 && opening.overlay > 0)
+        #expect(abs(Step.at(1.32).held - 0.5) < 0.001)
+        for time in [1.42, 2.42, 3.92, 5.42, 6.92] {
             let step = Step.at(time)
-            #expect(step.held == 1 && step.contact == 1 && step.overlay == 1)
+            #expect(step.held == 0 && step.contact == 1 && step.overlay == 1)
             #expect(!step.showsDirection)
         }
-        let lifted = Step.at(3.96)
-        #expect(lifted.contact == 0 && lifted.held == 1 && lifted.overlay == 1)
-        let released = Step.at(4.4)
-        #expect(released.held == 0 && released.overlay == 0 && released.visibility == 1)
-        #expect(abs(Step.at(4.765).visibility - 0.5) < 0.001)
-        #expect(Step.at(5.1) == beginning && Step.at(Step.duration) == beginning)
+        let lifted = Step.at(7.16)
+        #expect(lifted.contact == 0 && lifted.held == 0 && lifted.overlay == 1)
+        #expect(Step.at(8.1) == beginning && Step.at(Step.duration) == beginning)
         #expect(Step.still.showsDirection && Step.still.contact == 1 && Step.still.held == 1)
-        #expect(Step.still.trail == 0 && Step.still.timeline == PreviewTimeline.Position(secondsBack: 18))
+        #expect(Step.still.trail == 0 && Step.still.timeline == PreviewTimeline.Position(secondsBack: 11))
     }
 
-    @Test func theTrailFollowsTheFingersAndTheDesktopFollowsTheStrip() {
+    @Test func theFingersDriveTheSameRecordingAsScreen() {
         typealias Step = ScrollGesturePreview.Step
-        for time in [1.42, 2.38, 2.6, 2.72, 3.72] {
-            #expect(Step.at(time).trail == 0)
-        }
-        for time in [1.90, 3.22] {
+        typealias Position = PreviewTimeline.Position
+        for time in [2.42, 5.42] {
             let step = Step.at(time)
             let previous = Step.at(time - 0.1)
-            #expect(abs(step.timeline.secondsBack - 18) < 0.001)
+            #expect(abs(step.timeline.secondsBack - 11) < 0.001)
             #expect(abs(step.trail - (step.position - previous.position)) < 0.001)
-            #expect((step.trail > 0) == (time < 2))
-            #expect((step.timeline.crop.minX < previous.timeline.crop.minX) == (step.trail > 0))
+            #expect((step.trail > 0) == (time < 3.92))
         }
-        #expect(Step.at(1.42).timeline.secondsBack == 0)
-        #expect(Step.at(2.5).timeline.secondsBack == 36)
-        #expect(Step.at(3.72).timeline.secondsBack == 0)
+        #expect(Step.at(0.92).timeline.secondsBack == 0)
+        #expect(Step.at(3.92).timeline.secondsBack == 22)
+        #expect(Step.at(6.92).timeline.secondsBack == 0)
+        for frame in 0...360 {
+            let elapsed = Double(frame) / 60
+            let gesture = Step.at(0.92 + elapsed).timeline
+            let screen = Position.screen(at: elapsed + 3)
+            #expect(abs(screen.secondsBack - Position.latest - gesture.secondsBack) < 0.001)
+        }
     }
 
     @Test func screenShowsTheRecordedWindowUnderThePlayhead() throws {
@@ -248,7 +254,10 @@ import Testing
     }
 
     @Test func onlyATimelineInAWindowRuns() {
-        let timeline = PreviewTimeline(apps: AppCatalog(), motion: .test)
+        let apps = AppCatalog()
+        let moment = PreviewMoment(strings: .app, apps: apps)
+        let recording = PreviewDesktop(moment: moment, apps: apps, strings: .app)
+        let timeline = PreviewTimeline(apps: apps, motion: .test, recording: recording)
         #expect(!timeline.isAnimating)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 184), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

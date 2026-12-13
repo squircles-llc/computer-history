@@ -8,18 +8,20 @@ final class PreviewTimeline: NSView {
         let secondsBack: TimeInterval
         var opacity: CGFloat = 1
 
-        /// Screen stays in the recording, with a full strip on either side of the playhead.
-        /// A nil time asks for a single still in the middle of the sweep.
-        static func screen(at elapsed: TimeInterval?) -> Position {
-            guard let elapsed else { return Position(secondsBack: 42) }
-            return Position(secondsBack: 42 + 11 * cos(elapsed * .pi / 3))
+        /// Both illustrations travel over the same interval of the same recording.
+        /// Shortcuts ends there, so its first scroll starts at Now.
+        static let latest: TimeInterval = 31
+        static let distance: TimeInterval = 22
+        static let duration: TimeInterval = 6
+
+        /// The turn and both ends come to rest without a cut.
+        static func progress(at elapsed: TimeInterval) -> CGFloat {
+            (1 - cos(elapsed * 2 * .pi / duration)) / 2
         }
 
-        /// In Shortcuts the desktop is wider than the display. Moving the crop instead of the view
-        /// keeps the picture sharp and lets the compositor pan by fractions of a point.
-        var crop: CGRect {
-            let width: CGFloat = 0.625
-            return CGRect(x: (1 - width) * (1 - secondsBack / 60), y: 0, width: width, height: 1)
+        static func screen(at elapsed: TimeInterval?) -> Position {
+            let progress = elapsed.map(progress(at:)) ?? 0.5
+            return Position(secondsBack: latest + distance * (1 - progress))
         }
     }
 
@@ -32,7 +34,7 @@ final class PreviewTimeline: NSView {
     private let transport: NSStackView
     private let formatter: MomentFormatter
     private let desktop = CALayer()
-    private let recording: PreviewDesktop?
+    private let recording: PreviewDesktop
     private(set) var frameShown: PreviewDesktop.Frame?
     private let motion: Motion
     private let sample: @MainActor (TimeInterval?) -> Position
@@ -44,12 +46,14 @@ final class PreviewTimeline: NSView {
     var isAnimating: Bool { link != nil }
 
     /// Shortcuts supplies the position of its fingers at the same display time.
-    init(apps: AppCatalog, motion: Motion, recording: PreviewDesktop? = nil, sample: @escaping @MainActor (TimeInterval?) -> Position = Position.screen) {
+    init(apps: AppCatalog, motion: Motion, recording: PreviewDesktop, gesture: (@MainActor (TimeInterval?) -> Position)? = nil) {
         self.motion = motion
         self.recording = recording
+        let sample = gesture ?? Position.screen
         self.sample = sample
         position = sample(nil)
-        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let end = recording.end
+        let now = gesture == nil ? end : end.addingTimeInterval(-Position.latest)
         formatter = MomentFormatter(now: now)
         track = TimelineTrackView(motion: motion)
         track.catalog = apps
@@ -83,10 +87,11 @@ final class PreviewTimeline: NSView {
         let sessions = ["com.apple.finder", "com.apple.Safari", "com.apple.mail"]
             + PreviewDesktop.Window.allCases.map(\.rawValue)
             + ["com.apple.Photos", "com.apple.finder"]
-        let windows = sessions.enumerated().map { index, app in
-            let start = now.addingTimeInterval(Double(index - sessions.count) * 12)
+        let windows = sessions.enumerated().compactMap { index, app -> FrontWindowRecord? in
+            let start = end.addingTimeInterval(Double(index - sessions.count) * 12)
+            guard start < now else { return nil }
             return FrontWindowRecord(id: Int64(index), bundleID: app, appName: apps.name(for: app), windowTitle: nil, url: nil,
-                                     displayID: 1, startDate: start, endDate: start.addingTimeInterval(12), source: "example")
+                                     displayID: 1, startDate: start, endDate: min(now, start.addingTimeInterval(12)), source: "example")
         }
         track.layout = TimelineLayout(windows: windows, now: now)
         track.markerOffsets = [36, 61, 79]
@@ -121,13 +126,8 @@ final class PreviewTimeline: NSView {
     override func updateLayer() {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let scale = window?.backingScaleFactor ?? 2
-        let image: CGImage?
-        if let recording, let frameShown {
-            image = recording.image(frameShown, scale: scale, dark: dark)
-        } else {
-            let size = NSSize(width: bounds.width / position.crop.width, height: bounds.height)
-            image = PreviewLandscape.image(sky: .twilight, sun: .at(0.5), size: size, scale: scale, dark: dark)
-        }
+        guard let frameShown else { return }
+        let image = recording.image(frameShown, scale: scale, dark: dark)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         desktop.contents = image
@@ -195,17 +195,10 @@ final class PreviewTimeline: NSView {
         } else if x != track.scrollX {
             track.scroll(to: x, move)
         }
-        if recording != nil {
-            let frame = PreviewDesktop.Frame(at: track.layout.duration - seconds, in: track.layout)
-            if frameShown != frame {
-                frameShown = frame
-                needsDisplay = true
-            }
-        } else if desktop.contentsRect != position.crop {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            desktop.contentsRect = position.crop
-            CATransaction.commit()
+        let frame = PreviewDesktop.Frame(at: track.layout.duration - seconds, in: track.layout)
+        if frameShown != frame {
+            frameShown = frame
+            needsDisplay = true
         }
         if track.alphaValue != position.opacity {
             for view in [track, transport, edge] { view.alphaValue = position.opacity }

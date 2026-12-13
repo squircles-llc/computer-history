@@ -26,6 +26,7 @@ struct PreviewDesktop {
 
     static let size = NSSize(width: 468, height: 248)
     private let sample: PreviewMoment
+    var end: Date { sample.date }
     private let names: [Window: String]
     private let menus: [String]
 

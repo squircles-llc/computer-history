@@ -7,6 +7,7 @@ final class SettingsExamples {
     private let motion: Motion
     private let strings: SettingsStrings
     private lazy var moment = PreviewMoment(strings: strings, apps: apps)
+    private lazy var recording = PreviewDesktop(moment: moment, apps: apps, strings: strings)
 
     init(apps: AppCatalog, motion: Motion, strings: SettingsStrings) {
         self.apps = apps.installedOnly()
@@ -15,14 +16,13 @@ final class SettingsExamples {
     }
 
     func screen() -> SettingsPreview {
-        let recording = PreviewDesktop(moment: moment, apps: apps, strings: strings)
         let timeline = PreviewTimeline(apps: apps, motion: motion, recording: recording)
         timeline.heightAnchor.constraint(equalToConstant: PreviewDesktop.size.height).isActive = true
         return SettingsPreview(timeline)
     }
 
     func gesture() -> SettingsPreview {
-        SettingsPreview(ScrollGesturePreview(apps: apps, motion: motion, strings: strings))
+        SettingsPreview(ScrollGesturePreview(apps: apps, motion: motion, strings: strings, recording: recording))
     }
 
     func windowText() -> SettingsPreview {

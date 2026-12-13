@@ -192,17 +192,16 @@ press about.acknowledgments
 wait 2
 shot acknowledgments
 settings shortcuts
-wait 0.4
-film open-with-scroll 6
-wait 0.2
+film open-with-scroll 9
+wait 0.65
 shot shortcuts-hover
-wait 1.2
+wait 1.4
 shot shortcuts
-wait 1.2
+wait 2.8
 shot shortcuts-return
-wait 1.8
+wait 2.8
 shot shortcuts-rest
-wait 1.8
+wait 1.6
 shortcut marker other
 wait 1
 shot shortcuts-changed

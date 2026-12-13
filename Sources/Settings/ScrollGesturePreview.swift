@@ -5,7 +5,10 @@ final class ScrollGesturePreview: NSView {
     /// One pose of the demonstration. The distance behind a finger is signed so the
     /// trail changes sides on the way back.
     struct Step: Equatable {
-        static let duration = 5.52
+        private typealias Position = PreviewTimeline.Position
+        private static let start: TimeInterval = 0.92
+        private static let end = start + Position.duration
+        static let duration = end + 1.40
         let held: CGFloat
         let visibility: CGFloat
         let contact: CGFloat
@@ -15,7 +18,7 @@ final class ScrollGesturePreview: NSView {
         var showsDirection = false
 
         var timeline: PreviewTimeline.Position {
-            PreviewTimeline.Position(secondsBack: 36 * position, opacity: overlay)
+            PreviewTimeline.Position(secondsBack: Position.distance * position, opacity: overlay)
         }
 
         static let still = Step(held: 1, visibility: 1, contact: 1, position: 0.5, trail: 0, overlay: 1, showsDirection: true)
@@ -28,35 +31,44 @@ final class ScrollGesturePreview: NSView {
                 return t * t * (3 - 2 * t)
             }
             func position(at instant: Double) -> Double {
-                ramp(1.42, 2.38, at: instant) - ramp(2.72, 3.72, at: instant)
+                Position.progress(at: min(Position.duration, max(0, instant - start)))
             }
+            // A scroll opens the timeline. Laying fingers on the pad alone does not.
+            // Once it opens, the same stroke continues with both modifiers released.
             let distance = position(at: time)
-            let moving = (1.42..<2.38).contains(time) || (2.72..<3.72).contains(time)
+            let moving = (start..<end).contains(time)
             return Step(
-                held: ramp(0.50, 0.70, at: time) - ramp(3.98, 4.18, at: time),
-                visibility: ramp(0.28, 0.50, at: time) - ramp(4.58, 4.95, at: time),
-                contact: ramp(0.72, 0.92, at: time) - ramp(3.72, 3.95, at: time),
+                held: ramp(0.50, 0.70, at: time) - ramp(1.22, 1.42, at: time),
+                visibility: ramp(0.28, 0.50, at: time) - ramp(end + 0.65, end + 1.00, at: time),
+                contact: ramp(0.72, start, at: time) - ramp(end, end + 0.23, at: time),
                 position: distance, trail: moving ? distance - position(at: time - 0.1) : 0,
-                overlay: ramp(0.72, 0.92, at: time) - ramp(3.98, 4.25, at: time)
+                overlay: ramp(1.02, 1.22, at: time) - ramp(end + 0.26, end + 0.53, at: time)
             )
         }
     }
 
     private let fingers: Trackpad
+    private let display = NSView()
     var step: Step { fingers.step }
 
-    init(apps: AppCatalog, motion: Motion, strings: SettingsStrings) {
+    init(apps: AppCatalog, motion: Motion, strings: SettingsStrings, recording: PreviewDesktop) {
         let fingers = Trackpad(strings: strings)
         self.fingers = fingers
-        let screen = PreviewTimeline(apps: apps, motion: motion) { elapsed in
+        let screen = PreviewTimeline(apps: apps, motion: motion, recording: recording) { elapsed in
             let step = elapsed.map(Step.at) ?? .still
             if fingers.step != step { fingers.step = step }
             return step.timeline
         }
         super.init(frame: .zero)
-        screen.layer?.cornerRadius = 10
-        screen.layer?.cornerCurve = .continuous
-        for view in [fingers, screen] {
+        // Scale the entire screen together, including the icons, ticks and glass controls.
+        display.autoresizesSubviews = false
+        display.wantsLayer = true
+        display.layer?.cornerCurve = .continuous
+        display.layer?.cornerRadius = 16
+        display.layer?.masksToBounds = true
+        screen.frame = NSRect(origin: .zero, size: PreviewDesktop.size)
+        display.addSubview(screen)
+        for view in [fingers, display] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -66,10 +78,18 @@ final class ScrollGesturePreview: NSView {
             fingers.widthAnchor.constraint(equalToConstant: 150),
             fingers.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             fingers.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-            screen.leadingAnchor.constraint(equalTo: fingers.trailingAnchor, constant: 8),
-            screen.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            screen.topAnchor.constraint(equalTo: fingers.topAnchor), screen.bottomAnchor.constraint(equalTo: fingers.bottomAnchor),
+            display.leadingAnchor.constraint(equalTo: fingers.trailingAnchor, constant: 8),
+            display.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            display.centerYAnchor.constraint(equalTo: fingers.centerYAnchor),
+            display.heightAnchor.constraint(equalTo: display.widthAnchor, multiplier: PreviewDesktop.size.height / PreviewDesktop.size.width),
         ])
+    }
+
+    override func layout() {
+        super.layout()
+        if display.bounds.size != PreviewDesktop.size {
+            display.bounds = NSRect(origin: .zero, size: PreviewDesktop.size)
+        }
     }
 
     @available(*, unavailable)
@@ -135,9 +155,9 @@ final class ScrollGesturePreview: NSView {
                 let base = NSRect(x: x, y: bounds.midY + 24, width: width, height: 43)
                 NSColor.black.withAlphaComponent(dark ? 0.6 : 0.22).setFill()
                 NSBezierPath(roundedRect: base, xRadius: 7, yRadius: 7).fill()
-                let rect = base.offsetBy(dx: 0, dy: 2 - 1.5 * step.held)
+                let rect = base.offsetBy(dx: 0, dy: 3 - 2.5 * step.held)
                 let cap = NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7)
-                (face.blended(withFraction: step.held * (dark ? 0.18 : 0.09), of: .black) ?? face).setFill()
+                (face.blended(withFraction: step.held * (dark ? 0.26 : 0.16), of: .black) ?? face).setFill()
                 cap.fill()
                 NSColor.labelColor.withAlphaComponent(0.16).setStroke()
                 cap.lineWidth = 0.75
