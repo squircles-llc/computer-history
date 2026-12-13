@@ -1249,6 +1249,12 @@ actor Library {
                 )
             }
         }),
+        // Keep background work in priority order without sorting the entire backlog at each interruption.
+        Migration("missingReadingsFirst", sql: """
+        DROP INDEX frame_awaitingText;
+        CREATE INDEX frame_awaitingText ON frame((readingID IS NULL AND textTries <= 1) DESC, textState, textTries, id DESC)
+        WHERE textState IN (0, 3);
+        """),
     ]
 
     /// Where the R*Tree of spans by time (`spanTime`) ends a span that is still open: far
@@ -2457,8 +2463,8 @@ actor Library {
     }
 
     /// Makes the stored text of frames that which `provenance` reads: every frame that was
-    /// read waits to be read again, the newest first, before the frames whose reading did
-    /// not finish. Its text stays until it is read again. Frames that cannot be read stay so.
+    /// read waits to be read again. Its text stays until it is read again. Frames that
+    /// cannot be read stay so.
     func prepareText(for provenance: String) throws {
         let current = try database.query("SELECT value FROM property WHERE name = 'textProvenance'") { $0.text(0) }.first
         guard current != provenance else { return }
@@ -2469,27 +2475,34 @@ actor Library {
         }
     }
 
-    /// Viewable frames whose text is still to be read, from one chunk, in the order the chunk
-    /// holds them, so that the chunk is decoded once for all of them. The chunk is the one
-    /// that holds the newest frame nobody has tried, or, when every frame has been tried, the
-    /// newest of the frames whose reading did not finish the fewest times; of that chunk come
-    /// the frames in the same state, tried as often, as that frame. So a frame whose reading
-    /// never finishes waits behind every other. With `since`, only frames captured from then
-    /// on count.
+    /// Pick one sealed chunk and keep the same bounds for the frames taken from it.
+    /// In the background, a frame without a stored reading gets its first try and one retry
+    /// before rereads. A recent search takes untried frames before retries within its window.
+    static func nextTextChunk(since: Date?, skipping skipped: [Int64]) -> (query: String, condition: String, values: [(any SQLiteBindable)?]) {
+        let bound = frameBound(since, skipping: skipped)
+        // Match frame_awaitingText, including unfinished frames from before tries were counted.
+        // Starting with the frames lets the index scan stop at the first sealed chunk.
+        let priority = since == nil ? "(frame.readingID IS NULL AND frame.textTries <= 1) DESC, " : ""
+        let query = """
+            SELECT frame.chunkID, frame.textState, frame.textTries FROM frame CROSS JOIN chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
+            WHERE frame.textState IN (0, 3) \(bound.condition)
+            ORDER BY \(priority)frame.textState, frame.textTries, frame.id DESC LIMIT 1
+            """
+        return (query, bound.condition, bound.values)
+    }
+
+    /// Decode frames in the same state with the same attempt count together, in file order.
     func framesAwaitingText(limit: Int, since: Date? = nil, skipping skipped: [Int64] = []) throws -> [FrameAwaitingText] {
-        let bound = Self.frameBound(since, skipping: skipped)
+        let next = Self.nextTextChunk(since: since, skipping: skipped)
         return try database.query(
             """
-            WITH newest AS (
-                SELECT frame.chunkID, frame.textState, frame.textTries FROM frame JOIN chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
-                WHERE frame.textState IN (0, 3) \(bound.condition) ORDER BY frame.textState, frame.textTries, frame.id DESC LIMIT 1
-            )
+            WITH newest AS (\(next.query))
             SELECT \(Self.frameColumns), window.value FROM frame \(Self.frameJoins)
             WHERE frame.chunkID = (SELECT chunkID FROM newest) AND frame.textState = (SELECT textState FROM newest)
-                AND frame.textTries = (SELECT textTries FROM newest) \(bound.condition)
+                AND frame.textTries = (SELECT textTries FROM newest) \(next.condition)
             ORDER BY frame.chunkIndex LIMIT ?
             """,
-            bound.values + bound.values + [limit as (any SQLiteBindable)?]
+            next.values + next.values + [limit as (any SQLiteBindable)?]
         ) { row in
             let window = row.isNull(Self.frameColumnCount) ? nil
                 : try? JSONDecoder().decode(WindowValue.self, from: Data(row.text(Self.frameColumnCount).utf8))
