@@ -105,9 +105,9 @@ import Testing
         #expect(try name(of: item) == "Message from Sam Rivera")
     }
 
-    /// The full symbol and caption share the center of the picture, even when the
-    /// caption wraps or the grid reuses a message tile for a call.
-    @Test func thePlaceholderCentersTheSymbolAndCaptionTogether() throws {
+    /// The whole placeholder stays two points below center as the caption wraps
+    /// or the grid reuses a message tile for a call.
+    @Test func thePlaceholderKeepsTheSymbolAndCaptionTogether() throws {
         let item = SearchResultItem()
         let tile = try #require(item.view as? SearchResultTile)
         for (type, app) in [
@@ -136,7 +136,8 @@ import Testing
                 #expect(icon.minY >= text.maxY)
                 #expect(abs(icon.midX - picture.midX) <= 0.5)
                 #expect(abs(text.midX - picture.midX) <= 0.5)
-                #expect(abs(icon.union(text).midY - picture.midY) <= 0.5)
+                let distanceBelowCenter = picture.midY - icon.union(text).midY
+                #expect(abs(distanceBelowCenter - 2) <= 0.5)
             }
         }
     }

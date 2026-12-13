@@ -167,8 +167,7 @@ final class SearchResultTile: NSView {
         }
     }
 
-    /// Only interactions without a recording need this stack. Center it as a unit so
-    /// the symbol moves up with the caption when a translation wraps.
+    /// Keep the stack just below center as a unit, even when a translation wraps.
     private func showPlaceholder(for interaction: InteractionValue?) {
         if placeholder == nil {
             let inset: CGFloat = 6
@@ -191,7 +190,7 @@ final class SearchResultTile: NSView {
             addSubview(stack, positioned: .above, relativeTo: thumbnailView)
             NSLayoutConstraint.activate([
                 stack.centerXAnchor.constraint(equalTo: thumbnailView.centerXAnchor),
-                stack.centerYAnchor.constraint(equalTo: thumbnailView.centerYAnchor),
+                stack.centerYAnchor.constraint(equalTo: thumbnailView.centerYAnchor, constant: 2),
                 stack.widthAnchor.constraint(lessThanOrEqualTo: thumbnailView.widthAnchor, constant: -2 * inset),
                 stack.heightAnchor.constraint(lessThanOrEqualTo: thumbnailView.heightAnchor, constant: -2 * inset),
             ])
