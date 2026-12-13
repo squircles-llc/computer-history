@@ -86,7 +86,7 @@ import Testing
         let room = try #require(view.layer?.sublayers?.first)
         #expect(!room.isHidden)
         let surfaces = try #require(room.sublayers?.filter { $0.mask != nil })
-        #expect(surfaces.count == 3)
+        #expect(surfaces.count == 2)
         for surface in surfaces {
             let overlay = try #require(surface.sublayers?.first)
             #expect(surface.contents == nil)
@@ -117,7 +117,7 @@ import Testing
         #expect(layer.backgroundColor == NSColor.black.cgColor)
         let vignette = try #require(room.sublayers?.compactMap { $0 as? CAGradientLayer }.first)
         #expect(vignette.frame.minY < view.bounds.minY)
-        #expect(vignette.frame.maxY > view.bounds.maxY)
+        #expect(abs(vignette.frame.maxY - view.bounds.minY) < 0.001)
         view.configureTheater(enabled: true, controlsInset: 120, animated: true)
         #expect(room.opacity == 1)
         #expect(layer.sublayers?.first === room)

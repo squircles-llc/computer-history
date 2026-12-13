@@ -93,33 +93,29 @@ final class Theater {
 }
 
 /// The floor and its diffuse spill share the bottom strip of the picture. The
-/// ceiling uses the top. Each surface uses the images already on screen.
+/// ceiling receives diffuse light from the entire picture.
 final class TheaterLight {
     let layer = CALayer()
     private let floor = CALayer()
     private let spill = CALayer()
-    private let ceiling = CALayer()
+    private let ceiling = TheaterCeiling()
     private let edge = CALayer()
     private let vignette = CAGradientLayer()
     private var lastScreen: CGRect?
     // Both views are unflipped. The bottom of a contents rectangle is y = 0.
     private static let bottom = CGRect(x: 0, y: 0, width: 1, height: 0.27)
-    private static let top = CGRect(x: 0, y: 0.88, width: 1, height: 0.12)
 
     /// Each surface sees a fixed strip of the screen. During a pause the
     /// two pictures drift behind it, so the strip samples each at its own scale.
     private struct Surface {
         let layer: CALayer
-        let strip: CGRect
         let strength: Float
         let blurRadius: Float
         let overlay = CALayer()
 
-        func crop(of picture: CALayer) -> CGRect {
-            let scale = picture.transform.m11
+        func crop(scale: CGFloat) -> CGRect {
             let inset = (1 - 1 / scale) / 2
-            return CGRect(x: inset, y: inset + strip.minY / scale,
-                          width: 1 / scale, height: strip.height / scale)
+            return CGRect(x: inset, y: inset, width: 1 / scale, height: TheaterLight.bottom.height / scale)
         }
 
         /// Pause pictures are already blurred. The compositor can blend
@@ -135,7 +131,7 @@ final class TheaterLight {
                 let blur = CIFilter.gaussianBlur()
                 blur.radius = blurRadius
                 layer.filters = [blur]
-                layer.contentsRect = strip
+                layer.contentsRect = TheaterLight.bottom
                 layer.opacity = strength
             }
         }
@@ -146,9 +142,8 @@ final class TheaterLight {
 
     init() {
         surfaces = [
-            Surface(layer: spill, strip: Self.bottom, strength: 0.26, blurRadius: 32),
-            Surface(layer: floor, strip: Self.bottom, strength: 0.54, blurRadius: 3),
-            Surface(layer: ceiling, strip: Self.top, strength: 0.36, blurRadius: 32),
+            Surface(layer: spill, strength: 0.26, blurRadius: 32),
+            Surface(layer: floor, strength: 0.54, blurRadius: 3),
         ]
         layer.opacity = 0
         for surface in surfaces {
@@ -170,6 +165,7 @@ final class TheaterLight {
         vignette.colors = [NSColor.black.cgColor, NSColor.clear.cgColor, NSColor.clear.cgColor, NSColor.black.cgColor]
         vignette.locations = [0, 0.21, 0.79, 1]
         layer.addSublayer(vignette)
+        layer.addSublayer(ceiling.layer)
         layer.addSublayer(edge)
     }
 
@@ -191,26 +187,35 @@ final class TheaterLight {
         }
     }
 
-    /// Take only the layers that carry pictures. Captions, selections and
+    struct Blend {
+        let after: CGImage?
+        let beforeScale: CGFloat
+        let afterScale: CGFloat
+        let mix: Float
+        let dimming: Float
+    }
+
+    /// Only source pictures light the room. Captions, selections and
     /// controls never enter the reflection.
-    func show(_ picture: CALayer, blending next: CALayer? = nil, dimming: Float = 0) {
+    func show(_ picture: CGImage?, blending blend: Blend? = nil) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let blending = next != nil
+        let blending = blend != nil
         if isBlending != blending {
             for surface in surfaces { surface.setBlending(blending) }
             isBlending = blending
         }
-        layer.isHidden = picture.contents == nil && next?.contents == nil
+        layer.isHidden = picture == nil && blend?.after == nil
+        ceiling.show(picture, blending: blend?.after, mix: blend?.mix ?? 0, dimming: blend?.dimming ?? 0)
         for surface in surfaces {
-            surface.layer.contents = picture.contents
-            if let next {
-                surface.layer.contentsRect = surface.crop(of: picture)
-                surface.layer.opacity = surface.strength * (1 - dimming)
-                surface.overlay.contents = next.contents
-                surface.overlay.contentsRect = surface.crop(of: next)
-                surface.overlay.opacity = next.opacity
+            surface.layer.contents = picture
+            if let blend {
+                surface.layer.contentsRect = surface.crop(scale: blend.beforeScale)
+                surface.layer.opacity = surface.strength * (1 - blend.dimming)
+                surface.overlay.contents = blend.after
+                surface.overlay.contentsRect = surface.crop(scale: blend.afterScale)
+                surface.overlay.opacity = blend.mix
             }
         }
     }
@@ -238,15 +243,13 @@ final class TheaterLight {
         spill.position = floor.position
         spill.transform = CATransform3DMakeScale(1, -1, 1)
 
-        ceiling.bounds = CGRect(x: 0, y: 0, width: screen.width * 1.13, height: screen.height * Self.top.height)
-        ceiling.position = CGPoint(x: screen.midX, y: screen.maxY + gap)
+        ceiling.layout(screen: screen, bounds: bounds)
 
         // On exit the screen fills the view, but the transition still brings
         // the light outside those bounds into sight. Fade its sides there too.
         let bottom = spill.position.y - spill.bounds.height
-        let top = ceiling.position.y + ceiling.bounds.height
         vignette.frame = CGRect(x: screen.midX - spill.bounds.width / 2, y: bottom,
-                                width: spill.bounds.width, height: top - bottom)
+                                width: spill.bounds.width, height: screen.minY - bottom)
 
         // Autoresizing rounds fractional bounds on each resize. Keep both
         // pictures aligned with each other and with their shared mask.

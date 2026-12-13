@@ -164,7 +164,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         self.image = image
         self.scale = scale
         imageLayer.contents = image
-        theater.light?.show(imageLayer)
+        theater.light?.show(image)
         for overlay in textOverlays { overlay.analysis = nil }
         textParts = image.map { RecognitionTiles(pixelWidth: $0.width, pixelHeight: $0.height).tiles.map(\.zone) } ?? []
         makeTextOverlays(count: textParts.count)
@@ -279,7 +279,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     func configureTheater(enabled: Bool, controlsInset: CGFloat, animated: Bool) {
         theater.configure(on: self, enabled: enabled, controlsInset: controlsInset,
                           animated: animated && image != nil, screen: { imageRect })
-        theater.light?.show(imageLayer)
+        theater.light?.show(image)
     }
 
     /// The part of the view covered by the image.

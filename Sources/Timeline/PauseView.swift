@@ -12,6 +12,8 @@ import CoreImage
 /// the dimming is deepest in the middle. A longer pause is dimmed more. With Reduce Motion
 /// the pictures keep their size: only their blend and the dimming change.
 final class PauseView: NSView {
+    private var before: CGImage? { didSet { beforeLayer.contents = before } }
+    private var after: CGImage? { didSet { afterLayer.contents = after } }
     private let beforeLayer = CALayer()
     private let afterLayer = CALayer()
     private let dimmingLayer = CALayer()
@@ -84,8 +86,8 @@ final class PauseView: NSView {
     ///   - after: The blurred frame from after it.
     ///   - duration: How long recording was paused.
     func show(before: CGImage?, after: CGImage?, duration: TimeInterval) {
-        beforeLayer.contents = before
-        afterLayer.contents = after
+        self.before = before
+        self.after = after
         updateDuration(duration)
     }
 
@@ -105,8 +107,8 @@ final class PauseView: NSView {
         titleLabel.stringValue = title
         durationLabel.stringValue = detail
         durationLabel.isHidden = detail.isEmpty
-        beforeLayer.contents = before
-        afterLayer.contents = after
+        self.before = before
+        self.after = after
         deepestDimming = 0.5
         progress = 0.5
     }
@@ -149,7 +151,8 @@ final class PauseView: NSView {
         beforeLayer.transform = CATransform3DMakeScale(beforeScale, beforeScale, 1)
         afterLayer.transform = CATransform3DMakeScale(afterScale, afterScale, 1)
         dimmingLayer.opacity = Float(deepestDimming * (0.7 + 0.3 * sin(.pi * progress)))
-        theater.light?.show(beforeLayer, blending: afterLayer, dimming: dimmingLayer.opacity)
+        theater.light?.show(before, blending: .init(after: after, beforeScale: beforeScale, afterScale: afterScale,
+                                                    mix: afterLayer.opacity, dimming: dimmingLayer.opacity))
     }
 
     private nonisolated static let context = CIContext()
