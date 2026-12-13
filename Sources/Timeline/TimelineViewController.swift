@@ -545,7 +545,7 @@ final class TimelineViewController: NSViewController {
     func settle() async {
         await destinations.finished()
         await momentRequests.finished()
-        if layout.gap(containing: playheadOffset) != nil { await pausePictures?.value }
+        if layout.screenGap(containing: playheadOffset) != nil { await pausePictures?.value }
         if isAtNow { await presentAdaptation?.value }
     }
 
@@ -635,7 +635,7 @@ final class TimelineViewController: NSViewController {
         var next: TimelineLayout?
         do {
             if let boundary {
-                let latest = try await services.library.lastFrontWindowDate(before: boundary)
+                let latest = try await services.library.lastRecordedDate(before: boundary)
                 start = (latest ?? boundary).addingTimeInterval(-Self.loadingInterval)
                 complete = latest == nil
             }
@@ -669,14 +669,19 @@ final class TimelineViewController: NSViewController {
         loadedStart = start
         hasLoadedEverything = complete
         let oldStart = layout.start
-        let oldPause = layout.gap(containing: playheadOffset)
+        let oldPause = layout.screenGap(containing: playheadOffset)
+        let oldEmpty = layout.emptyStretch(containing: playheadOffset)
         layout = next
         stripView.setLayout(layout, followingPresent: followsNow)
         playheadOffset = followsNow ? layout.duration : stripView.playheadOffset
         if !advancing || (oldStart != layout.start && !layout.isEmpty) { await reloadMarkers() }
         guard advancing, !isAtNow else { return }
-        let pause = layout.gap(containing: playheadOffset)
-        if oldPause != pause { showPause(pause) }
+        let pause = layout.screenGap(containing: playheadOffset)
+        if (oldPause == nil) != (pause == nil) {
+            playheadDidMove(to: playheadOffset)
+        } else if oldPause != pause || oldEmpty != layout.emptyStretch(containing: playheadOffset) {
+            showPause(pause)
+        }
         updateTimeTitle()
         updatePictureLabel()
         updateStripAccessibility()
@@ -728,8 +733,8 @@ final class TimelineViewController: NSViewController {
             var facts = [markerDates.contains { range.contains($0) }
                 ? String(localized: "\(time), marker", comment: "What VoiceOver says of a moment's time when the user added a marker at it.")
                 : time]
-            if layout.gap(containing: offset) != nil {
-                facts.append(PauseView.noRecordingTitle)
+            if layout.screenGap(containing: offset) != nil {
+                facts.append(PauseView.noScreenRecordingTitle)
             } else if let span = layout.spans.last(where: { $0.offset <= offset }), offset <= span.offset + span.duration {
                 facts.append(AppCatalog.shared.name(for: span.bundleID))
             }
@@ -762,13 +767,13 @@ final class TimelineViewController: NSViewController {
     // MARK: Position
 
     private var pointsPerSecond: CGFloat { CGFloat(pow(2, zoomControl.value)) }
-    private var isAtNow: Bool { playheadOffset >= layout.duration - 0.5 }
+    private var isAtNow: Bool { layout.isAtNow(playheadOffset) }
 
     /// The picture the overlay shows, which Copy Image and Save Image… take: none at "Now",
     /// where the desktop shows, in a pause, where the pause's picture stands in for the
     /// frame at its edge, and where the frame could not be read.
     var shownPicture: (frame: FrameReference, image: CGImage)? {
-        guard !isAtNow, layout.gap(containing: playheadOffset) == nil, unreadableFrame == nil,
+        guard !isAtNow, layout.screenGap(containing: playheadOffset) == nil, unreadableFrame == nil,
               let currentFrame, let image = frameView.image else { return nil }
         return (currentFrame, image)
     }
@@ -819,7 +824,7 @@ final class TimelineViewController: NSViewController {
         recordingNotice.show(nil)
         let date = layout.date(at: playheadOffset)
         var pictureDate = layout.clockDate(at: playheadOffset)
-        let pause = layout.gap(containing: playheadOffset)
+        let pause = layout.screenGap(containing: playheadOffset)
         showPause(pause)
         if let pause, exactFrame == nil {
             // Behind the pause's picture lies the frame at the nearer edge, which the
@@ -841,7 +846,14 @@ final class TimelineViewController: NSViewController {
     private func show(_ request: MomentRequest) async {
         await services.capture.sealForViewing(through: request.pictureDate)
         var frame = request.frame
-        if frame == nil { frame = try? await services.library.frame(at: request.pictureDate) }
+        if frame == nil {
+            let offset = layout.offset(for: request.pictureDate)
+            if let detached = layout.detachedFrame(at: offset) {
+                frame = try? await services.library.frame(id: detached.id)
+            } else {
+                frame = try? await services.library.frame(at: request.pictureDate)
+            }
+        }
         var image: CGImage?
         if let frame, frame.id != currentFrame?.id, frame.id != unreadableFrame?.id {
             image = try? await services.imageProvider.image(for: frame)
@@ -950,10 +962,12 @@ final class TimelineViewController: NSViewController {
 
     /// Shows the notice while there is something to say, and turns the controls dark over it.
     private func updateNotice() {
-        let isShown = hasLoadFailed || (momentDate != nil && currentFrame == nil)
+        // A moment with no screen has its own caption. Only a missing picture
+        // that should have been there is a load failure.
+        let isShown = hasLoadFailed || (momentDate != nil && currentFrame == nil && layout.screenGap(containing: playheadOffset) == nil)
         guard isShown != (noticeView.alphaValue > 0) else { return }
         noticeView.alphaValue = isShown ? 1 : 0
-        if isShown { adaptToDarkBackdrop() } else { adaptToFrame() }
+        if isShown || isAdaptedToPause { adaptToDarkBackdrop() } else { adaptToFrame() }
     }
 
     /// Shows the label on the picture while the moment shown lies in a stretch without
@@ -964,11 +978,11 @@ final class TimelineViewController: NSViewController {
     /// - Parameter date: The moment shown, `momentDate` unless the recording as it plays has
     ///   moved the timeline on since.
     private func updatePictureLabel(at date: Date? = nil) {
-        guard let date = date ?? momentDate, !hasLoadFailed, currentFrame != nil else {
+        guard let date = date ?? momentDate, !hasLoadFailed, let currentFrame else {
             return pictureLabel.show(nil)
         }
-        if let line = MomentDescription.notRecordedLine(for: layout.unrecorded(at: date)) {
-            let note = currentFrame.map { MomentDescription.pictureNote($0.date, beside: date, formatter: MomentFormatter(now: now)) }
+        if let line = MomentDescription.notRecordedLine(for: layout.unrecorded(at: date, pictureAt: currentFrame.date)) {
+            let note = MomentDescription.pictureNote(currentFrame.date, beside: date, formatter: MomentFormatter(now: now))
             return pictureLabel.show(PictureLabel.Content(symbolName: line.symbolName, text: line.text, note: note))
         }
         pictureLabel.show(openedResult.flatMap { SearchResultReason.content(of: $0.reasons) })
@@ -998,7 +1012,7 @@ final class TimelineViewController: NSViewController {
     private func showPause(_ pause: ClosedRange<TimeInterval>?) {
         // A pause that the playhead can reach within moments.
         let reach = TimeInterval(view.bounds.width / 2 / pointsPerSecond)
-        let near = pause ?? layout.gap(containing: playheadOffset - reach) ?? layout.gap(containing: playheadOffset + reach)
+        let near = pause ?? layout.screenGap(containing: playheadOffset - reach) ?? layout.screenGap(containing: playheadOffset + reach)
         if let near {
             let pictures = Pause(start: layout.clockDate(at: near.lowerBound), end: near.upperBound == layout.duration ? nil : layout.clockDate(at: near.upperBound))
             if shownPause != pictures { preparePause(pictures) }
@@ -1014,11 +1028,17 @@ final class TimelineViewController: NSViewController {
             }
             return
         }
-        pauseView.progress = (playheadOffset - pause.lowerBound) / (pause.upperBound - pause.lowerBound)
+        let empty = layout.emptyStretch(containing: playheadOffset)
+        let length = pause.upperBound - pause.lowerBound
+        pauseView.progress = length > 0 ? (playheadOffset - pause.lowerBound) / length : 0
         // At an edge of the pause the frame recorded there shows; the pause's picture
         // comes over it within a short distance.
-        let distance = CGFloat(min(playheadOffset - pause.lowerBound, pause.upperBound - playheadOffset)) * pointsPerSecond
-        let presence = Self.pausePresence(atDistance: distance, inPauseOfWidth: CGFloat(pause.upperBound - pause.lowerBound) * pointsPerSecond)
+        // At a stop without a picture, keep the caption legible even near an edge.
+        // Nothing fades in from an edge with no screen recording on the other side.
+        let left = pause.lowerBound == 0 ? length : playheadOffset - pause.lowerBound
+        let right = pause.upperBound == layout.duration ? length : pause.upperBound - playheadOffset
+        let distance = CGFloat(min(left, right)) * pointsPerSecond
+        let presence = empty == nil ? 1 : Self.pausePresence(atDistance: distance, inPauseOfWidth: CGFloat(length) * pointsPerSecond)
         pauseView.alphaValue = presence
         // There is no text to select in a pause.
         textButton.isEnabled = false
@@ -1045,7 +1065,7 @@ final class TimelineViewController: NSViewController {
             let before = await picture(at: pause.start)
             let after = if let end = pause.end { await picture(at: end) } else { before }
             guard shownPause == pause else { return }
-            pauseView.show(before: before, after: after, duration: (pause.end ?? now).timeIntervalSince(pause.start))
+            pauseView.show(before: before ?? after, after: after ?? before, duration: (pause.end ?? now).timeIntervalSince(pause.start))
         }
     }
 
@@ -1166,7 +1186,7 @@ final class TimelineViewController: NSViewController {
         case .firstRecording(let date):
             // A chosen time may fall in a pause; show the first thing recorded from then on.
             await services.capture.sealForViewing()
-            let target = (try? await services.library.firstFrameDate(onOrAfter: date)) ?? date
+            let target = (try? await services.library.firstRecordedDate(onOrAfter: date)) ?? date
             await go(to: .moment(target))
         case .moment(let date, let frame, let result):
             // The timeline reaches the moment: back to it, or on to the present.
@@ -1301,10 +1321,7 @@ final class TimelineViewController: NSViewController {
 
     /// Where playing stops: the start of the next pause in recording, or the end of the
     /// timeline. In a pause there is nothing to play.
-    private var playbackLimit: Date {
-        guard layout.gap(containing: playheadOffset) == nil else { return layout.clockDate(at: playheadOffset) }
-        return layout.clockDate(at: layout.gaps.first { $0.lowerBound >= playheadOffset }?.lowerBound ?? layout.duration)
-    }
+    private var playbackLimit: Date { layout.playbackLimit(from: playheadOffset) }
 
     /// Has the recording played from the moment under the playhead on. Where nothing can be
     /// heard from there, in a pause or at the end of the timeline, Play turns off.
@@ -1659,7 +1676,16 @@ final class TimelineViewController: NSViewController {
         if case .added(let date) = change {
             if date > now { await extendToPresent() } else { await services.capture.sealForViewing(through: date) }
         }
-        await reloadMarkers()
+        // A lone marker can split a gap in two. Undo and redo change it too.
+        let date = switch change {
+        case .added(let date), .deleted(let date): date
+        }
+        if layout.isEmpty || date <= layout.start || layout.screenGap(containing: layout.offset(for: date)) != nil {
+            await reloadLayout(through: now)
+            if !isAtNow { showPause(layout.screenGap(containing: playheadOffset)) }
+        } else {
+            await reloadMarkers()
+        }
         updateStripAccessibility()
         searchPanel.refresh()
     }
@@ -1762,7 +1788,10 @@ final class TimelineViewController: NSViewController {
     /// Match the frame details to the visible picture, including a frame stamped at
     /// the start of a pause. The state of the moment still comes from its own date.
     func momentInfo(at date: Date) async throws -> MomentRecord {
-        let frame = date == momentDate ? shownPicture?.frame : nil
+        if layout.screenGap(containing: layout.offset(ofMoment: date)) != nil, date >= layout.start, date <= layout.end {
+            return try await services.library.moment(at: date, showing: nil)
+        }
+        guard date == momentDate, let frame = shownPicture?.frame else { return try await services.library.moment(at: date) }
         return try await services.library.moment(at: date, showing: frame)
     }
 

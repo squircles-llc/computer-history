@@ -285,7 +285,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aRunThatEndedWithoutClosingRanUntilTheLastThingItWrote() async throws {
         let (library, _) = try makeLibrary()
         let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
-        let start = Date(timeIntervalSince1970: 1_000_000)
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
         _ = try await library.insert(SpanRecord(
             kind: "test", deviceID: deviceID, startDate: start, endDate: nil, resolution: 0, identifier: nil, value: "{}", source: "test"
         ))
@@ -297,6 +297,7 @@ import Testing
         try await library.insert(FrameRecord(id: 1, date: start.addingTimeInterval(150), chunkID: 1, chunkIndex: 0, windowSpanID: nil))
         // Captured by the next run before its log began: not the run before's.
         try await library.insert(FrameRecord(id: 2, date: start.addingTimeInterval(905), chunkID: 1, chunkIndex: 1, windowSpanID: nil))
+        try await library.sealChunk(id: 1, frameCount: 2, byteCount: 20)
 
         try await library.resumeActivity(at: start.addingTimeInterval(900), deviceID: deviceID, isPaused: false, source: "test", application: .current)
 
@@ -308,6 +309,12 @@ import Testing
         #expect(gap.startDate == start.addingTimeInterval(150))
         #expect(gap.endDate == start.addingTimeInterval(900))
         #expect(gap.resolution == 30)
+        let last = try await library.moment(at: gap.startDate)
+        #expect(last.frame?.reference.id == 1)
+        #expect(last.unavailableSources.isEmpty)
+        let after = Date(timeIntervalSince1970: gap.startDate.timeIntervalSince1970.nextUp)
+        #expect(try await library.moment(at: after).unavailableSources == [gap])
+        #expect(try await library.moment(at: start + 900).unavailableSources.isEmpty)
     }
 
     /// A report of the same Mac can arrive long after a run. Only the log's

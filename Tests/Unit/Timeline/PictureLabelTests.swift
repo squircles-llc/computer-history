@@ -32,18 +32,37 @@ import Testing
         let pause = paused(from: 100.2, to: 105)
         let layout = layout(unrecorded: [pause])
         #expect(layout.gaps.isEmpty)
-        #expect(layout.unrecorded(at: date(100)).isEmpty)
-        #expect(layout.unrecorded(at: date(100.2)) == [pause])
-        #expect(layout.unrecorded(at: date(104.99)) == [pause])
-        #expect(layout.unrecorded(at: date(105)).isEmpty)
-        #expect(MomentDescription.notRecordedLine(for: layout.unrecorded(at: date(102))) == .init(symbolName: "pause.circle", text: "Recording paused"))
+        #expect(layout.unrecorded(at: date(100), pictureAt: date(100)).isEmpty)
+        #expect(layout.unrecorded(at: date(100.2), pictureAt: date(100)) == [pause])
+        #expect(layout.unrecorded(at: date(104.99), pictureAt: date(100)) == [pause])
+        #expect(layout.unrecorded(at: date(105), pictureAt: date(105)).isEmpty)
+        let line = MomentDescription.notRecordedLine(for: layout.unrecorded(at: date(102), pictureAt: date(100)))
+        #expect(line == .init(symbolName: "pause.circle", text: "Recording paused"))
+    }
+
+    @Test func onlyAnInterruptionStartingWithThePictureYieldsThatInstant() {
+        let start = date(100)
+        let pause = paused(from: 100, to: 120)
+        let older = span(SessionStateSource.displaysAsleepKind, from: 50, to: 110)
+        let layout = layout(unrecorded: [older, pause])
+        #expect(layout.unrecorded(at: start, pictureAt: date(99)) == [older, pause])
+        #expect(layout.unrecorded(at: start, pictureAt: start) == [older])
+        // A movement smaller than one tick in the library can round back to the same picture.
+        let same = Date(timeIntervalSinceReferenceDate: start.timeIntervalSinceReferenceDate.nextUp)
+        #expect(same.timeIntervalSince1970 == start.timeIntervalSince1970)
+        #expect(layout.unrecorded(at: same, pictureAt: start) == [older])
+        let after = Date(timeIntervalSince1970: start.timeIntervalSince1970.nextUp)
+        #expect(layout.unrecorded(at: after, pictureAt: start) == [older, pause])
+        let sound = span(SpanRecord.unavailableKind, from: 100, to: 105, identifier: SoundStateSource.soundIdentifier)
+        #expect(sound.holds(start, pictureAt: start))
+        #expect(span(SpanRecord.windowKind, from: 100, to: 200).holds(start, pictureAt: start))
     }
 
     /// A pause still going on when the timeline was loaded runs to its end, the present.
     @Test func aPauseStillOpenRunsToThePresent() {
         let pause = paused(from: 3500, to: nil)
         let layout = layout(unrecorded: [pause])
-        #expect(layout.unrecorded(at: date(3599)) == [pause])
+        #expect(layout.unrecorded(at: date(3599), pictureAt: nil) == [pause])
     }
 
     /// From 240 s a stretch is a pause on the timeline, whose own picture says that nothing was
@@ -53,7 +72,7 @@ import Testing
         #expect(layout.gaps == [100...340])
         #expect(layout.unrecorded.isEmpty)
         for moment in [99.0, 100, 200, 340, 341] {
-            #expect(layout.unrecorded(at: date(moment)).isEmpty)
+            #expect(layout.unrecorded(at: date(moment), pictureAt: nil).isEmpty)
         }
     }
 
@@ -62,8 +81,8 @@ import Testing
         let displays = span(SessionStateSource.displaysAsleepKind, from: 300, to: 400)
         let layout = layout(unrecorded: [paused(from: 0, to: 350), displays])
         #expect(layout.gaps == [0...350])
-        #expect(layout.unrecorded(at: date(340)).isEmpty)
-        #expect(layout.unrecorded(at: date(360)) == [displays])
+        #expect(layout.unrecorded(at: date(340), pictureAt: nil).isEmpty)
+        #expect(layout.unrecorded(at: date(360), pictureAt: nil) == [displays])
     }
 
     /// When several reasons apply, the label names the one that covers the most.
@@ -90,9 +109,9 @@ import Testing
         let microphone = span(SpanRecord.unavailableKind, from: 0, to: 3, identifier: Permission.microphone.identifier, reason: "excludedApp")
         let sources = [screen, text, microphone]
         let layout = layout(unrecorded: sources.filter(ActivityController.isUnrecorded))
-        let line = try #require(MomentDescription.notRecordedLine(for: layout.unrecorded(at: date(1))))
+        let line = try #require(MomentDescription.notRecordedLine(for: layout.unrecorded(at: date(1), pictureAt: date(-1))))
         #expect(line == .init(symbolName: "display", text: "Screen recording was off"))
-        #expect(layout.unrecorded(at: date(3)).isEmpty)
+        #expect(layout.unrecorded(at: date(3), pictureAt: date(3)).isEmpty)
         let displays = span(SessionStateSource.displaysAsleepKind, from: 0, to: 3)
         #expect(MomentDescription.notRecordedLine(for: [screen, displays])?.text == "Displays asleep")
         #expect(MomentDescription.notRecordedLine(for: [screen, paused(from: 0, to: 3)])?.text == "Recording paused")

@@ -2085,6 +2085,8 @@ actor Library {
     /// changes it was read from were undone.
     private func forgetStoredRows() {
         periodFilter = nil
+        recordingChanged()
+        soundReach = nil
         blocks.forgetAll()
         hashes.all.forEach { $0.forget() }
         entryUses.forget()
@@ -2141,6 +2143,9 @@ actor Library {
     /// holds are dropped, so every remaining frame row is guaranteed to have an image.
     func sealChunk(id: Int64, frameCount: Int, byteCount: Int64) throws {
         try change(commit: .atOnce) {
+            if let first = try database.query(
+                "SELECT startDate FROM chunk WHERE id = ?", [id], map: { $0.date(0) }
+            ).first { recordingChanged(from: first) }
             let trimmed = try database.query(
                 "DELETE FROM frame WHERE chunkID = ? AND chunkIndex >= ? RETURNING id", [id, frameCount], map: { $0.integer(0) }
             )
@@ -2642,12 +2647,18 @@ actor Library {
 
     /// Adds a marker at a moment. A marker belongs to its time; what it shows is the frame found there.
     func addMarker(at date: Date) throws {
-        try change(commit: .atOnce) { try database.run("INSERT OR IGNORE INTO marker (date) VALUES (?)", date) }
+        try change(commit: .atOnce) {
+            recordingChanged(from: date)
+            try database.run("INSERT OR IGNORE INTO marker (date) VALUES (?)", date)
+        }
     }
 
     /// Deletes the marker at exactly `date`, the marker's own time, which is what it is known by.
     func deleteMarker(at date: Date) throws {
-        try change(commit: .atOnce) { try database.run("DELETE FROM marker WHERE date = ?", date) }
+        try change(commit: .atOnce) {
+            recordingChanged(from: date)
+            try database.run("DELETE FROM marker WHERE date = ?", date)
+        }
     }
 
     /// What a toggle of a marker did, with the time of the marker added or deleted.
@@ -2661,6 +2672,7 @@ actor Library {
     /// what the library holds after every toggle asked for before it.
     func toggleMarker(at date: Date, within range: ClosedRange<Date>) throws -> MarkerChange {
         try change(commit: .atOnce) {
+            recordingChanged(from: min(date, range.lowerBound))
             let held = try database.query(
                 "SELECT date FROM marker WHERE date >= ? AND date <= ?", [range.lowerBound, range.upperBound]
             ) { $0.date(0) }
@@ -2722,13 +2734,231 @@ actor Library {
         return spans.count == ids.count && spans.allSatisfy { $0.endDate == nil && ids.contains($0.id) }
     }
 
-    /// When the last window in front before a moment began. This reads the front-window
-    /// index in reverse, so finding a recording across a long pause takes one lookup.
-    func lastFrontWindowDate(before date: Date) throws -> Date? {
-        try database.query(
-            "SELECT startDate FROM span WHERE \(Self.isFrontWindow) AND startDate < ? ORDER BY startDate DESC LIMIT 1",
-            [date]
-        ) { $0.date(0) }.first
+    /// An ongoing observation counts throughout its span. A change of a standing
+    /// setting counts once. Leaving a Focus on overnight cannot fill the night.
+    /// Windows, including those behind another app, can be recorded without a picture.
+    private static let recordedActivity = sqlList([
+        SpanRecord.windowKind, WindowContentSource.kind, SelectionStateSource.kind, AudioStateSource.inputUseKind, AudioStateSource.outputUseKind,
+        CameraStateSource.kind, SpanRecord.speechKind, SpanRecord.interactionKind, SpanRecord.appFocusKind, SpanRecord.nowPlayingKind,
+    ])
+    private static let recordedChanges = sqlList([
+        SpanRecord.focusKind, AudioStateSource.deviceKind, SoundStateSource.recordedMicrophoneKind,
+        SystemStateSource.inputSourceKind, SystemStateSource.systemKind, SystemStateSource.powerKind, SystemStateSource.displayKind,
+        SessionStateSource.screenLockedKind,
+    ])
+
+    /// Each layout keeps its own revision. Remember only recent writes. A
+    /// reader older than this list must refresh its entire range.
+    private(set) var timelineRevision = 0
+    private static let changeLimit = 256
+    private var recordingChanges: [Date] = []
+
+    private func recordingChanged(from date: Date = .distantPast) {
+        if recordingChanges.count < Self.changeLimit {
+            recordingChanges.append(date)
+        } else {
+            recordingChanges[timelineRevision % Self.changeLimit] = date
+        }
+        timelineRevision += 1
+    }
+
+    func earliestRecordingChange(since revision: Int) -> Date? {
+        guard revision < timelineRevision else { return nil }
+        guard revision >= timelineRevision - recordingChanges.count else { return .distantPast }
+        return (revision..<timelineRevision).reduce(Date.distantFuture) {
+            min($0, recordingChanges[$1 % Self.changeLimit])
+        }
+    }
+
+    /// Sounds have an index of starts. Measure the longest file once to bound
+    /// searches for completed recordings. All open recordings together cover
+    /// one stretch, from the earliest start, however old that file is.
+    private var soundReach: (length: TimeInterval, open: [Int64: Date])?
+
+    private func soundBounds(at date: Date) throws -> (from: Date, open: Date?) {
+        if soundReach == nil {
+            let bounds = try database.query(
+                """
+                SELECT MAX(endDate - startDate), MIN(startDate) FILTER (WHERE endDate IS NULL)
+                FROM sound WHERE track != 'played'
+                """
+            ) { (length: $0.double(0), first: $0.isNull(1) ? nil : $0.date(1)) }.first
+            var open: [Int64: Date] = [:]
+            if let first = bounds?.first {
+                open = Dictionary(uniqueKeysWithValues: try database.query(
+                    "SELECT id, startDate FROM sound WHERE startDate >= ? AND endDate IS NULL AND track != 'played'", [first]
+                ) { ($0.integer(0), $0.date(1)) })
+            }
+            soundReach = (bounds?.length ?? 0, open)
+        }
+        let from = Self.lastMoment(before: date - (soundReach?.length ?? 0))
+        return (from, soundReach?.open.values.min())
+    }
+
+    struct TimelineFrame: Sendable, Equatable {
+        let id: Int64
+        let date: Date
+        let displayID: UInt32
+    }
+
+    /// All the recordings in the given stretches without a picture, in time
+    /// order. Both bounds of each query are included. A result holds up to its
+    /// end, exclusive, or names one exact instant when its bounds are equal.
+    /// Frames are also returned separately so even a lone picture can be shown.
+    func recordedMoments(
+        in gaps: [ClosedRange<Date>], includeActivity: Bool = true
+    ) throws -> (recorded: [ClosedRange<Date>], frames: [TimelineFrame]) {
+        var recorded: [ClosedRange<Date>] = []
+        var frames: [TimelineFrame] = []
+        for gap in gaps {
+            let lower = gap.lowerBound, upper = gap.upperBound
+            let pictures = try database.query(
+                """
+                SELECT frame.id, frame.date, chunk.displayID FROM frame CROSS JOIN chunk ON chunk.id = frame.chunkID
+                WHERE frame.date BETWEEN ? AND ? AND chunk.isSealed = 1 ORDER BY frame.date, frame.id
+                """, [lower, upper]
+            ) { TimelineFrame(id: $0.integer(0), date: $0.date(1), displayID: UInt32($0.integer(2))) }
+            frames.append(contentsOf: pictures)
+            guard includeActivity else {
+                for picture in pictures where recorded.last?.lowerBound != picture.date {
+                    recorded.append(picture.date...picture.date)
+                }
+                continue
+            }
+
+            let sound = try soundBounds(at: lower)
+            // The time tree rounds outwards. Always check the stored times again.
+            // For a state change only the start counts, even if it remains open.
+            let ranges = try database.query(
+                """
+                SELECT span.startDate, CASE WHEN span.kind IN \(Self.recordedChanges) THEN span.startDate ELSE span.endDate END
+                FROM spanTime CROSS JOIN span ON span.id = spanTime.id
+                WHERE spanTime.startDate <= ?2 AND spanTime.endDate >= ?1 AND span.startDate <= ?2
+                    AND ((span.kind IN \(Self.recordedActivity)
+                            AND (span.endDate IS NULL OR span.endDate > ?1 OR (span.startDate = ?1 AND span.endDate = ?1)))
+                        OR (span.kind IN \(Self.recordedChanges) AND span.startDate >= ?1))
+                UNION ALL
+                SELECT startDate, endDate FROM sound
+                WHERE startDate BETWEEN ?3 AND ?2 AND track != 'played' AND endDate > ?1
+                UNION ALL SELECT ?4, NULL WHERE ?4 <= ?2
+                ORDER BY 1, 2 DESC
+                """, [lower, upper, sound.from, sound.open]
+            ) { row in (start: row.date(0), end: row.isNull(1) ? nil : row.date(1)) }
+
+            // Sweep spans in order. Inside a recording an event cannot add
+            // another stop. Seek between recordings instead of reading every key.
+            var cursor = lower
+            var frame = pictures.startIndex
+            func addPoints(through limit: Date) throws {
+                guard cursor <= limit else { return }
+                var points = try database.query(
+                    """
+                    SELECT date FROM event WHERE date BETWEEN ?1 AND ?2
+                    UNION ALL SELECT date FROM marker WHERE date BETWEEN ?1 AND ?2
+                    ORDER BY 1
+                    """, [cursor, limit]
+                ) { $0.date(0) }
+                while frame < pictures.endIndex, pictures[frame].date <= limit {
+                    if pictures[frame].date >= cursor { points.append(pictures[frame].date) }
+                    frame += 1
+                }
+                for date in points.sorted() where recorded.last?.lowerBound != date {
+                    recorded.append(date...date)
+                }
+            }
+            var throughEnd = false
+            for range in ranges {
+                let start = max(range.start, lower)
+                let end = min(range.end ?? upper, upper)
+                guard end >= start else { continue }
+                if cursor < start { try addPoints(through: Self.lastMoment(before: start)) }
+                if let previous = recorded.last, previous.upperBound >= start, previous.lowerBound >= lower {
+                    if end > previous.upperBound {
+                        recorded[recorded.count - 1] = previous.lowerBound...end
+                    } else if start == end, start == previous.upperBound, previous.lowerBound < start {
+                        recorded.append(start...start)
+                    }
+                } else {
+                    recorded.append(start...end)
+                }
+                cursor = max(cursor, end)
+                if (range.end ?? .distantFuture) > upper {
+                    throughEnd = true
+                    break
+                }
+            }
+            if throughEnd {
+                if recorded.last?.lowerBound != upper { recorded.append(upper...upper) }
+            } else {
+                try addPoints(through: upper)
+            }
+        }
+        return (recorded, frames)
+    }
+
+    /// Seek to the nearest point or beginning of a recording on each source.
+    /// Every branch takes one end of its date index. Sound used only to cancel
+    /// an echo is never itself a recording for playback.
+    private func recordingBoundary(at date: Date, before: Bool) throws -> Date? {
+        let aggregate = before ? "MAX" : "MIN"
+        let comparison = before ? "<" : ">="
+        let candidate = try database.query(
+            """
+            SELECT \(aggregate)(moment) FROM (
+                SELECT \(aggregate)(frame.date) AS moment FROM frame CROSS JOIN chunk ON chunk.id = frame.chunkID
+                    WHERE frame.date \(comparison) ?1 AND chunk.isSealed = 1
+                UNION ALL SELECT \(aggregate)(date) FROM marker WHERE date \(comparison) ?1
+                UNION ALL SELECT \(aggregate)(date) FROM event WHERE date \(comparison) ?1
+                UNION ALL SELECT \(aggregate)(startDate) FROM sound WHERE startDate \(comparison) ?1 AND track != 'played'
+                UNION ALL SELECT \(aggregate)(startDate) FROM span WHERE startDate \(comparison) ?1
+                    AND \(Self.isFrontWindow)
+            )
+            """, [date]
+        ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
+        // Bound this last seek by the other sources. A library with only
+        // windows need not walk them all looking for a different kind of span.
+        let limit = candidate ?? (before ? Date.distantPast : Date.distantFuture)
+        let observation = try database.query(
+            """
+            SELECT \(aggregate)(startDate) FROM span
+            WHERE startDate \(comparison) ?1 AND startDate \(before ? ">" : "<") ?2
+                AND (kind IN \(Self.recordedActivity) OR kind IN \(Self.recordedChanges))
+            """, [date, limit]
+        ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
+        return observation ?? candidate
+    }
+
+    /// How far a recording that started before the boundary reached. The
+    /// nearest start bounds the search even when several devices overlap.
+    private func recordingEnd(after start: Date, before date: Date) throws -> Date? {
+        let sound = try soundBounds(at: start)
+        if let open = sound.open, open < date { return date }
+        return try database.query(
+            """
+            SELECT MAX(finish) FROM (
+                SELECT MAX(COALESCE(span.endDate, ?2)) AS finish FROM spanTime CROSS JOIN span ON span.id = spanTime.id
+                WHERE spanTime.startDate <= ?2 AND spanTime.endDate >= ?1
+                    AND span.startDate < ?2 AND (span.endDate IS NULL OR span.endDate > ?1)
+                    AND span.kind IN \(Self.recordedActivity)
+                UNION ALL
+                SELECT MAX(endDate) FROM sound
+                WHERE startDate >= ?3 AND startDate < ?2 AND track != 'played' AND endDate > ?1
+            )
+            """, [start, date, sound.from]
+        ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
+    }
+
+    /// An earlier page starts at the last recording before the page already loaded.
+    func lastRecordedDate(before date: Date) throws -> Date? {
+        guard let latest = try recordingBoundary(at: date, before: true) else { return nil }
+        guard let end = try recordingEnd(after: latest, before: date) else { return latest }
+        return max(latest, Self.lastMoment(before: min(date, end)))
+    }
+
+    /// A chosen time may itself lie in a recording that began earlier.
+    func firstRecordedDate(onOrAfter date: Date) throws -> Date? {
+        if try recordingEnd(after: date, before: date) != nil { return date }
+        return try recordingBoundary(at: date, before: false)
     }
 
     /// The stretches during which a window was in front, within a range, in order.
@@ -2742,7 +2972,8 @@ actor Library {
                 json_extract(value, '$.title'), json_extract(value, '$.url'), json_extract(value, '$.displayID'),
                 span.startDate, span.endDate, source
             FROM \(near ? "spanTime CROSS JOIN span ON span.id = spanTime.id" : "span")
-            WHERE \(Self.isFrontWindow) AND span.startDate <= ?1 AND (span.endDate IS NULL OR span.endDate > ?2)
+            WHERE \(Self.isFrontWindow) AND span.startDate <= ?1
+                AND (span.endDate IS NULL OR span.endDate > ?2 OR (span.startDate = ?2 AND span.endDate = ?2))
                 \(near ? "AND spanTime.startDate <= ?1 AND spanTime.endDate >= ?2" : "")
             ORDER BY span.startDate, span.id
             """,
@@ -2807,21 +3038,58 @@ actor Library {
         return (try candidates("<=", order: "DESC"), try candidates(">=", order: "ASC"))
     }
 
-    func frame(id: Int64) throws -> FrameReference? {
+    func frame(id: Int64, on deviceID: Int64? = nil) throws -> FrameReference? {
         try database.query(
-            "SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins) WHERE frame.id = ?", [id], map: Self.frameReference
+            """
+            SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
+            WHERE frame.id = ?1 AND (?2 IS NULL OR window.deviceID IS NULL OR window.deviceID = ?2)
+            """, [id, deviceID], map: Self.frameReference
         ).first
     }
 
-    /// The starts of the local-time hours within a range that contain at least one frame.
+    /// The local hours with at least one recording. Probe the range indexes
+    /// once per hour instead of grouping every frame and input event in a month.
     func activeHours(from start: Date, to end: Date, timeZone: TimeZone = .current) throws -> [Date] {
-        // Frames are bucketed by local hour: shifting by the zone's offset first keeps
-        // zones that are not a whole number of hours from UTC on their own hour boundaries.
-        let offset = Double(timeZone.secondsFromGMT(for: start))
-        return try database.query(
-            "SELECT DISTINCT CAST((date + ?) / 3600 AS INTEGER) FROM frame WHERE date >= ? AND date < ? ORDER BY 1",
-            [offset, start, end]
-        ) { Date(timeIntervalSince1970: $0.double(0) * 3600 - offset) }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard start < end else { return [] }
+        var hour = calendar.startOfDay(for: start)
+        var hours: [Date] = []
+        var midnight = hour
+        while hour < end {
+            // The date picker starts its hours afresh at each local midnight.
+            if hour == midnight {
+                guard let day = calendar.dateInterval(of: .day, for: hour), day.end > hour else { break }
+                midnight = day.end
+            }
+            let next = min(hour + 3600, midnight)
+            let lower = max(start, hour), upper = min(end, next)
+            defer { hour = next }
+            guard lower < upper else { continue }
+            let sound = try soundBounds(at: lower)
+            if let open = sound.open, open < upper {
+                hours.append(hour)
+                continue
+            }
+            if try database.query(
+                """
+                SELECT 1 WHERE EXISTS(SELECT 1 FROM frame CROSS JOIN chunk ON chunk.id = frame.chunkID
+                    WHERE frame.date >= ?1 AND frame.date < ?2 AND chunk.isSealed = 1)
+                    OR EXISTS(SELECT 1 FROM event WHERE date >= ?1 AND date < ?2)
+                    OR EXISTS(SELECT 1 FROM marker WHERE date >= ?1 AND date < ?2)
+                    OR EXISTS(SELECT 1 FROM span WHERE startDate >= ?1 AND startDate < ?2
+                        AND (kind IN \(Self.recordedChanges) OR kind IN \(Self.recordedActivity)
+                            OR (\(Self.isFrontWindow))))
+                    OR EXISTS(SELECT 1 FROM spanTime CROSS JOIN span ON span.id = spanTime.id
+                        WHERE spanTime.startDate <= ?1 AND spanTime.endDate >= ?1
+                            AND span.startDate < ?1 AND (span.endDate IS NULL OR span.endDate > ?1)
+                            AND span.kind IN \(Self.recordedActivity))
+                    OR EXISTS(SELECT 1 FROM sound WHERE startDate >= ?3 AND startDate < ?2
+                        AND track != 'played' AND endDate > ?1)
+                """, [lower, upper, sound.from], map: { _ in true }
+            ).first == true { hours.append(hour) }
+        }
+        return hours
     }
 
     /// The date of the first frame at or after `date`, for jumping to a point in time that
@@ -3195,19 +3463,23 @@ actor Library {
         return merged
     }
 
-    /// The frame the timeline shows at each of the moments that this Mac recorded, by
-    /// moment: at a moment in a gap of the timeline (`TimelineLayout`) nothing was recorded,
-    /// and the moment has none. The timeline's own rule decides, over the front windows and
-    /// the stretches without recording around the moments.
+    /// A moment can have other recordings while it has no picture. Ask the
+    /// screen layout alone so that an event cannot bring back an older picture.
     func recordedFrames(at dates: [Date]) throws -> [Date: FrameReference] {
         guard let first = dates.min(), let last = dates.max() else { return [:] }
         let reach = TimelineLayout.gapThreshold
         let now = min(Date(), last.addingTimeInterval(reach))
         let start = first.addingTimeInterval(-reach)
-        let layout = try TimelineLayout.load(from: self, since: start, through: now, extending: nil)
+        let layout = try TimelineLayout.load(from: self, since: start, through: now, extending: nil, includeRecordedMoments: false)
         var frames: [Date: FrameReference] = [:]
-        for date in Set(dates) where date >= layout.start && date <= now && layout.gap(containing: layout.offset(for: date)) == nil {
-            frames[date] = try frame(at: date)
+        for date in Set(dates) where date <= now {
+            guard !layout.isEmpty, date >= layout.start else { continue }
+            let offset = layout.offset(for: date)
+            if let detached = layout.detachedFrame(at: offset) {
+                frames[date] = try frame(id: detached.id)
+            } else if layout.screenGap(containing: offset) == nil {
+                frames[date] = try frame(at: date)
+            }
         }
         return frames
     }
@@ -3227,6 +3499,17 @@ actor Library {
         )
         SELECT bundleID FROM recorded WHERE bundleID IS NOT NULL
         """
+    }
+
+    /// A still can outlive its window. It shows at its own instant only.
+    private func frame(exactlyAt date: Date, on deviceID: Int64? = nil) throws -> FrameReference? {
+        try database.query(
+            """
+            SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
+            WHERE frame.date = ?1 AND (?2 IS NULL OR window.deviceID IS NULL OR window.deviceID = ?2)
+            ORDER BY (chunk.displayID = \(Self.activeDisplay(at: "?1"))) DESC, frame.id DESC LIMIT 1
+            """, [date, deviceID], map: Self.frameReference
+        ).first
     }
 
     /// Every app the library has records of, by its bundle identifier as recorded: the
@@ -4152,20 +4435,29 @@ actor Library {
             (frame: row.isNull(0) ? nil : Self.frameReference(row), start: row.date(column),
              end: row.isNull(column + 1) ? now : row.date(column + 1), paused: row.bool(column + 2))
         }.first
-        guard let picture else { return (nil, nil) }
-        guard let frame = picture.frame else { return (nil, picture.start) }
-        // While the window is in front and no source reports a pause, there
-        // is no gap. Otherwise use the timeline itself, just around the match.
-        if date > picture.end || picture.paused {
-            let reach = TimelineLayout.gapThreshold
-            let lower = date - reach, upper = min(date + reach, now)
-            let layout = try TimelineLayout.load(from: self, since: lower, through: upper, extending: nil)
-            guard layout.start <= date else { return (nil, picture.end) }
-            if let gap = layout.gap(containing: layout.offset(for: date)) {
-                return (nil, layout.date(at: gap.lowerBound))
-            }
+        // Stay on the indexed lookup while recording in the active window.
+        if let picture, let frame = picture.frame, date <= picture.end, !picture.paused {
+            return (frame, max(frame.date, picture.start))
+        }
+        let layout = try screenLayout(around: date, through: now)
+        guard !layout.isEmpty, layout.start <= date, date <= layout.end else { return (nil, picture?.end) }
+        let offset = layout.offset(for: date)
+        if let detached = layout.detachedFrame(at: offset) {
+            return (try frame(id: detached.id, on: deviceID), detached.date)
+        }
+        if let gap = layout.screenGap(containing: offset) { return (nil, layout.clockDate(at: gap.lowerBound)) }
+        guard let picture, let frame = picture.frame else {
+            let exact = try self.frame(exactlyAt: date, on: deviceID)
+            return (exact, exact == nil ? picture?.start : date)
         }
         return (frame, max(frame.date, picture.start))
+    }
+
+    private func screenLayout(around date: Date, through now: Date) throws -> TimelineLayout {
+        let reach = TimelineLayout.gapThreshold
+        return try TimelineLayout.load(
+            from: self, since: date - reach, through: min(date + reach, now), extending: nil, includeRecordedMoments: false
+        )
     }
 
     private static let unrecordedKinds = StateReading.encoded(ActivityController.unrecordedKinds.sorted())
@@ -4686,7 +4978,7 @@ actor Library {
     /// Stores the row of a track's sound file that is about to be written, and returns it
     /// with the place of its file.
     func beginSound(_ track: SoundTrack, at startDate: Date) throws -> SoundRecord {
-        try change(commit: .atOnce) {
+        let sound = try change(commit: .atOnce) {
             try database.run("INSERT INTO soundFile (relativePath) VALUES ('')")
             let fileID = try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
             let relativePath = location.soundRelativePath(id: fileID, startDate: startDate)
@@ -4698,6 +4990,11 @@ actor Library {
             let id = try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
             return SoundRecord(id: id, track: track, relativePath: relativePath, startDate: startDate)
         }
+        if track != .played {
+            soundReach?.open[sound.id] = startDate
+            recordingChanged(from: startDate)
+        }
+        return sound
     }
 
     /// Notes that a sound file is complete on disk.
@@ -4706,6 +5003,11 @@ actor Library {
             try database.run("UPDATE sound SET endDate = MAX(?, startDate) WHERE id = ?", endDate, id)
             try database.run("UPDATE soundFile SET byteCount = ? WHERE id = (SELECT fileID FROM sound WHERE id = ?)", byteCount, id)
         }
+        if var reach = soundReach, let start = reach.open.removeValue(forKey: id) {
+            reach.length = max(reach.length, endDate.timeIntervalSince(start))
+            soundReach = reach
+        }
+        recordingChanged(from: endDate)
     }
 
     /// Recovery can outlive a deletion. Only a still unfinished sound at the same
@@ -4726,6 +5028,8 @@ actor Library {
     /// is in them (`fileToRemove`). Runs inside a change.
     private func deleteSounds(ids: [Int64]) throws {
         guard !ids.isEmpty else { return }
+        soundReach = nil
+        recordingChanged()
         let identifiers = Self.jsonArray(ids)
         let files = try database.query(
             """
@@ -4956,6 +5260,7 @@ actor Library {
     @discardableResult
     func insert(_ span: SpanRecord, text: TextReading? = nil, artwork: Artwork? = nil) throws -> Int64 {
         try change(scope: .from(span.startDate)) {
+            recordingChanged(from: span.startDate)
             var value = span.value
             if span.kind == SpanRecord.windowKind {
                 // A window's description is text like any other: it is stored as a reading,
@@ -4993,6 +5298,7 @@ actor Library {
     /// Ends a span. Its resolution becomes the coarser of its start's and its end's.
     func endSpan(id: Int64, at date: Date, resolution: TimeInterval) throws {
         try change(scope: .from(date)) {
+            recordingChanged(from: date)
             try database.run(
                 "UPDATE span SET endDate = MAX(?, startDate), resolution = MAX(resolution, ?) WHERE id = ? AND endDate IS NULL",
                 date, resolution, id
@@ -5002,6 +5308,7 @@ actor Library {
 
     func insert(_ event: EventRecord) throws {
         try change(scope: .none) {
+            recordingChanged(from: event.date)
             try database.run(
                 "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES (?, ?, ?, ?, ?, ?)",
                 event.kind, event.deviceID, event.date, event.identifier, event.value, event.source
@@ -5046,6 +5353,7 @@ actor Library {
         excludedApps: ExcludedApps = .none, application: ApplicationIdentity
     ) throws {
         try change(commit: .atOnce) {
+            recordingChanged()
             let checkpoint = try activityCheckpoint()
             // The first source read can suspend or fail after this run has opened spans.
             try setActivityCheckpoint(ActivityCheckpoint(date: date, resolution: ActivityRecorder.checkpointInterval))
@@ -5410,6 +5718,7 @@ actor Library {
     func store(_ batch: ImportBatch, revision: Int, beforeCommit: @Sendable () -> Void = {}) throws -> ImportBatch.Outcome {
         try importRevision.check(revision)
         return try change(importing: revision) {
+            recordingChanged()
             try database.run(
                 """
                 INSERT INTO importSegment (source, folder, name, deviceID, recordCount) VALUES (?, ?, ?, ?, 0)
@@ -5859,6 +6168,7 @@ actor Library {
         let resume = cut?.date == pauses.ongoingSince ? nil : cut
         guard resume != nil || !boundaries.isEmpty || !pauses.ended.isEmpty || pauses.ongoingSince != nil else { return }
         try change(importing: revision) {
+            recordingChanged()
             var touched: [Int64] = []
             if let resume {
                 for id in resume.spans {
@@ -6181,14 +6491,61 @@ actor Library {
 
     // MARK: Moments
 
+    /// Away from the timeline there is no labeled older picture to rely on.
+    /// Require either an exact frame or one from this window, on its display,
+    /// with uninterrupted screen recording from the frame to the moment.
+    private func recordedPicture(at date: Date) throws -> FrameReference? {
+        if let exact = try frame(exactlyAt: date) { return exact }
+        guard let active = try frontWindows(from: date, to: date).last else {
+            let layout = try screenLayout(around: date, through: Date())
+            guard layout.start <= date, date <= layout.end, let detached = layout.detachedFrame(at: layout.offset(for: date)) else { return nil }
+            return try frame(id: detached.id)
+        }
+        guard let picture = try database.query(
+            """
+            SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
+            WHERE frame.date BETWEEN ?1 AND ?2 AND chunk.displayID = ?3
+            ORDER BY frame.date DESC LIMIT 1
+            """, [active.startDate, date, Int64(active.displayID)], map: Self.frameReference
+        ).first else { return nil }
+        let interruptions = try spans(from: picture.date, to: date, kinds: ActivityController.unrecordedKinds)
+        return interruptions.contains(where: ActivityController.isUnrecorded) ? nil : picture
+    }
+
+    /// A recording interrupted at a picture can close its window at the same
+    /// instant. Recover that picture's own window without moving the moment
+    /// back in time or displacing a new window that opened then.
+    private func momentSpans(at date: Date, picture: FrameReference?) throws -> [SpanRecord] {
+        let candidates = try spans(from: date, to: date)
+        guard let picture, picture.date.timeIntervalSince1970 == date.timeIntervalSince1970 else { return candidates }
+        var spans = candidates.filter { $0.holds(date, pictureAt: picture.date) }
+        guard spans.count < candidates.count, !spans.contains(where: { $0.frontWindowValue != nil }) else { return spans }
+        if let window = try database.query(
+            """
+            SELECT \(Self.spanColumns(of: "span")) FROM frame JOIN span ON span.id = frame.windowSpanID
+            WHERE frame.id = ? AND span.endDate = frame.date AND \(Self.isFrontWindow)
+            """,
+            [picture.id], map: Self.spanRecord
+        ).first {
+            let index = spans.firstIndex { ($0.startDate, $0.id) > (window.startDate, window.id) } ?? spans.endIndex
+            spans.insert(window, at: index)
+        }
+        return spans
+    }
+
+    func moment(at date: Date, reach: TimeInterval = 30) throws -> MomentRecord {
+        try moment(at: date, reach: reach, showing: recordedPicture(at: date))
+    }
+
     /// Everything held about a moment: the frame the timeline shows for it, the spans
     /// that held then, the text of the window in front, and the events and markers from
     /// `reach` before it to `reach` after it.
     /// - Parameter displayedFrame: The picture already selected by the timeline. A final
     ///   frame can be stamped at the exclusive end of the window it shows.
-    func moment(at date: Date, reach: TimeInterval = 30, showing displayedFrame: FrameReference? = nil) throws -> MomentRecord {
+    ///   An explicit nil means that the timeline shows no picture.
+    func moment(at date: Date, reach: TimeInterval = 30, showing displayedFrame: FrameReference?) throws -> MomentRecord {
         var frame: MomentRecord.Frame?
-        if let reference = try displayedFrame ?? self.frame(at: date) {
+        if let reference = displayedFrame {
             frame = try database.query(
                 """
                 SELECT chunk.displayID, chunk.width, chunk.height, frame.textState, frame.readingID
@@ -6205,7 +6562,7 @@ actor Library {
                 )
             }
         }
-        let spans = try spans(from: date, to: date)
+        let spans = try momentSpans(at: date, picture: frame?.reference)
         var windowText: MomentRecord.WindowText?
         if let span = spans.last(where: { $0.kind == WindowContentSource.kind }),
            let value = try? JSONDecoder().decode(WindowContentValue.self, from: Data(span.value.utf8)),
@@ -6234,11 +6591,7 @@ actor Library {
             return MomentRecord.Speech(span: span, track: span.identifier.flatMap { SoundTrack(kind: $0, bundleID: value.bundleID) }, text: text)
         }
         // The site the window in front showed.
-        let address = spans.lazy.compactMap { span -> String? in
-            guard span.kind == SpanRecord.windowKind,
-                  let value = try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)), value.isFront else { return nil }
-            return value.url
-        }.first
+        let address = spans.lazy.compactMap { $0.frontWindowValue?.url }.first
         let site = try address.flatMap(SiteRecord.host(of:)).flatMap { try self.site(host: $0) }
         // What happened at one moment, and what the system reported of a stretch around it
         // without a length that reaches the moment.
@@ -6285,6 +6638,7 @@ actor Library {
         do {
             try commit(checkpointIfDue: false)
             let counts = try change {
+                recordingChanged()
                 let counts: RecordingsDeletion.Counts
                 if let cutoff { counts = try deleteRows(before: cutoff) } else { counts = try deleteAllRows() }
                 try noteOrphanedRows()
@@ -6900,6 +7254,7 @@ actor Library {
         let path = location.pathInLibrary(ofChunk: chunk.relativePath)
         guard !kept.isEmpty else {
             try change(commit: .atOnce) {
+                recordingChanged()
                 guard try chunkOfApps(chunk.id, apps: apps) == chunk else { throw ChunkChangedError() }
                 try database.run("DELETE FROM frame WHERE chunkID = ?", chunk.id)
                 try database.run("DELETE FROM chunk WHERE id = ?", chunk.id)
@@ -6924,6 +7279,7 @@ actor Library {
                 // A library closed meanwhile may have given its folder to another, which removed
                 // the new file as one that no row names.
                 guard !isClosed else { throw LibraryClosedError() }
+                recordingChanged()
                 guard try chunkOfApps(chunk.id, apps: apps) == chunk else { throw ChunkChangedError() }
                 try database.run("DELETE FROM frame WHERE id IN (SELECT value FROM json_each(?))", Self.jsonArray(Array(chunk.deleted)))
                 for (index, frame) in kept.enumerated() where frame.index != index {
@@ -6949,6 +7305,7 @@ actor Library {
     private func deleteRecords(ofApps apps: String) throws -> RecordingsDeletion.Counts {
         importRevision.invalidate()
         return try change(commit: .atOnce) {
+            recordingChanged()
             // A frame of another display than the app's window, taken while that window was in
             // front, shows other apps. It points to no window from now on, as a frame taken
             // while an excluded app is in front does, and its text is in no document.
@@ -7182,6 +7539,7 @@ actor Library {
     private func deleteAllRows() throws -> RecordingsDeletion.Counts {
         try noteEntryRemoval()
         for path in try RecordingFileRemoval(database: database, location: location).namedFiles() { try noteRemoval(ofFileAt: path) }
+        soundReach = nil
         var deleted = RecordingsDeletion.Counts()
         try database.run("DELETE FROM property WHERE name IN ('activityCheckpoint', ?)", Self.cutStatesProperty)
         // What outside sources reported of the time before now is not read again: the

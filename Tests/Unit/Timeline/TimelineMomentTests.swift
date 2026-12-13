@@ -215,10 +215,62 @@ import Testing
         #expect(MomentDescription(second).header.title == "Window 2")
     }
 
+    /// A short interruption keeps the final picture on screen. It has a label
+    /// only after its own instant, even when both share the same timestamp.
+    @Test(.timeLimit(.minutes(1))) func aShortInterruptionDoesNotClaimThePictureAtEitherEdge() async throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let overlay = try await makeOverlay([
+            Recorded(secondsAgo: 700), Recorded(secondsAgo: 400.125),
+            Recorded(secondsAgo: 390, window: 2), Recorded(secondsAgo: 5, window: 2),
+        ], wallTime: { now }, endsAtLastFrame: true)
+        defer { overlay.close() }
+        let last = now - 400.125, next = now - 390
+        let gap = try await overlay.library.insert(SpanRecord(
+            kind: SpanRecord.unavailableKind, deviceID: 1, startDate: last, endDate: next, resolution: 0,
+            identifier: ActivityRecorder.logIdentifier, value: StateReading.encoded(ActivityRecorder.NotRunningValue(application: .current)),
+            source: "test"
+        ))
+        let controller = overlay.controller
+        await controller.prepare(on: nil, opening: .moment(last))
+        let label = try #require(overlay.views.compactMap { $0 as? PictureLabel }.first)
+        #expect(overlay.strip.layout.screenGaps.isEmpty)
+        #expect(controller.shownPicture?.frame.date == last)
+        #expect(label.shown == nil)
+        let final = try await controller.momentInfo(at: last)
+        #expect(final.date == last)
+        #expect(final.unavailableSources.isEmpty)
+        #expect(MomentDescription(final).header.title == "Window 1")
+
+        let inside = last + 0.125
+        controller.show(inside)
+        await controller.settle()
+        #expect(controller.shownPicture?.frame.date == last)
+        let info = try await controller.momentInfo(at: inside)
+        #expect(info.unavailableSources.map(\.id) == [gap])
+        #expect(info.windows.isEmpty)
+        #expect(label.shown?.text == "\(LocalizedText.appName) was not running")
+        #expect(label.shown?.text == MomentDescription(info).headline?.text)
+
+        controller.show(next)
+        await controller.settle()
+        #expect(controller.shownPicture?.frame.date == next)
+        #expect(label.shown == nil)
+        let resumed = try await controller.momentInfo(at: next)
+        #expect(resumed.unavailableSources.isEmpty)
+        #expect(MomentDescription(resumed).header.title == "Window 2")
+
+        try await overlay.library.insert(frontWindow(
+            id: 10, bundleID: "com.example.new", appName: "New", windowTitle: "New window", url: nil,
+            displayID: 1, startDate: last, endDate: next
+        ))
+        let changed = try await overlay.library.moment(at: last)
+        #expect(changed.windows.map { $0.span.id } == [10])
+    }
+
     /// The clock at the edge is halfway between ticks. Its marker belongs to the
     /// last recorded instant but colors the very tick the playhead raises there.
     @Test(.timeLimit(.minutes(1))) func aMarkerAtAHalfStepPauseEdgeColorsOnlyThePlayheadTick() async throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000.5)
+        let now = Date(timeIntervalSince1970: 1_700_000_000.5)
         let overlay = try await makeOverlay([
             Recorded(secondsAgo: 1800), Recorded(secondsAgo: 750),
             Recorded(secondsAgo: 120, window: 2), Recorded(secondsAgo: 5, window: 2),
@@ -254,7 +306,7 @@ import Testing
     /// The nearest tick may still be beyond the visible scale. As the clock
     /// reaches it the marker and the playhead move onto that tick together.
     @Test(.timeLimit(.minutes(1))) func aMarkerAtNowUsesOnlyVisibleTicks() async throws {
-        let second = Date(timeIntervalSince1970: 1_800_000_000)
+        let second = Date(timeIntervalSince1970: 1_700_000_000)
         let overlay = try await makeOverlay([
             Recorded(secondsAgo: 1800), Recorded(secondsAgo: 5)
         ], system: .test(clock: TestClock()), wallTime: { second + 0.95 })
@@ -288,6 +340,77 @@ import Testing
         #expect(strip.layout.spans.map(\.appName) == ["App 1", "App 2"])
         #expect(strip.layout.gap(containing: strip.playheadOffset) != nil)
         #expect(abs(strip.layout.date(at: strip.playheadOffset).timeIntervalSince(date)) < 0.001)
+    }
+
+    /// A marker in an otherwise empty library has a time and a caption even
+    /// though there was never a picture to load.
+    @Test(.timeLimit(.minutes(1))) func markersAloneHaveAPlaceOnTheTimeline() async throws {
+        let overlay = try await makeOverlay([], wallTime: { Date(timeIntervalSince1970: 1_700_000_000) })
+        defer { overlay.close() }
+        let start = overlay.date(secondsAgo: 900)
+        let point = start + 450.125
+        try await overlay.library.addMarker(at: start)
+        try await overlay.library.addMarker(at: point)
+        let controller = overlay.controller, strip = overlay.strip
+        await controller.prepare(on: nil, opening: .moment(start))
+        #expect(strip.layout.start == start)
+        #expect(strip.layout.gaps.count == 2)
+        #expect(controller.shownPicture == nil)
+        #expect(overlay.views.compactMap { $0 as? PauseView }.filter { $0.alphaValue > 0 }.count == 1)
+        let caption = try #require(overlay.views.compactMap { $0 as? PauseView }.first { $0.alphaValue > 0 })
+        #expect(caption.alphaValue == 1)
+        #expect(caption.descendants(ofType: NSTextField.self).contains { $0.stringValue == PauseView.noScreenRecordingTitle })
+        strip.skip(to: strip.layout.nearestRecordedOffset(to: 400))
+        await controller.settle()
+        #expect(strip.layout.date(at: strip.playheadOffset) == point)
+        #expect((strip.accessibilityValue() as? String)?.hasSuffix(", marker, No Screen Recording") == true)
+        await controller.refreshPresent(at: strip.layout.end + 10)
+        #expect(strip.layout.date(at: strip.playheadOffset) == point)
+        #expect(try await controller.momentInfo(at: point).frame == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRecentEventCanBeSelectedJustBeforeNow() async throws {
+        let overlay = try await makeOverlay([], wallTime: { Date(timeIntervalSince1970: 1_700_000_000) })
+        defer { overlay.close() }
+        let date = overlay.date(secondsAgo: 0.125)
+        try await overlay.library.addMarker(at: date)
+        await overlay.controller.prepare(on: nil, opening: .moment(date))
+        #expect(overlay.timeButton.title != "Now")
+        #expect(overlay.button("Get Info")?.isEnabled == true)
+        await overlay.controller.refreshPresent(at: overlay.recordedAt + 1)
+        #expect(overlay.strip.layout.date(at: overlay.strip.playheadOffset) == date)
+        overlay.strip.skip(to: overlay.strip.layout.duration)
+        #expect(overlay.timeButton.title == "Now")
+    }
+
+    /// An audio clip in a long screen pause interrupts the jump in both directions.
+    /// Get Info must not inherit the window at the edge of the pause.
+    @Test(.timeLimit(.minutes(1))) func audioInsideAScreenPauseCanBeSelected() async throws {
+        let overlay = try await makeOverlay(
+            [Recorded(secondsAgo: 1400), Recorded(secondsAgo: 5, window: 2)],
+            wallTime: { Date(timeIntervalSince1970: 1_700_000_000) }
+        )
+        defer { overlay.close() }
+        let start = overlay.date(secondsAgo: 850), end = start + 120
+        let sound = try await overlay.library.beginSound(.microphone, at: start)
+        try await overlay.library.endSound(id: sound.id, at: end, byteCount: 120)
+        let controller = overlay.controller, strip = overlay.strip
+        let time = start + 37
+        await controller.prepare(on: nil, opening: .moment(time))
+        #expect(strip.layout.gaps.count == 2)
+        #expect(strip.layout.gap(containing: strip.playheadOffset) == nil)
+        #expect(strip.layout.screenGap(containing: strip.playheadOffset) != nil)
+        #expect(strip.layout.date(at: strip.playheadOffset) == time)
+        #expect((strip.accessibilityValue() as? String)?.hasSuffix(", No Screen Recording") == true)
+        #expect(controller.shownPicture == nil)
+        #expect(try await controller.momentInfo(at: time).frame == nil)
+        controller.show(end + 250)
+        await controller.settle()
+        #expect((strip.accessibilityValue() as? String)?.hasSuffix(", No Screen Recording") == true)
+        strip.settleOutOfPause()
+        await controller.settle()
+        #expect(strip.layout.date(at: strip.playheadOffset) == Library.lastMoment(before: end))
+        #expect((strip.accessibilityValue() as? String)?.hasSuffix(", No Screen Recording") == true)
     }
 
     /// In the middle of a pause the frame at its edge lies behind the pause's picture; it is
@@ -407,7 +530,7 @@ import Testing
         ))
         let strip = overlay.strip
         await overlay.controller.refreshPresent(at: start + 30)
-        #expect(strip.layout.unrecorded(at: start + 15).map(\.id) == [pause])
+        #expect(strip.layout.unrecorded(at: start + 15, pictureAt: nil).map(\.id) == [pause])
         await overlay.controller.refreshPresent(at: start + TimelineLayout.gapThreshold)
         #expect(strip.layout.gaps.last == strip.layout.offset(for: start)...strip.layout.duration)
         let end = start + 420
@@ -681,7 +804,7 @@ import Testing
         // The middle of the pause (scrolling would jump across it).
         overlay.controller.show(overlay.date(secondsAgo: 600))
         await overlay.controller.settle()
-        #expect((strip.accessibilityValue() as? String)?.hasSuffix(", No Recording") == true)
+        #expect((strip.accessibilityValue() as? String)?.hasSuffix(", No Screen Recording") == true)
 
         // 1920 points at 8 points a second.
         let slider = try #require(overlay.views.compactMap { $0 as? NSSlider }.first)

@@ -20,9 +20,11 @@ final class PauseView: NSView {
     /// Holds the layers, under the caption.
     private let pictureView = NSView()
     private let theater = Theater()
-    private let titleLabel = NSTextField(labelWithString: PauseView.noRecordingTitle)
-    /// What is said of a stretch of the timeline where nothing was recorded.
-    static var noRecordingTitle: String { String(localized: "No Recording", comment: "Over a stretch of the timeline where nothing was recorded.") }
+    private let titleLabel = NSTextField(labelWithString: PauseView.noScreenRecordingTitle)
+    static var noScreenRecordingTitle: String {
+        String(localized: "No Screen Recording", comment: "Over a break in screen recording, whether or not another source was recorded.")
+    }
+    private var captionSeconds: TimeInterval?
     private let durationLabel = NSTextField(labelWithString: "")
 
     /// The dimming in the middle of the pause, from its length.
@@ -45,6 +47,8 @@ final class PauseView: NSView {
         pictureView.wantsLayer = true
         pictureView.frame = bounds
         pictureView.layer?.masksToBounds = true
+        // A library containing only sound or activity has no pictures to blur.
+        pictureView.layer?.backgroundColor = NSColor.black.cgColor
         addSubview(pictureView)
         // The pictures are dark whatever was on the screen.
         appearance = NSAppearance(named: .darkAqua)
@@ -93,17 +97,26 @@ final class PauseView: NSView {
 
     /// A pause still in progress grows without changing the pictures behind it.
     func updateDuration(_ duration: TimeInterval) {
-        durationLabel.stringValue = Duration.seconds(max(duration.rounded(), 60))
-            .formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 2))
         // From four minutes, the shortest pause, to a day and longer.
         let length = log(max(duration, 240) / 240) / log(86400 / 240)
         deepestDimming = 0.45 + 0.2 * CGFloat(min(length, 1))
         update()
+        // A marker or a sound can divide navigation without dividing the screen break.
+        let seconds = duration.rounded()
+        guard seconds != captionSeconds else { return }
+        if captionSeconds == nil { titleLabel.stringValue = Self.noScreenRecordingTitle }
+        captionSeconds = seconds
+        durationLabel.isHidden = seconds < 1
+        let elapsed = Duration.seconds(seconds)
+        durationLabel.stringValue = seconds < 60
+            ? elapsed.formatted(.units(allowed: [.seconds], width: .wide))
+            : elapsed.formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 2))
     }
 
     /// Sets a notice about something that cannot be shown, over the blurred pictures of
     /// what lies on either side of it, blended evenly.
     func show(title: String, detail: String = "", before: CGImage?, after: CGImage?) {
+        captionSeconds = nil
         titleLabel.stringValue = title
         durationLabel.stringValue = detail
         durationLabel.isHidden = detail.isEmpty

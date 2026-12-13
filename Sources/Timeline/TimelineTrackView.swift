@@ -39,7 +39,7 @@ final class TimelineTrackView: NSView {
                     raisedView.needsDisplay = true
                 }
             }
-            if layout.gaps.last?.upperBound != layout.duration { extendLastBar() }
+            if layout.screenGaps.last?.upperBound != layout.duration { extendLastBar() }
         }
     }
     var pointsPerSecond: CGFloat = 8 { didSet { invalidateContent() } }
@@ -416,7 +416,7 @@ final class TimelineTrackView: NSView {
             return contentX(for: (scale.momentTick(for: date, on: layout) ?? date).timeIntervalSince(layout.start))
         }
         // Only edges near the content can change anything in it.
-        let pauses = layout.gaps.filter { $0.lowerBound <= range.upperBound + reach && $0.upperBound >= range.lowerBound - reach }
+        let pauses = layout.screenGaps.filter { $0.lowerBound <= range.upperBound + reach && $0.upperBound >= range.lowerBound - reach }
         // The sessions are in order and do not overlap, so those in the content are one run.
         let spans = layout.spans
         let first = Self.partitionPoint(of: spans) { $0.offset + $0.duration < range.lowerBound - reach }

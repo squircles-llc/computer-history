@@ -296,10 +296,13 @@ final class DateJumpViewController: NSViewController {
         let selectedDay = calendar.startOfDay(for: selectedDate)
         let selectedRange = (selectedDay, calendar.date(byAdding: .day, value: 1, to: selectedDay) ?? selectedDay)
         let timeZone = calendar.timeZone
+        // Hour queries exclude their end. Include a recording at the exact
+        // moment the picker opened, even when it starts a new hour.
+        let limit = Date(timeIntervalSince1970: now.timeIntervalSince1970.nextUp)
         loadTask = Task {
             var hours: Set<Date> = []
             for range in [gridRange, selectedRange] {
-                hours.formUnion((try? await library.activeHours(from: range.0, to: range.1, timeZone: timeZone)) ?? [])
+                hours.formUnion((try? await library.activeHours(from: range.0, to: min(range.1, limit), timeZone: timeZone)) ?? [])
             }
             guard !Task.isCancelled else { return }
             let isFirstLoad = activeHours.isEmpty

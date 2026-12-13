@@ -24,12 +24,10 @@ import Testing
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library-\(UUID().uuidString)")))
         let start = try #require(dates.min())
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
-        try await library.insert(frontWindow(
-            id: 1, bundleID: "a", appName: "A", windowTitle: nil, url: nil, displayID: 1, startDate: start, endDate: start
-        ))
         for (index, date) in dates.sorted().enumerated() {
-            try await library.insert(FrameRecord(id: Int64(index + 1), date: date, chunkID: 1, chunkIndex: index, windowSpanID: 1))
+            try await library.insert(FrameRecord(id: Int64(index + 1), date: date, chunkID: 1, chunkIndex: index, windowSpanID: nil))
         }
+        try await library.sealChunk(id: 1, frameCount: dates.count, byteCount: 30)
         return library
     }
 
@@ -113,6 +111,19 @@ import Testing
         eighth.sendAction(eighth.action, to: eighth.target)
         #expect(picker.jumps == [Self.date(3, 8, 16)])
         #expect(picker.hourButtons.count == 23)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMarkerAtThePresentCountsButLaterRecordingsDoNot() async throws {
+        let now = Self.date(12, 3, 14)
+        let library = try await makeLibrary(frames: [Self.date(12, 3, 9, 30), Self.date(12, 3, 15, 30)])
+        try await library.addMarker(at: now)
+        let picker = makePicker(library: library, date: now, now: now)
+        try await waitForRecordings(picker)
+        let hours = picker.hourButtons
+        #expect(hours.indices.filter { hours[$0].isEnabled } == [9, 14])
+        let markerHour = try #require(hours.last { $0.isEnabled })
+        markerHour.sendAction(markerHour.action, to: markerHour.target)
+        #expect(picker.jumps == [now])
     }
 
     /// Every day, hour and chevron takes the keyboard's focus; a day is read out as its full

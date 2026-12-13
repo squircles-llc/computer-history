@@ -18,13 +18,13 @@ final class ActivityController {
         SpanRecord.unavailableKind, SessionStateSource.asleepKind, SessionStateSource.displaysAsleepKind,
     ]
 
-    /// Whether a span of one of `unrecordedKinds` is a stretch without pictures. Of the
+    /// Whether a span is a stretch without pictures. Of the
     /// sources that were not available, only the screen and the whole log take the pictures
     /// with them: without the Accessibility permission, or without sound, the screen is
     /// still recorded.
     nonisolated static func isUnrecorded(_ span: SpanRecord) -> Bool {
-        span.kind != SpanRecord.unavailableKind
-            || span.identifier == Permission.screenRecording.identifier || span.identifier == ActivityRecorder.logIdentifier
+        guard span.kind == SpanRecord.unavailableKind else { return unrecordedKinds.contains(span.kind) }
+        return span.identifier == Permission.screenRecording.identifier || span.identifier == ActivityRecorder.logIdentifier
     }
 
     private nonisolated struct ApplicationValue: Encodable {

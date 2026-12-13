@@ -41,6 +41,22 @@ nonisolated struct SpanRecord: Sendable, Equatable, Identifiable {
     /// never changes, whatever becomes of the row's identifier in later versions of the library.
     /// It begins with the time it was made at, so that the index of spans by it grows at its end.
     var uuid = UUID.timeOrdered()
+
+    var frontWindowValue: WindowValue? {
+        guard kind == Self.windowKind,
+              let value = try? JSONDecoder().decode(WindowValue.self, from: Data(self.value.utf8)), value.isFront else { return nil }
+        return value
+    }
+
+    /// A span holds its start and excludes its end. After an interrupted run the
+    /// break can start at its last picture. That instant belongs to the picture.
+    /// Compare in the same units as the stored dates and the timeline ruler.
+    func holds(_ date: Date, pictureAt pictureDate: Date?) -> Bool {
+        let time = date.timeIntervalSince1970
+        let start = startDate.timeIntervalSince1970
+        guard start <= time, time < (endDate?.timeIntervalSince1970 ?? .infinity) else { return false }
+        return time != start || pictureDate?.timeIntervalSince1970 != time || !ActivityController.isUnrecorded(self)
+    }
 }
 
 /// Something that happened at one moment and has no duration.

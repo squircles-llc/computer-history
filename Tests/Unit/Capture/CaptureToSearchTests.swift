@@ -304,13 +304,11 @@ import Testing
         func time(_ hour: Int, _ minute: Int) -> Date { day.addingTimeInterval(Double(hour * 3600 + minute * 60)) }
 
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: day))
-        try await library.insert(frontWindow(
-            id: 1, bundleID: "a", appName: "A", windowTitle: nil, url: nil, displayID: 1, startDate: day, endDate: day
-        ))
         for (id, date) in [(1, time(9, 5)), (2, time(9, 55)), (3, time(14, 0))] {
-            let frame = FrameRecord(id: Int64(id), date: date, chunkID: 1, chunkIndex: id - 1, windowSpanID: 1)
+            let frame = FrameRecord(id: Int64(id), date: date, chunkID: 1, chunkIndex: id - 1, windowSpanID: nil)
             try await library.insert(frame)
         }
+        try await library.sealChunk(id: 1, frameCount: 3, byteCount: 30)
 
         let hours = try await library.activeHours(from: day, to: day.addingTimeInterval(86_400), timeZone: zone)
         #expect(hours == [time(9, 0), time(14, 0)])

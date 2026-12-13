@@ -86136,265 +86136,265 @@
         }
       }
     },
-    "No Recording" : {
-      "comment" : "Over a stretch of the timeline where nothing was recorded.",
+    "No Screen Recording" : {
+      "comment" : "Over a break in screen recording, whether or not another source was recorded.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "لا يوجد تسجيل"
+            "value" : "لا يوجد تسجيل للشاشة"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sense gravació"
+            "value" : "Sense gravació de pantalla"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Žádný záznam"
+            "value" : "Žádný záznam obrazovky"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ingen optagelse"
+            "value" : "Ingen skærmoptagelse"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Keine Aufnahme"
+            "value" : "Keine Bildschirmaufnahme"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Χωρίς εγγραφή"
+            "value" : "Χωρίς εγγραφή οθόνης"
           }
         },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No Recording"
+            "value" : "No Screen Recording"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No Recording"
+            "value" : "No Screen Recording"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No Recording"
+            "value" : "No Screen Recording"
           }
         },
         "en-IN" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No Recording"
+            "value" : "No Screen Recording"
           }
         },
         "en-PH" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No Recording"
+            "value" : "No Screen Recording"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sin grabación"
+            "value" : "Sin grabación de pantalla"
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sin grabación"
+            "value" : "Sin grabación de pantalla"
           }
         },
         "es-US" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sin grabación"
+            "value" : "Sin grabación de pantalla"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ei tallennetta"
+            "value" : "Ei näyttötallennetta"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Aucun enregistrement"
+            "value" : "Aucun enregistrement de l’écran"
           }
         },
         "fr-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Aucun enregistrement"
+            "value" : "Aucun enregistrement de l’écran"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "אין הקלטה"
+            "value" : "אין הקלטת מסך"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "कोई रिकॉर्डिंग नहीं"
+            "value" : "कोई स्क्रीन रिकॉर्डिंग नहीं"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nema snimke"
+            "value" : "Nema snimke zaslona"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nincs felvétel"
+            "value" : "Nincs képernyőfelvétel"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tidak Ada Rekaman"
+            "value" : "Tidak Ada Rekaman Layar"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nessuna registrazione"
+            "value" : "Nessuna registrazione dello schermo"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "記録なし"
+            "value" : "画面収録なし"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "기록 없음"
+            "value" : "화면 기록 없음"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tiada Rakaman"
+            "value" : "Tiada Rakaman Skrin"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ingen opptak"
+            "value" : "Ingen skjermopptak"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Geen opname"
+            "value" : "Geen schermopname"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Brak nagrania"
+            "value" : "Brak nagrania z ekranu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sem Gravação"
+            "value" : "Sem Gravação de Tela"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sem gravação"
+            "value" : "Sem gravação do ecrã"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nicio înregistrare"
+            "value" : "Nicio înregistrare de ecran"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Нет записи"
+            "value" : "Нет записи экрана"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Žiadna nahrávka"
+            "value" : "Žiadny záznam obrazovky"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ni posnetka"
+            "value" : "Ni videoposnetka zaslona"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ingen inspelning"
+            "value" : "Ingen skärminspelning"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ไม่มีการบันทึก"
+            "value" : "ไม่มีการบันทึกหน้าจอ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Kayıt Yok"
+            "value" : "Ekran Kaydı Yok"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Немає запису"
+            "value" : "Немає запису екрана"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Không có bản ghi"
+            "value" : "Không có bản ghi màn hình"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "未录制"
+            "value" : "未录制屏幕"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "沒有錄製內容"
+            "value" : "沒有螢幕錄影"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "沒有錄製內容"
+            "value" : "沒有螢幕錄製"
           }
         }
       }

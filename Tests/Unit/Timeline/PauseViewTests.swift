@@ -21,6 +21,24 @@ import Testing
         #expect(blurred.width == 480 && blurred.height == 300)
     }
 
+    @Test func aStopDoesNotDivideTheScreenBreaksCaption() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let marker = start + 35_040
+        let layout = TimelineLayout(windows: [], recorded: [start...start, marker...marker], now: start + 35_640)
+        let view = PauseView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), motion: .test)
+        let caption = try #require(view.subviews.compactMap { $0 as? NSStackView }.first)
+        for cinema in [false, true] {
+            view.configureTheater(enabled: cinema, controlsInset: 120, animated: false)
+            for offset in [35_020.0, 35_040, 35_060] {
+                let gap = try #require(layout.screenGap(containing: offset))
+                #expect(layout.hasRecording(at: offset) == (offset == 35_040))
+                view.show(before: nil, after: nil, duration: gap.upperBound - gap.lowerBound)
+                let labels = caption.arrangedSubviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
+                #expect(labels.map(\.stringValue) == ["No Screen Recording", "9 hours, 54 minutes"])
+            }
+        }
+    }
+
     @Test func aTheaterPauseKeepsItsCaptionAboveTheControlsAfterResizing() throws {
         let view = PauseView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), motion: .test)
         view.configureTheater(enabled: true, controlsInset: 120, animated: false)

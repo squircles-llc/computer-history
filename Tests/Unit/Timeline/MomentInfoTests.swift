@@ -1557,7 +1557,9 @@ import Testing
         try await library.sealChunk(id: 1, frameCount: 1, byteCount: 10)
         let sound = try await library.beginSound(.system, at: date(80))
         try await library.endSound(id: sound.id, at: date(130), byteCount: 1000)
-        let details = MomentDescription(try await library.moment(at: date(100)))
+        // This picture has no window to say how long it lasted.
+        #expect(try await library.moment(at: date(100)).frame == nil)
+        let details = MomentDescription(try await library.moment(at: date(97)))
         #expect(details.quotes.isEmpty && details.speechNote == "Not transcribed yet")
         #expect(details.texts.map(\.value) == ["Not read for search yet"])
         #expect(details.groups.map(\.kind).prefix(2) == [.said, .text])
