@@ -59,6 +59,24 @@ import VisionKit
         #expect(reader.count == 1)
     }
 
+    /// VisionKit needs a reading with text to lay out a highlight. The choice is kept
+    /// while a picture is being read, even when its reading finds no text.
+    @Test(.timeLimit(.minutes(1))) func anEmptyTextLayerIsNeverAskedToHighlight() async throws {
+        let clock = TestClock()
+        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 200), clock: clock) { _ in nil }
+        view.show(picture("Waiting"))
+        view.resumeAnalysis()
+        let layer = try #require(view.subviews.compactMap { $0 as? ImageAnalysisOverlayView }.first)
+        view.isSelectableTextHighlighted = true
+        #expect(view.isTextPending && !layer.selectableItemsHighlighted)
+        await clock.advance(by: FrameView.readingDelay)
+        await view.settled()
+        #expect(view.isSelectableTextHighlighted && view.readingResult == .noText)
+        view.isSelectableTextHighlighted = false
+        view.isSelectableTextHighlighted = true
+        #expect(!layer.selectableItemsHighlighted)
+    }
+
     /// The text of the picture shown is on its way from the moment the picture is shown, or
     /// the overlay opens on it, until its reading ends, also with nothing found; another
     /// picture shown in that time keeps it so without a word.

@@ -68,7 +68,13 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// Whether all the selectable text in the frame is highlighted, to show what can be
     /// selected. It stays on from frame to frame until turned off.
     var isSelectableTextHighlighted = false {
-        didSet { for overlay in textOverlays { overlay.selectableItemsHighlighted = isSelectableTextHighlighted } }
+        didSet {
+            // Without an analysis VisionKit has no picture size to place the highlight
+            // by. Each part takes the current choice when it receives text.
+            for overlay in textOverlays where overlay.analysis != nil {
+                overlay.selectableItemsHighlighted = isSelectableTextHighlighted
+            }
+        }
     }
 
     /// How long a picture is shown before its text is read: a picture passed over while the
