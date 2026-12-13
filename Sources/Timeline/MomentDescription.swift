@@ -868,7 +868,7 @@ struct MomentDescription: Equatable {
     }
 
     /// Why the screen was not recorded, from the spans that say so at a moment
-    /// (`ActivityController.isUnrecorded`), in the words of the info: the reason that covers
+    /// (`ActivityController.isUnrecorded`). Use the reason that covers
     /// the most, that nothing was recorded before that the Mac slept, that the Mac slept before
     /// that its displays did, and that before that the screen alone was not available.
     static func notRecordedLine(for spans: [SpanRecord]) -> NotRecordedLine? {
@@ -907,7 +907,7 @@ struct MomentDescription: Equatable {
         case "permissionMissing":
             String(localized: "Screen not allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)", comment: "Why the screen was not recorded at a moment: the app was not allowed to record it. The placeholder is the name of System Settings' Privacy & Security, or of System Settings.")
         case "captureFailed": String(localized: "Screen could not be captured", comment: "Why the screen was not recorded at a moment.")
-        case RecordingSwitch.turnedOffReason: String(localized: "Screen turned off", comment: "Why the screen was not recorded at a moment: the user had turned off recording the screen, in the app's menu or Settings.")
+        case RecordingSwitch.turnedOffReason: screenRecordingWasOff
         default: LocalizedText.facts([sourceName(Permission.screenRecording.identifier), reasonText(reason, of: Permission.screenRecording.identifier)])
         }
     }
@@ -954,6 +954,10 @@ struct MomentDescription: Equatable {
         }
     }
 
+    private static var screenRecordingWasOff: String {
+        String(localized: "Screen recording was off", comment: "On the timeline and in a moment’s info. The screen recording switch was off in the menu or Settings. The display could still be on.")
+    }
+
     /// Why a source was not recorded, as a few words; `identifier` names the source, and
     /// `value`, the value of the span that says so, names the app for the time it did not run.
     private static func reasonText(_ reason: String?, of identifier: String?, value: [String: Any]? = nil) -> String {
@@ -963,6 +967,8 @@ struct MomentDescription: Equatable {
         case "paused": String(localized: "Recording paused", comment: "Why nothing was recorded at a moment: the user paused recording.")
         case ActivityRecorder.notRunningReason:
             String(localized: "\(notRunningName(value)) was not running", comment: "Why nothing was recorded at a moment. The placeholder is the name of the app that was not running: this app’s name as translated for the Finder, or another app’s name as it gives it; where your language gives this app’s name another form in this sentence, write that form instead of the placeholder.")
+        case RecordingSwitch.turnedOffReason where identifier == RecordingSwitch.screen.logIdentifier:
+            screenRecordingWasOff
         case RecordingSwitch.turnedOffReason where identifier == SoundStateSource.soundIdentifier:
             String(localized: "Audio was off", comment: "Why sound was not recorded at a moment: the user had turned Audio off.")
         case RecordingSwitch.turnedOffReason: String(localized: "Turned off", comment: "Why something was not recorded at a moment: the user had turned it off, in the app's menu or Settings.")

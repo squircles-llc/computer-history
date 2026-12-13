@@ -66,9 +66,8 @@ import Testing
         #expect(layout.unrecorded(at: date(360)) == [displays])
     }
 
-    /// The label names the reason as the first line of the moment's info does (`MomentInfoTests`
-    /// checks the info's own), the one that covers the most when several hold.
-    @Test func theReasonIsTheInfosFirstLine() {
+    /// When several reasons apply, the label names the one that covers the most.
+    @Test func theBroadestReasonTakesPrecedence() {
         func line(_ spans: [SpanRecord]) -> String? { MomentDescription.notRecordedLine(for: spans)?.text }
         let notRunning = span(SpanRecord.unavailableKind, from: 0, to: 1, identifier: ActivityRecorder.logIdentifier, reason: "notRunning")
         let asleep = span(SessionStateSource.asleepKind, from: 0, to: 1)
@@ -79,12 +78,45 @@ import Testing
         #expect(line([screen, displays]) == "Displays asleep")
         #expect(line([screen]) == "Screen could not be captured")
         #expect(line([screen, paused(from: 0, to: 1)]) == "Recording paused")
-        let turnedOff = span(SpanRecord.unavailableKind, from: 0, to: 1, identifier: Permission.screenRecording.identifier, reason: "turnedOff")
-        #expect(line([turnedOff]) == "Screen turned off")
         // Another source turned off takes no pictures with it.
         #expect(line([span(SpanRecord.unavailableKind, from: 0, to: 1, identifier: WindowContentSource.kind, reason: "turnedOff")]) == nil)
         // Without the Accessibility permission the screen is still recorded.
         #expect(line([span(SpanRecord.unavailableKind, from: 0, to: 1, identifier: Permission.accessibility.identifier, reason: "permissionMissing")]) == nil)
+    }
+
+    @Test func turningOffScreenRecordingDoesNotPutTheDisplayToSleep() throws {
+        let screen = span(SpanRecord.unavailableKind, from: 0, to: 3, identifier: RecordingSwitch.screen.logIdentifier, reason: "turnedOff")
+        let text = span(SpanRecord.unavailableKind, from: 0, to: 3, identifier: RecordingSwitch.windowText.logIdentifier, reason: "turnedOff")
+        let microphone = span(SpanRecord.unavailableKind, from: 0, to: 3, identifier: Permission.microphone.identifier, reason: "excludedApp")
+        let sources = [screen, text, microphone]
+        let layout = layout(unrecorded: sources.filter(ActivityController.isUnrecorded))
+        let line = try #require(MomentDescription.notRecordedLine(for: layout.unrecorded(at: date(1))))
+        #expect(line == .init(symbolName: "display", text: "Screen recording was off"))
+        #expect(layout.unrecorded(at: date(3)).isEmpty)
+        let displays = span(SessionStateSource.displaysAsleepKind, from: 0, to: 3)
+        #expect(MomentDescription.notRecordedLine(for: [screen, displays])?.text == "Displays asleep")
+        #expect(MomentDescription.notRecordedLine(for: [screen, paused(from: 0, to: 3)])?.text == "Recording paused")
+
+        let moment = MomentRecord(
+            date: date(1), frame: nil, spans: sources, windowText: nil, surroundings: DateInterval(start: start, duration: 3),
+            sounds: [], speech: [], site: nil, events: [], markers: []
+        )
+        #expect(MomentDescription(moment).missing.map(\.reason) == ["Screen recording was off", "Turned off", "An excluded app was using a microphone"])
+        let label = PictureLabel()
+        let note = MomentDescription.pictureNote(date(-1), beside: date(1))
+        label.show(.init(symbolName: line.symbolName, text: line.text, note: note))
+        #expect(label.accessibilityRole() == .staticText)
+        #expect(label.accessibilityLabel() == "Screen recording was off, \(note)")
+    }
+
+    @Test func otherScreenReasonsDoNotClaimRecordingWasOff() {
+        func reason(_ value: String?) -> String? {
+            let screen = span(SpanRecord.unavailableKind, from: 0, to: 1, identifier: RecordingSwitch.screen.logIdentifier, reason: value)
+            return MomentDescription.notRecordedLine(for: [screen])?.text
+        }
+        #expect(reason("permissionMissing") == "Screen not allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)")
+        #expect(reason(nil) == LocalizedText.facts(["Screen", "Reason unknown"]))
+        #expect(reason("unexpected") == LocalizedText.facts(["Screen", "unexpected"]))
     }
 
     /// The time an app did not run names the app the stretch records, not the build that reads

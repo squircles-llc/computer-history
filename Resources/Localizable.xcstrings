@@ -126665,265 +126665,265 @@
         }
       }
     },
-    "Screen turned off" : {
-      "comment" : "Why the screen was not recorded at a moment: the user had turned off recording the screen, in the app's menu or Settings.",
+    "Screen recording was off" : {
+      "comment" : "On the timeline and in a moment’s info. The screen recording switch was off in the menu or Settings. The display could still be on.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "تم إيقاف تسجيل الشاشة"
+            "value" : "كان تسجيل الشاشة متوقفًا"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Pantalla desactivada"
+            "value" : "La gravació de pantalla estava desactivada"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Obrazovka vypnutá"
+            "value" : "Nahrávání obrazovky bylo vypnuté"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Skærm slået fra"
+            "value" : "Skærmoptagelse var slået fra"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Bildschirm deaktiviert"
+            "value" : "Die Bildschirmaufnahme war aus"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Η εγγραφή οθόνης απενεργοποιήθηκε"
+            "value" : "Η εγγραφή οθόνης ήταν απενεργοποιημένη"
           }
         },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Screen turned off"
+            "value" : "Screen recording was off"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Screen turned off"
+            "value" : "Screen recording was off"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Screen turned off"
+            "value" : "Screen recording was off"
           }
         },
         "en-IN" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Screen turned off"
+            "value" : "Screen recording was off"
           }
         },
         "en-PH" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Screen turned off"
+            "value" : "Screen recording was off"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Pantalla desactivada"
+            "value" : "La grabación de pantalla estaba desactivada"
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Pantalla desactivada"
+            "value" : "La grabación de pantalla estaba desactivada"
           }
         },
         "es-US" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Pantalla desactivada"
+            "value" : "La grabación de pantalla estaba desactivada"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Näyttö laitettu pois"
+            "value" : "Näytön tallennus oli pois päältä"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Écran désactivé"
+            "value" : "L’enregistrement de l’écran était désactivé"
           }
         },
         "fr-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Écran désactivé"
+            "value" : "L’enregistrement de l’écran était désactivé"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "הקלטת המסך כובתה"
+            "value" : "הקלטת המסך הייתה כבויה"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "स्क्रीन रिकॉर्डिंग बंद की गई"
+            "value" : "स्क्रीन रिकॉर्डिंग बंद थी"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Zaslon isključen"
+            "value" : "Snimanje zaslona bilo je isključeno"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "A képernyő ki van kapcsolva"
+            "value" : "A képernyőfelvétel ki volt kapcsolva"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Layar dinonaktifkan"
+            "value" : "Perekaman layar dinonaktifkan"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Schermo disattivato"
+            "value" : "La registrazione dello schermo era disattivata"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "画面がオフ"
+            "value" : "画面収録はオフでした"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "화면 꺼짐"
+            "value" : "화면 기록이 꺼져 있었음"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Skrin dimatikan"
+            "value" : "Rakaman skrin dimatikan"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Skjerm slått av"
+            "value" : "Skjermopptak var slått av"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Scherm uitgeschakeld"
+            "value" : "Schermopname stond uit"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ekran wyłączony"
+            "value" : "Nagrywanie ekranu było wyłączone"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tela desativada"
+            "value" : "A gravação da tela estava desativada"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ecrã desativado"
+            "value" : "A gravação do ecrã estava desativada"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ecran dezactivat"
+            "value" : "Înregistrarea ecranului era dezactivată"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Экран выключен"
+            "value" : "Запись экрана была выключена"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Obrazovka vypnutá"
+            "value" : "Nahrávanie obrazovky bolo vypnuté"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Zaslon izklopljen"
+            "value" : "Snemanje zaslona je bilo izklopljeno"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Skärmen avstängd"
+            "value" : "Skärminspelning var avstängd"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ปิดการบันทึกหน้าจอ"
+            "value" : "การบันทึกหน้าจอปิดอยู่"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ekran kaydı kapatıldı"
+            "value" : "Ekran kaydı kapalıydı"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Екран вимкнено"
+            "value" : "Запис екрана було вимкнено"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Đã tắt ghi màn hình"
+            "value" : "Tính năng ghi màn hình đã tắt"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "螢幕已關閉"
+            "value" : "當時已關閉螢幕錄影"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "屏幕已关闭"
+            "value" : "当时屏幕录制已关闭"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "螢幕已關閉"
+            "value" : "當時螢幕錄製已關閉"
           }
         }
       }
