@@ -102,7 +102,10 @@ nonisolated struct BiomeStore: Sendable {
     /// cannot be read. The database is opened as a file that does not change, which takes
     /// no lock on it and writes nothing beside it.
     func peers() -> [Peer] {
-        guard let url = directory?.appending(path: "sync/sync.db"), var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return [] }
+        // A store with no sync database still has local streams. SQLite logs an
+        // open failure even when the caller handles the missing file.
+        guard let url = directory?.appending(path: "sync/sync.db"), FileManager.default.fileExists(atPath: url.path(percentEncoded: false)),
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return [] }
         components.queryItems = [URLQueryItem(name: "mode", value: "ro"), URLQueryItem(name: "immutable", value: "1")]
         var database: OpaquePointer?
         defer { sqlite3_close(database) }
