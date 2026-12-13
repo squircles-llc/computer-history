@@ -4,7 +4,7 @@ import AppKit
 /// selected result, and so does a click. Up Arrow from a result in the first row gives the
 /// keyboard back to the search field; the other arrow keys move the selection as the
 /// collection view moves it.
-final class SearchResultsGrid: NSCollectionView {
+final class SearchResultsGrid: NSCollectionView, NSGestureRecognizerDelegate {
     /// Called to open the result at this place of the grid.
     var onOpen: ((IndexPath) -> Void)?
     /// Called when Up Arrow is pressed on a result in the first row.
@@ -26,7 +26,12 @@ final class SearchResultsGrid: NSCollectionView {
     // pointer already rests over must know it at once.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil { _ = pointerArea }
+        if window != nil {
+            _ = pointerArea
+            _ = resultPress
+        } else {
+            pressed = nil
+        }
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -59,44 +64,53 @@ final class SearchResultsGrid: NSCollectionView {
         }
     }
 
-    override func mouseDown(with event: NSEvent) {
-        let clicked = indexPathForItem(at: convert(event.locationInWindow, from: nil))
-        // Pressed while the button is down.
-        let pressed = clicked.flatMap { item(at: $0) as? SearchResultItem }
-        pressed?.isPressed = true
-        pressedItem = pressed
-        pressedPath = clicked
-        pressedResultID = pressed?.result?.id
-        super.mouseDown(with: event)
-        // Where the collection view tracks the click itself, the release it read is the
-        // application's current event; an older one belongs to an earlier click.
-        if let up = NSApp.currentEvent, up.type == .leftMouseUp, up !== lastRelease { release(at: up) }
+    // A collection view turns off its own gesture handling when a subclass overrides
+    // the mouse methods. Observe the press alongside the grid's selection gestures.
+    private lazy var resultPress: NSPressGestureRecognizer = {
+        let press = NSPressGestureRecognizer(target: self, action: #selector(trackPress))
+        press.minimumPressDuration = 0
+        press.delaysPrimaryMouseButtonEvents = false
+        press.delegate = self
+        addGestureRecognizer(press)
+        return press
+    }()
+
+    func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer, shouldRecognizeSimultaneouslyWith other: NSGestureRecognizer) -> Bool {
+        gestureRecognizer === resultPress
     }
 
-    /// The result the button went down on, until it is up.
-    private var pressedPath: IndexPath?
-    private weak var pressedItem: SearchResultItem?
-    /// The result the button went down on: new results may stand at its place by the release.
-    private var pressedResultID: SearchResult.ID?
-    /// The release that ended the last click.
-    private var lastRelease: NSEvent?
-
-    override func mouseUp(with event: NSEvent) {
-        super.mouseUp(with: event)
-        release(at: event)
+    /// The item and result at the start of a click. A new query can put a different
+    /// result at the same place while the button is down.
+    private var pressed: (item: SearchResultItem, path: IndexPath, id: SearchResult.ID)? {
+        didSet {
+            oldValue?.item.isPressed = false
+            pressed?.item.isPressed = true
+        }
     }
 
-    /// A click opens the result it began and ended on; one outside every result, or a drag
-    /// that ends elsewhere, opens nothing.
-    private func release(at event: NSEvent) {
-        lastRelease = event
-        pressedItem?.isPressed = false
-        pressedItem = nil
-        guard let clicked = pressedPath else { return }
-        pressedPath = nil
-        guard indexPathForItem(at: convert(event.locationInWindow, from: nil)) == clicked,
-              (item(at: clicked) as? SearchResultItem)?.result?.id == pressedResultID else { return }
-        onOpen?(clicked)
+    @objc private func trackPress(_ press: NSPressGestureRecognizer) {
+        updatePress(press.state, at: press.location(in: self))
+    }
+
+    /// A click opens only the result the button went down on.
+    func updatePress(_ state: NSGestureRecognizer.State, at point: NSPoint) {
+        let path = visibleRect.contains(point) ? indexPathForItem(at: point) : nil
+        switch state {
+        case .began:
+            if let path, let item = item(at: path) as? SearchResultItem, let id = item.result?.id {
+                pressed = (item, path, id)
+            }
+        case .ended:
+            let start = pressed
+            pressed = nil
+            guard let start, path == start.path,
+                  (item(at: start.path) as? SearchResultItem)?.result?.id == start.id else { return }
+            onOpen?(start.path)
+        case .cancelled, .failed:
+            pressed = nil
+        default:
+            break
+        }
     }
 
     /// Whether no result stands above the one at `indexPath`: the first section's first row,

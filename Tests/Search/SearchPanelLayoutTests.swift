@@ -290,35 +290,47 @@ import Testing
         grid.layoutSubtreeIfNeeded()
         var opened: [IndexPath] = []
         grid.onOpen = { opened.append($0) }
-        let frame = try #require(grid.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame)
-        let inside = grid.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
-        let outside = grid.convert(NSPoint(x: frame.maxX + 10, y: frame.midY), to: nil)
-        func click(upAt up: NSPoint) throws {
-            window.postEvent(try mouseEvent(.leftMouseUp, x: up.x, y: up.y, in: window), atStart: false)
-            grid.mouseDown(with: try mouseEvent(.leftMouseDown, x: inside.x, y: inside.y, in: window))
-            // A release the collection view did not read while tracking comes to the grid.
-            if let release = window.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
-                grid.mouseUp(with: release)
-            }
-        }
-        #expect(grid.indexPathForItem(at: grid.convert(inside, from: nil)) == IndexPath(item: 0, section: 0))
-        try click(upAt: inside)
-        #expect(opened == [IndexPath(item: 0, section: 0)])
-        try click(upAt: outside)
-        #expect(opened.count == 1)
+        let path = IndexPath(item: 0, section: 0)
+        let frame = try #require(grid.layoutAttributesForItem(at: path)?.frame)
+        let first = try #require(grid.item(at: path) as? SearchResultItem)
+        let inside = NSPoint(x: frame.midX, y: frame.midY)
+        let outside = NSPoint(x: frame.maxX + 10, y: frame.midY)
+        // AppKit does not run gesture recognition in a window that was never shown.
+        let press = try #require(grid.gestureRecognizers.compactMap { $0 as? NSPressGestureRecognizer }.first { $0.delegate === grid })
+        #expect(press.minimumPressDuration == 0)
+        #expect(!press.delaysPrimaryMouseButtonEvents)
 
-        // Results that come between the press and the release put another result at the
-        // place pressed: the release opens nothing.
+        grid.selectionIndexPaths = [path]
+        grid.updatePress(.began, at: inside)
+        #expect(first.isPressed)
+        #expect(opened.isEmpty)
+        grid.updatePress(.ended, at: inside)
+        #expect(!first.isPressed)
+        #expect(opened == [path])
+
+        grid.updatePress(.began, at: inside)
+        grid.updatePress(.ended, at: outside)
+        #expect(!first.isPressed)
+        grid.updatePress(.began, at: outside)
+        grid.updatePress(.ended, at: inside)
+        grid.updatePress(.began, at: inside)
+        grid.updatePress(.cancelled, at: inside)
+        #expect(!first.isPressed)
+        #expect(opened == [path])
+
+        // A new query puts a different result under the pointer before the release.
         let other = SearchQuery(text: "budget 3")
         let fewer = try await library.search(other)
-        window.postEvent(try mouseEvent(.leftMouseUp, x: inside.x, y: inside.y, in: window), atStart: false)
-        grid.mouseDown(with: try mouseEvent(.leftMouseDown, x: inside.x, y: inside.y, in: window))
-        let release = try #require(window.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true))
+        let original = try #require(first.result?.id)
+        grid.updatePress(.began, at: inside)
         panel.show(fewer, of: other, closeCount: nil)
         window.contentView?.layoutSubtreeIfNeeded()
         grid.layoutSubtreeIfNeeded()
-        grid.mouseUp(with: release)
-        #expect(opened.count == 1)
+        let replacement = try #require(grid.item(at: path) as? SearchResultItem)
+        #expect(replacement.result?.id != original)
+        grid.updatePress(.ended, at: inside)
+        #expect(!replacement.isPressed)
+        #expect(opened == [path])
     }
 
     /// A new order of the results shown waits while the pointer is over them, so that no
