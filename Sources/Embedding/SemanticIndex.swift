@@ -17,15 +17,14 @@ import OSLog
 /// the model reads at once has a vector for each window of it.
 ///
 /// Entries get their vectors in two ways, both at background priority. Those recorded since
-/// the vectors were last compared with the library get theirs from `indexRecent`, as it is
+/// the first comparison with the library get theirs from `indexRecent`, as it is
 /// asked, every few minutes. Search asks too when it opens, at a higher priority, and a pass
-/// in work is raised to it. Those found without a vector when every entry is compared (at
-/// launch, after a deletion, and all of them after a change of model or code) get theirs from
+/// in work is raised to it. Older entries without a vector get theirs from
 /// `indexWaiting`, when the system has the work that waits done (`WaitingWork`), and it stops
 /// when the system asks.
 actor SemanticIndex {
     private static let batchSize = 32
-    private static let identifierPageSize = 100_000
+    static let identifierPageSize = 100_000
 
     private let library: Library
     /// Makes the vectors of entries, in the background, on the Neural Engine, where many
@@ -41,15 +40,19 @@ actor SemanticIndex {
     /// any load. A query has an embedder of its own, so it never waits for an entry.
     private var queryEmbedder: TextEmbedder?
     private var store: VectorStore?
-    /// The entries found without a vector when every entry was compared, the newest first.
+    /// Oldest first, so completing a batch removes entries from the end.
     private var waiting: [Int64] = []
-    /// The entries recorded since the entries were last compared, the newest first.
+    /// The entries recorded since the first comparison, also oldest first.
     private var recent: [Int64] = []
-    /// The entries whose vectors are being made now, so that the two ways never take the same.
-    private var inWork: Set<Int64> = []
+    /// A full comparison after a removal changes which entries survive, not
+    /// which pass is responsible for them. Identifiers increase across deletions.
+    private var initialIdentifier: Int64?
     /// What the store was last compared with: the newest entry seen, and how many times
     /// entries had been deleted. `nil` until every entry was compared.
     private var compared: WordIndex.Marks?
+    /// A progress refresh can retire deleted entries without rescanning the
+    /// vectors. A full comparison still has to remove their rows from disk.
+    private var checkedRemovals = 0
     /// Whether every row was checked against its checksum since the store was opened.
     private var isVerified = false
     /// The pass of `indexRecent` in work.
@@ -70,6 +73,7 @@ actor SemanticIndex {
     /// vector from these files and this code.
     func setModel(_ model: EmbeddingModel, installed: (directory: URL, provenance: Provenance)?) async {
         forget()
+        initialIdentifier = nil
         store = nil
         guard let installed else {
             entryEmbedder = nil
@@ -114,7 +118,6 @@ actor SemanticIndex {
 
     private func forget() {
         generation += 1
-        inWork = []
         waiting = []
         recent = []
         compared = nil
@@ -158,15 +161,21 @@ actor SemanticIndex {
     func stage() async throws -> IndexingProgress.Stage {
         guard entryEmbedder != nil, store != nil else { return .checking }
         guard let compared else { return .checking }
-        let total = try await library.entryCount(after: 0)
-        let newer = try await library.entryCount(after: compared.lastIdentifier)
-        return .counted(.init(done: max(total - waiting.count - recent.count - newer, 0), total: total))
+        let generation = generation
+        let progress = try await library.vectorProgress(
+            through: compared.lastIdentifier, checkedRemovals: checkedRemovals,
+            waiting: waiting, recent: recent
+        )
+        guard self.generation == generation else { return .checking }
+        if self.compared == compared, progress.removals > checkedRemovals {
+            Self.retire(progress.retired, from: &waiting)
+            Self.retire(progress.retired, from: &recent)
+            checkedRemovals = progress.removals
+        }
+        return .counted(.init(done: progress.done, total: progress.total))
     }
 
-    /// Makes a vector for each entry recorded since the vectors were last compared with the
-    /// library, newest first, and removes the vectors of entries that are gone. The first
-    /// pass, and the first after entries were deleted, compares every entry: those it finds
-    /// without a vector wait for `indexWaiting`.
+    /// Makes vectors for new entries, including retries after a removal.
     ///
     /// The pass runs at the caller's priority. A pass in work compared the entries before
     /// this was asked, so it is waited for and another follows; the wait raises it to the
@@ -203,7 +212,7 @@ actor SemanticIndex {
             try await compare(store, generation: generation)
             try await makeVectors(for: .waiting, with: entryEmbedder, in: store, generation: generation, shouldStop: shouldDefer)
             return waiting.isEmpty
-        } catch is CancellationError where generation != self.generation {
+        } catch is CancellationError where generation != self.generation || Task.isCancelled {
             return false
         } catch {
             logger.error("Indexing stopped: \(String(describing: error))")
@@ -215,37 +224,92 @@ actor SemanticIndex {
         case recent, waiting
     }
 
-    private func makeVectors(for list: List, with embed: Embed, in store: VectorStore, generation: Int, shouldStop: @Sendable () -> Bool) async throws {
-        while self.generation == generation, !shouldStop() {
-            let batch = Array((list == .recent ? recent : waiting).lazy.filter { !self.inWork.contains($0) }.prefix(Self.batchSize))
-            guard !batch.isEmpty else { return }
-            inWork.formUnion(batch)
-            defer { if self.generation == generation { inWork.subtract(batch) } }
+    private func makeVectors(
+        for list: List, with embed: Embed, in store: VectorStore, generation: Int,
+        shouldStop: @Sendable () -> Bool
+    ) async throws {
+        // One pass at a time for each list. A comparison never moves an entry
+        // from one list to the other. A new generation retires both passes.
+        guard let boundary = compared?.lastIdentifier else { return }
+        while self.generation == generation, !Task.isCancelled, !shouldStop() {
+            guard let marks = compared else { break }
+            let batch = Array((list == .recent ? recent : waiting).reversed().lazy
+                .drop(while: { $0 > boundary }).prefix(Self.batchSize))
+            guard !batch.isEmpty else { break }
             // An entry deleted since it was listed is not among those returned.
             let entries = try await library.entryTexts(identifiers: batch).sorted { $0.id > $1.id }
             guard self.generation == generation else { throw CancellationError() }
             var rows: [(identifier: Int64, vector: Data)] = []
+            var done = Set(batch)
+            // A comparison may retire a member of this batch during an
+            // await. Only a request to yield should end the pass early.
+            var interrupted = false
             for entry in entries {
+                if Task.isCancelled || shouldStop() {
+                    interrupted = true
+                    done.subtract(entries.lazy.filter { $0.id <= entry.id }.map(\.id))
+                    break
+                }
                 let vectors = try await embed(entry.content, entry.title)
+                try Task.checkCancellation()
                 guard self.generation == generation else { throw CancellationError() }
                 for vector in vectors {
                     rows.append((entry.id, VectorStore.quantized(vector)))
                 }
             }
-            try store.append(rows)
-            try store.synchronize()
-            let done = Set(batch)
-            recent.removeAll(where: done.contains)
-            waiting.removeAll(where: done.contains)
+            guard !done.isEmpty else { break }
+            let live = try await library.survivingEntries(done, since: marks.removalCount)
+            try Task.checkCancellation()
+            guard self.generation == generation else { throw CancellationError() }
+            // A newer comparison may have retired entries after the library
+            // replied but before this actor resumed.
+            if self.compared?.removalCount != marks.removalCount {
+                done.formIntersection(list == .recent ? recent : waiting)
+            }
+            rows.removeAll { !live.contains($0.identifier) || !done.contains($0.identifier) }
+            if !rows.isEmpty {
+                try store.append(rows)
+                try store.synchronize()
+            }
+            if list == .recent {
+                Self.retire(done, from: &recent)
+            } else {
+                Self.retire(done, from: &waiting)
+            }
+            if interrupted { break }
+        }
+    }
+
+    /// The queues are in identifier order. A local replacement must not
+    /// require a lookup in a set for every entry in the older queue.
+    static func position(of id: Int64, in list: [Int64]) -> Int? {
+        var low = 0
+        var high = list.count
+        while low < high {
+            let middle = (low + high) / 2
+            if list[middle] < id { low = middle + 1 } else { high = middle }
+        }
+        return low < list.count && list[low] == id ? low : nil
+    }
+
+    private static func retire(_ identifiers: Set<Int64>, from list: inout [Int64]) {
+        guard !identifiers.isEmpty, !list.isEmpty else { return }
+        if list.count >= identifiers.count, list.suffix(identifiers.count).allSatisfy(identifiers.contains) {
+            list.removeLast(identifiers.count)
+        } else if identifiers.count <= Self.batchSize {
+            for id in identifiers {
+                if let i = position(of: id, in: list) { list.remove(at: i) }
+            }
+        } else {
+            // A bulk removal should shift a surviving entry at most once.
+            list.removeAll(where: identifiers.contains)
         }
     }
 
     /// Finds the entries that have no vector, and removes the vectors whose entry is gone.
     ///
-    /// Every entry is compared at first use and after entries were deleted: those without a
-    /// vector wait. Otherwise only the entries that came since the last time are new: those
-    /// are recent. Both ways of indexing compare, and their comparisons may overlap, so each
-    /// keeps only what the other has not kept yet.
+    /// Compare everything at first use and after a removal. A slower scan
+    /// cannot replace the lists already found by a newer one.
     private func compare(_ store: VectorStore, generation: Int) async throws {
         guard self.generation == generation else { throw CancellationError() }
         if !isVerified || store.hasDamage {
@@ -256,6 +320,8 @@ actor SemanticIndex {
         }
         let marks = try await library.entryMarks()
         guard self.generation == generation else { throw CancellationError() }
+        if initialIdentifier == nil { initialIdentifier = marks.lastIdentifier }
+        if let compared, compared.lastIdentifier >= marks.lastIdentifier, compared.removalCount >= marks.removalCount { return }
         let isComplete = compared?.removalCount != marks.removalCount
         var existing: [Int64] = []
         var last = isComplete ? 0 : compared?.lastIdentifier ?? 0
@@ -266,18 +332,22 @@ actor SemanticIndex {
             existing += page
             last = highest
         }
+        if let compared, compared.lastIdentifier >= marks.lastIdentifier, compared.removalCount >= marks.removalCount { return }
         if isComplete {
             let held = store.storedIdentifiers.filter { $0 <= marks.lastIdentifier }.sorted()
             let (missing, extra) = Self.differences(between: existing, and: held)
             try store.remove(identifiers: Set(extra))
-            waiting = missing.reversed()
-            recent = []
+            let boundary = initialIdentifier ?? marks.lastIdentifier
+            let firstNew = missing.firstIndex { $0 > boundary } ?? missing.endIndex
+            waiting = Array(missing[..<firstNew])
+            recent = Array(missing[firstNew...])
         } else {
             // Another comparison may have finished while this one read the library.
             let seen = compared?.lastIdentifier ?? 0
-            recent = existing.filter { $0 > seen }.reversed() + recent
+            recent.append(contentsOf: existing.filter { $0 > seen })
         }
-        compared = WordIndex.Marks(lastIdentifier: max(last, marks.lastIdentifier, compared?.lastIdentifier ?? 0), removalCount: marks.removalCount)
+        compared = marks
+        checkedRemovals = marks.removalCount
     }
 
     /// What each of two ascending lists holds that the other does not.

@@ -50,6 +50,9 @@ actor Library {
     /// How many times entries were deleted since the library was opened, by which the
     /// indexes of entries tell that they hold entries that are gone.
     private var entryRemovalCount = 0
+    /// Between readings of vector progress, ordinary text replacements need
+    /// only the affected entries checked. An unbounded deletion drops the hint.
+    private var progressChanges: (since: Int, entries: Set<Int64>)?
     /// Possible orphans only. Recheck references at commit in case the same text
     /// was used again, an edit rolled back, or a recording was removed meanwhile.
     private var replacedReadings = Set<Int64>()
@@ -4721,7 +4724,48 @@ actor Library {
     }
 
     func entryCount(after identifier: Int64) throws -> Int {
-        Int(try database.query("SELECT COUNT(*) FROM entry WHERE id > ?", [identifier]) { $0.integer(0) }.first ?? 0)
+        if identifier == 0 {
+            return Int(try database.query("SELECT COUNT(*) FROM entry") { $0.integer(0) }.first ?? 0)
+        }
+        return Int(try database.query("SELECT COUNT(*) FROM entry WHERE id > ?", [identifier]) { $0.integer(0) }.first ?? 0)
+    }
+
+    /// Count both sides of the same comparison in one turn. A removal since
+    /// then may have retired entries that still appear in the pending lists.
+    func vectorProgress(
+        through last: Int64, checkedRemovals: Int, waiting: [Int64], recent: [Int64]
+    ) throws -> (done: Int, total: Int, removals: Int, retired: Set<Int64>) {
+        let total = try entryCount(after: 0)
+        let newer = try entryCount(after: last)
+        var retired = Set<Int64>()
+        let missing = waiting.count + recent.count
+        if entryRemovalCount != checkedRemovals, missing > 0 {
+            if let changes = progressChanges, changes.since <= checkedRemovals {
+                // Both lists are sorted. Look only for changed identifiers.
+                let candidates = changes.entries.filter {
+                    SemanticIndex.position(of: $0, in: waiting) != nil || SemanticIndex.position(of: $0, in: recent) != nil
+                }
+                retired = try candidates.subtracting(survivingEntries(candidates, since: checkedRemovals))
+            } else {
+                for list in [waiting, recent] where !list.isEmpty {
+                    retired.formUnion(try database.query(
+                        "SELECT value FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM entry WHERE id = value)",
+                        [Self.jsonArray(list)]
+                    ) { $0.integer(0) })
+                }
+            }
+        }
+        progressChanges = missing > retired.count ? (entryRemovalCount, []) : nil
+        return (max(0, total - newer - missing + retired.count), total, entryRemovalCount, retired)
+    }
+
+    /// A reading can change while the model is processing its old passages.
+    func survivingEntries(_ identifiers: Set<Int64>, since removals: Int) throws -> Set<Int64> {
+        guard entryRemovalCount != removals, !identifiers.isEmpty else { return identifiers }
+        return Set(try database.query(
+            "SELECT id FROM entry WHERE id IN (SELECT value FROM json_each(?))",
+            [Self.jsonArray(Array(identifiers))]
+        ) { $0.integer(0) })
     }
 
     /// How far the entries have come, for a store made from them: the highest identifier an
@@ -6675,6 +6719,7 @@ actor Library {
         }
         if cutoff == nil {
             blocks.forgetAll()
+            progressChanges = nil
             entryRemovalCount += 1
         }
         return await finishDeletingRecordings(deleted: deleted)
@@ -7445,7 +7490,7 @@ actor Library {
     /// A frame can detach its former reading and, through it, its document,
     /// entries and passages. Collect their keys before cascading deletes remove
     /// the links. An indexed lookup for each key keeps work local to this commit.
-    private func candidates(for replacements: Set<Int64>) throws -> (readings: String, entries: String, passages: String) {
+    private func candidates(for replacements: Set<Int64>) throws -> (readings: String, entries: [Int64], passages: String) {
         let former = Self.jsonArray(Array(replacements))
         let descriptions = try database.query(
             "SELECT descriptionID FROM reading WHERE id IN (SELECT value FROM json_each(?)) AND descriptionID IS NOT NULL",
@@ -7460,7 +7505,7 @@ actor Library {
             "SELECT id FROM entry WHERE passageID IS NULL AND descriptionID IN (SELECT value FROM json_each(?))",
             [readings], map: { $0.integer(0) }
         )
-        return (readings, Self.jsonArray(titles + uses.compactMap(\.entry)), Self.jsonArray(uses.map(\.passage)))
+        return (readings, titles + uses.compactMap(\.entry), Self.jsonArray(uses.map(\.passage)))
     }
 
     // json_extract has no column affinity. Unary + on the other operand
@@ -7501,7 +7546,7 @@ actor Library {
                 (passageID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM main.entryUse WHERE entryID = entry.id)
                     AND NOT EXISTS (SELECT 1 FROM temp.recentEntryUse WHERE entryID = entry.id))
             )
-            """, keys?.entries
+            """, keys.map { Self.jsonArray($0.entries) }
         )
         let entriesRemoved = database.changedRowCount > 0
         try database.run(
@@ -7526,6 +7571,12 @@ actor Library {
         if entriesRemoved || descriptionsRemoved {
             try noteEntryRemoval()
             entryRemovalCount += 1
+            if let keys, !descriptionsRemoved, let count = progressChanges?.entries.count,
+               count + keys.entries.count <= SemanticIndex.identifierPageSize {
+                progressChanges?.entries.formUnion(keys.entries)
+            } else {
+                progressChanges = nil
+            }
         }
         if !readings.isEmpty || descriptionsRemoved {
             try hashes.readings.rowsWereDeleted()
