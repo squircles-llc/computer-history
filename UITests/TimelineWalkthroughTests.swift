@@ -286,17 +286,23 @@ final class SearchWalkthroughTests: Walkthrough {
 }
 
 final class SettingsWalkthroughTests: Walkthrough {
+    override var permissions: String? { "microphone=refused systemSound=refused" }
+
     @MainActor func testEveryPane() {
-        pause(2)
+        continueAfterFailure = false
+        XCTAssertTrue(statusItem.waitForExistence(timeout: 5))
         statusItem.click()
         // The main menu has a Settings item too; this is the one in the status menu.
         statusItem.menuItems["Settings…"].firstMatch.click()
-        pause(1)
         let window = app.windows.firstMatch
         let sidebar = window.tables["Settings"]
-        for pane in ["General", "Screen", "Storage", "Search", "Devices", "Permissions", "Shortcuts"] {
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 3))
+        for pane in [
+            "General", "Search", "Shortcuts", "Screen", "Window Text", "Audio",
+            "Keyboard & Clicks", "Clipboard", "Now Playing", "Other Devices", "About"
+        ] {
             sidebar.staticTexts[pane].firstMatch.click()
-            pause(0.8)
+            XCTAssertTrue(app.windows[pane].firstMatch.waitForExistence(timeout: 3))
             capture("settings-" + pane.lowercased())
         }
         // A search with a typing mistake, its first result opened from the keyboard, and Back.
