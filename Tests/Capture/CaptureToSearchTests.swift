@@ -53,6 +53,23 @@ import Testing
         #expect(frame.id == result.frame?.id)
     }
 
+    @Test(.timeLimit(.minutes(1))) func lookingBackLeavesNewerMoviesOpen() async throws {
+        let (library, _) = try makeLibrary()
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
+        let start = Date()
+        pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["First"]), displayID: 1, date: start))
+        pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Later"]), displayID: 2, date: start + 2))
+        await pipeline.seal(through: start + 1)
+        #expect(try await library.frame(id: 1) != nil)
+        #expect(try await library.frame(id: 2) == nil)
+        pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Last"]), displayID: 2, date: start + 4))
+        await pipeline.seal()
+        await indexer.drain()
+        let later = try #require(try await library.frame(id: 2))
+        #expect(try await library.frame(id: 3)?.chunkRelativePath == later.chunkRelativePath)
+    }
+
     @Test(.timeLimit(.minutes(1))) func identicalScreensShareOneContentRow() async throws {
         let (library, _) = try makeLibrary()
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())

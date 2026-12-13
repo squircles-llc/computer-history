@@ -2528,6 +2528,14 @@ actor Library {
         )
     }
 
+    /// Whether the same front windows and pauses continued without interruption.
+    /// Read only the spans that touch the new part of the timeline.
+    func timelineContinues(from start: Date, to end: Date, with ids: Set<Int64>) throws -> Bool {
+        let spans = try spans(from: start, to: end, kinds: ActivityController.unrecordedKinds, includingFrontWindows: true)
+            .filter { $0.kind == SpanRecord.windowKind || ActivityController.isUnrecorded($0) }
+        return spans.count == ids.count && spans.allSatisfy { $0.endDate == nil && ids.contains($0.id) }
+    }
+
     /// The stretches during which a window was in front, within a range, in order.
     func frontWindows(from start: Date, to end: Date) throws -> [FrontWindowRecord] {
         try database.query(
@@ -4697,6 +4705,11 @@ actor Library {
     /// The spans that held at any time within a range, in order of their start.
     /// - Parameter kinds: The kinds wanted; `nil` for all.
     func spans(from start: Date, to end: Date, kinds: Set<String>? = nil) throws -> [SpanRecord] {
+        try spans(from: start, to: end, kinds: kinds, includingFrontWindows: false)
+    }
+
+    private func spans(from start: Date, to end: Date, kinds: Set<String>?, includingFrontWindows: Bool) throws -> [SpanRecord] {
+        let windows = includingFrontWindows ? " OR (\(Self.isFrontWindow))" : ""
         // The kinds travel as one JSON array, so the statement is the same whatever their number.
         let kindList = kinds.map { StateReading.encoded($0.sorted()) }
         // The tree first (`CROSS JOIN` keeps the order): left to itself, SQLite reads every
@@ -4707,7 +4720,7 @@ actor Library {
             WHERE spanTime.startDate <= ?1 AND spanTime.endDate >= ?2
                 AND span.startDate <= ?1 AND (span.endDate IS NULL OR span.endDate > ?2)
                 AND span.kind != '\(SpanRecord.exclusionKind)'
-                AND (?3 IS NULL OR span.kind IN (SELECT value FROM json_each(?3)))
+                AND (?3 IS NULL OR span.kind IN (SELECT value FROM json_each(?3))\(windows))
             ORDER BY span.startDate, span.id
             """,
             [end, start, kindList], map: Self.spanRecord

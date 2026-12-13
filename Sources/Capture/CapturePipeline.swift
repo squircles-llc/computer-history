@@ -79,10 +79,10 @@ actor CapturePipeline {
         pictureIndexer = indexer
     }
 
-    /// Finishes every open chunk, making all frames captured so far readable from disk.
+    /// Finishes the open chunks holding frames through the requested date, all by default.
     /// The samples submitted before it are stored first, at the priority of the caller.
-    nonisolated func seal() async {
-        await work.add { await self.sealOpenChunks() }.value
+    nonisolated func seal(through date: Date = .distantFuture) async {
+        await work.add { await self.sealOpenChunks(through: date) }.value
     }
 
     private func store(_ sample: CaptureSample, observation: Task<FrontWindow.Observation, Never>) async {
@@ -104,8 +104,8 @@ actor CapturePipeline {
         await work.add { await self.sealOpenChunks(except: displayIDs) }.value
     }
 
-    private func sealOpenChunks(except kept: Set<CGDirectDisplayID> = []) async {
-        for displayID in Array(openChunks.keys) where !kept.contains(displayID) {
+    private func sealOpenChunks(through date: Date = .distantFuture, except kept: Set<CGDirectDisplayID> = []) async {
+        for (displayID, chunk) in openChunks where !kept.contains(displayID) && chunk.record.startDate <= date {
             await sealChunk(of: displayID)
         }
     }

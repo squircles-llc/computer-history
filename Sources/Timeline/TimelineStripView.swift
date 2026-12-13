@@ -106,6 +106,9 @@ final class TimelineStripView: NSView {
     /// the system announces.
     var announcesRest: Bool { isLiveScrolling || isHoldingTrack }
 
+    /// A change to the extent of the scroll view must not disturb a gesture or a glide.
+    var isMoving: Bool { announcesRest || glide != nil }
+
     /// The standard scroll view that does all the scrolling.
     let scrollView = NSScrollView()
     private let clipView = TimelineClipView()

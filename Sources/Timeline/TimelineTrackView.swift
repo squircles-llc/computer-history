@@ -25,7 +25,14 @@ import AppKit
 /// behind it, a small picture of their own made again when the moment comes to another tick;
 /// and the icon of a bar that reaches beyond the view stays at the view's edge.
 final class TimelineTrackView: NSView {
-    var layout = TimelineLayout() { didSet { invalidateContent() } }
+    var layout = TimelineLayout() {
+        didSet {
+            // A growing end outside the laid-out stretch leaves the picture as it is.
+            if layout.extendedFrom == oldValue.end, layout.start == oldValue.start,
+               contentX(for: oldValue.duration) > content.frame.width + Self.barOverhang { return }
+            invalidateContent()
+        }
+    }
     var pointsPerSecond: CGFloat = 8 { didSet { invalidateContent() } }
     /// Empty space before the first and after the last moment, so that either end can be
     /// scrolled under the playhead in the middle of the visible area.

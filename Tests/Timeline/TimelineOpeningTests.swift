@@ -375,17 +375,19 @@ import Testing
         for view in views(in: overlay.controller.view) where !stripViews.contains(ObjectIdentifier(view)) {
             view.userInterfaceLayoutDirection = .rightToLeft
         }
-        // Auto Layout reads which side is leading when a constraint is added.
-        let constraints = views(in: overlay.controller.view).flatMap(\.constraints)
-        NSLayoutConstraint.deactivate(constraints)
-        NSLayoutConstraint.activate(constraints)
-        overlay.draw()
-
         let glass = views(in: overlay.controller.view).compactMap { $0 as? NSButton }.filter { $0.bezelStyle == .glass && !$0.isHiddenOrHasHiddenAncestor }
         let play = try #require(glass.first { $0.accessibilityLabel() == "Play" })
         let now = try #require(glass.first { $0.accessibilityLabel() == "Return to Now" })
         let more = try #require(glass.first { $0.accessibilityLabel() == "More" })
         let time = try #require(glass.first { $0.imagePosition == .imageTrailing })
+        // Auto Layout reads which side is leading when a constraint is added. Reapply
+        // the row's directional constraints alone. Each stack replaces its own.
+        let row = try #require(play.superview)
+        let constraints = row.constraints.filter { $0.firstAttribute == .leading || $0.firstAttribute == .trailing }
+        NSLayoutConstraint.deactivate(constraints)
+        NSLayoutConstraint.activate(constraints)
+        overlay.draw()
+
         func frame(_ view: NSView) -> CGRect { view.convert(view.bounds, to: overlay.controller.view) }
         #expect(frame(more).maxX < frame(time).minX, "The row is mirrored: More stands at the left.")
         #expect(frame(time).minX - frame(play).maxX == 8)

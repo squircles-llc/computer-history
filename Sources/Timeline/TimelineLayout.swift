@@ -13,7 +13,7 @@ nonisolated struct TimelineLayout {
         let bundleID: String
         let appName: String
         let start: Date
-        let end: Date
+        fileprivate(set) var end: Date
         /// Offset of `start` from the beginning of the layout.
         let offset: TimeInterval
         /// How many spans before this one begin at the same offset: a window in front for no
@@ -47,6 +47,15 @@ nonisolated struct TimelineLayout {
     private(set) var start = Date()
     private(set) var duration: TimeInterval = 0
 
+    var end: Date { start.addingTimeInterval(duration) }
+    /// When the final bar or gap alone grew, how far the drawing already reaches.
+    private(set) var extendedFrom: Date?
+
+    /// The rows that still ran at the end of the last read. While these alone continue,
+    /// only the last bar or gap can grow, until a short pause becomes a gap.
+    private var continuing: Set<Int64> = []
+    private var nextGap = Date.distantFuture
+
     init() {}
 
     /// - Parameters:
@@ -59,6 +68,15 @@ nonisolated struct TimelineLayout {
     init(windows: [FrontWindowRecord], unrecorded: [SpanRecord] = [], now: Date) {
         start = windows.first?.startDate ?? now
         duration = max(now.timeIntervalSince(start), 0)
+        for window in windows where window.endDate == nil { continuing.insert(window.id) }
+        if let end = windows.last?.endDate, end + Self.gapThreshold > now {
+            nextGap = end + Self.gapThreshold
+        }
+        for span in unrecorded where span.endDate == nil {
+            continuing.insert(span.id)
+            let gap = max(start, span.startDate) + Self.gapThreshold
+            if gap > now { nextGap = min(nextGap, gap) }
+        }
         var bars: [Span] = []
         func range(of span: SpanRecord) -> ClosedRange<TimeInterval> {
             let lower = offset(for: span.startDate)
@@ -121,6 +139,30 @@ nonisolated struct TimelineLayout {
             let range = range(of: span)
             return !gaps.contains { $0.lowerBound <= range.lowerBound && range.upperBound <= $0.upperBound }
         }.sorted { $0.startDate < $1.startDate }
+    }
+
+    /// Reads the timeline in one turn of the library. While the overlay is open the
+    /// time index need only tell what ran since the last read. A change to the front
+    /// window or a pause needs the same layout as opening the overlay anew.
+    static func load(from library: isolated Library, since start: Date, through now: Date, extending previous: Self?) throws -> Self {
+        if var layout = previous, now >= layout.end, now < layout.nextGap,
+           try library.timelineContinues(from: layout.end, to: now, with: layout.continuing) {
+            layout.extendedFrom = layout.end
+            if layout.duration == 0, layout.spans.isEmpty {
+                layout.start = now
+            } else if let last = layout.gaps.last, last.upperBound == layout.duration {
+                layout.gaps[layout.gaps.count - 1] = last.lowerBound...now.timeIntervalSince(layout.start)
+            } else if !layout.spans.isEmpty {
+                layout.spans[layout.spans.count - 1].end = now
+            }
+            layout.duration = now.timeIntervalSince(layout.start)
+            return layout
+        }
+        return try TimelineLayout(
+            windows: library.frontWindows(from: start, to: now),
+            unrecorded: library.spans(from: start, to: now, kinds: ActivityController.unrecordedKinds).filter(ActivityController.isUnrecorded),
+            now: now
+        )
     }
 
     func offset(for date: Date) -> TimeInterval {

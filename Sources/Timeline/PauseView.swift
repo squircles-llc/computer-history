@@ -85,6 +85,11 @@ final class PauseView: NSView {
     func show(before: CGImage?, after: CGImage?, duration: TimeInterval) {
         beforeLayer.contents = before
         afterLayer.contents = after
+        updateDuration(duration)
+    }
+
+    /// A pause still in progress grows without changing the pictures behind it.
+    func updateDuration(_ duration: TimeInterval) {
         durationLabel.stringValue = Duration.seconds(max(duration.rounded(), 60))
             .formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 2))
         // From four minutes, the shortest pause, to a day and longer.

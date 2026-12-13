@@ -12,6 +12,7 @@ import Testing
         let window: NSWindow
         let library: Library
         let pipeline: CapturePipeline
+        let services: AppServices
         let preferences: Preferences
         /// The time the frames are counted back from.
         let recordedAt: Date
@@ -46,13 +47,10 @@ import Testing
 
     /// The overlay's contents over frames recorded at the times given, in a window that is
     /// never shown. Each window is on record from its first frame to its last.
-    private func makeOverlay(_ frames: [Recorded], width: CGFloat = 1920) async throws -> Overlay {
+    private func makeOverlay(_ frames: [Recorded], width: CGFloat = 1920, system: SystemSources = .test()) async throws -> Overlay {
         let directory = TemporaryFolder.current.appending(path: "TimelineMomentTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "TimelineMomentTests-\(UUID().uuidString)")))
-        let services = await AppServices(
-            preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: .test(clock: TestClock())
-        )
         let now = Date()
         for window in Set(frames.map(\.window)) {
             let times = frames.filter { $0.window == window }.map(\.secondsAgo)
@@ -75,13 +73,17 @@ import Testing
         await pipeline.seal()
         await indexer.drain()
 
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         let controller = TimelineViewController(services: services, toasts: ToastPresenter(motion: .test, screen: { nil }, orderIn: { _ in }))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1080), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentViewController = controller
         window.setContentSize(NSSize(width: width, height: 1080))
         controller.view.layoutSubtreeIfNeeded()
-        return Overlay(controller: controller, window: window, library: library, pipeline: pipeline, preferences: preferences, recordedAt: now)
+        return Overlay(
+            controller: controller, window: window, library: library, pipeline: pipeline, services: services,
+            preferences: preferences, recordedAt: now
+        )
     }
 
     /// The time button's title for a moment, at the default zoom, where it names the second.
@@ -157,6 +159,145 @@ import Testing
         // A wide pause comes in over 80 points.
         #expect(TimelineViewController.pausePresence(atDistance: 40, inPauseOfWidth: 2000) == 0.5)
         #expect(TimelineViewController.pausePresence(atDistance: 80, inPauseOfWidth: 2000) == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func nowFollowsTheClockAndTheNewRecordingCanBeReachedByScrolling() async throws {
+        var system = SystemSources.test()
+        system.screen.displays = { _ in
+            [CaptureDisplay(id: 1, scale: 1, menuBarHeight: 0) { try ScreenImage(TestImages.screenImage(width: 1920, height: 1080)) }]
+        }
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 5)], system: system)
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .present)
+        let later = Date()
+        try await overlay.library.insert(frontWindow(
+            id: 2, bundleID: "com.example.later", appName: "Later", windowTitle: nil, url: nil,
+            displayID: 1, startDate: later, endDate: nil
+        ))
+        overlay.services.activity.start()
+        await overlay.services.activity.settle()
+        await overlay.services.capture.restart(after: .zero).value
+        let now = Date() + 7
+        await overlay.controller.refreshPresent(at: now)
+        // The clock does not split the movie. Looking back makes the new frame readable.
+        #expect(try await overlay.library.frame(id: 3) == nil)
+        let strip = overlay.strip
+        #expect(strip.layout.date(at: strip.layout.duration) == now)
+        #expect(strip.layout.spans.last?.appName == "Later")
+        #expect(abs(strip.playheadOffset - strip.layout.duration) < 0.1)
+        #expect(overlay.timeButton.title == "Now")
+        strip.scroll(byPoints: -3 * strip.pointsPerSecond)
+        await overlay.controller.settle()
+        #expect(overlay.controller.shownPicture?.frame.id == 3)
+        await overlay.services.capture.endCapture()
+        await overlay.services.activity.shutDown()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aPastMomentStaysUnderThePlayheadAsTheEndAdvances() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 20), Recorded(secondsAgo: 5)])
+        defer { overlay.close() }
+        let chosen = overlay.date(secondsAgo: 15)
+        await overlay.controller.prepare(on: nil, opening: .moment(chosen))
+        let strip = overlay.strip
+        let zoom = strip.pointsPerSecond
+        let frame = try #require(overlay.controller.shownPicture?.frame)
+        let now = overlay.recordedAt + 10
+        await overlay.controller.refreshPresent(at: now)
+        #expect(strip.layout.spans.last?.end == now)
+        #expect(overlay.timeButton.title == MomentFormatter(now: now).string(for: chosen, toTheSecond: true))
+        let later = now + TimelineLayout.gapThreshold
+        await overlay.controller.refreshPresent(at: later)
+        #expect(strip.layout.gaps.last?.upperBound == strip.layout.duration)
+        #expect(abs(strip.layout.date(at: strip.playheadOffset).timeIntervalSince(chosen)) < 0.1)
+        #expect(strip.pointsPerSecond == zoom)
+        #expect(overlay.controller.shownPicture?.frame.id == frame.id)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aPauseCanBeginGrowAndEndWhileTheTimelineIsOpen() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 5)])
+        defer { overlay.close() }
+        try await overlay.library.insert(frontWindow(
+            id: 2, bundleID: "com.example.later", appName: "Later", windowTitle: nil, url: nil,
+            displayID: 1, startDate: overlay.recordedAt, endDate: nil
+        ))
+        await overlay.controller.prepare(on: nil, opening: .present)
+        let start = Date(timeIntervalSince1970: overlay.recordedAt.timeIntervalSince1970.rounded() + 5)
+        let device = try await overlay.library.deviceID(identifier: "test-device", model: "Test")
+        let pause = try await overlay.library.insert(SpanRecord(
+            kind: SpanRecord.unavailableKind, deviceID: device, startDate: start, endDate: nil, resolution: 0,
+            identifier: ActivityRecorder.logIdentifier, value: #"{"reason":"paused"}"#, source: "test"
+        ))
+        let strip = overlay.strip
+        await overlay.controller.refreshPresent(at: start + 30)
+        #expect(strip.layout.unrecorded(at: start + 15).map(\.id) == [pause])
+        await overlay.controller.refreshPresent(at: start + TimelineLayout.gapThreshold)
+        #expect(strip.layout.gaps.last == strip.layout.offset(for: start)...strip.layout.duration)
+        let end = start + 420
+        await overlay.controller.refreshPresent(at: end)
+        #expect(strip.layout.gaps.last?.upperBound == strip.layout.offset(for: end))
+        try await overlay.library.endSpan(id: pause, at: end, resolution: 0)
+        await overlay.controller.refreshPresent(at: end + 10)
+        #expect(strip.layout.spans.last?.start == end)
+        #expect(strip.layout.spans.last?.end == end + 10)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRefreshLeavesTheScrollViewsMomentumAlone() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 5)])
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .present)
+        let strip = overlay.strip
+        let end = strip.layout.end
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: strip.scrollView)
+        strip.scroll(byPoints: -12 * strip.pointsPerSecond)
+        await overlay.controller.refreshPresent(at: end + 5)
+        #expect(strip.layout.end == end)
+        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: strip.scrollView)
+        await overlay.controller.refreshPresent(at: end + 6)
+        #expect(strip.layout.end == end + 6)
+        #expect(abs(strip.layout.date(at: strip.playheadOffset).timeIntervalSince(end) + 12) < 0.1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theClockRunsOnlyWhileTheOpenOverlayCanBeSeen() async throws {
+        let clock = TestClock()
+        let system = SystemSources.test(clock: clock)
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 5)], system: system)
+        defer { overlay.close() }
+        let controller = overlay.controller
+        await controller.prepare(on: nil, opening: .present)
+        #expect(!controller.isFollowingPresent)
+        let start = overlay.strip.layout.end
+        controller.didOpen(isVisible: true)
+        await clock.advance(by: .seconds(12))
+        while overlay.strip.layout.end < start + 12 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(overlay.timeButton.title == "Now")
+        controller.visibilityChanged(false)
+        #expect(!controller.isFollowingPresent)
+        controller.visibilityChanged(true)
+        #expect(controller.isFollowingPresent)
+        controller.willClose(animated: true)
+        system.announcements.workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        controller.visibilityChanged(true)
+        #expect(!controller.isFollowingPresent)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancelingAnOptionScrollLetsTheClockRunAgain() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 5)])
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 45)))
+        func zoom(_ phase: CGScrollPhase) throws {
+            let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 0, wheel3: 0))
+            event.flags = [.maskAlternate]
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+            let wheel = try #require(NSEvent(cgEvent: event))
+            #expect(overlay.controller.handleGesture(wheel))
+        }
+        let end = overlay.strip.layout.end
+        try zoom(.began)
+        await overlay.controller.refreshPresent(at: end + 1)
+        #expect(overlay.strip.layout.end == end)
+        try zoom(.cancelled)
+        await overlay.controller.refreshPresent(at: end + 2)
+        #expect(overlay.strip.layout.end == end + 2)
     }
 
     /// Return to Now goes to the present as it is, not as it was when the overlay opened:

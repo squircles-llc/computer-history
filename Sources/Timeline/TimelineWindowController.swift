@@ -166,6 +166,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
             // trackpad gestures such as the pinch only to the frontmost app (scrolling goes
             // to whatever is under the pointer, which is why that alone works without).
             foreground.showOverlay(panel)
+            viewController.didOpen(isVisible: panel.occlusionState.contains(.visible))
             signposter.endInterval("Open", interval)
             if scrubPointsWhileOpening != 0 { viewController.scrub(byPoints: scrubPointsWhileOpening) }
             opening = nil
@@ -173,6 +174,10 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
                 services.motion.fade(0.15, { panel.animator().alphaValue = 1 }, { shown.resume() })
             }
         }
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        viewController.visibilityChanged(panel.occlusionState.contains(.visible))
     }
 
     /// - Parameter animated: Whether the overlay fades out; not when the app quits.
