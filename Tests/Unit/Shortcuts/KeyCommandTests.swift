@@ -20,8 +20,8 @@ import Testing
     }
 
     /// Dvorak puts T on the physical K key. Neither Control nor Option alone is enough.
-    @Test func theaterModeFollowsTheKeyboardLayout() throws {
-        let toggle = KeyCommand.toggleTheaterMode
+    @Test func cinemaModeFollowsTheKeyboardLayout() throws {
+        let toggle = KeyCommand.toggleCinemaMode
         #expect(toggle.matches(try press("t", keyCode: kVK_ANSI_K, [.control, .option])))
         #expect(!toggle.matches(try press("y", keyCode: kVK_ANSI_T, [.control, .option])))
         for flags: NSEvent.ModifierFlags in [[], .control, .option, [.control, .option, .shift], [.control, .option, .command]] {

@@ -229,7 +229,7 @@ import Testing
 
     /// Changing the presentation keeps the recording for Copy Image. The edge matches
     /// the dark floor instead of the white frame, even upon reopening.
-    @Test(.timeLimit(.minutes(1))) func theaterModeFollowsTheRecordingAndLeavesTheDesktopAlone() async throws {
+    @Test(.timeLimit(.minutes(1))) func cinemaModeFollowsTheRecordingAndLeavesTheDesktopAlone() async throws {
         let overlay = try await makeOverlay()
         defer { overlay.close() }
         let controller = overlay.controller
@@ -240,7 +240,7 @@ import Testing
 
         func toggle(from state: NSControl.StateValue) throws {
             let menu = controller.moreMenu()
-            let index = try #require(menu.items.firstIndex { $0.title == "Theater Mode" })
+            let index = try #require(menu.items.firstIndex { $0.title == "Cinema Mode" })
             #expect(menu.items[index].state == state)
             #expect(menu.items[index].isEnabled)
             menu.performActionForItem(at: index)
@@ -254,7 +254,7 @@ import Testing
         await controller.prepare(on: nil, opening: .present)
         #expect(overlay.frameView.alphaValue == 0)
         #expect(controller.shownPicture == nil)
-        #expect(controller.moreMenu().item(withTitle: "Theater Mode")?.state == .on)
+        #expect(controller.moreMenu().item(withTitle: "Cinema Mode")?.state == .on)
         controller.willClose(animated: true)
         await controller.prepare(on: nil, opening: .moment(moment))
         #expect(overlay.frameView.alphaValue == 1)

@@ -49,16 +49,18 @@ import Testing
         #expect(Preferences(defaults: defaults).audioRecording == .off)
     }
 
-    @Test func theaterModeStartsOffAndRemembersTheLastChoice() throws {
+    @Test func cinemaModeStartsOffAndRemembersTheLastChoice() throws {
         let suite = "PreferencesTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let preferences = Preferences(defaults: defaults)
-        #expect(!preferences.isTheaterModeEnabled)
-        preferences.isTheaterModeEnabled = true
-        #expect(Preferences(defaults: defaults).isTheaterModeEnabled)
-        preferences.isTheaterModeEnabled = false
-        #expect(!Preferences(defaults: defaults).isTheaterModeEnabled)
+        #expect(!preferences.isCinemaModeEnabled)
+        preferences.isCinemaModeEnabled = true
+        #expect(defaults.bool(forKey: "isTheaterModeEnabled"))
+        #expect(Preferences(defaults: defaults).isCinemaModeEnabled)
+        preferences.isCinemaModeEnabled = false
+        #expect(!defaults.bool(forKey: "isTheaterModeEnabled"))
+        #expect(!Preferences(defaults: defaults).isCinemaModeEnabled)
     }
 
     @Test func recordingIsOnAndAudioOffAtFirst() throws {

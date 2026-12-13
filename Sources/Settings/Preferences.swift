@@ -99,7 +99,8 @@ final class Preferences {
         static let opensWithScrollGesture = "opensWithScrollGesture"
         static let searchPanelOrigin = "searchPanelOrigin"
         static let timelineZoom = "timelineZoom"
-        static let isTheaterModeEnabled = "isTheaterModeEnabled"
+        // Keep the stored key so the command retains its setting across the rename.
+        static let isCinemaModeEnabled = "isTheaterModeEnabled"
         /// Whether a source is recorded: `recordsScreen`, `recordsTypedText` and so on.
         static func records(_ source: RecordingSwitch) -> String {
             "records" + source.rawValue.prefix(1).uppercased() + source.rawValue.dropFirst()
@@ -235,9 +236,9 @@ final class Preferences {
         set { defaults.set(newValue, forKey: Key.timelineZoom) }
     }
 
-    var isTheaterModeEnabled: Bool {
-        get { defaults.bool(forKey: Key.isTheaterModeEnabled) }
-        set { defaults.set(newValue, forKey: Key.isTheaterModeEnabled) }
+    var isCinemaModeEnabled: Bool {
+        get { defaults.bool(forKey: Key.isCinemaModeEnabled) }
+        set { defaults.set(newValue, forKey: Key.isCinemaModeEnabled) }
     }
 
     /// The groups of the moment's info the user left open, by name, so that the next moment

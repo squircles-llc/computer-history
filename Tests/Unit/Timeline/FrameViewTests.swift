@@ -126,7 +126,7 @@ import VisionKit
         return context.makeImage()!
     }
 
-    @Test func switchingTheaterModeStartsAtTheVisiblePicture() throws {
+    @Test func switchingCinemaModeStartsAtTheVisiblePicture() throws {
         let full = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let inset = CGRect(x: 184, y: 180, width: 1072, height: 670)
         for anchor in [CGPoint.zero, CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0, y: 1)] {

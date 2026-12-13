@@ -93,14 +93,14 @@ import Testing
         return (window, overlay)
     }
 
-    @Test(.timeLimit(.minutes(1))) func theaterModeTogglesOncePerPressWithSearchFocused() async throws {
+    @Test(.timeLimit(.minutes(1))) func cinemaModeTogglesOncePerPressWithSearchFocused() async throws {
         let (window, overlay) = try await openPanel()
         defer {
             overlay.willClose(animated: false)
             window.contentViewController = nil
         }
         let editor = try #require(window.firstResponder as? NSTextView)
-        let item = try #require(overlay.moreMenu().item(withTitle: "Theater Mode"))
+        let item = try #require(overlay.moreMenu().item(withTitle: "Cinema Mode"))
         #expect(item.keyEquivalent == "t")
         #expect(item.keyEquivalentModifierMask == [.control, .option])
         #expect(item.state == .off)
@@ -112,15 +112,15 @@ import Testing
             ))
         }
         window.sendEvent(try toggle(repeatKey: false))
-        #expect(overlay.moreMenu().item(withTitle: "Theater Mode")?.state == .on)
+        #expect(overlay.moreMenu().item(withTitle: "Cinema Mode")?.state == .on)
         window.sendEvent(try toggle(repeatKey: true))
-        #expect(overlay.moreMenu().item(withTitle: "Theater Mode")?.state == .on)
+        #expect(overlay.moreMenu().item(withTitle: "Cinema Mode")?.state == .on)
         #expect(window.firstResponder === editor)
         #expect(editor.string.isEmpty)
 
         try #require(window.makeFirstResponder(overlay))
         try #require(window.performKeyEquivalent(with: toggle(repeatKey: false)))
-        #expect(overlay.moreMenu().item(withTitle: "Theater Mode")?.state == .off)
+        #expect(overlay.moreMenu().item(withTitle: "Cinema Mode")?.state == .off)
     }
 
     @Test(.timeLimit(.minutes(1))) func escapeClosesTheOverlayFromSearchAndTheTimeline() async throws {

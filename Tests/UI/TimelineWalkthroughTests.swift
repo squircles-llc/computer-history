@@ -252,7 +252,7 @@ final class SearchWalkthroughTests: Walkthrough {
     override var permissions: String? { "microphone=refused systemSound=allowed" }
     override var includesMarkedFrame: Bool { true }
 
-    @MainActor func testTheaterModeKeepsTheRecordingOpen() {
+    @MainActor func testCinemaModeKeepsTheRecordingOpen() {
         continueAfterFailure = false
         openTimeline()
         app.checkBoxes["Marked"].firstMatch.click()
@@ -262,19 +262,19 @@ final class SearchWalkthroughTests: Walkthrough {
         let now = app.buttons["Return to Now"].firstMatch
         XCTAssertTrue(now.waitForExistence(timeout: 3))
         let more = app.buttons["More"].firstMatch
-        let theater = app.menuItems["Theater Mode"].firstMatch
+        let cinema = app.menuItems["Cinema Mode"].firstMatch
         more.click()
-        XCTAssertTrue(theater.waitForExistence(timeout: 3))
-        theater.click()
-        XCTAssertTrue(theater.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(cinema.waitForExistence(timeout: 3))
+        cinema.click()
+        XCTAssertTrue(cinema.waitForNonExistence(timeout: 3))
         pause(0.9)
         app.typeKey("t", modifierFlags: [.control, .option])
         pause(0.9)
-        capture("theater-shortcut-off")
+        capture("cinema-shortcut-off")
         XCTAssertTrue(now.exists)
         app.typeKey("t", modifierFlags: [.control, .option])
         pause(0.9)
-        capture("theater-shortcut-on")
+        capture("cinema-shortcut-on")
         // A click below the picture must not select text or take Escape away.
         screenPoint(x: screenSize.width * 0.35, y: screenSize.height * 0.84).click()
         XCTAssertTrue(now.exists)

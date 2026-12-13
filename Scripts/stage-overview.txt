@@ -25,10 +25,10 @@ wait 1.5
 shot overlay-info
 press Get Info
 wait 0.8
-more Theater Mode
+more Cinema Mode
 wait 1
-shot overlay-theater
-more Theater Mode
+shot overlay-cinema
+more Cinema Mode
 wait 1
 press More
 wait 1

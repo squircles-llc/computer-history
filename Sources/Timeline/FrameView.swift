@@ -297,7 +297,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// it: the picture where the picture lies, the view's black around it, and over both
     /// the veil that dims everything but the highlights. The openings in the veil are
     /// small beside anything that floats over the view and are counted as veiled.
-    /// In Theater Mode the controls lie outside the picture. Treat the floor
+    /// In Cinema Mode the controls lie outside the picture. Treat the floor
     /// as black so its reflection alone cannot change the controls’ appearance.
     func brightness(behind rect: CGRect) -> Double? {
         guard let brightness = BackdropTone.brightness(behind: rect, of: image, drawnIn: imageRect, onGround: 0) else { return nil }

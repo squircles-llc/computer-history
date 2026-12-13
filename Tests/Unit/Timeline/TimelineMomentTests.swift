@@ -309,7 +309,7 @@ import Testing
             Recorded(secondsAgo: 1000), Recorded(secondsAgo: 200, window: 2), Recorded(secondsAgo: 5, window: 2),
         ])
         defer { overlay.close() }
-        overlay.preferences.isTheaterModeEnabled = true
+        overlay.preferences.isCinemaModeEnabled = true
         let controller = overlay.controller
         await controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 600)))
         let covers = overlay.views.compactMap { $0 as? PauseView }
