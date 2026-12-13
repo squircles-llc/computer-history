@@ -23,25 +23,41 @@ import Testing
         view.cacheDisplay(in: view.bounds, to: rep)
         let data = try #require(rep.bitmapData)
         let width = rep.pixelsWide, height = rep.pixelsHigh, row = rep.bytesPerRow
-        func pixel(_ x: Int, _ y: Int) -> [Int] { (0..<4).map { Int(data[y * row + x * 4 + $0]) } }
-        var counts: [[Int]: Int] = [:]
+        // The image has four bytes per pixel. Compare the eight neighbours directly in
+        // the bitmap so each comparison needs no arrays. The outer pixels are skipped.
+        let neighbours = [-row - 4, -row, -row + 4, -4, 4, row - 4, row, row + 4]
+        func isFlat(_ centre: Int) -> Bool {
+            for offset in neighbours {
+                for channel in 0..<4 {
+                    let i = centre + channel
+                    if abs(Int(data[i]) - Int(data[i + offset])) > 6 { return false }
+                }
+            }
+            return true
+        }
+
+        var counts: [SIMD4<Int>: Int] = [:]
         var drawn = 0
         for y in 1..<(height - 1) {
             for x in 1..<(width - 1) {
-                let centre = pixel(x, y)
-                guard centre[3] > 25 else { continue }
+                let centre = y * row + x * 4
+                guard data[centre + 3] > 25 else { continue }
                 drawn += 1
-                let isFlat = (-1...1).allSatisfy { dy in
-                    (-1...1).allSatisfy { dx in zip(pixel(x + dx, y + dy), centre).allSatisfy { abs($0 - $1) <= 6 } }
+                guard isFlat(centre) else { continue }
+                var colour = SIMD4<Int>()
+                for channel in 0..<4 {
+                    colour[channel] = (Int(data[centre + channel]) + 8) / 16
                 }
-                if isFlat { counts[centre.map { ($0 + 8) / 16 }, default: 0] += 1 }
+                counts[colour, default: 0] += 1
             }
         }
+        withExtendedLifetime(rep) {} // The bitmap owns the bytes read above.
+
         // Neighbouring steps of 16 are one level that the rounding split; levels a layer's
         // opacity or colour sets apart differ by far more.
-        var levels: [[Int]] = []
+        var levels: [SIMD4<Int>] = []
         for colour in counts.filter({ $0.value * 100 >= drawn }).keys
-        where !levels.contains(where: { level in zip(level, colour).allSatisfy { abs($0 - $1) <= 2 } }) {
+        where !levels.contains(where: { level in (0..<4).allSatisfy { abs(level[$0] - colour[$0]) <= 2 } }) {
             levels.append(colour)
         }
         return levels.count
