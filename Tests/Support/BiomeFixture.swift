@@ -3,6 +3,11 @@ import SQLite3
 import zlib
 @testable import App
 
+/// For a synthetic store with all of its recording rules already written.
+nonisolated struct ReadyImportLog: ImportLog {
+    let isReadyForImport = true
+}
+
 /// A protobuf message that a test writes field by field.
 struct ProtobufWriter {
     private(set) var data = Data()

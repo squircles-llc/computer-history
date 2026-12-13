@@ -13,4 +13,6 @@ nonisolated struct FrontWindow: Sendable, Equatable {
     let spanID: Int64
     /// The window's frame in global display coordinates, when it is known.
     let frame: CGRect?
+    /// The transaction that supplied a new span ID. Already committed spans need none.
+    var commit: Library.ActivityCommit?
 }

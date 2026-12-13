@@ -124,7 +124,7 @@ actor CapturePipeline {
             id: nextFrameID, date: sample.date, chunkID: chunk.record.id, chunkIndex: index, windowSpanID: window?.spanID
         )
         nextFrameID += 1
-        try await library.insert(frame)
+        try await library.insert(frame, observedUnder: window?.commit)
         indexer.enqueue(
             frameID: frame.id, displayID: sample.displayID, pixelBuffer: sample.pixelBuffer,
             frontWindow: window?.frame.map { Self.unitRect(of: $0, in: CGDisplayBounds(sample.displayID)) }

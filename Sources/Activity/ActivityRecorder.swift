@@ -291,8 +291,11 @@ actor ActivityRecorder {
             guard isCurrent else { return .invalidated }
             try await record(readings, of: windows.kinds, announcedKinds: [], at: date)
             for reading in readings {
-                if let id = spanIDs[reading], let window = Self.frontWindow(value: reading.value, id: id) {
-                    try await commitNewIDs(for: [reading])
+                if let id = spanIDs[reading], var window = Self.frontWindow(value: reading.value, id: id) {
+                    if let gathered, gathered.previous[reading] != id {
+                        guard gathered.commit.outcome != .rolledBack else { return .invalidated }
+                        window.commit = gathered.commit
+                    }
                     return isCurrent ? .observed(window) : .invalidated
                 }
             }
@@ -323,7 +326,6 @@ actor ActivityRecorder {
             let readings = await source.read()
             guard isCurrent else { return [] }
             try await record(readings, of: source.kinds, announcedKinds: [], at: date)
-            try await commitNewIDs(for: readings)
             guard isCurrent else { return [] }
             return spanIDs.filter { source.kinds.contains($0.key.kind) }
                 .map { RecordedReading(reading: $0.key, spanID: $0.value) }
@@ -628,15 +630,6 @@ actor ActivityRecorder {
             pending.removeFirst()
         }
         loggedFailure = false
-    }
-
-    /// A frame may outlive the transaction that made its window. Publish only durable
-    /// row IDs, without forcing a commit when the row was already known before it.
-    private func commitNewIDs(for readings: [StateReading]) async throws {
-        guard let gathered, readings.contains(where: { spanIDs[$0] != gathered.previous[$0] }) else { return }
-        if gathered.commit.outcome == .gathering { try await library.commit() }
-        guard gathered.commit.outcome == .committed else { throw Library.ActivityWriteLost() }
-        self.gathered = nil
     }
 
     private func isExcluded(_ reading: StateReading) -> Bool {

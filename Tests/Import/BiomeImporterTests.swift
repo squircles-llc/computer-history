@@ -30,7 +30,7 @@ import Testing
         /// The app started again, as after an update: an importer with nothing in memory.
         mutating func relaunch(as device: DeviceIdentity) {
             importer = BiomeImporter(
-                library: library, store: fixture.store, device: device, isOn: { [settings] in settings.isOn },
+                library: library, recorder: ReadyImportLog(), store: fixture.store, device: device, isOn: { [settings] in settings.isOn },
                 cutoff: { [settings] in settings.cutoff }, now: { [now] in now }
             )
         }
@@ -42,7 +42,7 @@ import Testing
         let fixture = BiomeFixture(directory: folder.appending(path: "Biome"))
         let settings = Settings()
         let importer = BiomeImporter(
-            library: library, store: fixture.store, device: mac, isOn: { settings.isOn },
+            library: library, recorder: ReadyImportLog(), store: fixture.store, device: mac, isOn: { settings.isOn },
             cutoff: { settings.cutoff }, now: { [now] in now }
         )
         return Setup(library: library, fixture: fixture, importer: importer, settings: settings, now: now)
@@ -148,7 +148,7 @@ import Testing
         func configure(_ turnedOff: Set<RecordingSwitch>, at date: Date) {
             setup.importer.configure(turnedOff: turnedOff) {
                 log.configure(isPaused: false, excludedBundleIDs: [], turnedOff: turnedOff, at: date)
-                return log
+                return log.submitted()
             }
         }
         try setup.fixture.write([
@@ -182,7 +182,7 @@ import Testing
         defer { held.release() }
         let cancelled = Mutex(false)
         let importer = BiomeImporter(
-            library: setup.library, store: setup.fixture.store, device: mac, isOn: { true },
+            library: setup.library, recorder: ReadyImportLog(), store: setup.fixture.store, device: mac, isOn: { true },
             cutoff: {
                 await held.suspendOnce()
                 cancelled.withLock { $0 = Task.isCancelled }
@@ -208,7 +208,7 @@ import Testing
         let setup = try makeSetup()
         let suspended = TestSuspension()
         let importer = BiomeImporter(
-            library: setup.library, store: setup.fixture.store, device: mac, isOn: { true },
+            library: setup.library, recorder: ReadyImportLog(), store: setup.fixture.store, device: mac, isOn: { true },
             cutoff: { await suspended.suspendOnce(); return nil }, now: { [now] in now }
         )
         let count = BiomeImporter.batchSize + 1
@@ -236,7 +236,7 @@ import Testing
         let exclusion = at(Double(committedBatches * BiomeImporter.batchSize))
         let batches = Mutex(0)
         let importer = BiomeImporter(
-            library: setup.library, store: setup.fixture.store, device: mac, isOn: { true },
+            library: setup.library, recorder: ReadyImportLog(), store: setup.fixture.store, device: mac, isOn: { true },
             cutoff: { nil }, now: { [now] in now },
             beforeBatchCommit: { importer in
                 // The library cannot yield its actor with a savepoint open. Interrupt
@@ -249,7 +249,7 @@ import Testing
                 if excludeApp {
                     importer.configure(turnedOff: []) {
                         log.configure(isPaused: false, excludedBundleIDs: ["com.example.Secret"], at: exclusion)
-                        return log
+                        return log.submitted()
                     }
                 } else {
                     importer.configure(turnedOff: [.reportedActivity])
@@ -328,7 +328,7 @@ import Testing
 
         let library = try Library(location: setup.library.location, device: mac)
         let later = BiomeImporter(
-            library: library, store: setup.fixture.store, device: mac, isOn: { true },
+            library: library, recorder: ReadyImportLog(), store: setup.fixture.store, device: mac, isOn: { true },
             cutoff: { nil }, now: { [now] in now }
         )
         #expect(try await spans(library, SpanRecord.nowPlayingKind).map(\.endDate) == [at(100)])
@@ -976,6 +976,10 @@ import Testing
     @Test func reportsWaitForAnExclusionThatFailedToCommit() async throws {
         let setup = try makeSetup()
         let log = startLog(setup.library, at: at(0))
+        let importer = BiomeImporter(
+            library: setup.library, recorder: log, store: setup.fixture.store, device: mac,
+            isOn: { true }, cutoff: { nil }, now: { [now] in now }
+        )
         await log.drain()
         try await setup.library.commit()
         let database = try SQLiteDatabase(url: setup.library.location.databaseURL)
@@ -983,19 +987,19 @@ import Testing
             CREATE TRIGGER refuse BEFORE INSERT ON span WHEN NEW.kind = '\(SpanRecord.exclusionKind)'
             BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END
             """)
-        setup.importer.configure(turnedOff: []) {
+        importer.configure(turnedOff: []) {
             log.configure(isPaused: false, excludedBundleIDs: ["com.example.private"], at: at(10))
-            return log
+            return log.submitted()
         }
         try setup.fixture.write([Fixture.notification(from: "com.example.private", at: at(15))], to: .notificationUsage, device: phone)
-        #expect(await setup.importer.read().isEmpty)
+        #expect(await importer.read().isEmpty)
         #expect(try await setup.library.importedRecordCounts(source: BiomeStream.notificationUsage.source).isEmpty)
         try database.execute("DROP TRIGGER refuse")
-        setup.importer.configure(turnedOff: []) {
+        importer.configure(turnedOff: []) {
             log.configure(isPaused: false, excludedBundleIDs: [], at: at(20))
-            return log
+            return log.submitted()
         }
-        let report = await setup.importer.read()[.notificationUsage]
+        let report = await importer.read()[.notificationUsage]
         #expect(report?.excludedCount == 1)
         #expect(try await events(setup.library, EventRecord.notificationKind).isEmpty)
         await log.stop(at: at(30))
@@ -1214,7 +1218,7 @@ import Testing
             let fixture = Fixture(directory: folder.appending(path: "Biome-\(index)"))
             // A folder that no row of the table names comes first: the old phone's.
             try fixture.write([Fixture.appInFocus("com.example.old", starting: true, at: at(-86_400))], to: .appInFocus, device: "PHONE-OLD")
-            let importer = BiomeImporter(library: library, store: fixture.store, device: device, isOn: { true }, cutoff: { nil }, now: { [now] in now })
+            let importer = BiomeImporter(library: library, recorder: ReadyImportLog(), store: fixture.store, device: device, isOn: { true }, cutoff: { nil }, now: { [now] in now })
             _ = await importer.read()
             try fixture.writePeers(peers)
             try fixture.write([Fixture.appInFocus("com.example.new", starting: true, at: at(0))], to: .appInFocus, device: "PHONE-NEW")
@@ -1307,6 +1311,22 @@ import Testing
         try database.execute("PRAGMA foreign_keys = ON; DELETE FROM span WHERE id = 1")
         #expect(try database.query("SELECT spanID FROM importOrigin ORDER BY spanID") { $0.integer(0) } == [3, 5])
         #expect(try await library.reportedDevices().first?.interval == DateInterval(start: at(40), end: at(70)))
+    }
+
+    @Test func aLateEndInARemovedIntervalDropsLaterPiecesWithoutExtendingTheFirst() async throws {
+        let setup = try makeSetup()
+        let mode = "5A5A5A5A-0000-0000-0000-000000000001"
+        let begin = Fixture.focus(mode, starting: true, at: at(20))
+        try setup.fixture.write([begin], to: .focusMode)
+        _ = await setup.importer.read()
+        try await setup.library.commit()
+        let id = try #require(try await spans(setup.library, SpanRecord.focusKind).first?.id)
+        let database = try SQLiteDatabase.beside(setup.library)
+        let ids = try Library.replaceImportedSpan(id, with: [(at(20), at(30), 0), (at(40), nil, 0)], in: database)
+        #expect(ids.count == 2)
+        try setup.fixture.write([begin, Fixture.focus(mode, starting: false, at: at(35))], to: .focusMode)
+        _ = await setup.importer.read()
+        #expect(try await spans(setup.library, SpanRecord.focusKind).map(\.endDate) == [at(30)])
     }
 
     @Test func aPassInterruptedAfterItsFirstBatchLeavesNothingOpenInsideAPause() async throws {

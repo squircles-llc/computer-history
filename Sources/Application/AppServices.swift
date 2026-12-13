@@ -76,20 +76,22 @@ final class AppServices {
         let permissionStates = permissions.states
         let activitySources = system.activity()
         let counterparts = activitySources.counterparts
-        let importer = BiomeImporter(
-            library: library, store: system.biomeStore, isOn: { permissionStates.isGranted(.fullDiskAccess) },
-            turnedOff: preferences.turnedOffSources,
-            cutoff: { await preferences.retentionPeriod.cutoff() }, now: { Date() },
-            onRowsWritten: { Task { @MainActor in await Self.askForContacts(permissions: permissions, library: library) } }
-        )
-        self.importer = importer
         people = PeopleDirectory(library: library, contacts: system.contacts, mayReadContacts: { permissionStates.isGranted(.contacts) })
         let captureState = CaptureStateBox()
         let activity = ActivityController(
             library: library, preferences: preferences, permissions: permissions, sources: activitySources,
             displaysAreAsleep: system.screen.areDisplaysAsleep, announcements: system.announcements, clock: system.clock,
-            captureState: captureState, importer: importer
-        )
+            captureState: captureState
+        ) { recorder in
+            BiomeImporter(
+                library: library, recorder: recorder, store: system.biomeStore, isOn: { permissionStates.isGranted(.fullDiskAccess) },
+                turnedOff: preferences.turnedOffSources,
+                cutoff: { await preferences.retentionPeriod.cutoff() }, now: { Date() },
+                onRowsWritten: { Task { @MainActor in await Self.askForContacts(permissions: permissions, library: library) } }
+            )
+        }
+        let importer = activity.importer
+        self.importer = importer
         self.activity = activity
         let speechIndexer = SpeechIndexer(library: library, clock: system.clock)
         self.speechIndexer = speechIndexer

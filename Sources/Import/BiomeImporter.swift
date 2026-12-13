@@ -1,6 +1,13 @@
 import Foundation
 import OSLog
 
+/// Every importer has a log that can hold back reports until its rules are stored.
+nonisolated protocol ImportLog: Sendable {
+    var isReadyForImport: Bool { get async }
+}
+
+extension ActivityRecorder: ImportLog {}
+
 /// Reads into the library what the system reported of the user's devices in its Biome
 /// store: which app was in front on the other devices, what played, which Focus was on,
 /// which apps showed notifications, and who was written to or called and when.
@@ -75,7 +82,7 @@ actor BiomeImporter {
     private let changes = OrderedTasks(priority: .utility)
     private let passes = OrderedTasks(priority: .background)
     private var readsReports: Bool
-    private var recorder: ActivityRecorder?
+    private let recorder: any ImportLog
     private let cutoff: @Sendable () async -> Date?
     private let now: @Sendable () -> Date
     private let beforeBatchCommit: @Sendable (BiomeImporter) -> Void
@@ -110,13 +117,14 @@ actor BiomeImporter {
     ///   - beforeBatchCommit: Runs with the rows and cursor still inside the savepoint. It cannot await the library.
     ///   - onRowsWritten: Called after a pass that stored something.
     init(
-        library: Library, store: BiomeStore, device: DeviceIdentity = .current, isOn: @escaping @Sendable () -> Bool,
+        library: Library, recorder: any ImportLog, store: BiomeStore, device: DeviceIdentity = .current, isOn: @escaping @Sendable () -> Bool,
         turnedOff: Set<RecordingSwitch> = [], cutoff: @escaping @Sendable () async -> Date?,
         now: @escaping @Sendable () -> Date, beforeBatchCommit: @escaping @Sendable (BiomeImporter) -> Void = { _ in },
         onRowsWritten: @escaping @Sendable () -> Void = {}
     ) {
         self.now = now
         self.library = library
+        self.recorder = recorder
         self.store = store
         self.device = device
         self.isOn = isOn
@@ -171,19 +179,17 @@ actor BiomeImporter {
     /// The revision changes synchronously, even while the actor is decoding a file.
     /// A new pass needs the log's spans even when the user turned a source
     /// off and on again before the first change reached the library.
-    nonisolated func configure(turnedOff: Set<RecordingSwitch>, submitting: () -> ActivityRecorder? = { nil }) {
+    nonisolated func configure(turnedOff: Set<RecordingSwitch>, submitting: () -> Task<Void, Never>? = { nil }) {
         library.importRevision.invalidate {
-            let recorder = submitting()
-            let log = recorder?.submitted()
+            let log = submitting()
             changes.add {
                 await log?.value
-                await self.apply(turnedOff, recorder: recorder)
+                await self.apply(turnedOff)
             }
         }
     }
 
-    private func apply(_ turnedOff: Set<RecordingSwitch>, recorder: ActivityRecorder?) {
-        if let recorder { self.recorder = recorder }
+    private func apply(_ turnedOff: Set<RecordingSwitch>) {
         readsReports = !turnedOff.contains(.reportedActivity)
         if ticker != nil { signals.yield() }
     }
@@ -229,14 +235,12 @@ actor BiomeImporter {
             wasTurnedOff = isTurnedOff
         }
         guard !isTurnedOff else { return [:] }
-        if let recorder {
-            let ready = await recorder.isReadyForImport
-            if ready == wasWaitingForLog {
-                logger.notice("\(ready ? "Activity log ready for import" : "Waiting for the activity log to save the recording rules", privacy: .public)")
-                wasWaitingForLog = !ready
-            }
-            guard ready else { return [:] }
+        let ready = await recorder.isReadyForImport
+        if ready == wasWaitingForLog {
+            logger.notice("\(ready ? "Activity log ready for import" : "Waiting for the activity log to save the recording rules", privacy: .public)")
+            wasWaitingForLog = !ready
         }
+        guard ready else { return [:] }
         guard revision == library.importRevision.current else { return [:] }
         let start = ContinuousClock.now
         var reports: [BiomeStream: StreamReport] = [:]

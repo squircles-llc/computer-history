@@ -59,7 +59,9 @@ actor Library {
     private var commitFailure: (any Error)?
     /// The log keeps the original changes until this transaction has an outcome, even
     /// when a different writer is the one that committed it or made SQLite roll it back.
-    nonisolated final class ActivityCommit: Sendable {
+    nonisolated final class ActivityCommit: Sendable, Equatable {
+        static func == (lhs: ActivityCommit, rhs: ActivityCommit) -> Bool { lhs === rhs }
+
         enum Outcome { case gathering, committed, rolledBack }
         private let state = Mutex(Outcome.gathering)
         var outcome: Outcome { state.withLock { $0 } }
@@ -1304,6 +1306,31 @@ actor Library {
         }
     }
 
+    /// The historical format used by the pause migrations. At this point the
+    /// checkpoint is two numbers in seconds. An unfinished pause counts only to
+    /// the first number. A later launch may discover that it lasted longer.
+    private static func pausesAtMigration(_ database: SQLiteDatabase, deviceID: Int64) throws -> [DateInterval] {
+        let checkpoint = try database.query("SELECT value FROM property WHERE name = 'activityCheckpoint'") { $0.text(0) }.first
+            .flatMap { $0.split(separator: " ").first.flatMap { Double($0) } }
+            .map { Date(timeIntervalSince1970: $0) }
+        let rows = try database.query(
+            """
+            SELECT startDate, endDate FROM span WHERE deviceID = ? AND kind = 'unavailable'
+                AND identifier = 'activity' AND json_extract(value, '$.reason') = 'paused' ORDER BY startDate
+            """, [deviceID]
+        ) { ($0.date(0), $0.isNull(1) ? checkpoint : $0.date(1)) }
+        var pauses: [DateInterval] = []
+        for (start, end) in rows {
+            guard let end, end > start else { continue }
+            if let last = pauses.last, last.end >= start {
+                pauses[pauses.count - 1] = DateInterval(start: last.start, end: max(end, last.end))
+            } else {
+                pauses.append(DateInterval(start: start, end: end))
+            }
+        }
+        return pauses
+    }
+
     /// Takes out of what the system reported of every device the times recording was paused on
     /// this Mac: the events dated in a pause, and the parts of states within one. A pause the last run
     /// left open ends at the last checkpoint, as the log ends it at the next launch.
@@ -1315,7 +1342,7 @@ actor Library {
         guard let deviceID = try database.query(
             "SELECT id FROM device WHERE identifier = (SELECT identifier FROM temp.thisDevice)", map: { $0.integer(0) }
         ).first else { return }
-        let logSpans = "kind = '\(SpanRecord.unavailableKind)' AND identifier = '\(ActivityRecorder.logIdentifier)' AND deviceID = ?1"
+        let logSpans = "kind = 'unavailable' AND identifier = 'activity' AND deviceID = ?1"
         try database.run(
             """
             UPDATE span SET value = ?2 WHERE \(logSpans) AND json_extract(value, '$.reason') = ?3
@@ -1328,24 +1355,34 @@ actor Library {
                         AND after.startDate = span.endDate
                 )
             """,
-            deviceID, StateReading.encoded(["reason": ActivityRecorder.pausedReason]), ActivityRecorder.notRunningReason, ActivityRecorder.pausedReason
+            deviceID, #"{"reason":"paused"}"#, "notRunning", "paused"
         )
-        let checkpoint = try database.query("SELECT value FROM property WHERE name = 'activityCheckpoint'") { $0.text(0) }.first
-            .flatMap { $0.split(separator: " ").first.flatMap { Double($0) } }
-            .map { Date(timeIntervalSince1970: $0) }
-        let recorded = try recordingPauses(in: database, deviceID: deviceID)
-        var pauses = recorded.ended
-        if let since = recorded.ongoingSince, let checkpoint, checkpoint > since {
-            pauses.append(DateInterval(start: since, end: checkpoint))
-        }
-        guard !pauses.isEmpty else { return }
-        for pause in pauses {
+        // These entries predate multiple pieces per origin. Split each crossing
+        // span before trimming the two edges. An event holds just one instant.
+        for pause in try pausesAtMigration(database, deviceID: deviceID) {
             try database.run(
-                "DELETE FROM event WHERE date >= ? AND date < ? AND \(importedSource)", pause.start, pause.end
+                "DELETE FROM event WHERE date >= ? AND date < ? AND source LIKE 'Biome.%'", pause.start, pause.end
+            )
+            try database.run(
+                """
+                INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
+                SELECT kind, deviceID, ?2, endDate, resolution, identifier, value, source, randomblob(16)
+                FROM span WHERE startDate < ?1 AND (endDate IS NULL OR endDate > ?2) AND source LIKE 'Biome.%'
+                """, pause.start, pause.end
+            )
+            try database.run(
+                "DELETE FROM span WHERE startDate >= ? AND endDate <= ? AND source LIKE 'Biome.%'", pause.start, pause.end
+            )
+            try database.run(
+                """
+                UPDATE span SET endDate = ?1, resolution = 0 WHERE startDate < ?1
+                    AND (endDate IS NULL OR endDate > ?1) AND source LIKE 'Biome.%'
+                """, pause.start
+            )
+            try database.run(
+                "UPDATE span SET startDate = ?2 WHERE startDate >= ?1 AND startDate < ?2 AND source LIKE 'Biome.%'", pause.start, pause.end
             )
         }
-        let spans = try database.query("SELECT id FROM span WHERE \(importedSource)") { $0.integer(0) }
-        try cut(spans, by: pauses, in: database, copyOrigins: false)
     }
 
     /// A previous cut left the first piece with its origin. Match an unclaimed
@@ -1355,14 +1392,7 @@ actor Library {
         guard let deviceID = try database.query(
             "SELECT id FROM device WHERE identifier = (SELECT identifier FROM temp.thisDevice)", map: { $0.integer(0) }
         ).first else { return }
-        let recorded = try recordingPauses(in: database, deviceID: deviceID)
-        var pauses = recorded.ended
-        if let since = recorded.ongoingSince,
-           let checkpoint = try database.query("SELECT value FROM property WHERE name = 'activityCheckpoint'", map: { $0.text(0) }).first,
-           let time = checkpoint.split(separator: " ").first.flatMap({ Double($0) }), time > since.timeIntervalSince1970 {
-            pauses.append(DateInterval(start: since, end: Date(timeIntervalSince1970: time)))
-        }
-        for pause in pauses {
+        for pause in try pausesAtMigration(database, deviceID: deviceID) {
             try database.run(
                 """
                 WITH pairs AS (
@@ -1993,7 +2023,10 @@ actor Library {
         try database.query("SELECT id, relativePath FROM chunk WHERE isSealed = 0") { ($0.integer(0), $0.text(1)) }
     }
 
-    func insert(_ frame: FrameRecord) throws {
+    /// A frame and an uncommitted window share this connection. A rollback between
+    /// the observation and this call may have let another window reuse the same row ID.
+    func insert(_ frame: FrameRecord, observedUnder commit: ActivityCommit? = nil) throws {
+        guard commit?.outcome != .rolledBack else { throw ActivityWriteLost() }
         try change {
             try database.run(
                 "INSERT INTO frame (id, date, chunkID, chunkIndex, windowSpanID) VALUES (?, ?, ?, ?, ?)",
@@ -4547,23 +4580,13 @@ actor Library {
             // a span ended at a checkpoint of the run's ended with the switch.
             for setting in turnedOff.intersection(RecordingSwitch.imported) {
                 try database.run(
-                    """
-                    UPDATE span SET endDate = MAX(startDate, ?)
-                    WHERE deviceID = ? AND source = ? AND kind = ? AND identifier = ?
-                        AND json_extract(value, '$.reason') = ? AND (endDate IS NULL OR (endDate = ? AND ? = 0))
-                    """,
-                    date, deviceID, source, SpanRecord.unavailableKind, setting.logIdentifier, RecordingSwitch.turnedOffReason, checkpoint?.date,
-                    checkpoint?.resolution
+                    Self.resumeSwitchQuery,
+                    date, deviceID, source, setting.logIdentifier, checkpoint?.date, checkpoint?.resolution
                 )
             }
             if !excludedApps.identifiers.isEmpty {
                 try database.run(
-                    """
-                    UPDATE span SET endDate = MAX(startDate, ?)
-                    WHERE deviceID = ? AND source = ? AND kind = ? AND identifier IN (SELECT value FROM json_each(?))
-                        AND (endDate IS NULL OR (endDate = ? AND ? = 0))
-                    """,
-                    date, deviceID, source, SpanRecord.exclusionKind, StateReading.encoded(excludedApps.identifiers),
+                    Self.resumeExclusionsQuery, date, deviceID, source, StateReading.encoded(excludedApps.identifiers),
                     checkpoint?.date, checkpoint?.resolution
                 )
             }
@@ -4854,16 +4877,32 @@ actor Library {
         )
         """
 
+    static let importBoundaryQuery = """
+        SELECT identifier, startDate, endDate, kind FROM span
+        WHERE deviceID = ? AND (\(importBoundary)) ORDER BY startDate
+        """
+
+    // Keep the recording rules in the predicate so SQLite can use their partial index.
+    static let resumeSwitchQuery = """
+        UPDATE span SET endDate = MAX(startDate, ?)
+        WHERE deviceID = ? AND source = ? AND (\(importBoundary))
+            AND kind = '\(SpanRecord.unavailableKind)' AND identifier = ?
+            AND (endDate IS NULL OR (endDate = ? AND ? = 0))
+        """
+
+    static let resumeExclusionsQuery = """
+        UPDATE span SET endDate = MAX(startDate, ?)
+        WHERE deviceID = ? AND source = ? AND kind = '\(SpanRecord.exclusionKind)'
+            AND identifier IN (SELECT value FROM json_each(?))
+            AND (endDate IS NULL OR (endDate = ? AND ? = 0))
+        """
+
     /// The system can append an older record to another file long after the source
     /// is turned back on. Only recording rules on the Mac that runs the import apply.
     func importBoundaries(deviceID: Int64, through now: Date) throws -> ImportBoundaries {
         let reports = RecordingSwitch.reportedActivity.logIdentifier
         let spans = try database.query(
-            """
-            SELECT identifier, startDate, endDate, kind FROM span
-            WHERE deviceID = ? AND (\(Self.importBoundary)) ORDER BY startDate
-            """,
-            [deviceID]
+            Self.importBoundaryQuery, [deviceID]
         ) { (identifier: $0.text(0), start: $0.date(1), end: $0.isNull(2) ? nil : $0.date(2) as Date?, kind: $0.text(3)) }
         var boundaries = ImportBoundaries(observedAt: now)
         for span in spans {
@@ -4910,7 +4949,6 @@ actor Library {
                 var eventID: Int64?
                 var additionalPieces: ArraySlice<Int64> = []
                 let date = record.fact.date
-                let beforeResumption = batch.pauses.ended.last.map { date < $0.end } ?? false
                 // A late report can shorten a state cut by a recording rule.
                 // A report from after the cut cannot extend it.
                 let turnedOff = batch.turnedOff.first { $0.start > date }?.start
@@ -4925,32 +4963,12 @@ actor Library {
                 }
                 switch change {
                 case .begin(let kind, let identifier, let value, let endsOthersExactly):
-                    let states = try Self.importedStates(kind, of: batch)
+                    let states = try Self.importedStates(kind)
                     let value = kind == SpanRecord.nowPlayingKind ? try Self.describingPlay(value, artwork: nil, in: database, hashes: hashes) : value
-                    // The states that held here as far as is known: those still open, and those
-                    // whose end no record gave and was only taken to be a later begin.
-                    // Each half reads its own index, so that the cost does not grow with what
-                    // is stored before this date.
-                    let open = try database.query(
-                        """
-                        SELECT id, identifier, value, startDate FROM span INDEXED BY span_open
-                        WHERE \(states) AND endDate IS NULL AND startDate <= ?3
-                        UNION ALL
-                        SELECT id, identifier, value, startDate FROM span INDEXED BY span_\(kind)End
-                        WHERE \(states) AND endDate > ?3 AND startDate <= ?3
-                            AND (resolution > 0 OR endDate = ?4 OR \(Self.endedByRule))
-                        """,
-                        [batch.deviceID, batch.source, date, boundary]
-                    ) { (id: $0.integer(0), identifier: $0.optionalText(1), value: $0.text(2), start: $0.date(3)) }
-                    guard !open.contains(where: { $0.identifier == identifier && $0.value == value }) else { continue }
-                    for state in open {
-                        // An end that no record gave lies between the state's start and here.
-                        try database.run(
-                            "UPDATE span SET endDate = ?1, resolution = ?2 WHERE id = ?3",
-                            date, endsOthersExactly ? 0 : date.timeIntervalSince(state.start), state.id
-                        )
-                        if beforeResumption { try removeContinuations(of: state.id, after: date) }
-                        touched.append(state.id)
+                    if let previous = try previousState(kind, of: batch, at: date, boundary: boundary, refineEstimate: true) {
+                        if previous.identifier == identifier, previous.value == value { continue }
+                        try end(previous, at: date, exactly: endsOthersExactly)
+                        touched.append(previous.id)
                     }
                     // A record that arrives after later ones holds until the next state began.
                     var next = try database.query(
@@ -4963,41 +4981,11 @@ actor Library {
                         resolution: next.map { exact ? 0 : $0.timeIntervalSince(date) } ?? 0, identifier: identifier, value: value
                     )
                 case .end(let kind, let identifier, let exactly):
-                    let states = try Self.importedStates(kind, of: batch)
-                    let firstChange = touched.count
-                    if exactly {
-                        // The state's own end takes the place of an end that was only a latest
-                        // moment. A state of a kind read here ends the one before it, so the
-                        // state that held at the date is the one that began last before it.
-                        touched += try database.query(
-                            """
-                            UPDATE span SET endDate = ?3, resolution = 0 WHERE id = (
-                                SELECT id FROM span INDEXED BY span_\(kind) WHERE \(states) AND startDate <= ?3
-                                ORDER BY startDate DESC LIMIT 1
-                            ) AND (?4 IS NULL OR identifier = ?4)
-                                AND (endDate IS NULL OR (endDate > ?3 AND (resolution > 0 OR endDate = ?5 OR \(Self.endedByRule))))
-                                AND (?6 IS NULL OR startDate >= ?6)
-                            RETURNING id
-                            """,
-                            [batch.deviceID, batch.source, date, identifier, boundary, batch.turnedOff.last { $0.end <= date }?.end]
-                        ) { $0.integer(0) }
-                    } else {
-                        touched += try database.query(
-                            """
-                            UPDATE span SET endDate = ?3, resolution = MAX(resolution, ?3 - startDate) WHERE id IN (
-                                SELECT id FROM span INDEXED BY span_open WHERE \(states) AND endDate IS NULL AND startDate <= ?3
-                                UNION ALL
-                                SELECT id FROM span INDEXED BY span_\(kind)End WHERE \(states) AND endDate > ?3 AND startDate <= ?3
-                                    AND (endDate = ?4 OR \(Self.endedByRule))
-                            )
-                            RETURNING id
-                            """,
-                            [batch.deviceID, batch.source, date, boundary]
-                        ) { $0.integer(0) }
-                    }
-                    if beforeResumption {
-                        for id in touched[firstChange...] { try removeContinuations(of: id, after: date) }
-                    }
+                    guard let previous = try previousState(kind, of: batch, at: date, boundary: boundary, refineEstimate: exactly),
+                          !exactly || identifier == nil || identifier == previous.identifier else { continue }
+                    if exactly, let resumed = batch.turnedOff.last(where: { $0.end <= date })?.end, previous.start < resumed { continue }
+                    try end(previous, at: date, exactly: exactly)
+                    touched.append(previous.id)
                 case .event(let kind, let identifier, let value):
                     eventID = try insertImportedEvent(kind: kind, batch: batch, date: date, identifier: identifier, value: value)
                 case .shared(let kind, let key, let value, let duration):
@@ -5119,9 +5107,58 @@ actor Library {
         )
         """
 
-    /// A report dated before the pause can replace a cut with the actual end.
-    /// The later pieces of that same report could no longer have held.
-    private func removeContinuations(of id: Int64, after end: Date) throws {
+    /// Each state of this kind replaces the one before it. Seek to its last
+    /// reported start rather than scanning all ends later than an old report.
+    static func previousStateQuery(_ kind: String) throws -> String {
+        let states = try importedStates(kind)
+        return """
+            SELECT id, identifier, value, startDate, endDate, resolution,
+                   endDate IS NOT NULL AND (endDate = ?4 OR \(endedByRule)),
+                   endDate IS NOT NULL AND EXISTS (
+                       SELECT 1 FROM importOrigin AS earlier
+                       JOIN importOrigin AS later ON earlier.segmentID = later.segmentID AND earlier.offset = later.offset
+                       JOIN span AS piece ON piece.id = later.spanID
+                       WHERE earlier.spanID = span.id AND piece.startDate > ?3
+                   )
+            FROM span INDEXED BY span_\(kind) WHERE \(states) AND startDate <= ?3
+            ORDER BY startDate DESC LIMIT 1
+            """
+    }
+
+    private struct PreviousState {
+        let id: Int64
+        let identifier: String?
+        let value: String
+        let start: Date
+        let end: Date?
+        let resolution: TimeInterval
+        let cut: Bool
+        let continues: Bool
+    }
+
+    private func previousState(
+        _ kind: String, of batch: ImportBatch, at date: Date, boundary: Date?, refineEstimate: Bool
+    ) throws -> PreviousState? {
+        let state = try database.query(Self.previousStateQuery(kind), [batch.deviceID, batch.source, date, boundary]) {
+            PreviousState(
+                id: $0.integer(0), identifier: $0.optionalText(1), value: $0.text(2), start: $0.date(3),
+                end: $0.isNull(4) ? nil : $0.date(4), resolution: $0.double(5), cut: $0.bool(6), continues: $0.bool(7)
+            )
+        }.first
+        guard let state, let end = state.end, !state.continues else { return state }
+        return end > date && (state.cut || (refineEstimate && state.resolution > 0)) ? state : nil
+    }
+
+    /// An end inside a removed interval leaves the preceding piece intact but
+    /// prevents the original report from resuming after that interval.
+    private func end(_ previous: PreviousState, at end: Date, exactly: Bool) throws {
+        if previous.end == nil || previous.end.map({ $0 > end }) == true {
+            try database.run(
+                "UPDATE span SET endDate = ?, resolution = ? WHERE id = ?",
+                end, exactly ? 0 : max(previous.resolution, end.timeIntervalSince(previous.start)), previous.id
+            )
+        }
+        guard previous.continues else { return }
         try database.run(
             """
             DELETE FROM span WHERE id IN (
@@ -5130,14 +5167,14 @@ actor Library {
                 JOIN span AS piece ON piece.id = later.spanID
                 WHERE earlier.spanID = ? AND piece.startDate > ?
             )
-            """, id, end
+            """, previous.id, end
         )
     }
 
     /// The condition that picks the states of one kind that one source reported of one
     /// device, with the device and the source as the statement's first two parameters. The
     /// kind is written into the statement, since the index of each kind is chosen by it.
-    private static func importedStates(_ kind: String, of batch: ImportBatch) throws -> String {
+    private static func importedStates(_ kind: String) throws -> String {
         guard importedStateKinds.contains(kind) else { throw ImportBatch.UnknownKind(kind: kind) }
         return "kind = '\(kind)' AND deviceID = ?1 AND source = ?2"
     }
@@ -5340,47 +5377,54 @@ actor Library {
     /// Takes out of the spans the times of the pauses, which are in order: a span within a
     /// pause goes, one that crosses a pause's edge ends or begins at it, and one that goes
     /// across a whole pause is two, before it and after it. A span of no length at a pause's
-    /// edge goes. Only schemas before originsOfPausedReports lack room for more than one piece.
+    /// edge goes.
     /// - Returns: Whether a play was removed and its text may no longer be in use.
-    @discardableResult
-    private static func cut(
-        _ spanIDs: [Int64], by pauses: [DateInterval], in database: SQLiteDatabase, copyOrigins: Bool = true
-    ) throws -> Bool {
+    private static func cut(_ spanIDs: [Int64], by pauses: [DateInterval], in database: SQLiteDatabase) throws -> Bool {
         guard !pauses.isEmpty else { return false }
         var removedPlay = false
         for id in Set(spanIDs) {
             guard let span = try database.query(
-                "SELECT startDate, endDate, resolution FROM span WHERE id = ?", [id],
-                map: { (start: $0.date(0), end: $0.isNull(1) ? nil : $0.date(1) as Date?, resolution: $0.double(2)) }
-            ).first, let pieces = pieces(of: span, outside: pauses) else { continue }
-            guard let first = pieces.first else {
-                let kind = try database.query("DELETE FROM span WHERE id = ? RETURNING kind", [id]) { $0.text(0) }.first
-                if kind == SpanRecord.nowPlayingKind { removedPlay = true }
-                continue
-            }
-            try database.run("UPDATE span SET startDate = ?, endDate = ?, resolution = ? WHERE id = ?", first.start, first.end, first.resolution, id)
-            for piece in pieces.dropFirst() {
-                try database.run(
-                    """
-                    INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
-                    SELECT kind, deviceID, ?, ?, ?, identifier, value, source, ? FROM span WHERE id = ?
-                    """,
-                    piece.start, piece.end, piece.resolution, UUID.timeOrdered(), id
-                )
-                if copyOrigins, let newID = try database.query("SELECT last_insert_rowid()", map: { $0.integer(0) }).first {
-                    try database.run(
-                        """
-                        INSERT INTO importOrigin (segmentID, offset, length, spanID, part)
-                        SELECT segmentID, offset, length, ?, (
-                            SELECT MAX(part) + 1 FROM importOrigin AS piece
-                            WHERE piece.segmentID = origin.segmentID AND piece.offset = origin.offset
-                        ) FROM importOrigin AS origin WHERE spanID = ?
-                        """, newID, id
-                    )
-                }
-            }
+                "SELECT startDate, endDate, resolution, kind FROM span WHERE id = ?", [id],
+                map: { ($0.date(0), $0.isNull(1) ? nil : $0.date(1) as Date?, $0.double(2), $0.text(3)) }
+            ).first, let pieces = pieces(of: (span.0, span.1, span.2), outside: pauses) else { continue }
+            if pieces.isEmpty && span.3 == SpanRecord.nowPlayingKind { removedPlay = true }
+            _ = try replaceImportedSpan(id, with: pieces, in: database)
         }
         return removedPlay
+    }
+
+    /// Keep the original ID for the first remaining piece. All the records that
+    /// named this span name each additional piece, even after an earlier one goes.
+    static func replaceImportedSpan(
+        _ id: Int64, with pieces: [(start: Date, end: Date?, resolution: TimeInterval)], in database: SQLiteDatabase
+    ) throws -> [Int64] {
+        guard let first = pieces.first else {
+            try database.run("DELETE FROM span WHERE id = ?", id)
+            return []
+        }
+        try database.run("UPDATE span SET startDate = ?, endDate = ?, resolution = ? WHERE id = ?", first.start, first.end, first.resolution, id)
+        var ids = [id]
+        for piece in pieces.dropFirst() {
+            let inserted = try database.query(
+                """
+                INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
+                SELECT kind, deviceID, ?, ?, ?, identifier, value, source, ? FROM span WHERE id = ?
+                RETURNING id
+                """, [piece.start, piece.end, piece.resolution, UUID.timeOrdered(), id]
+            ) { $0.integer(0) }
+            guard let newID = inserted.first else { continue }
+            try database.run(
+                """
+                INSERT INTO importOrigin (segmentID, offset, length, spanID, part)
+                SELECT segmentID, offset, length, ?, (
+                    SELECT MAX(part) + 1 FROM importOrigin AS piece
+                    WHERE piece.segmentID = origin.segmentID AND piece.offset = origin.offset
+                ) FROM importOrigin AS origin WHERE spanID = ?
+                """, newID, id
+            )
+            ids.append(newID)
+        }
+        return ids
     }
 
     /// The parts of a span outside the pauses, or `nil` when no pause touches it. The end of

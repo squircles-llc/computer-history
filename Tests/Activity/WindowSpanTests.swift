@@ -29,6 +29,75 @@ import Testing
         return (try Library(location: location), location)
     }
 
+    @Test(.timeLimit(.minutes(1))) func newWindowsAndTheirFramesUseTheSameCommit() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString))
+        let library = try Library(location: location, commitInterval: nil)
+        let source = Source()
+        let recorder = ActivityRecorder(
+            library: library, sources: [source], device: DeviceIdentity(identifier: "TEST", model: "Test1,1"), clock: TestClock()
+        ) { false }
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        recorder.start(at: start)
+        await recorder.drain()
+        try await library.insert(ChunkRecord(id: 1, relativePath: "test.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.commit()
+        let pages = await library.writtenPageCount()
+        for i in 1...20 {
+            let date = start.addingTimeInterval(Double(i))
+            source.readings = [window(i, app: "editor", title: String(i), isFront: true)]
+            guard case .observed(let front?) = await recorder.frontWindow(source, at: date).value else {
+                Issue.record("A front window should have been observed")
+                return
+            }
+            #expect(front.commit?.outcome == .gathering)
+            let frame = FrameRecord(id: Int64(i), date: date, chunkID: 1, chunkIndex: i - 1, windowSpanID: front.spanID)
+            try await library.insert(frame, observedUnder: front.commit)
+        }
+        #expect(await library.writtenPageCount() == pages)
+        try await library.commit()
+        #expect(await library.writtenPageCount() > pages)
+        #expect(try await library.frontWindows(from: start, to: .distantFuture).count == 20)
+        await recorder.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFrameCannotUseAWindowIDReassignedAfterRollback() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString))
+        let library = try Library(location: location, commitInterval: nil)
+        let source = Source()
+        let recorder = ActivityRecorder(
+            library: library, sources: [source], device: DeviceIdentity(identifier: "TEST", model: "Test1,1"), clock: TestClock()
+        ) { false }
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        recorder.start(at: start)
+        await recorder.drain()
+        try await library.insert(ChunkRecord(id: 1, relativePath: "test.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.commit()
+        let database = try SQLiteDatabase.beside(library)
+        try database.execute("""
+            CREATE TRIGGER refuse BEFORE INSERT ON frame BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END
+            """)
+        source.readings = [window(1, app: "editor", title: "Notes", isFront: true)]
+        guard case .observed(let front?) = await recorder.frontWindow(source, at: start).value else {
+            Issue.record("A front window should have been observed")
+            return
+        }
+        let frame = FrameRecord(id: 1, date: start, chunkID: 1, chunkIndex: 0, windowSpanID: front.spanID)
+        await #expect(throws: SQLiteError.self) { try await library.insert(frame, observedUnder: front.commit) }
+        try database.execute("DROP TRIGGER refuse")
+        #expect(front.commit?.outcome == .rolledBack)
+        try await library.insert(frontWindow(
+            id: front.spanID, bundleID: "other", appName: "Other", windowTitle: nil, url: nil, displayID: 1,
+            startDate: start, endDate: start.addingTimeInterval(1)
+        ))
+        await #expect(throws: Library.ActivityWriteLost.self) { try await library.insert(frame, observedUnder: front.commit) }
+        guard case .observed(let fresh?) = await recorder.frontWindow(source, at: start).value else {
+            Issue.record("A new observation should replay the original window")
+            return
+        }
+        #expect(fresh.spanID != front.spanID)
+        await recorder.stop()
+    }
+
     @Test(.timeLimit(.minutes(1))) func aReadReturnsTheSpansOfWhatHolds() async throws {
         let (library, _) = try makeLibrary()
         let source = Source()

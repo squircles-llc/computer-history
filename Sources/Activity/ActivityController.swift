@@ -41,7 +41,7 @@ final class ActivityController {
     private let nowPlaying: NowPlayingSource
     private let input: InputEventRecorder
     private let inputSource: any InputEventSource
-    private let importer: BiomeImporter
+    let importer: BiomeImporter
     private var observesSystem = false
     /// Told what holds after each read of every source, as the log keeps it.
     var onRead: (([StateReading], Date) -> Void)?
@@ -53,13 +53,12 @@ final class ActivityController {
     ///   - displaysAreAsleep: Whether every display sleeps, the test that screen capture also waits on.
     ///   - announcements: Where the system says what changed.
     ///   - captureState: The state of screen capture, for the log to keep.
-    ///   - importer: Waits for the log's pause and switch spans before reading.
+    ///   - makeImporter: Waits for the log's pause and switch spans before reading.
     init(
         library: Library, preferences: Preferences, permissions: PermissionMonitor, sources: ActivitySources,
         displaysAreAsleep: @escaping @Sendable () -> Bool, announcements: SystemAnnouncements, clock: any Clock<Duration>,
-        captureState: CaptureStateBox, importer: BiomeImporter
+        captureState: CaptureStateBox, makeImporter: (ActivityRecorder) -> BiomeImporter
     ) {
-        self.importer = importer
         self.preferences = preferences
         self.permissions = permissions
         self.announcements = announcements
@@ -76,6 +75,7 @@ final class ActivityController {
             onRead: { [readings] in readings.send($0) },
             onStatusChange: { [readings] _ in readings.statusDidChange() }
         )
+        importer = makeImporter(recorder)
         input = InputEventRecorder(log: recorder, context: sources.inputContext, clock: clock)
         inputSource = sources.input
         readings.controller = self
@@ -239,7 +239,7 @@ final class ActivityController {
             let moment = recorder.configure(isPaused: isPaused, excludedBundleIDs: excluded, turnedOff: turnedOff)
             uptime = moment.uptime
             if starting { recorder.start(at: moment.date) }
-            return recorder
+            return recorder.submitted()
         }
         let choices = recorder.configuration
         input.configure(choices)

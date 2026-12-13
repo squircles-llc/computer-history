@@ -103,6 +103,15 @@ struct LibrarySchemaTests {
                 kind = 'unavailable' AND identifier IN ('reportedActivity', 'nowPlaying') AND json_extract(value, '$.reason') = 'turnedOff'
             )
             """])
+        for query in [Library.importBoundaryQuery, Library.resumeExclusionsQuery, Library.resumeSwitchQuery] {
+            let plan = try database.query("EXPLAIN QUERY PLAN " + query) { $0.text(3) }
+            #expect(plan.contains { $0.contains("SEARCH span USING INDEX span_importBoundaries") })
+        }
+        for kind in [SpanRecord.appFocusKind, SpanRecord.nowPlayingKind, SpanRecord.focusKind] {
+            let plan = try database.query("EXPLAIN QUERY PLAN " + Library.previousStateQuery(kind)) { $0.text(3) }
+            #expect(plan.contains { $0.contains("SEARCH span USING INDEX span_\(kind) (deviceID=? AND startDate<?)") })
+            #expect(!plan.contains { $0.contains("SCAN span") })
+        }
         let boundaries = try await library.importBoundaries(deviceID: id, through: date)
         #expect(boundaries.exclusions(of: .named("com.example.Private")).first?.start == date)
         #expect(try await library.spans(from: date, to: date, kinds: [rule.kind]).isEmpty)
