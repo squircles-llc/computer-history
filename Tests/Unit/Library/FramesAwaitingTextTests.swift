@@ -5,6 +5,8 @@ import Testing
 /// Which stored movie to read after a reader change, a failure or an interruption.
 @Suite(.temporaryFolder)
 struct FramesAwaitingTextTests {
+    private let device = DeviceIdentity(identifier: "TEST", model: "Test1,1")
+
     private func date(_ id: Int64) -> Date {
         Date(timeIntervalSinceReferenceDate: Double(id))
     }
@@ -12,7 +14,7 @@ struct FramesAwaitingTextTests {
     /// The first frame's ID also identifies its file.
     private func library(chunks: [[Int64]], withText: [Int64]) async throws -> Library {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString))
-        let library = try Library(location: location)
+        let library = try Library(location: location, device: device)
         for frames in chunks {
             let chunk = try #require(frames.first)
             try await library.insert(ChunkRecord(
@@ -33,14 +35,14 @@ struct FramesAwaitingTextTests {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString))
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         let database = try SQLiteDatabase(url: location.databaseURL)
-        try Library.migrate(database, at: location, through: "soundTracks", device: .current)
+        try Library.migrate(database, at: location, through: "soundTracks", device: device)
         try database.execute("""
             INSERT INTO chunk (id, relativePath, displayID, width, height, startDate, frameCount, isSealed)
                 VALUES (1, '1.mov', 1, 10, 10, 0, 4, 1);
             INSERT INTO frame (id, date, chunkID, chunkIndex, textState, textTries)
                 VALUES (1, 1, 1, 0, 3, 0), (2, 2, 1, 1, 3, 2), (3, 3, 1, 2, 1, 0), (4, 4, 1, 3, 0, 0);
             """)
-        try Library.migrate(database, at: location, through: "missingReadingsFirst", device: .current)
+        try Library.migrate(database, at: location, through: "missingReadingsFirst", device: device)
         let pending = try database.query("""
             SELECT id, textState, textTries FROM frame INDEXED BY frame_awaitingText
             WHERE textState IN (0, 3) ORDER BY id
@@ -58,8 +60,7 @@ struct FramesAwaitingTextTests {
         #expect(!ordered.contains { $0.contains("TEMP B-TREE") })
         let search = Library.nextTextChunk(since: date(2), skipping: [3])
         let recent = try database.query("EXPLAIN QUERY PLAN " + search.query, search.values) { $0.text(3) }
-        #expect(recent.contains { $0.contains("frame_date") })
-        #expect(recent.contains { $0.contains("SEARCH frame USING INTEGER PRIMARY KEY (rowid>?)") })
+        #expect(recent.contains { $0.contains("SEARCH frame USING INDEX frame_date (date>?)") })
         try await library.close()
     }
 

@@ -2612,16 +2612,13 @@ actor Library {
         }
     }
 
-    /// The condition that a frame was captured at `since` or later, for a query's `WHERE`, and
-    /// the values it takes; nothing without a time. Frames are numbered in the order they are
-    /// captured, so the condition is on the number, which the indexes of the frames that wait
-    /// are in the order of: the first frame of that time is found once, by the index of dates.
-    /// Leave out the frames that failed earlier in this run, for this run only.
+    /// Samples from another display can arrive late. Check the capture time both when
+    /// choosing a movie and when choosing frames within it. Skip failures only for this run.
     private static func frameBound(_ since: Date?, skipping skipped: [Int64] = []) -> (condition: String, values: [(any SQLiteBindable)?]) {
         var condition = ""
         var values: [(any SQLiteBindable)?] = []
         if let since {
-            condition = "AND frame.id >= (SELECT id FROM frame WHERE date >= ? ORDER BY date LIMIT 1)"
+            condition = "AND frame.date >= ?"
             values.append(since)
         }
         if !skipped.isEmpty {
@@ -2634,13 +2631,12 @@ actor Library {
     /// How many frames captured since `date` wait for their text to be read, and how many
     /// for their pictures to be found, the frames of chunks not sealed yet among them.
     func framesAwaiting(since date: Date) throws -> (text: Int, pictures: Int) {
-        let bound = Self.frameBound(date)
-        return try database.query(
+        try database.query(
             """
-            SELECT (SELECT COUNT(*) FROM frame WHERE frame.textState IN (0, 3) \(bound.condition)),
-                (SELECT COUNT(*) FROM frame WHERE frame.pictureState = 0 \(bound.condition))
+            SELECT COUNT(*) FILTER (WHERE textState IN (0, 3)), COUNT(*) FILTER (WHERE pictureState = 0)
+            FROM frame WHERE date >= ?
             """,
-            bound.values + bound.values
+            [date]
         ) { (Int($0.integer(0)), Int($0.integer(1))) }.first ?? (0, 0)
     }
 
@@ -4995,11 +4991,14 @@ actor Library {
     /// chunk that holds the newest of them. With `since`, only frames captured from then on count.
     func framesAwaitingPictures(limit: Int, since: Date? = nil, skipping skipped: [Int64] = []) throws -> [FrameReference] {
         let bound = Self.frameBound(since, skipping: skipped)
+        // The background queue can stop at the first waiting picture in ID order.
+        // With a cutoff that scan can visit every old picture when no recent one waits.
+        let join = since == nil ? "JOIN" : "INDEXED BY frame_date CROSS JOIN"
         return try database.query(
             """
             SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
             WHERE frame.pictureState = 0 \(bound.condition) AND frame.chunkID = (
-                SELECT frame.chunkID FROM frame JOIN chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
+                SELECT frame.chunkID FROM frame \(join) chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
                 WHERE frame.pictureState = 0 \(bound.condition) ORDER BY frame.id DESC LIMIT 1
             )
             ORDER BY frame.chunkIndex LIMIT ?
