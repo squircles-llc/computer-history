@@ -218,8 +218,20 @@ import Testing
     private static let callsThatBringForward = [
         "NSApp.activate(", ".activate(ignoringOtherApps", "kAXFrontmostAttribute", "yieldActivation(",
         "setActivationPolicy(", "makeKeyAndOrderFront(", "orderFrontRegardless(", "runModal()", "orderFrontStandardAboutPanel(",
-        ".begin {", ".begin(completionHandler",
     ]
+
+    /// A save panel's begin has a receiver, possibly on the preceding line.
+    /// Comparing an enum case with the same name does not present a panel.
+    private static func beginsPanel(_ line: Substring) -> Bool {
+        line.contains(/(?:^\s*|[\w)\]?!])\.begin\s*(?:\{|\(\s*completionHandler\s*:)/)
+    }
+
+    @Test func aPanelCallIsDistinctFromAnEnumCase() {
+        #expect(Self.beginsPanel("panel.begin { result in"))
+        #expect(Self.beginsPanel("    .begin { result in"))
+        #expect(Self.beginsPanel("panel?.begin(completionHandler: answer)"))
+        #expect(!Self.beginsPanel("if decision == .begin {"))
+    }
 
     /// The app's sources.
     nonisolated static let sources = RepositoryFolder.url.appending(path: "Sources")
@@ -234,6 +246,7 @@ import Testing
         for file in files where !["Foreground.swift", "Stage.swift"].contains(file.lastPathComponent) {
             let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false)
             for (number, line) in lines.enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                if Self.beginsPanel(line) { found.append("\(file.lastPathComponent):\(number + 1): .begin") }
                 for call in Self.callsThatBringForward where line.contains(call) {
                     found.append("\(file.lastPathComponent):\(number + 1): \(call)")
                 }

@@ -21953,265 +21953,265 @@
         }
       }
     },
-    "Sound recorded with an earlier version of Computer History holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone." : {
-      "comment" : "In Settings, General: a sentence added to the alert that offers to delete the earlier recordings of apps just excluded, when some of their sound was recorded before each app had a sound track of its own.",
+    "Sound recorded with an earlier version of %@ holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone." : {
+      "comment" : "In Settings, General: a sentence added to the alert that offers to delete the earlier recordings of apps just excluded, when some of their sound was recorded before each app had a sound track of its own. The placeholder is the name of this app.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "الصوت المسجّل بإصدار سابق من Computer History يجمع كل التطبيقات معًا، لذا لا يمكن حذفه؛ ويبقى صامتًا حيث شغّلت التطبيقات شيئًا أو استخدمت الميكروفون."
+            "value" : "الصوت المسجّل بإصدار سابق من %@ يجمع كل التطبيقات معًا، لذا لا يمكن حذفه؛ ويبقى صامتًا حيث شغّلت التطبيقات شيئًا أو استخدمت الميكروفون."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "El so gravat amb una versió anterior de Computer History conté totes les apps juntes, de manera que no es pot eliminar; queda en silenci allà on les apps reproduïen alguna cosa o feien servir el micròfon."
+            "value" : "El so gravat amb una versió anterior de %@ conté totes les apps juntes, de manera que no es pot eliminar; queda en silenci allà on les apps reproduïen alguna cosa o feien servir el micròfon."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Zvuk nahraný starší verzí aplikace Computer History obsahuje všechny aplikace dohromady, a proto ho nelze smazat; v místech, kde aplikace něco přehrávaly nebo používaly mikrofon, zůstane ztlumený."
+            "value" : "Zvuk nahraný starší verzí aplikace %@ obsahuje všechny aplikace dohromady, a proto ho nelze smazat; v místech, kde aplikace něco přehrávaly nebo používaly mikrofon, zůstane ztlumený."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Lyd, der er optaget med en tidligere version af Computer History, indeholder alle apps samlet, så den kan ikke slettes; den forbliver lydløs, hvor appsene afspillede noget eller brugte din mikrofon."
+            "value" : "Lyd, der er optaget med en tidligere version af %@, indeholder alle apps samlet, så den kan ikke slettes; den forbliver lydløs, hvor appsene afspillede noget eller brugte din mikrofon."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ton, der mit einer früheren Version von Computer History aufgenommen wurde, enthält alle Apps zusammen und kann daher nicht gelöscht werden; er bleibt dort stumm, wo die Apps etwas wiedergegeben oder dein Mikrofon verwendet haben."
+            "value" : "Ton, der mit einer früheren Version von %@ aufgenommen wurde, enthält alle Apps zusammen und kann daher nicht gelöscht werden; er bleibt dort stumm, wo die Apps etwas wiedergegeben oder dein Mikrofon verwendet haben."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ο ήχος που εγγράφηκε με προηγούμενη έκδοση του Computer History περιέχει όλες τις εφαρμογές μαζί, γι’ αυτό δεν μπορεί να διαγραφεί· παραμένει σε σίγαση όπου οι εφαρμογές αναπαρήγαγαν κάτι ή χρησιμοποιούσαν το μικρόφωνό σας."
+            "value" : "Ο ήχος που εγγράφηκε με προηγούμενη έκδοση του %@ περιέχει όλες τις εφαρμογές μαζί, γι’ αυτό δεν μπορεί να διαγραφεί· παραμένει σε σίγαση όπου οι εφαρμογές αναπαρήγαγαν κάτι ή χρησιμοποιούσαν το μικρόφωνό σας."
           }
         },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sound recorded with an earlier version of Computer History holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone."
+            "value" : "Sound recorded with an earlier version of %@ holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone."
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sound recorded with an earlier version of Computer History holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone."
+            "value" : "Sound recorded with an earlier version of %@ holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone."
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sound recorded with an earlier version of Computer History holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone."
+            "value" : "Sound recorded with an earlier version of %@ holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone."
           }
         },
         "en-IN" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sound recorded with an earlier version of Computer History holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone."
+            "value" : "Sound recorded with an earlier version of %@ holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone."
           }
         },
         "en-PH" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sound recorded with an earlier version of Computer History holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone."
+            "value" : "Sound recorded with an earlier version of %@ holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "El sonido grabado con una versión anterior de Computer History contiene todas las apps juntas, por lo que no se puede eliminar; queda en silencio donde las apps reprodujeron algo o usaron tu micrófono."
+            "value" : "El sonido grabado con una versión anterior de %@ contiene todas las apps juntas, por lo que no se puede eliminar; queda en silencio donde las apps reprodujeron algo o usaron tu micrófono."
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "El sonido grabado con una versión anterior de Computer History contiene todas las apps juntas, por lo que no se puede eliminar; queda en silencio donde las apps reprodujeron algo o usaron tu micrófono."
+            "value" : "El sonido grabado con una versión anterior de %@ contiene todas las apps juntas, por lo que no se puede eliminar; queda en silencio donde las apps reprodujeron algo o usaron tu micrófono."
           }
         },
         "es-US" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "El sonido grabado con una versión anterior de Computer History contiene todas las apps juntas, por lo que no se puede eliminar; queda en silencio donde las apps reprodujeron algo o usaron tu micrófono."
+            "value" : "El sonido grabado con una versión anterior de %@ contiene todas las apps juntas, por lo que no se puede eliminar; queda en silencio donde las apps reprodujeron algo o usaron tu micrófono."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Computer Historyn aiemmalla versiolla tallennettu ääni sisältää kaikki apit yhdessä, joten sitä ei voi poistaa; se pysyy hiljaisena kohdissa, joissa apit toistivat jotain tai käyttivät mikrofoniasi."
+            "value" : "%@n aiemmalla versiolla tallennettu ääni sisältää kaikki apit yhdessä, joten sitä ei voi poistaa; se pysyy hiljaisena kohdissa, joissa apit toistivat jotain tai käyttivät mikrofoniasi."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Le son enregistré avec une version antérieure de Computer History réunit toutes les apps, il ne peut donc pas être supprimé ; il reste muet là où les apps diffusaient du contenu ou utilisaient votre micro."
+            "value" : "Le son enregistré avec une version antérieure de %@ réunit toutes les apps, il ne peut donc pas être supprimé ; il reste muet là où les apps diffusaient du contenu ou utilisaient votre micro."
           }
         },
         "fr-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Le son enregistré avec une version antérieure de Computer History réunit toutes les apps, il ne peut donc pas être supprimé ; il reste muet là où les apps diffusaient du contenu ou utilisaient votre micro."
+            "value" : "Le son enregistré avec une version antérieure de %@ réunit toutes les apps, il ne peut donc pas être supprimé ; il reste muet là où les apps diffusaient du contenu ou utilisaient votre micro."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "שמע שהוקלט בגרסה קודמת של Computer History מכיל את כל היישומים יחד, ולכן לא ניתן למחוק אותו; הוא נשאר מושתק במקומות שבהם היישומים ניגנו או השתמשו במיקרופון שלך."
+            "value" : "שמע שהוקלט בגרסה קודמת של %@ מכיל את כל היישומים יחד, ולכן לא ניתן למחוק אותו; הוא נשאר מושתק במקומות שבהם היישומים ניגנו או השתמשו במיקרופון שלך."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Computer History के पुराने संस्करण से रिकॉर्ड की गई आवाज़ में सभी ऐप्स एक साथ होते हैं, इसलिए इसे डिलीट नहीं किया जा सकता; जहाँ ऐप्स ने कुछ चलाया या आपके माइक्रोफ़ोन का उपयोग किया, वहाँ यह मौन रहती है।"
+            "value" : "%@ के पुराने संस्करण से रिकॉर्ड की गई आवाज़ में सभी ऐप्स एक साथ होते हैं, इसलिए इसे डिलीट नहीं किया जा सकता; जहाँ ऐप्स ने कुछ चलाया या आपके माइक्रोफ़ोन का उपयोग किया, वहाँ यह मौन रहती है।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Zvuk snimljen ranijom verzijom aplikacije Computer History sadrži sve aplikacije zajedno pa se ne može obrisati; ostaje utišan ondje gdje su aplikacije nešto reproducirale ili upotrebljavale vaš mikrofon."
+            "value" : "Zvuk snimljen ranijom verzijom aplikacije %@ sadrži sve aplikacije zajedno pa se ne može obrisati; ostaje utišan ondje gdje su aplikacije nešto reproducirale ili upotrebljavale vaš mikrofon."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "A Computer History egy korábbi verziójával rögzített hang az összes appot együtt tartalmazza, ezért nem törölhető; ott, ahol az appok lejátszottak valamit vagy használták a mikrofont, néma marad."
+            "value" : "A %@ egy korábbi verziójával rögzített hang az összes appot együtt tartalmazza, ezért nem törölhető; ott, ahol az appok lejátszottak valamit vagy használták a mikrofont, néma marad."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Bunyi yang direkam dengan versi Computer History sebelumnya menyimpan semua app bersama-sama, jadi tidak dapat dihapus; bunyi tersebut tetap senyap di bagian tempat app memutar sesuatu atau menggunakan mikrofon Anda."
+            "value" : "Bunyi yang direkam dengan versi %@ sebelumnya menyimpan semua app bersama-sama, jadi tidak dapat dihapus; bunyi tersebut tetap senyap di bagian tempat app memutar sesuatu atau menggunakan mikrofon Anda."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "L’audio registrato con una versione precedente di Computer History contiene tutte le app insieme, quindi non può essere eliminato; rimane silenziato nei punti in cui le app riproducevano contenuti o usavano il microfono."
+            "value" : "L’audio registrato con una versione precedente di %@ contiene tutte le app insieme, quindi non può essere eliminato; rimane silenziato nei punti in cui le app riproducevano contenuti o usavano il microfono."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "以前のバージョンのComputer Historyで録音された音声にはすべてのアプリがまとめて含まれているため、削除できません。アプリが再生していた箇所やマイクを使用していた箇所は無音になります。"
+            "value" : "以前のバージョンの%@で録音された音声にはすべてのアプリがまとめて含まれているため、削除できません。アプリが再生していた箇所やマイクを使用していた箇所は無音になります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "이전 버전의 Computer History로 녹음된 사운드에는 모든 앱이 함께 들어 있으므로 삭제할 수 없습니다. 해당 앱이 재생했거나 마이크를 사용한 부분은 무음으로 유지됩니다."
+            "value" : "이전 버전의 %@로 녹음된 사운드에는 모든 앱이 함께 들어 있으므로 삭제할 수 없습니다. 해당 앱이 재생했거나 마이크를 사용한 부분은 무음으로 유지됩니다."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Bunyi yang dirakam dengan versi Computer History yang terdahulu menyimpan semua app bersama-sama, jadi ia tidak boleh dipadamkan; bunyi itu kekal senyap di tempat app tersebut memainkan sesuatu atau menggunakan mikrofon anda."
+            "value" : "Bunyi yang dirakam dengan versi %@ yang terdahulu menyimpan semua app bersama-sama, jadi ia tidak boleh dipadamkan; bunyi itu kekal senyap di tempat app tersebut memainkan sesuatu atau menggunakan mikrofon anda."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Lyd som er tatt opp med en tidligere versjon av Computer History, inneholder alle apper samlet, så den kan ikke slettes; den forblir stille der appene spilte av noe eller brukte mikrofonen din."
+            "value" : "Lyd som er tatt opp med en tidligere versjon av %@, inneholder alle apper samlet, så den kan ikke slettes; den forblir stille der appene spilte av noe eller brukte mikrofonen din."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Geluid dat met een eerdere versie van Computer History is opgenomen, bevat alle apps samen en kan daarom niet worden verwijderd; het blijft stil waar de apps iets afspeelden of je microfoon gebruikten."
+            "value" : "Geluid dat met een eerdere versie van %@ is opgenomen, bevat alle apps samen en kan daarom niet worden verwijderd; het blijft stil waar de apps iets afspeelden of je microfoon gebruikten."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Dźwięk nagrany we wcześniejszej wersji aplikacji Computer History zawiera wszystkie aplikacje razem, więc nie można go usunąć; pozostaje wyciszony tam, gdzie te aplikacje coś odtwarzały lub używały mikrofonu."
+            "value" : "Dźwięk nagrany we wcześniejszej wersji aplikacji %@ zawiera wszystkie aplikacje razem, więc nie można go usunąć; pozostaje wyciszony tam, gdzie te aplikacje coś odtwarzały lub używały mikrofonu."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "O som gravado com uma versão anterior do Computer History contém todos os apps juntos, por isso não pode ser apagado; ele fica em silêncio nos trechos em que os apps reproduziram algo ou usaram o seu microfone."
+            "value" : "O som gravado com uma versão anterior do %@ contém todos os apps juntos, por isso não pode ser apagado; ele fica em silêncio nos trechos em que os apps reproduziram algo ou usaram o seu microfone."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "O som gravado com uma versão anterior do Computer History contém todas as aplicações em conjunto, pelo que não pode ser apagado; fica em silêncio nos trechos em que as aplicações reproduziram algo ou usaram o microfone."
+            "value" : "O som gravado com uma versão anterior do %@ contém todas as aplicações em conjunto, pelo que não pode ser apagado; fica em silêncio nos trechos em que as aplicações reproduziram algo ou usaram o microfone."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sunetul înregistrat cu o versiune anterioară a Computer History conține toate aplicațiile împreună, așa că nu poate fi șters; rămâne silențios acolo unde aplicațiile au redat ceva sau au utilizat microfonul."
+            "value" : "Sunetul înregistrat cu o versiune anterioară a %@ conține toate aplicațiile împreună, așa că nu poate fi șters; rămâne silențios acolo unde aplicațiile au redat ceva sau au utilizat microfonul."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Звук, записанный в более ранней версии Computer History, содержит все приложения вместе, поэтому его нельзя удалить; он остается беззвучным там, где эти приложения что-то воспроизводили или использовали микрофон."
+            "value" : "Звук, записанный в более ранней версии %@, содержит все приложения вместе, поэтому его нельзя удалить; он остается беззвучным там, где эти приложения что-то воспроизводили или использовали микрофон."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Zvuk nahraný staršou verziou aplikácie Computer History obsahuje všetky apky spolu, preto ho nemožno vymazať; v miestach, kde apky niečo prehrávali alebo používali mikrofón, zostane stlmený."
+            "value" : "Zvuk nahraný staršou verziou aplikácie %@ obsahuje všetky apky spolu, preto ho nemožno vymazať; v miestach, kde apky niečo prehrávali alebo používali mikrofón, zostane stlmený."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Zvok, posnet s prejšnjo različico aplikacije Computer History, vsebuje vse aplikacije skupaj, zato ga ni mogoče izbrisati; utišan ostane tam, kjer so aplikacije kaj predvajale ali uporabljale mikrofon."
+            "value" : "Zvok, posnet s prejšnjo različico aplikacije %@, vsebuje vse aplikacije skupaj, zato ga ni mogoče izbrisati; utišan ostane tam, kjer so aplikacije kaj predvajale ali uporabljale mikrofon."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ljud som spelats in med en tidigare version av Computer History innehåller alla appar tillsammans och kan därför inte raderas; det förblir tyst där apparna spelade upp något eller använde mikrofonen."
+            "value" : "Ljud som spelats in med en tidigare version av %@ innehåller alla appar tillsammans och kan därför inte raderas; det förblir tyst där apparna spelade upp något eller använde mikrofonen."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "เสียงที่บันทึกด้วย Computer History เวอร์ชันก่อนหน้ารวมทุกแอปไว้ด้วยกัน จึงไม่สามารถลบได้ เสียงนั้นจะเงียบในช่วงที่แอปเหล่านี้เล่นเสียงหรือใช้ไมโครโฟนของคุณ"
+            "value" : "เสียงที่บันทึกด้วย %@ เวอร์ชันก่อนหน้ารวมทุกแอปไว้ด้วยกัน จึงไม่สามารถลบได้ เสียงนั้นจะเงียบในช่วงที่แอปเหล่านี้เล่นเสียงหรือใช้ไมโครโฟนของคุณ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Computer History’nin önceki bir sürümüyle kaydedilen ses tüm uygulamaları bir arada içerdiğinden silinemez; uygulamaların bir şey oynattığı veya mikrofonunuzu kullandığı yerlerde sessiz kalır."
+            "value" : "%@’nin önceki bir sürümüyle kaydedilen ses tüm uygulamaları bir arada içerdiğinden silinemez; uygulamaların bir şey oynattığı veya mikrofonunuzu kullandığı yerlerde sessiz kalır."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Звук, записаний попередньою версією Computer History, містить усі програми разом, тому його не можна видалити; він залишається беззвучним там, де ці програми щось відтворювали або використовували мікрофон."
+            "value" : "Звук, записаний попередньою версією %@, містить усі програми разом, тому його не можна видалити; він залишається беззвучним там, де ці програми щось відтворювали або використовували мікрофон."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Âm thanh được ghi bằng phiên bản Computer History trước đó chứa tất cả ứng dụng cùng nhau nên không thể xóa; âm thanh này sẽ im lặng ở những đoạn mà các ứng dụng đã phát hoặc sử dụng micrô của bạn."
+            "value" : "Âm thanh được ghi bằng phiên bản %@ trước đó chứa tất cả ứng dụng cùng nhau nên không thể xóa; âm thanh này sẽ im lặng ở những đoạn mà các ứng dụng đã phát hoặc sử dụng micrô của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "使用早期版本的 Computer History 录制的声音包含所有 App 的声音，因此无法删除；在这些 App 播放内容或使用麦克风的地方，它将保持静音。"
+            "value" : "使用早期版本的 %@ 录制的声音包含所有 App 的声音，因此无法删除；在这些 App 播放内容或使用麦克风的地方，它将保持静音。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "使用較早版本的 Computer History 錄製的聲音包含所有 App 的聲音，因此無法刪除；在這些 App 播放內容或使用麥克風的地方，它將保持靜音。"
+            "value" : "使用較早版本的 %@ 錄製的聲音包含所有 App 的聲音，因此無法刪除；在這些 App 播放內容或使用麥克風的地方，它將保持靜音。"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "使用較早版本的 Computer History 錄製的聲音包含所有 App 的聲音，因此無法刪除；在這些 App 播放內容或使用咪高風的地方，它會保持靜音。"
+            "value" : "使用較早版本的 %@ 錄製的聲音包含所有 App 的聲音，因此無法刪除；在這些 App 播放內容或使用咪高風的地方，它會保持靜音。"
           }
         }
       }

@@ -136,8 +136,8 @@ extension SettingsCatalog {
         // Sound recorded before each app had a track of its own holds every app together.
         if let mixed = try? await services.library.mixedSoundCount(ofApps: Set(bundleIDs)), mixed > 0 {
             text = LocalizedText.sentences([text, s(.init(
-                "Sound recorded with an earlier version of Computer History holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone.",
-                comment: "In Settings, General: a sentence added to the alert that offers to delete the earlier recordings of apps just excluded, when some of their sound was recorded before each app had a sound track of its own."
+                "Sound recorded with an earlier version of \(LocalizedText.appName) holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone.",
+                comment: "In Settings, General: a sentence added to the alert that offers to delete the earlier recordings of apps just excluded, when some of their sound was recorded before each app had a sound track of its own. The placeholder is the name of this app."
             ))])
         }
         offer.informativeText = text
