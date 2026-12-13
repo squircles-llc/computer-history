@@ -11,5 +11,6 @@ Each file says at its top what was changed in it. The changes are kept few, and 
 - Both alerts about keys already in use have the title "Keyboard Shortcut in Use" and the wording of System Settings' own alert for a shortcut in use by the system; the one about a menu item names it in its message instead of its title. The placeholder while recording is "Press keys now", as in Keyboard settings.
 - The field is as wide as its two placeholders and the longest shortcut (⌃⌥⇧⌘ and the Space key's name) need in the app's language, and never narrower than its own 130 points, so that no language's words are cut.
 - `NSObjectProtocol` as a type is written `any NSObjectProtocol`, as the app's build asks.
+- During menu tracking, the monitor inspects only the head of the existing event queue. It removes a registered shortcut before invoking its action, leaves other events for the menu, and does not ask AppKit for input inside its own tracking loop. The local monitor also consumes a handled key exactly once.
 
 How a change of KeyboardShortcuts' is noticed and brought over is in `Documentation/Dependencies.md`.

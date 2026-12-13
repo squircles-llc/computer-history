@@ -2,7 +2,7 @@
 // 3.1.0, commit 772133d9dbe800fdac0473226822994c5c162c58, under the MIT License: see LICENSE
 // and README.md in the folder above.
 // This file was changed for Computer History: `NSObjectProtocol` as a type is written
-// `any NSObjectProtocol`.
+// `any NSObjectProtocol`. Menu shortcuts consume a matching key once before dispatch.
 
 #if os(macOS)
 import AppKit
@@ -121,27 +121,34 @@ final class HotKeyCenter {
 		EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventRawKeyUp))
 	]
 
-	private lazy var runLoopKeyEventMonitor = RunLoopLocalEventMonitor(events: [.keyDown, .keyUp], runLoopMode: .eventTracking) { [weak self] event in
-		self?.handleKeyEvent(event) ?? event
+	private lazy var runLoopKeyEventMonitor = RunLoopLocalEventMonitor(runLoopMode: .eventTracking) { [weak self] event in
+		guard let self, mode == .menuOpen else {
+			return nil
+		}
+
+		return rawKeyAction(event)
 	}
 
-	// The run-loop and AppKit monitors are complementary: menu tracking consumes some keys before AppKit dispatches them, while function keys such as F2 can instead arrive through `NSApplication.sendEvent(_:)`.
+	// Menu tracking can consume keys before AppKit dispatches them. Function keys such
+	// as F2 can instead arrive through NSApplication.sendEvent(_:).
 	private lazy var appKitKeyEventMonitor = LocalEventMonitor(events: [.keyDown, .keyUp]) { [weak self] event in
-		self?.handleKeyEvent(event) ?? event
+		guard let self, mode == .menuOpen else {
+			return event
+		}
+
+		return Self.handleMenuKey(event, action: rawKeyAction)
 	}
 
-	private func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
+	static func handleMenuKey(_ event: NSEvent, action: @MainActor (Int, Int, Int) -> (() -> Void)?) -> NSEvent? {
 		guard
-			handleRawKeyEvent(
-				keyCode: Int(event.keyCode),
-				modifiers: event.modifiers.carbon,
-				isRepeat: event.isARepeat,
-				eventKind: event.type == .keyDown ? kEventRawKeyDown : kEventRawKeyUp
-			) == noErr
+			event.type == .keyDown || event.type == .keyUp,
+			event.type != .keyDown || !event.isARepeat,
+			let perform = action(Int(event.keyCode), event.modifiers.carbon, event.type == .keyDown ? kEventRawKeyDown : kEventRawKeyUp)
 		else {
 			return event
 		}
 
+		perform()
 		return nil
 	}
 
@@ -399,7 +406,12 @@ final class HotKeyCenter {
 		case kEventHotKeyPressed, kEventHotKeyReleased:
 			return handleHotKeyEvent(event)
 		case kEventRawKeyDown, kEventRawKeyUp:
-			return handleRawKeyEvent(event)
+			guard let perform = rawKeyAction(event) else {
+				return OSStatus(eventNotHandledErr)
+			}
+
+			perform()
+			return noErr
 		default:
 			return OSStatus(eventNotHandledErr)
 		}
@@ -440,9 +452,15 @@ final class HotKeyCenter {
 		}
 	}
 
-	private func handleRawKeyEvent(_ event: EventRef) -> OSStatus {
-		let eventKind = Int(GetEventKind(event))
+	private func rawKeyAction(_ event: EventRef) -> (() -> Void)? {
+		guard let key = Self.rawKey(event) else {
+			return nil
+		}
 
+		return rawKeyAction(key.code, key.modifiers, Int(GetEventKind(event)))
+	}
+
+	static func rawKey(_ event: EventRef) -> (code: Int, modifiers: Int)? {
 		var eventKeyCode = UInt32()
 		let keyCodeError = GetEventParameter(
 			event,
@@ -455,7 +473,7 @@ final class HotKeyCenter {
 		)
 
 		guard keyCodeError == noErr else {
-			return keyCodeError
+			return nil
 		}
 
 		var eventKeyModifiers = UInt32()
@@ -470,45 +488,29 @@ final class HotKeyCenter {
 		)
 
 		guard keyModifiersError == noErr else {
-			return keyModifiersError
+			return nil
 		}
 
-		return handleRawKeyEvent(
-			keyCode: Int(eventKeyCode),
-			modifiers: Int(eventKeyModifiers),
-			isRepeat: false,
-			eventKind: eventKind
-		)
+		return (Int(eventKeyCode), Int(eventKeyModifiers))
 	}
 
-	func handleRawKeyEvent(
-		keyCode: Int,
-		modifiers: Int,
-		isRepeat: Bool,
-		eventKind: Int
-	) -> OSStatus {
-		if eventKind == kEventRawKeyDown, isRepeat {
-			return OSStatus(eventNotHandledErr)
-		}
-
+	private func rawKeyAction(_ keyCode: Int, _ modifiers: Int, _ eventKind: Int) -> (() -> Void)? {
 		// Raw events carry a synthesized Fn bit for function and navigation keys. Normalize both sides because callers can register a shortcut through the generic Carbon initializer.
 		let eventShortcut = KeyboardShortcuts.Shortcut(carbonKeyCode: keyCode, carbonModifiers: modifiers).removingSynthesizedFunctionModifier
 
 		guard let hotKey = hotKeys.values.lazy.compactMap(\.value).first(where: {
 			KeyboardShortcuts.Shortcut(carbonKeyCode: $0.carbonKeyCode, carbonModifiers: $0.carbonModifiers).removingSynthesizedFunctionModifier == eventShortcut
 		}) else {
-			return OSStatus(eventNotHandledErr)
+			return nil
 		}
 
 		switch eventKind {
 		case kEventRawKeyDown:
-			hotKey.onKeyDown()
-			return noErr
+			return hotKey.onKeyDown
 		case kEventRawKeyUp:
-			hotKey.onKeyUp()
-			return noErr
+			return hotKey.onKeyUp
 		default:
-			return OSStatus(eventNotHandledErr)
+			return nil
 		}
 	}
 }

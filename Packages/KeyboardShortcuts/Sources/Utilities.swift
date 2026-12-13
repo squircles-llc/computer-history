@@ -2,7 +2,7 @@
 // 3.1.0, commit 772133d9dbe800fdac0473226822994c5c162c58, under the MIT License: see LICENSE
 // and README.md in the folder above.
 // This file was changed for Computer History: `String.localized`, which read the package's own
-// strings, is left out.
+// strings, is left out. The menu monitor examines the queued head without polling AppKit.
 
 import SwiftUI
 #if DEBUG
@@ -100,43 +100,50 @@ final class LocalEventMonitor {
 
 final class RunLoopLocalEventMonitor {
 	private let runLoopMode: RunLoop.Mode
-	private let callback: (NSEvent) -> NSEvent?
 	private let observer: CFRunLoopObserver
 	private var isStarted = false
 
-	init(
-		events: NSEvent.EventTypeMask,
-		runLoopMode: RunLoop.Mode,
-		callback: @escaping (NSEvent) -> NSEvent?
-	) {
+	init(runLoopMode: RunLoop.Mode, action: @escaping (EventRef) -> (() -> Void)?) {
 		self.runLoopMode = runLoopMode
-		self.callback = callback
-		var pendingEvents = [NSEvent]()
-
-		self.observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeSources.rawValue, true, 0) { _, _ in
-			// Peek the head of the queue without dequeuing, and only pull an event when the head is one we handle.
-			// While a menu is tracking, the queue is a flood of mouse-moved events. Asking `nextEvent(matching: keyMask, dequeue: true)` to return the key events forces AppKit to scan and drain that whole flood out of the window-server port on every run-loop iteration, which starves the menu's own event tracking and makes the highlight lag badly. Peeking the head stops the moment a mouse-moved event is in front, so the menu keeps consuming its events undisturbed, while any key event that reaches the head is still handled.
-			// Trade-off: a key event queued behind mouse-moved events is handled on a later pass, once the menu drains the events ahead of it. In practice the pointer is still while a shortcut is pressed, so the flood clears and the key surfaces within a pass or two.
-			pendingEvents.removeAll(keepingCapacity: true)
-
-			// Collect the leading run of handled events, then re-post the unconsumed ones after the loop. Re-posting inside the loop would send an unconsumed event back to the head and immediately re-peek it, spinning forever.
-			while
-				// Only the peek (`dequeue: false`) is cheap. Guard on the head's type first so we dequeue nothing while a mouse-moved event is in front.
-				let head = NSApp.nextEvent(matching: .any, until: nil, inMode: runLoopMode, dequeue: false),
-				events.contains(NSEvent.EventTypeMask(rawValue: 1 << head.type.rawValue)),
-				// The head matches, so this dequeues that same event.
-				let event = NSApp.nextEvent(matching: events, until: nil, inMode: runLoopMode, dequeue: true)
-			{
-				// The callback returns `nil` when it consumes the event (a matching shortcut), otherwise the event to re-post for normal handling.
-				if let handledEvent = callback(event) {
-					pendingEvents.append(handledEvent)
-				}
+		// A source can queue a key just as the menu's run-loop pass is returning.
+		let activities = CFRunLoopActivity.beforeSources.rawValue | CFRunLoopActivity.exit.rawValue
+		self.observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { _, _ in
+			// Even a nondequeueing NSApplication.nextEvent can run AppKit's input processing
+			// again inside the menu's tracking loop. Inspect only events already queued.
+			guard let queue = GetCurrentEventQueue() else {
+				return
 			}
 
-			// Restore unconsumed events ahead of the untouched queue, preserving their original order.
-			for eventToRepost in pendingEvents.reversed() {
-				NSApp.postEvent(eventToRepost, atStart: true)
+			Self.handlePendingKeys(
+				count: Int(GetNumEventsInQueue(queue)),
+				head: { FindSpecificEventInQueue(queue, { _, _ in true }, nil) },
+				remove: { RemoveEventFromQueue(queue, $0) == noErr },
+				action: action
+			)
+		}
+	}
+
+	// An always-true comparator returns the first event. Never scan past an event that
+	// belongs to the menu. A callback can end tracking, enter another menu or add events.
+	static func handlePendingKeys(
+		count: Int,
+		head: () -> EventRef?,
+		remove: (EventRef) -> Bool,
+		action: (EventRef) -> (() -> Void)?
+	) {
+		for _ in 0..<count {
+			guard
+				let event = head(),
+				GetEventClass(event) == kEventClassKeyboard,
+				GetEventKind(event) == kEventRawKeyDown || GetEventKind(event) == kEventRawKeyUp,
+				let perform = action(event),
+				remove(event)
+			else {
+				return
 			}
+
+			// Removal releases the queue's reference. Only the action survives.
+			perform()
 		}
 	}
 
