@@ -13,8 +13,8 @@
 #   wait <seconds>
 #   # a comment
 #
-# A rejected command or a missing picture or movie fails the run. The script finishes
-# the other scenes and checks what the app recorded before reporting failure.
+# Each movie needs its own name. A rejected command or a missing capture fails the run.
+# The script finishes the other scenes and checks what the app recorded before reporting failure.
 #
 # The script takes the pictures and movies with `screencapture` of the stage's display
 # (a picture of a display keeps the glass; one of a window does not), so the program that
@@ -160,6 +160,17 @@ for attempt in {1..300}; do [[ $(send ready) == ok ]] && break; sleep 0.1; done
 region=$(send display)
 [[ $region == <->,<->,<->,<-> ]] || { print -u2 "The stage did not say where its display is: $region"; exit 1 }
 films=() failed=0
+movieInUse() {
+    local job previous
+    for job in $films; do
+        previous=${job#*:}
+        # Compare the directories even before the writer creates the movie.
+        [[ ${1:t} == "${previous:t}" && ${1:h} -ef ${previous:h} ]] && return 0
+        [[ $1 -ef $previous ]] && return 0
+    done
+    return 1
+}
+
 # AppKit hears of the new display a moment after it is made.
 sleep 1
 
@@ -177,11 +188,14 @@ while IFS= read -r line || [[ -n $line ]]; do
             rm -f "$picture" && screencapture -x -R "$region" "$picture" && [[ -s $picture ]] || answer="no picture"
         fi ;;
     film)
+        movie="${pictures:A}/${words[2]:-}.mov"
         if (( ${#words} != 3 )) || [[ $words[3] != (<->|<->.<->|.<->) || $words[3] -le 0 ]]; then
             answer="film <name> <seconds>"
-        elif rm -f "${pictures:A}/$words[2].mov"; then
-            screencapture -x -v -V "$words[3]" -R "$region" "${pictures:A}/$words[2].mov" </dev/null >/dev/null 2>&1 &
-            films+=("$!:${pictures:A}/$words[2].mov")
+        elif movieInUse "$movie"; then
+            answer="duplicate movie $movie"
+        elif rm -f "$movie"; then
+            screencapture -x -v -V "$words[3]" -R "$region" "$movie" </dev/null >/dev/null 2>&1 &
+            films+=("$!:$movie")
         else
             answer="could not replace movie"
         fi ;;
@@ -216,10 +230,17 @@ while IFS= read -r line || [[ -n $line ]]; do
 done < "$scenes"
 
 # The movies end at their own time; the stage stays until they have.
-for film in $films; do
-    wait ${film%%:*} && [[ -s ${film#*:} ]] || { print -u2 "The movie ${film#*:} could not be made."; failed=1 }
+while (( $#films )); do
+    film=$films[1]
+    movie=${film#*:}
+    wait ${film%%:*} && [[ -s $movie ]] || { print -u2 "The movie $movie could not be made."; failed=1 }
+    films[1]=()
+    # Distinct spellings can name the same file. Neither file need exist at launch.
+    if movieInUse "$movie"; then
+        print -u2 "duplicate movie $movie"
+        failed=1
+    fi
 done
-films=()
 endStage "$socket"
 # Whether the app asked the system for an image of a screen: the window server's images and
 # ScreenCaptureKit's streams go through ScreenCaptureKit, which logs each request in the app's
