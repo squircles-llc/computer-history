@@ -390,11 +390,7 @@ final class Stage {
             guard let page = SettingsPage.ID(rawValue: pane) else { return "no pane named \(pane)" }
             actions?.openSettings(SettingsDestination(page, rows: Array(names.dropFirst())))
         case "alert":
-            // The alert's modal loop runs until it is answered; the answer does not wait for it.
-            later { [self] in
-                let answer = actions?.openAlert(rest) ?? "no app"
-                if answer != "ok" { logger.error("alert \(rest, privacy: .public): \(answer, privacy: .public)") }
-            }
+            return actions?.openAlert(rest) ?? "no app"
         case "menu":
             guard let menu = actions?.statusMenu(), let point = screenPoint(StageDisplay.size.width - 420, 40) else { return "no menu" }
             // The menu's loop runs until the menu closes; the answer does not wait for it.
@@ -687,7 +683,7 @@ final class Stage {
 
     /// Runs `work` on the main thread in a later turn of its run loop, also while a menu or
     /// a modal window runs the loop.
-    private func later(_ work: @escaping () -> Void) {
+    func later(_ work: @escaping () -> Void) {
         CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated(work) }
         CFRunLoopWakeUp(CFRunLoopGetMain())
     }

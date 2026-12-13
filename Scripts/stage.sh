@@ -13,6 +13,9 @@
 #   wait <seconds>
 #   # a comment
 #
+# A rejected command or a missing picture or movie fails the run. The script finishes
+# the other scenes and checks what the app recorded before reporting failure.
+#
 # The script takes the pictures and movies with `screencapture` of the stage's display
 # (a picture of a display keeps the glass; one of a window does not), so the program that
 # runs it needs the Screen Recording permission. The app never takes an image of a screen
@@ -165,17 +168,45 @@ while IFS= read -r line || [[ -n $line ]]; do
     answer=ok
     case ${words[1]:-} in
     ''|'#'*) ;;
-    wait) sleep $words[2] ;;
+    wait) (( ${#words} == 2 )) && sleep "$words[2]" || answer="wait <seconds>" ;;
     shot)
-        rm -f "${pictures:A}/$words[2].png"
-        screencapture -x -R "$region" "${pictures:A}/$words[2].png" && [[ -s ${pictures:A}/$words[2].png ]] || answer="no picture" ;;
+        if (( ${#words} != 2 )); then
+            answer="shot <name>"
+        else
+            picture="${pictures:A}/$words[2].png"
+            rm -f "$picture" && screencapture -x -R "$region" "$picture" && [[ -s $picture ]] || answer="no picture"
+        fi ;;
     film)
-        rm -f "${pictures:A}/$words[2].mov"
-        screencapture -x -v -V "$words[3]" -R "$region" "${pictures:A}/$words[2].mov" </dev/null >/dev/null 2>&1 &
-        films+=("$!:${pictures:A}/$words[2].mov") ;;
-    *) answer=$(send "$line") ;;
+        if (( ${#words} != 3 )) || [[ $words[3] != (<->|<->.<->|.<->) || $words[3] -le 0 ]]; then
+            answer="film <name> <seconds>"
+        elif rm -f "${pictures:A}/$words[2].mov"; then
+            screencapture -x -v -V "$words[3]" -R "$region" "${pictures:A}/$words[2].mov" </dev/null >/dev/null 2>&1 &
+            films+=("$!:${pictures:A}/$words[2].mov")
+        else
+            answer="could not replace movie"
+        fi ;;
+    *)
+        # The stage ends every reply with a newline. Keep it through command substitution
+        # to distinguish an empty list from a socket that closed without a reply.
+        if answer=$(send "$line" && print -n .) && [[ $answer == *$'\n.' ]]; then
+            answer=${answer%$'\n.'}
+        else
+            print -u2 -r -- "$line: no complete reply from the stage"
+            failed=1
+            continue
+        fi ;;
     esac
-    [[ $answer == ok || $answer == pressed ]] || print -r -- "$line: $answer"
+    [[ $answer == ok || $answer == pressed ]] && continue
+    print -r -- "$line: $answer"
+    # The other commands return a diagnostic. These commands have replies of their own,
+    # including an empty list when the app has no windows.
+    case $words[1] in
+    tree|windows) [[ $answer != "not ready" ]] && continue ;;
+    help) [[ -n $answer ]] && continue ;;
+    display) [[ $answer == <->,<->,<->,<-> ]] && continue ;;
+    hover) [[ $answer == "over "<->" tracking areas" ]] && continue ;;
+    esac
+    failed=1
 done < "$scenes"
 
 # The movies end at their own time; the stage stays until they have.

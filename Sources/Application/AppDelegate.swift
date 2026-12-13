@@ -367,7 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openAlertOnStage(_ name: String) -> String {
         let words = name.split(separator: " ").map(String.init)
         switch words.first {
-        case "pause":
+        case "pause" where words.count == 1:
             guard let pauseReminder else { return "no reminder" }
             notices.openAlert(for: pauseReminder.notice())
         case "offer":
@@ -381,8 +381,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 "notPermitted": CocoaError(.fileWriteNoPermission), "other": CocoaError(.fileReadUnknown),
             ]
             guard words.count == 2, let error = errors[words[1]] else { return "library <full|damaged|notPermitted|other>" }
-            _ = foreground.runModal(LibraryOpenAlert(error).make())
-        case "pictureCleanup":
+            // Return the command's result before the modal loop waits for the next command.
+            stage?.later { [foreground] in _ = foreground.runModal(LibraryOpenAlert(error).make()) }
+        case "pictureCleanup" where words.count == 1:
             guard let window = settingsWindowController.window, window.isVisible else { return "pictureCleanup, with Settings open" }
             let deletion = RecordingsDeletion(
                 commit: .complete, deleted: .init(frames: 1), remaining: .zero,

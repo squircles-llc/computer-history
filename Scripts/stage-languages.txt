@@ -44,9 +44,10 @@ wait 1
 settings
 wait 1.5
 shot settings
-press Permissions
-wait 1
-shot settings-permissions
-press Search
+settings search
 wait 1
 shot settings-search
+permission screen refused
+settings screen screen.permissions.screen
+wait 2
+shot settings-permissions
