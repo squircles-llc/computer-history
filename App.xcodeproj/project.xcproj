@@ -14,8 +14,14 @@
     { "kind": "folder", "path": "Packages/VectorScan/Sources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Packages/NowPlayingHelper/Sources", "target-membership": [ "NowPlayingHelper" ] },
     { "kind": "folder", "path": "Resources", "target-membership": [ "App" ] },
-    { "kind": "folder", "path": "Tests", "target-membership": [ "Tests" ] },
-    { "kind": "folder", "path": "UITests", "target-membership": [ "UITests" ] },
+    {
+      "kind": "group",
+      "path": "Tests",
+      "children": [
+        { "kind": "folder", "path": "Unit", "target-membership": [ "Tests" ] },
+        { "kind": "folder", "path": "UI", "target-membership": [ "UITests" ] }
+      ]
+    },
     { "path": "Packages/WordIndex/Cargo.toml", "target-membership": [ { "build-phase": "WordIndex/compile-sources" } ] },
     {
       "kind": "group",
