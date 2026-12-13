@@ -118,6 +118,65 @@ import Testing
         #expect(!preferences.records(.windowText))
     }
 
+    /// Both switches show the same preference even if only one input can record, or
+    /// when a click on the menu row must ask for both permissions instead of stopping.
+    @Test(arguments: [Permission.microphone, .systemAudio, nil])
+    func audioIsTheSameSwitchInTheMenuAndSettings(allowed: Permission?) async throws {
+        let device = MicrophoneDevice(id: 1, uid: "built-in", name: "Microphone", transport: "bltn")
+        let (services, preferences) = try await services(
+            granted: { !$0.isForSound || $0 == allowed }, microphones: { .record([device]) }
+        )
+        let (pane, window) = settingsPane(.audio, services: services, apps: AppCatalog())
+        defer { window.close() }
+        let toggle = try #require(pane.rowView("audio.recording")?.toggle)
+        let controller = StatusItemController(services: services, statusBar: nil)
+        let row = try #require(controller.sourceRows[.audio])
+        var opened: [SettingsDestination?] = []
+        controller.onOpenSettings = { opened.append($0) }
+        func check(_ isOn: Bool) {
+            #expect(preferences.audioRecording == (isOn ? .on : .off))
+            #expect(row.isOn == isOn)
+            #expect(toggle.state == (isOn ? .on : .off))
+        }
+        func chooseInSettings(_ state: NSControl.StateValue) {
+            toggle.state = state
+            toggle.sendAction(toggle.action, to: toggle.target)
+        }
+        check(false)
+        #expect(row.subtitle == "Off")
+        click(row)
+        await services.permissions.settle()
+        check(true)
+        #expect(opened.isEmpty)
+        if let allowed {
+            #expect(row.isRecording && row.subtitle == (allowed == .microphone ? "Microphone Only" : "Mac Only"))
+            #expect(row.permissionButton != nil)
+            click(row)
+            await services.permissions.settle()
+            check(false)
+            #expect(opened.isEmpty)
+            chooseInSettings(.on)
+            check(true)
+            #expect(row.isRecording && row.permissionButton != nil)
+        } else {
+            #expect(!row.isRecording && row.subtitle == "Needs Permission" && row.permissionButton == nil)
+            click(row)
+            await services.permissions.settle()
+            check(true)
+            let ids = ["audio.permissions.systemSound", "audio.permissions.microphone"]
+            #expect(opened == [SettingsDestination(.audio, rows: ids)])
+            await pane.reveal(ids)
+            for id in ids {
+                let permission = try #require(pane.rowView(id))
+                #expect(permission.subviews.contains { $0 is SettingsFillView && $0.alphaValue > 0 })
+            }
+        }
+        chooseInSettings(.off)
+        check(false)
+        #expect(row.subtitle == "Off" && row.permissionButton == nil)
+        await services.audio.stop()
+    }
+
     /// With one permission, Audio toggles and its button asks for the missing one.
     /// With neither, the whole row asks for both.
     @Test(.timeLimit(.minutes(1))) func audioWithOnePermissionTogglesAndItsButtonAsks() async throws {
