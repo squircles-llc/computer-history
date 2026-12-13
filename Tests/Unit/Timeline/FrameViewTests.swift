@@ -149,6 +149,29 @@ import VisionKit
         }
     }
 
+    @Test func thePictureAndLightEaseTogetherInBothDirections() throws {
+        for enabled in [true, false] {
+            let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 500), clock: ContinuousClock()) { _ in nil }
+            view.show(picture(gray: 1, width: 800, height: 500), scale: 1)
+            let layer = try #require(view.layer)
+            view.configureTheater(enabled: !enabled, controlsInset: 102, animated: false)
+            view.layoutSubtreeIfNeeded()
+            view.configureTheater(enabled: enabled, controlsInset: 102, animated: true)
+            view.layoutSubtreeIfNeeded()
+            let picture = try #require(layer.animation(forKey: "theater"))
+            let light = try #require(layer.sublayers?.first?.animation(forKey: "light"))
+            for animation in [picture, light] {
+                #expect(animation.duration == 0.75)
+                let curve = try #require(animation.timingFunction)
+                var point: [Float] = [0, 0]
+                curve.getControlPoint(at: 1, values: &point)
+                #expect(point == [0.4, 0])
+                curve.getControlPoint(at: 2, values: &point)
+                #expect(point == [0.6, 1])
+            }
+        }
+    }
+
     @Test func reversingASwitchReusesTheLightAndACutStopsBothAnimations() throws {
         let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 500), clock: ContinuousClock()) { _ in nil }
         let layer = try #require(view.layer)

@@ -14,8 +14,9 @@ struct Theater {
                       width: bounds.width - 2 * sides, height: bounds.height - floor - top)
     }
 
-    static let duration = 0.42
-    static let easing = CAMediaTimingFunction(controlPoints: 0.22, 0.72, 0.24, 1)
+    // Keep the reflection in step with the picture as it moves away or comes forward.
+    static let duration = 0.75
+    static let easing = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.6, 1)
 
     /// One transform carries the image, outlines and VisionKit's own layers together.
     /// Its destination is identity, so neither coordinates nor type stay transformed.
