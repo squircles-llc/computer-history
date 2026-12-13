@@ -84,6 +84,21 @@ actor Library {
     /// SQLite's own default.
     private static let checkpointPageCount = 1_000
 
+    /// Launch waits for migrations, the recording folder walk and the repair
+    /// of interrupted files before any recorder can start. Resolve the paths
+    /// and device on the same queue as the blocking work of opening SQLite.
+    @concurrent static func open(
+        at location: @Sendable () -> LibraryLocation, device: @Sendable () -> DeviceIdentity
+    ) async throws -> Library {
+        let executor = QueueTaskExecutor(label: "Library.open")
+        return try await withTaskExecutorPreference(executor) {
+            let library = try Library(location: location(), device: device())
+            await ChunkRecovery.sealInterruptedChunks(in: library)
+            await SoundRecorder.endInterruptedSounds(in: library)
+            return library
+        }
+    }
+
     /// - Parameter device: The Mac the library is on, for rows a migration writes.
     /// - Parameter commitInterval: How long a change waits for its commit; `nil` to leave every
     ///   commit to the caller of `commit()`.
@@ -96,10 +111,12 @@ actor Library {
         self.commitInterval = commitInterval
         try FileManager.default.createDirectory(at: location.directory, withIntermediateDirectories: true)
         lock = try LibraryLock(directory: location.directory)
+        // Hold the same lock across both connections so no other build can
+        // migrate the library between the check and the first write.
+        if let reader = try SQLiteDatabase(checking: location.databaseURL) {
+            _ = try Self.appliedMigrations(in: reader)
+        }
         database = try SQLiteDatabase(url: location.databaseURL)
-        // Before anything is written: a library from a newer build has tables and rows in
-        // shapes this build does not know, and writing in its own shapes would damage it.
-        _ = try Self.appliedMigrations(in: database)
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         // Rows deleted leave their pages free in the file. In incremental mode the file keeps
         // what it needs to give them back (`giveBackFreePages`); a new file takes the mode here,

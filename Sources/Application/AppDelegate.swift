@@ -54,9 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let preferences = Preferences()
         #endif
         do {
-            let library = try Library(location: .standard)
-            await ChunkRecovery.sealInterruptedChunks(in: library)
-            await SoundRecorder.endInterruptedSounds(in: library)
+            let library = try await Library.open(at: { .standard }, device: { .current })
             var system = SystemSources.real
             #if DEBUG
             // A Debug build records nothing real, however it was launched and whatever its

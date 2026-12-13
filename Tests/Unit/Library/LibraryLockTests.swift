@@ -5,6 +5,21 @@ import Testing
 /// A library's folder has one open library at a time.
 @Suite(.temporaryFolder)
 struct LibraryLockTests {
+    @MainActor @Test(.timeLimit(.minutes(1))) func launchOpensOffTheMainThreadAndCanRetryAfterARefusal() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibraryLockTests-\(UUID().uuidString)"))
+        let device: @Sendable () -> DeviceIdentity = {
+            #expect(!Thread.isMainThread)
+            return DeviceIdentity(identifier: "TEST", model: "Test1,1")
+        }
+        let library = try await Library.open(at: { location }, device: device)
+        await #expect(throws: LibraryLock.Failure.self) {
+            try await Library.open(at: { location }, device: device)
+        }
+        try await library.close()
+        let another = try await Library.open(at: { location }, device: device)
+        try await another.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func aSecondLibraryIsRefusedUntilTheFirstIsClosed() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibraryLockTests-\(UUID().uuidString)"))
         do {

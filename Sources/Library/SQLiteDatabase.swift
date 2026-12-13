@@ -147,10 +147,37 @@ nonisolated final class SQLiteDatabase {
     /// every page into the database file lets the next commit begin the log anew.
     private(set) var logPageCount = 0
 
-    init(url: URL) throws {
+    convenience init(url: URL) throws {
+        try self.init(filename: url.path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+    }
+
+    /// Inspects an existing library under its folder lock. Even closing a
+    /// writable connection can checkpoint the log of a library we must refuse.
+    convenience init?(checking url: URL) throws {
+        func exists(_ path: String) throws -> Bool {
+            do {
+                _ = try FileManager.default.attributesOfItem(atPath: path)
+                return true
+            } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+                return false
+            }
+        }
+        guard try exists(url.path) else { return nil }
+        if try exists(url.path + "-wal") || exists(url.path + "-journal") {
+            // SQLite must include any committed pages still in the log.
+            try self.init(filename: url.path, flags: SQLITE_OPEN_READONLY)
+        } else {
+            // A clean shutdown removes the log. A plain read-only open can
+            // then fail trying to create it. With the folder locked and no
+            // journal, this database is fixed for the duration of the check.
+            let uri = url.appending(queryItems: [URLQueryItem(name: "immutable", value: "1")])
+            try self.init(filename: uri.absoluteString, flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI)
+        }
+    }
+
+    private init(filename: String, flags: Int32) throws {
         var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
-        let code = sqlite3_open_v2(url.path, &handle, flags, nil)
+        let code = sqlite3_open_v2(filename, &handle, flags | SQLITE_OPEN_NOMUTEX, nil)
         guard code == SQLITE_OK, let handle else {
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "unable to open database"
             sqlite3_close(handle)

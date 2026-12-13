@@ -62,6 +62,47 @@ struct LibrarySchemaTests {
         #expect(!FileManager.default.fileExists(atPath: location.chunksDirectory.path))
     }
 
+    /// A crash can leave the newest migration only in the write-ahead log.
+    /// Refusing the library must not move that log into the database on close.
+    @Test(arguments: [false, true])
+    func refusingANewerLibraryLeavesItsDatabaseAndLogIntact(interrupted: Bool) throws {
+        let manager = FileManager.default
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library #1 ? 50% \(UUID())"))
+        try manager.createDirectory(at: location.directory, withIntermediateDirectories: true)
+        let file = location.databaseURL
+        let log = URL(filePath: file.path + "-wal")
+        let scratch = location.directory.appending(path: "source")
+        do {
+            let source = try SQLiteDatabase(url: scratch)
+            try source.execute("""
+                PRAGMA journal_mode = WAL;
+                CREATE TABLE migration (position INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+                INSERT INTO migration VALUES (1, 'recordings');
+                PRAGMA user_version = 1;
+                PRAGMA wal_checkpoint(TRUNCATE);
+                UPDATE migration SET name = 'later';
+                """)
+            if !interrupted { try source.checkpoint(.truncate) }
+            try manager.copyItem(at: scratch, to: file)
+            if interrupted { try manager.copyItem(at: URL(filePath: scratch.path + "-wal"), to: log) }
+            withExtendedLifetime(source) {}
+        }
+        let databaseBefore = try Data(contentsOf: file)
+        let logBefore = interrupted ? try Data(contentsOf: log) : nil
+        let device = DeviceIdentity(identifier: "TEST", model: "Test1,1")
+        for _ in 0..<2 {
+            #expect {
+                _ = try Library(location: location, device: device)
+            } throws: { error in
+                guard case Library.MigrationError.unknownMigrations(["later"]) = error else { return false }
+                return true
+            }
+            #expect(try Data(contentsOf: file) == databaseBefore)
+            #expect((try? Data(contentsOf: log)) == logBefore)
+            #expect(!manager.fileExists(atPath: location.chunksDirectory.path))
+        }
+    }
+
     /// A library from before the migrations were named counts the migrations it had in its
     /// version: it is given their names, in order, and the migrations after them.
     @Test func aLibraryOfNumberedMigrationsIsGivenTheirNames() async throws {
