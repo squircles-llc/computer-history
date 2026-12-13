@@ -293,8 +293,13 @@ actor ActivityRecorder {
             for reading in readings {
                 if let id = spanIDs[reading], var window = Self.frontWindow(value: reading.value, id: id) {
                     if let gathered, gathered.previous[reading] != id {
-                        guard gathered.commit.outcome != .rolledBack else { return .invalidated }
+                        let starts = gathered.transitions.reversed().lazy.flatMap { $0.starts }
+                        guard let uuid = starts.first(where: { $0.reading == reading })?.span.uuid else { return .invalidated }
                         window.commit = gathered.commit
+                        window.replay = { [weak self] in
+                            guard let self else { return nil }
+                            return await work.add { await self.restoreWindow(uuid) }.value
+                        }
                     }
                     return isCurrent ? .observed(window) : .invalidated
                 }
@@ -303,6 +308,19 @@ actor ActivityRecorder {
         } catch {
             reportFailure(error)
             return .invalidated
+        }
+    }
+
+    /// A rollback can give the old row number to another window. Only on this
+    /// path commit the replay before returning its replacement row number.
+    private func restoreWindow(_ uuid: UUID) async -> Int64? {
+        do {
+            try await writePending()
+            try await library.commit()
+            return try await library.span(uuid: uuid)?.id
+        } catch {
+            reportFailure(error)
+            return nil
         }
     }
 

@@ -59,9 +59,7 @@ actor Library {
     private var commitFailure: (any Error)?
     /// The log keeps the original changes until this transaction has an outcome, even
     /// when a different writer is the one that committed it or made SQLite roll it back.
-    nonisolated final class ActivityCommit: Sendable, Equatable {
-        static func == (lhs: ActivityCommit, rhs: ActivityCommit) -> Bool { lhs === rhs }
-
+    nonisolated final class ActivityCommit: Sendable {
         enum Outcome { case gathering, committed, rolledBack }
         private let state = Mutex(Outcome.gathering)
         var outcome: Outcome { state.withLock { $0 } }

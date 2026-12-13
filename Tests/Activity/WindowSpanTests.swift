@@ -90,11 +90,21 @@ import Testing
             startDate: start, endDate: start.addingTimeInterval(1)
         ))
         await #expect(throws: Library.ActivityWriteLost.self) { try await library.insert(frame, observedUnder: front.commit) }
-        guard case .observed(let fresh?) = await recorder.frontWindow(source, at: start).value else {
-            Issue.record("A new observation should replay the original window")
-            return
+        // The frame already has its observation. The foreground can change
+        // before the encoder takes it and must not be consulted again.
+        source.readings = [window(2, app: "mail", title: "Inbox", isFront: true)]
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in
+            Task { .observed(front) }
         }
-        #expect(fresh.spanID != front.spanID)
+        pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Notes"]), displayID: 1, date: start))
+        await pipeline.seal()
+        await indexer.drain()
+        let restored = try #require(try await library.frame(at: start))
+        #expect(restored.bundleID == "editor" && restored.windowTitle == "Notes")
+        #expect(restored.chunkIndex == 0)
+        let linked = try database.query("SELECT windowSpanID FROM frame WHERE id = ?", [restored.id]) { $0.integer(0) }
+        #expect(linked.count == 1 && linked.first != front.spanID)
         await recorder.stop()
     }
 

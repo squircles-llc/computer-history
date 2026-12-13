@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// The window in front at the moment a frame was captured: its span in the log, and what
 /// the text indexer needs to know about it.
-nonisolated struct FrontWindow: Sendable, Equatable {
+nonisolated struct FrontWindow: Sendable {
     /// A desktop without a foreground window is a valid observation. A read
     /// interrupted by a recording change says nothing about the captured pixels.
     enum Observation: Sendable {
@@ -15,4 +15,13 @@ nonisolated struct FrontWindow: Sendable, Equatable {
     let frame: CGRect?
     /// The transaction that supplied a new span ID. Already committed spans need none.
     var commit: Library.ActivityCommit?
+    /// Replay the original observation by its stable identifier. Reading the
+    /// screen again could put another window in front of these pixels.
+    var replay: (@Sendable () async -> Int64?)?
+
+    func afterRollbackIfNeeded() async throws -> FrontWindow {
+        guard commit?.outcome == .rolledBack else { return self }
+        guard let id = await replay?() else { throw Library.ActivityWriteLost() }
+        return FrontWindow(spanID: id, frame: frame)
+    }
 }

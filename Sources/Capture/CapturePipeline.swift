@@ -111,6 +111,7 @@ actor CapturePipeline {
     }
 
     private func record(_ sample: CaptureSample, window: FrontWindow?) async throws {
+        let observed = try await window?.afterRollbackIfNeeded()
         let chunk = try await chunk(for: sample)
         let index: Int
         do {
@@ -120,16 +121,24 @@ actor CapturePipeline {
             await sealChunk(of: sample.displayID)
             throw error
         }
-        let frame = FrameRecord(
-            id: nextFrameID, date: sample.date, chunkID: chunk.record.id, chunkIndex: index, windowSpanID: window?.spanID
-        )
+        let id = nextFrameID
         nextFrameID += 1
-        try await library.insert(frame, observedUnder: window?.commit)
+        func frame(_ spanID: Int64?) -> FrameRecord {
+            FrameRecord(id: id, date: sample.date, chunkID: chunk.record.id, chunkIndex: index, windowSpanID: spanID)
+        }
+        do {
+            try await library.insert(frame(observed?.spanID), observedUnder: observed?.commit)
+        } catch is Library.ActivityWriteLost {
+            // The transaction rolled back while the encoder took the image.
+            // The movie already has it. Retry only its row, with a committed ID.
+            guard let restored = try await observed?.afterRollbackIfNeeded() else { throw Library.ActivityWriteLost() }
+            try await library.insert(frame(restored.spanID))
+        }
         indexer.enqueue(
-            frameID: frame.id, displayID: sample.displayID, pixelBuffer: sample.pixelBuffer,
+            frameID: id, displayID: sample.displayID, pixelBuffer: sample.pixelBuffer,
             frontWindow: window?.frame.map { Self.unitRect(of: $0, in: CGDisplayBounds(sample.displayID)) }
         )
-        pictureIndexer?.enqueue(frameID: frame.id, pixelBuffer: sample.pixelBuffer)
+        pictureIndexer?.enqueue(frameID: id, pixelBuffer: sample.pixelBuffer)
     }
 
     /// A rectangle in global display coordinates as a unit rectangle of one display.
