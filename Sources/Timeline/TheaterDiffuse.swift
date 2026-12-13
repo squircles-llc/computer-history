@@ -50,6 +50,9 @@ final class TheaterDiffuse {
         let clearance: Double
         let rows: Int
 
+        /// Artistic approximation of a directional floor finish.
+        var lateralScale: Double { isFloor ? 0.56 : 1 }
+
         /// Fine transverse ribs in room coordinates. Integrate the cosine over
         /// a texel so the grooves stay still as the field changes. Fold the
         /// material into the transport weights once, outside the frame loop.
@@ -234,6 +237,9 @@ final class TheaterDiffuse {
 
         private static func weights(plane: Plane, grid: Grid) -> [Float] {
             let count = (Grid.width + grid.columns) / 2
+            // Integrating between x / s limits gives the normalized kernel K(x / s) / s,
+            // concentrating the same light below its source at every depth.
+            let columnWidth = grid.step / plane.lateralScale
             var weights = [Float](repeating: 0, count: plane.rows * (Self.bands.count - 1) * count)
             for row in 0..<plane.rows {
                 if Task.isCancelled { break }
@@ -244,8 +250,8 @@ final class TheaterDiffuse {
                     let b = plane.clearance + Double(Self.bands[band + 1]) / Double(Self.height)
                     let index = ((plane.rows - 1 - row) * (Self.bands.count - 1) + band) * count
                     for offset in 0..<count {
-                        let x = Double(offset) * grid.step
-                        let factor = Self.viewFactor(z: z, left: x - grid.step / 2, right: x + grid.step / 2, top: a, bottom: b)
+                        let x = Double(offset) * columnWidth
+                        let factor = Self.viewFactor(z: z, left: x - columnWidth / 2, right: x + columnWidth / 2, top: a, bottom: b)
                         weights[index + offset] = Float(factor * reflectance)
                     }
                 }
@@ -290,7 +296,7 @@ final class TheaterDiffuse {
         /// Map each sample before averaging the 4 × 4 patch. Applying the
         /// curve to the mean would make a small highlight much brighter
         /// when it straddles two dark patches.
-        private func sample(_ image: CGImage) -> [SIMD4<Float>]? {
+        private func sample(_ image: CGImage) -> (ceiling: [SIMD4<Float>], floor: [SIMD4<Float>])? {
             let width = grid.columns * 4, height = Self.height * 4
             let samples = samples(of: image, width: width, height: height)
             let format = CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
@@ -300,39 +306,47 @@ final class TheaterDiffuse {
                   let pixels = context.data?.assumingMemoryBound(to: SIMD4<Float>.self) else { return nil }
             context.setBlendMode(.copy)
             context.draw(samples, in: CGRect(x: 0, y: 0, width: width, height: height))
-            var patches = [SIMD4<Float>](repeating: .zero, count: grid.columns * Self.height)
+            var top = [SIMD4<Float>](repeating: .zero, count: grid.columns * Self.height)
+            var bottom = [SIMD4<Float>](repeating: .zero, count: grid.columns * Self.height)
             defer { withExtendedLifetime(context) {} }
             for row in 0..<Self.height {
                 if Task.isCancelled { return nil }
                 for column in 0..<grid.columns {
-                    var sum = SIMD3<Float>.zero
+                    var ceiling = SIMD3<Float>.zero, floor = SIMD3<Float>.zero
                     for y in 0..<4 {
                         let start = (row * 4 + y) * width + column * 4
                         for x in 0..<4 {
                             let rgba = pixels[start + x]
-                            sum += Self.roomLight(SIMD3(rgba.x, rgba.y, rgba.z))
+                            let light = Self.roomLight(SIMD3(rgba.x, rgba.y, rgba.z))
+                            ceiling += light.ceiling
+                            floor += light.floor
                         }
                     }
-                    patches[row * grid.columns + column] = SIMD4(sum / 16, 0)
+                    let index = row * grid.columns + column
+                    top[index] = SIMD4(ceiling / 16, 0)
+                    bottom[index] = SIMD4(floor / 16, 0)
                 }
             }
-            return patches
+            return (top, bottom)
         }
 
         /// Reinhard's R(x) = x / (1 + x), normalized at white. Scale all
         /// channels by the same factor to keep hue. Limit only the input
         /// to the gain so extended sRGB keeps values outside the unit cube.
-        static func roomLight(_ rgb: SIMD3<Float>) -> SIMD3<Float> {
-            let scale: Float = 10
-            let white: Float = 1.16
-            let peak = min(1, max(0, rgb.max()))
-            return rgb * (white * (1 + scale) / (1 + scale * peak))
+        static func roomLight(_ rgb: SIMD3<Float>) -> (ceiling: SIMD3<Float>, floor: SIMD3<Float>) {
+            let peak = min(1, max(0, simd_reduce_max(rgb)))
+            func expose(_ scale: Float) -> SIMD3<Float> {
+                rgb * (1.16 * (1 + scale) / (1 + scale * peak))
+            }
+            // The darker floor needs more light from shadows. Use fixed
+            // exposures so a bright window cannot dim the rest of the room.
+            return (expose(10), expose(70))
         }
 
         func image(_ source: CGImage) -> Fields? {
             guard let pixels = sample(source), !Task.isCancelled,
-                  let top = field(pixels, plane: grid.ceiling, weights: ceiling), !Task.isCancelled,
-                  let bottom = field(pixels, plane: grid.floor, weights: floor) else { return nil }
+                  let top = field(pixels.ceiling, plane: grid.ceiling, weights: ceiling), !Task.isCancelled,
+                  let bottom = field(pixels.floor, plane: grid.floor, weights: floor) else { return nil }
             return Fields(ceiling: top, floor: bottom)
         }
 
@@ -343,6 +357,8 @@ final class TheaterDiffuse {
             // Group the source by distance from each receiving column. The
             // same view factor applies to a point on either side of it.
             var strips = [SIMD4<Float>](repeating: .zero, count: grid.columns)
+            // A shifted strip can add into a cell its opposite never reached.
+            // Every cell must start at zero for each picture.
             var columns = [SIMD4<Float>](repeating: .zero, count: steps * width)
             for band in 0..<(Self.bands.count - 1) {
                 if Task.isCancelled { return nil }
@@ -354,11 +370,18 @@ final class TheaterDiffuse {
                         strips[column] += pixels[source * grid.columns + column] / Float(range.count)
                     }
                 }
-                for column in strips.indices {
-                    let center = (width - grid.columns) / 2 + column
-                    for x in 0..<width {
-                        let distance = abs(x - center)
-                        columns[(band * count + distance) * width + x] += strips[column]
+                // Write each row in order. At each distance the two
+                // contributions are opposite shifts of the same strip.
+                let margin = (width - grid.columns) / 2
+                for distance in 0..<count {
+                    let start = (band * count + distance) * width + margin
+                    let length = min(grid.columns, count - distance)
+                    for i in 0..<length {
+                        columns[start + distance + i] = strips[i]
+                    }
+                    if distance == 0 { continue }
+                    for i in (grid.columns - length)..<grid.columns {
+                        columns[start - distance + i] += strips[i]
                     }
                 }
             }

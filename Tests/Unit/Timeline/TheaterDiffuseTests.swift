@@ -47,15 +47,16 @@ import Testing
 
     // Full white at a depth of 1/20 of the screen height, in linear light.
     private let ceilingWhite: Float = 0.03814
-    private let floorWhite: Float = 0.03079
+    private let floorWhite: Float = 0.03102
 
     @Test func theRoomGainsMoreLightFromDarkPicturesWithoutReversingBrightness() throws {
         let transfer = TheaterDiffuse.Transport(grid: .init(screen: screen, bounds: bounds))
-        var previous: Float = 0
+        var previous = TheaterDiffuse.Transport.roomLight(.zero)
         for value in 0...255 {
             let input = Float(value) / 255
-            let output = TheaterDiffuse.Transport.roomLight(SIMD3(repeating: input)).x
-            #expect(value == 0 ? output == 0 : output > previous)
+            let output = TheaterDiffuse.Transport.roomLight(SIMD3(repeating: input))
+            #expect(value == 0 ? output.ceiling.x == 0 : output.ceiling.x > previous.ceiling.x)
+            #expect(value == 0 ? output.floor.x == 0 : output.floor.x > previous.floor.x)
             previous = output
         }
         for value in [0.0, 0.1, 0.9, 1.0] {
@@ -64,12 +65,12 @@ import Testing
                                              components: [value, value, value, 1])!)
                 context.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
             }))
-            for (field, base) in [(fields.floor, Float(0.02654)), (fields.ceiling, 0.03288)] {
+            for (field, white) in [(fields.floor, floorWhite), (fields.ceiling, ceilingWhite)] {
                 let actual = try light(field, column: field.width / 2, depth: 16)
                 if value == 0 {
                     #expect(actual == 0)
                 } else {
-                    let gain = actual / (Float(value) * base)
+                    let gain = actual / (Float(value) * white / 1.16)
                     if value < 0.5 {
                         #expect(gain > 4, "Gain \(gain) at \(value)")
                     } else {
@@ -83,16 +84,33 @@ import Testing
     @Test func saturatedColorsBrightenWithoutClippingOrChangingHue() {
         let white = TheaterDiffuse.Transport.roomLight(SIMD3(repeating: 1))
         for color in [SIMD3<Float>(1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, 0, 1), SIMD3(0.2, 0.1, 1)] {
-            var previous: Float = 0
+            var previous = TheaterDiffuse.Transport.roomLight(.zero)
             for value in 1...255 {
                 let result = TheaterDiffuse.Transport.roomLight(color * (Float(value) / 255))
-                let peak = result.max()
-                #expect(peak > previous)
-                #expect(peak <= white.x)
-                #expect(simd_length(result - peak * color) < 0.00001)
-                previous = peak
+                for (light, prior, limit) in [(result.floor, previous.floor, white.floor),
+                                               (result.ceiling, previous.ceiling, white.ceiling)] {
+                    let peak = light.max()
+                    #expect(peak > prior.max())
+                    #expect(peak <= limit.x)
+                    #expect(simd_length(light - peak * color) < 0.00001)
+                }
+                previous = result
             }
         }
+    }
+
+    @Test func aCharcoalScreenLightsTheFloorWithoutLiftingTheCeiling() throws {
+        let transfer = TheaterDiffuse.Transport(grid: .init(screen: screen, bounds: bounds))
+        let gray = try #require(transfer.image(image { context in
+            let value: CGFloat = 15 / 255
+            context.setFillColor(CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                         components: [value, value, value, 1])!)
+            context.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
+        }))
+        let ceiling = try light(gray.ceiling, column: gray.ceiling.width / 2, depth: 16)
+        let floor = try light(gray.floor, column: gray.floor.width / 2, depth: 16)
+        #expect((0.048...0.053).contains(ceiling / ceilingWhite))
+        #expect((0.22...0.32).contains(floor / floorWhite))
     }
 
     private func whiteRectangle(_ rect: CGRect, transfer: TheaterDiffuse.Transport) throws -> TheaterDiffuse.Fields {
@@ -100,6 +118,65 @@ import Testing
             $0.setFillColor(gray: 1, alpha: 1)
             $0.fill(rect)
         }))
+    }
+
+    @Test func aNarrowLightStaysUnderItsSourceAndKeepsItsEnergyAcrossTheFloor() throws {
+        let transfer = TheaterDiffuse.Transport(grid: .init(screen: screen, bounds: bounds))
+        let field = try whiteRectangle(CGRect(x: 112, y: 0, width: 32, height: 256), transfer: transfer).floor
+        let depth = 80
+        let data = try #require(field.dataProvider?.data)
+        let row = withExtendedLifetime(data) {
+            let pixels = UnsafeRawPointer(CFDataGetBytePtr(data)!).assumingMemoryBound(to: Float.self)
+            return (0..<field.width).map { pixels[((field.height - depth - 1) * field.width + $0) * 4] }
+        }
+        let center = field.width / 2
+        #expect((0.2...0.4).contains(row[center + 8] / row[center]))
+        // Integrating the view factor over the whole real line cancels
+        // the lateral scale. Allow for light beyond the sampled floor.
+        let z = Double(depth) / Double(TheaterDiffuse.Grid.depthSamples)
+        let plane = transfer.grid.floor
+        let q = plane.clearance
+        let factor = z / 2 * (1 / hypot(z, q) - 1 / hypot(z, q + 1))
+        let expected = 8 * 1.16 * factor * plane.reflectance(at: z)
+        #expect(abs(Double(row.reduce(0, +)) / expected - 1) < 0.01)
+    }
+
+    @Test func bothEndsOfAStripReachTheFullWidthOfEachSurface() throws {
+        for width in [48, 96, 768, 1920] {
+            var picture = screen
+            picture.size.width = CGFloat(width)
+            picture.origin.x = bounds.midX - picture.width / 2
+            let grid = TheaterDiffuse.Grid(screen: picture, bounds: bounds)
+            let transfer = TheaterDiffuse.Transport(grid: grid)
+            let sourceWidth = grid.columns * 4
+            let fields = try #require(transfer.image(image(width: sourceWidth) { context in
+                context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+                context.fill(CGRect(x: 0, y: 0, width: 4, height: 256))
+                context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+                context.fill(CGRect(x: sourceWidth - 4, y: 0, width: 4, height: 256))
+            }))
+            for (field, plane) in [(fields.ceiling, grid.ceiling), (fields.floor, grid.floor)] {
+                // A single column at each end. Check zero distance, the
+                // overlapping neighborhood and both limits of the row.
+                let left = (field.width - grid.columns) / 2
+                let right = field.width - 1 - left
+                let step = grid.step / plane.lateralScale
+                let depth = 80
+                let z = Double(depth) / Double(TheaterDiffuse.Grid.depthSamples)
+                for (source, channel) in [(left, 0), (right, 2)] {
+                    for x in [0, left, field.width / 2, right, field.width - 1] {
+                        let center = Double(x - source) * step
+                        let factor = TheaterDiffuse.Transport.viewFactor(
+                            z: z, left: center - step / 2, right: center + step / 2,
+                            top: plane.clearance, bottom: plane.clearance + 1
+                        )
+                        let expected = factor * plane.reflectance(at: z) * 1.16
+                        let measured = try light(field, column: x, depth: depth, channel: channel)
+                        #expect(abs(Double(measured) / expected - 1) < 0.0001)
+                    }
+                }
+            }
+        }
     }
 
     @Test func whiteAreasContributeOnlyTheirOwnLightEvenWhenAPatchStraddlesTheBoundary() throws {
