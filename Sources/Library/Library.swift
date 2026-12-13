@@ -5683,15 +5683,11 @@ actor Library {
         let reported = try self.spans(from: surroundings.start, to: surroundings.end, kinds: [SpanRecord.interactionKind])
             .filter { span in !spans.contains { $0.id == span.id } }
         let imported = Set((spans + reported).filter(\.isImported).map(\.deviceID) + events.filter(\.isImported).map(\.deviceID))
-        let artworkNames = Set(spans.lazy.filter { $0.kind == SpanRecord.nowPlayingKind }.compactMap {
-            (try? JSONDecoder().decode(NowPlayingValue.self, from: Data($0.value.utf8)))?.artwork
-        })
         return MomentRecord(
             date: date, frame: frame, spans: spans + reported, windowText: windowText, surroundings: surroundings,
             sounds: sounds, speech: speech, site: site, events: events,
             markers: try markerDates(from: surroundings.start, to: surroundings.end),
-            devices: imported.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: try devices().filter { imported.contains($0.id) }.map { ($0.id, $0) }),
-            artworks: Dictionary(uniqueKeysWithValues: try artworkNames.compactMap { name in try artwork(named: name).map { (name, $0) } })
+            devices: imported.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: try devices().filter { imported.contains($0.id) }.map { ($0.id, $0) })
         )
     }
 

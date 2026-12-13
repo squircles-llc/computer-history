@@ -11,8 +11,12 @@ import Testing
 
     /// The info, showing its changes at once, so that a test reads each layout and page as it
     /// ends. `changesAreAnimated` checks what is asked for otherwise.
-    private static func makeController(details: MomentDescription, preferences: Preferences) -> MomentInfoViewController {
-        MomentInfoViewController(details: details, preferences: preferences, motion: Motion { _, changes, completion in changes(); completion() })
+    private static func makeController(
+        details: MomentDescription, preferences: Preferences, artwork: @escaping (String) async -> Artwork? = { _ in nil }
+    ) -> MomentInfoViewController {
+        MomentInfoViewController(
+            details: details, preferences: preferences, motion: Motion { _, changes, completion in changes(); completion() }, artwork: artwork
+        )
     }
 
     private func makeLibrary() throws -> Library {
@@ -380,7 +384,7 @@ import Testing
             value: json(NowPlayingValue(bundleID: "com.apple.Safari", title: "A Song", artist: "A Band")), source: "Biome.Test"
         ))
         try await library.insert(span(
-            SpanRecord.unavailableKind, from: 0, to: nil, identifier: BiomeStream.nowPlaying.source, value: #"{"reason":"formatChanged"}"#
+            SpanRecord.unavailableKind, from: 0, to: nil, identifier: NowPlayingSource.identifier, value: #"{"reason":"notAnswering"}"#
         ))
         let names = ["com.apple.Safari": "Safari"]
         let details = MomentDescription(try await library.moment(at: date(100)), appName: { names[$0] ?? $0 })
@@ -388,11 +392,12 @@ import Testing
         #expect(details.plays.map(\.subtitle) == ["A Band — An Album"])
         #expect(details.plays.map(\.applicationName) == ["Safari"])
         #expect(details.plays.map(\.note) == [nil])
-        #expect(details.plays.first?.artwork == picture)
+        #expect(details.plays.first?.artwork == picture.name)
         #expect(details.stateLines.isEmpty)
         #expect(details.reported.isEmpty)
         #expect(!details.details.contains { $0.label.hasPrefix("nowPlaying") })
         #expect(details.missing.map(\.source) == ["Now Playing"])
+        #expect(details.missing.map(\.reason) == ["Can’t be read on this version of macOS"])
 
         // What macOS alone reported is said to be its report; without a title the app is named.
         try await library.insert(SpanRecord(
@@ -400,16 +405,23 @@ import Testing
             value: json(NowPlayingValue(bundleID: "com.apple.Safari")), source: "Biome.Test"
         ))
         let reported = MomentDescription(try await library.moment(at: date(450)), appName: { names[$0] ?? $0 })
-        #expect(reported.plays.map(\.title) == ["Safari"])
+        #expect(reported.plays.map(\.title) == [nil])
         #expect(reported.plays.map(\.note) == ["Reported by macOS"])
         #expect(reported.plays.first?.artwork == nil)
-        let card = PlayView(try #require(reported.plays.first), width: 348, apps: .shared)
+        let card = PlayView(try #require(reported.plays.first), width: 348, apps: .shared, artwork: { _ in nil })
         func visible(in view: NSView) -> [NSView] {
             view.isHidden ? [] : [view] + view.subviews.flatMap { visible(in: $0) }
         }
         let shown = visible(in: card)
         #expect(shown.compactMap { $0 as? NSImageView }.count == 1)
         #expect(shown.compactMap { ($0 as? NSTextField)?.stringValue } == ["Safari", "Reported by macOS"])
+
+        // A title with the same words as the app's name is still a title.
+        let item = MomentDescription.Play(
+            spanID: 1, bundleID: "com.apple.Music", title: "Music", subtitle: "The Moorings", applicationName: "Music", note: nil, artwork: nil
+        )
+        let music = PlayView(item, width: 348, apps: .shared, artwork: { _ in nil })
+        #expect(visible(in: music).compactMap { ($0 as? NSTextField)?.stringValue } == ["Music", "The Moorings", "Music"])
     }
 
     /// A picture of `width` by `height` pixels, as an app gives one: PNG bytes.
@@ -443,7 +455,11 @@ import Testing
             ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
         }
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
-        let controller = Self.makeController(details: try await details(at: 100), preferences: preferences)
+        let (reads, reader) = AsyncStream.makeStream(of: String.self)
+        let controller = Self.makeController(details: try await details(at: 100), preferences: preferences) { name in
+            reader.yield(name)
+            return try? await library.artwork(named: name)
+        }
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -452,6 +468,7 @@ import Testing
         let play = try #require(views(PlayView.self, in: controller.view).first)
         #expect(views(PlayView.self, in: controller.view).count == 1)
         #expect(views(NSTextField.self, in: play).map(\.stringValue) == ["Harbour Lights", "The Moorings — Tides", "Music"])
+        #expect(views(NSTextField.self, in: play).allSatisfy { $0.toolTip == nil })
         #expect(play.accessibilityRole() == NSAccessibility.Role.group)
         #expect(play.accessibilityLabel() == "Now Playing")
         // The info is 380 points wide, with 16 at each side.
@@ -460,6 +477,8 @@ import Testing
         let pictureView = try #require(views(PlayPictureView.self, in: play).first)
         #expect(pictureView.frame.size == CGSize(width: PlayView.artworkSide, height: PlayView.artworkSide))
         #expect(play.frame.height >= PlayView.artworkSide + 2 * PlayView.padding)
+        var requests = reads.makeAsyncIterator()
+        #expect(await requests.next() == picture.name)
 
         // Another app plays for a moment too. The first item keeps its view.
         try await library.insert(SpanRecord(
@@ -472,6 +491,8 @@ import Testing
         #expect(together.contains { $0 === play })
         controller.show(try await details(at: 260), siteIcon: nil)
         #expect(views(PlayView.self, in: controller.view).first === play)
+        reader.finish()
+        #expect(await requests.next() == nil)
 
         // The next item: another view, whose title is cut after two lines.
         controller.show(try await details(at: 400), siteIcon: nil)
@@ -832,7 +853,9 @@ import Testing
         let dates = (0..<60).map { start.addingTimeInterval(end.timeIntervalSince(start) * Double($0) / 60) }
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "MomentInfoTests-\(UUID().uuidString)")))
         preferences.openMomentInfoGroups = Set(MomentDescription.Group.Kind.allCases.map(\.rawValue))
-        let controller = Self.makeController(details: MomentDescription(try await library.moment(at: start)), preferences: preferences)
+        let controller = Self.makeController(details: MomentDescription(try await library.moment(at: start)), preferences: preferences) { name in
+            try? await library.artwork(named: name)
+        }
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -1042,7 +1065,8 @@ import Testing
                 atStart = groupRows()
                 changes()
                 completion()
-            }
+            },
+            artwork: { _ in nil }
         )
         func views<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
             ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }

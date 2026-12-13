@@ -40,6 +40,7 @@ final class MomentInfoViewController: NSViewController {
     private(set) var details: MomentDescription
     private let preferences: Preferences
     private var siteIcon: Data?
+    private let artwork: (String) async -> Artwork?
     private let infoScrollView = NSScrollView()
 
     private let stack = NSStackView()
@@ -68,7 +69,12 @@ final class MomentInfoViewController: NSViewController {
     ///   - siteIcon: The icon of the site the window in front showed, when the library holds one.
     ///   - preferences: Where the groups the user opened are remembered.
     ///   - motion: How a part that opens or closes moves; AppKit's own duration is asked for.
-    init(details: MomentDescription, siteIcon: Data? = nil, preferences: Preferences, motion: Motion) {
+    ///   - artwork: Reads the picture a play names when its thumbnail is missing.
+    init(
+        details: MomentDescription, siteIcon: Data? = nil, preferences: Preferences, motion: Motion,
+        artwork: @escaping (String) async -> Artwork?
+    ) {
+        self.artwork = artwork
         self.motion = motion
         self.details = details
         self.siteIcon = siteIcon
@@ -137,7 +143,7 @@ final class MomentInfoViewController: NSViewController {
             if let headline { stack.insertInOrder(headline.view, at: 1) }
         }
         // A play that the next moment has too keeps its view and its picture.
-        playList.show(details.plays) { PlayView($0, width: Metrics.contentWidth, apps: .shared) }
+        playList.show(details.plays) { PlayView($0, width: Metrics.contentWidth, apps: .shared, artwork: artwork) }
         // Hidden, a stack view gives it no place and no spacing.
         playList.isHidden = details.plays.isEmpty
         let groups = details.groups
@@ -654,7 +660,7 @@ final class MomentInfoViewController: NSViewController {
     }
 
     /// Whether a label's text needs more than its lines at `room` points wide.
-    private static func isCut(_ label: NSTextField, room: CGFloat) -> Bool {
+    static func isCut(_ label: NSTextField, room: CGFloat) -> Bool {
         guard label.maximumNumberOfLines != 1 else { return label.intrinsicContentSize.width > room }
         // Measured as AppKit lays the label out: the height the text needs at its width,
         // against that of its lines, each as high as one line of the same font.

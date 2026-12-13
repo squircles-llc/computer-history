@@ -7,12 +7,11 @@ import ImageIO
 /// app's bytes at the size it is shown, away from the main thread, and kept for the next
 /// view of the same picture: a moment before or after shows the same item.
 final class PlayPictureView: NSView {
-    /// The pictures made, by the bytes they were made from. The system empties it when
-    /// memory is short.
-    private static let pictures: NSCache<NSData, CGImage> = {
-        let cache = NSCache<NSData, CGImage>()
+    /// Only the thumbnails and the names of the pictures they came from. The library
+    /// keeps the original bytes.
+    private static let pictures: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
         cache.countLimit = 64
-        // The cache keeps the original bytes as keys as well as the thumbnails.
         cache.totalCostLimit = 4 * 1024 * 1024
         return cache
     }()
@@ -24,26 +23,34 @@ final class PlayPictureView: NSView {
     private let appIcon: NSImage
     private let onFallback: () -> Void
 
-    init(artwork: Artwork?, appIcon: NSImage, onFallback: @escaping () -> Void) {
+    init(name: String?, artwork: @escaping (String) async -> Artwork?, appIcon: NSImage, onFallback: @escaping () -> Void) {
         self.appIcon = appIcon
         self.onFallback = onFallback
         super.init(frame: .zero)
         wantsLayer = true
         setAccessibilityElement(false)
-        if let artwork { make(artwork) } else { showIcon() }
-    }
-
-    private func make(_ artwork: Artwork) {
-        let key = artwork.data as NSData
-        if let picture = Self.pictures.object(forKey: key) { return show(picture) }
-        // Until it is made, the picture's place holds its edge alone.
+        guard let name else {
+            showIcon()
+            return
+        }
+        if let picture = Self.pictures.object(forKey: name as NSString) {
+            show(picture)
+            return
+        }
+        // Until the picture is made, its place holds just its edge. A view gone before
+        // its turn needs neither the library read nor the thumbnail.
         showEdge()
         Task { [weak self] in
-            let data = artwork.data
+            guard self != nil else { return }
+            guard let data = await artwork(name)?.data else {
+                self?.showIcon()
+                return
+            }
+            guard self != nil else { return }
             let picture = await Task.detached { Self.picture(from: data, side: Self.pixelSide) }.value
             guard let self else { return }
             guard let picture else { return self.showIcon() }
-            Self.pictures.setObject(picture, forKey: key, cost: key.length + picture.bytesPerRow * picture.height)
+            Self.pictures.setObject(picture, forKey: name as NSString, cost: picture.bytesPerRow * picture.height)
             self.show(picture)
         }
     }

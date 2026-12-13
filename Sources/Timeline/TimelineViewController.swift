@@ -1580,7 +1580,8 @@ final class TimelineViewController: NSViewController {
         Task {
             guard let record = try? await services.library.moment(at: momentDate) else { return NSSound.beep() }
             let controller = MomentInfoViewController(
-                details: describe(record), siteIcon: record.site?.icon, preferences: services.preferences, motion: services.motion
+                details: describe(record), siteIcon: record.site?.icon, preferences: services.preferences, motion: services.motion,
+                artwork: { [library = services.library] in try? await library.artwork(named: $0) }
             )
             infoReadings = MomentInfoReadings(latest: momentDate)
             infoPopover.show(controller, relativeTo: infoButton.bounds, of: infoButton, preferredEdge: .maxY)

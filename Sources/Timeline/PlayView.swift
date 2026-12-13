@@ -18,8 +18,11 @@ final class PlayView: NSView {
     static let subtitleFont = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .small) + 1)
     static let noteFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
 
-    /// - Parameter width: The width of the plate; the text wraps within what the picture leaves.
-    init(_ play: MomentDescription.Play, width: CGFloat, apps: AppCatalog) {
+    /// - Parameters:
+    ///   - width: The width of the plate. The text wraps within what the picture leaves.
+    ///   - apps: Where the app's icon comes from.
+    ///   - artwork: Reads a picture by its name when the thumbnail is missing.
+    init(_ play: MomentDescription.Play, width: CGFloat, apps: AppCatalog, artwork: @escaping (String) async -> Artwork?) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let plate = SettingsFillView(fill: .quaternarySystemFill, cornerRadius: Self.cornerRadius)
@@ -38,10 +41,10 @@ final class PlayView: NSView {
             label.maximumNumberOfLines = 2
             label.cell?.truncatesLastVisibleLine = true
             label.preferredMaxLayoutWidth = width
-            label.toolTip = string
+            if MomentInfoViewController.isCut(label, room: width) { label.toolTip = string }
             return label
         }
-        var lines: [NSView] = [label(play.title, font: Self.titleFont, color: .labelColor, width: textWidth)]
+        var lines: [NSView] = [label(play.title ?? play.applicationName, font: Self.titleFont, color: .labelColor, width: textWidth)]
         if let subtitle = play.subtitle {
             lines.append(label(subtitle, font: Self.subtitleFont, color: .secondaryLabelColor, width: textWidth))
         }
@@ -51,7 +54,7 @@ final class PlayView: NSView {
         icon.setAccessibilityElement(false)
         // The app's icon belongs in one place: under the item when the picture loads,
         // in the picture's place when the app gave no picture that can be read.
-        let picture = PlayPictureView(artwork: play.artwork, appIcon: appIcon) { [weak icon] in
+        let picture = PlayPictureView(name: play.artwork, artwork: artwork, appIcon: appIcon) { [weak icon] in
             icon?.isHidden = true
         }
         picture.translatesAutoresizingMaskIntoConstraints = false
@@ -59,7 +62,7 @@ final class PlayView: NSView {
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 2
-        let name = play.title == play.applicationName ? nil : play.applicationName
+        let name = play.title == nil ? nil : play.applicationName
         let facts = [name, play.note].compactMap { $0 }
         if !facts.isEmpty {
             let appSpacing: CGFloat = 4

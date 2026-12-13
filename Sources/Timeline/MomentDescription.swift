@@ -65,15 +65,15 @@ struct MomentDescription: Equatable {
         let spanID: Int64
         /// The app that played, by the bundle identifier the user knows it by.
         let bundleID: String
-        /// The title, or the app's name when the app gave none.
-        let title: String
+        /// The title the app gave, when it gave one.
+        let title: String?
         /// The artist and the album, as far as the app gave them.
         let subtitle: String?
         let applicationName: String
         /// What else is said of the play: that macOS reported it rather than the app recording it.
         let note: String?
-        /// The item's picture, when the app gave one; else the app's icon stands in its place.
-        let artwork: Artwork?
+        /// The name of the item's picture in the library (`Artwork.name`).
+        let artwork: String?
     }
 
     /// A group of the info after the first lines, shown closed as one row with its title.
@@ -780,8 +780,8 @@ struct MomentDescription: Equatable {
             case let (artist, album): artist ?? album
             }
             plays.append(Play(
-                spanID: span.id, bundleID: value.applicationBundleID, title: value.title ?? name, subtitle: subtitle, applicationName: name,
-                note: span.isImported ? reportedSource : nil, artwork: value.artwork.flatMap { moment.artworks[$0] }
+                spanID: span.id, bundleID: value.applicationBundleID, title: value.title, subtitle: subtitle, applicationName: name,
+                note: span.isImported ? reportedSource : nil, artwork: value.artwork
             ))
         }
         return plays
