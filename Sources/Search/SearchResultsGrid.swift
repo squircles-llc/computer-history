@@ -30,8 +30,13 @@ final class SearchResultsGrid: NSCollectionView, NSGestureRecognizerDelegate {
             _ = pointerArea
             _ = resultPress
         } else {
-            pressed = nil
+            cancelPress()
         }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        cancelPress()
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -81,12 +86,21 @@ final class SearchResultsGrid: NSCollectionView, NSGestureRecognizerDelegate {
 
     /// The item and result at the start of a click. A new query can put a different
     /// result at the same place while the button is down.
-    private var pressed: (item: SearchResultItem, path: IndexPath, id: SearchResult.ID)? {
+    private struct Press {
+        weak var item: SearchResultItem?
+        let path: IndexPath
+        let id: SearchResult.ID
+    }
+
+    private var pressed: Press? {
         didSet {
-            oldValue?.item.isPressed = false
-            pressed?.item.isPressed = true
+            oldValue?.item?.isPressed = false
+            pressed?.item?.isPressed = true
         }
     }
+
+    /// Closing the overlay can interrupt a press without removing the grid from its window.
+    func cancelPress() { pressed = nil }
 
     @objc private func trackPress(_ press: NSPressGestureRecognizer) {
         updatePress(press.state, at: press.location(in: self))
@@ -97,9 +111,14 @@ final class SearchResultsGrid: NSCollectionView, NSGestureRecognizerDelegate {
         let path = visibleRect.contains(point) ? indexPathForItem(at: point) : nil
         switch state {
         case .began:
-            if let path, let item = item(at: path) as? SearchResultItem, let id = item.result?.id {
-                pressed = (item, path, id)
+            guard let path, let item = item(at: path) as? SearchResultItem, let id = item.result?.id else {
+                return cancelPress()
             }
+            pressed = Press(item: item, path: path, id: id)
+        case .changed:
+            guard let pressed, let item = pressed.item, item.result?.id == pressed.id else { return }
+            let inside = path == pressed.path
+            if item.isPressed != inside { item.isPressed = inside }
         case .ended:
             let start = pressed
             pressed = nil
@@ -107,7 +126,7 @@ final class SearchResultsGrid: NSCollectionView, NSGestureRecognizerDelegate {
                   (item(at: start.path) as? SearchResultItem)?.result?.id == start.id else { return }
             onOpen?(start.path)
         case .cancelled, .failed:
-            pressed = nil
+            cancelPress()
         default:
             break
         }

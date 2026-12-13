@@ -63,6 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // switches say: its recorders have no screen, sound or activity to read.
             system = system.recordingNothing()
             if let permissions = stage?.permissionSystem ?? walkthrough?.permissions { system.permissions = permissions }
+            if walkthrough != nil, ProcessInfo.processInfo.environment[LibraryLocation.directoryEnvironmentKey] != nil,
+               ProcessInfo.processInfo.environment["WALKTHROUGH_MARKED_FRAME"] == "1" {
+                try await Stage.addMarkedFrame(to: library)
+            }
             if stage != nil, UserDefaults.standard.bool(forKey: Stage.reduceMotionArgument) {
                 system.motion = .system(reducesMotion: { true })
             }

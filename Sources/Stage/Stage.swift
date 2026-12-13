@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import CoreVideo
 import OSLog
 
 /// The stage: a Debug build's way to be looked at and worked without the user's screen,
@@ -269,6 +270,35 @@ final class Stage {
             state: { states[$0] ?? .allowed }, ask: { _ in }, openSettings: { _ in }, isSettingsOpen: { false }
         )
         return (store, system)
+    }
+
+    /// An isolated UI test can open a result without taking a picture of the screen.
+    /// A marker alone has no result in an empty library. Give it a window and a white frame.
+    static func addMarkedFrame(to library: Library) async throws {
+        let seeds = try await library.identifierSeeds()
+        guard seeds.frame == 0, seeds.chunk == 0 else { return }
+        let date = Date() - 30
+        let window = WindowValue(bundleID: "com.example.editor", applicationName: "Editor", title: "Document", displayID: 1, isFront: true)
+        let device = try await library.deviceID(identifier: "walkthrough", model: "Test")
+        let span = try await library.insert(SpanRecord(
+            kind: SpanRecord.windowKind, deviceID: device, startDate: date, endDate: date + 10, resolution: 0,
+            value: StateReading.encoded(window), source: "Walkthrough"
+        ))
+        let width = 640, height = 360
+        let path = library.location.chunkRelativePath(id: 1, startDate: date)
+        try await library.insert(ChunkRecord(id: 1, relativePath: path, displayID: 1, width: width, height: height, startDate: date))
+        let writer = try await ChunkWriter(url: library.location.chunkURL(relativePath: path), width: width, height: height)
+        var made: CVPixelBuffer?
+        let status = CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &made)
+        guard status == kCVReturnSuccess, let buffer = made else { throw FrameConverter.Failure.noPixelBuffer(status) }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        memset(CVPixelBufferGetBaseAddress(buffer), 255, CVPixelBufferGetDataSize(buffer))
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        let index = try await writer.append(CVReadOnlyPixelBuffer(unsafeBuffer: buffer))
+        try await library.insert(FrameRecord(id: 1, date: date, chunkID: 1, chunkIndex: index, windowSpanID: span))
+        let bytes = try await writer.finish()
+        try await library.sealChunk(id: 1, frameCount: 1, byteCount: bytes)
+        try await library.addMarker(at: date)
     }
 
     /// How the app reads its permissions on the stage: as the system says, except those

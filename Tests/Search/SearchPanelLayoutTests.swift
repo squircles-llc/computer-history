@@ -275,6 +275,30 @@ import Testing
         #expect(row.views(in: .leading).contains(marked))
     }
 
+    #if DEBUG
+    /// The UI walkthrough starts with one result whose picture can be read from its own library.
+    @Test func theMarkedWalkthroughResultHasAPicture() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Walkthrough")))
+        try await Stage.addMarkedFrame(to: library)
+        let (panel, window) = try await makePanel(library: library, pictureEncoder: nil)
+        defer { close(window) }
+        panel.showAtRest()
+        let marked = try #require(panel.descendants(ofType: NSButton.self).first { $0.title == "Marked" })
+        marked.performClick(nil)
+        await panel.settled()
+        window.contentView?.layoutSubtreeIfNeeded()
+        let grid = try #require(panel.descendants(ofType: SearchResultsGrid.self).first)
+        grid.layoutSubtreeIfNeeded()
+        #expect(grid.accessibilityIdentifier() == "search.results")
+        #expect(grid.numberOfItems(inSection: 0) == 1)
+        let path = IndexPath(item: 0, section: 0)
+        #expect(grid.indexPathForItem(at: NSPoint(x: 110, y: 80)) == path)
+        let item = try #require(grid.item(at: path) as? SearchResultItem)
+        await item.thumbnailSettled()
+        #expect(item.thumbnailState == .shown)
+    }
+    #endif
+
     /// A click opens the result it began and ended on; a press dragged off the result opens
     /// nothing, also when the result is already selected.
     @Test func aClickOpensTheResultItBeganAndEndedOn() async throws {
@@ -311,12 +335,31 @@ import Testing
         grid.updatePress(.began, at: inside)
         grid.updatePress(.ended, at: outside)
         #expect(!first.isPressed)
+        // A new press on empty space must forget an interrupted one.
+        #expect(grid.indexPathForItem(at: outside) == nil)
+        grid.updatePress(.began, at: inside)
         grid.updatePress(.began, at: outside)
+        #expect(!first.isPressed)
         grid.updatePress(.ended, at: inside)
         grid.updatePress(.began, at: inside)
         grid.updatePress(.cancelled, at: inside)
         #expect(!first.isPressed)
         #expect(opened == [path])
+
+        grid.updatePress(.began, at: inside)
+        panel.willClose()
+        #expect(!first.isPressed)
+        grid.updatePress(.ended, at: inside)
+        #expect(opened == [path])
+
+        grid.updatePress(.began, at: inside)
+        grid.updatePress(.changed, at: outside)
+        #expect(!first.isPressed)
+        grid.updatePress(.changed, at: inside)
+        #expect(first.isPressed)
+        grid.updatePress(.ended, at: inside)
+        #expect(!first.isPressed)
+        #expect(opened == [path, path])
 
         // A new query puts a different result under the pointer before the release.
         let other = SearchQuery(text: "budget 3")
@@ -330,7 +373,7 @@ import Testing
         #expect(replacement.result?.id != original)
         grid.updatePress(.ended, at: inside)
         #expect(!replacement.isPressed)
-        #expect(opened == [path])
+        #expect(opened == [path, path])
     }
 
     /// A new order of the results shown waits while the pointer is over them, so that no

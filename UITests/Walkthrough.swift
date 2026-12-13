@@ -8,6 +8,8 @@ class Walkthrough: XCTestCase {
     /// When set, the Debug app uses isolated preferences and these permission states.
     /// Unspecified permissions are allowed. No system requests are shown.
     var permissions: String? { nil }
+    /// Adds one generated frame to the disposable library of a search walkthrough.
+    var includesMarkedFrame: Bool { false }
 
     /// The empty library this test launches the app with, made fresh for the test and
     /// removed after it. A Debug build honours `LIBRARY_DIRECTORY` (see `LibraryLocation`).
@@ -30,6 +32,7 @@ class Walkthrough: XCTestCase {
         // A Debug build runs only for a process that owns its launch, and ends with it.
         application.launchArguments = ["-launchOwner", String(ProcessInfo.processInfo.processIdentifier)]
         if let permissions { application.launchArguments += ["-stagePermissions", permissions] }
+        if includesMarkedFrame { application.launchEnvironment["WALKTHROUGH_MARKED_FRAME"] = "1" }
         return application
     }
 

@@ -317,6 +317,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         )
         collectionView.dataSource = self
         collectionView.delegate = self
+        collectionView.setAccessibilityIdentifier("search.results")
         collectionView.isSelectable = true
         collectionView.onOpen = { [weak self] indexPath in self?.openResult(at: indexPath) }
         collectionView.onLeaveUpward = { [weak self] in self?.returnToField() }
@@ -547,6 +548,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// Hides the panel by shrinking it into `destinationFrame`, the frame of the search
     /// button, then calls `completion` so the button can take its place.
     func collapse(to destinationFrame: NSRect, completion: @escaping () -> Void) {
+        collectionView.cancelPress()
         recentIndexing.end()
         let generation = beginTransition()
         animate(duration: 0.26) {
@@ -652,6 +654,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
 
     /// The overlay closes: what the panel has done only while it is open ends.
     func willClose() {
+        collectionView.cancelPress()
         recentIndexing.end()
     }
 

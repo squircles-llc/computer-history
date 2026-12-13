@@ -249,35 +249,39 @@ final class MomentInfoWalkthroughTests: Walkthrough {
 }
 
 final class SearchWalkthroughTests: Walkthrough {
-    @MainActor func testOpeningAResultAndAddingAMarker() {
-        pause(3)
+    override var permissions: String? { "microphone=refused systemSound=allowed" }
+    override var includesMarkedFrame: Bool { true }
+
+    @MainActor func testClickingAndDraggingAMarkedResult() {
+        continueAfterFailure = false
         openTimeline()
-        app.typeText("search")
-        pause(2.5)
-        // The first thumbnail sits at the top left of the results grid.
-        let grid = app.collectionViews.firstMatch
-        grid.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(CGVector(dx: 110, dy: 80)).click()
-        pause(2)
+        app.checkBoxes["Marked"].firstMatch.click()
+        let grid = app.descendants(matching: .any)["search.results"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        // The library contains just one result, at the top left. Click its picture
+        // directly, without first giving the grid focus.
+        let picture = grid.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 110, dy: 80))
+        picture.click()
+        let search = app.buttons["Search"].firstMatch
+        let now = app.buttons["Return to Now"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        XCTAssertTrue(now.waitForExistence(timeout: 3))
         capture("result-opened")
 
-        // Added through the menu: the keyboard shortcut is global and may also belong
-        // to another running app.
-        app.buttons["More"].firstMatch.click()
-        app.menuItems.matching(NSPredicate(format: "title == 'Add Marker' OR title == 'Delete Marker'")).firstMatch.click()
-        pause(0.4)
-        capture("marker-toast")
-        pause(1.2)
-        app.buttons["More"].firstMatch.click()
-        pause(0.5)
-        capture("more-menu-marker")
+        search.click()
+        XCTAssertTrue(grid.waitForExistence(timeout: 3))
+        // Release on empty space in the same grid. The result should be selected,
+        // with the keyboard still in the grid, so Return can open it.
+        let empty = grid.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
+        picture.click(forDuration: 0.1, thenDragTo: empty)
+        XCTAssertFalse(grid.waitForNonExistence(timeout: 0.5))
+        XCTAssertFalse(search.exists)
+        capture("result-after-drag")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        XCTAssertTrue(grid.waitForNonExistence(timeout: 3))
         app.typeKey(.escape, modifierFlags: [])
-
-        app.buttons.matching(NSPredicate(format: "title == 'search'")).firstMatch.click()
-        pause(0.8)
-        capture("search-reopened")
-        app.checkBoxes["Marked"].firstMatch.click()
-        pause(2)
-        capture("marked-filter")
+        XCTAssertTrue(app.buttons["More"].firstMatch.waitForNonExistence(timeout: 3))
     }
 }
 
