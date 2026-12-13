@@ -73,8 +73,9 @@ class Walkthrough: XCTestCase {
     @MainActor var screenSize: CGSize { NSScreen.screens[0].frame.size }
 
     @MainActor func openTimeline() {
+        XCTAssertTrue(statusItem.waitForExistence(timeout: 5))
         statusItem.click()
-        app.menuItems["Search Computer History…"].firstMatch.click()
-        pause(1.5)
+        statusItem.menuItems["Search Computer History Debug…"].firstMatch.click()
+        XCTAssertTrue(app.buttons["More"].firstMatch.waitForExistence(timeout: 5))
     }
 }

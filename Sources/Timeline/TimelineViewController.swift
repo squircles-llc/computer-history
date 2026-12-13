@@ -426,7 +426,7 @@ final class TimelineViewController: NSViewController {
 
         searchPanel.onSelectResult = { [weak self] in self?.show($0) }
         searchPanel.onCollapse = { [weak self] in self?.collapseSearch() }
-        searchPanel.onCancel = { [weak self] in self?.cancelSearch() }
+        searchPanel.onCancel = { [weak self] in self?.cancelOperation(nil) }
         searchPanel.onOpenSettings = { [weak self] destination in
             self?.onClose?()
             self?.onOpenSettings?(destination)
@@ -542,11 +542,6 @@ final class TimelineViewController: NSViewController {
             layer.sublayers?.forEach(finish)
         }
         if let layer = view.layer { finish(layer) }
-    }
-
-    override func viewDidAppear() {
-        super.viewDidAppear()
-        searchPanel.focusQuery()
     }
 
     /// The panel has been ordered in. Its view can have appeared before this point.
@@ -1437,11 +1432,6 @@ final class TimelineViewController: NSViewController {
         searchPanel.focusQuery()
     }
 
-    /// Escape in the search field closes the overlay, as Escape does everywhere else on it.
-    private func cancelSearch() {
-        onClose?()
-    }
-
     /// Shrinks the search panel into the search button. Never closes the overlay.
     private func collapseSearch() {
         guard isSearchExpanded else { return }
@@ -1472,15 +1462,20 @@ final class TimelineViewController: NSViewController {
 
     override var acceptsFirstResponder: Bool { true }
 
+    /// The results grid turns Escape into Cancel. It sends the action up the responder
+    /// chain instead of forwarding the key to the window. Both routes close the overlay.
+    override func cancelOperation(_ sender: Any?) {
+        if !isSearchExpanded, !searchPanel.query.isEmpty { searchPanel.clear() }
+        onClose?()
+    }
+
     /// Performs the overlay's keys. The window offers every key press no view has used,
     /// so the keys work whether or not anything holds the keyboard focus; a text field
     /// with the focus uses the arrow keys itself.
     func performKey(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
         switch (event.keyCode, modifiers) {
-        case (53, _): // Escape
-            if !isSearchExpanded, !searchPanel.query.isEmpty { searchPanel.clear() }
-            onClose?()
+        case (53, _): cancelOperation(nil) // Escape
         // The arrow keys move the timeline a fixed distance on screen, whatever the zoom,
         // like the arrow keys of any scrolling view.
         case (123, []): nudgeTimeline(forward: false) // Left arrow
