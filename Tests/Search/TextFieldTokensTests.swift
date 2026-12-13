@@ -29,7 +29,7 @@ import Testing
         field.drawsBackground = true
         field.backgroundColor = .white
         field.usesSingleLineMode = true
-        let window = NSWindow(contentRect: field.frame, styleMask: .titled, backing: .buffered, defer: false)
+        let window = FieldEditorTestWindow(contentRect: field.frame, styleMask: .titled, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .aqua)
         window.contentView?.addSubview(field)
@@ -96,7 +96,7 @@ import Testing
     @Test func eachTokenHasItsKindInItsAccessibilityLabel() throws {
         try #require(TextFieldTokens.isAvailable)
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 400, height: 30))
-        let window = NSWindow(contentRect: field.frame, styleMask: .titled, backing: .buffered, defer: false)
+        let window = FieldEditorTestWindow(contentRect: field.frame, styleMask: .titled, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView?.addSubview(field)
         defer {

@@ -45,7 +45,7 @@ import Testing
             reranker: services.reranker, searchModel: services.searchModel, recentIndexing: services.recentIndexing,
             offersTokens: offersTokens, motion: services.motion, clock: services.clock
         )
-        let window = NSWindow(
+        let window = FieldEditorTestWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: .borderless, backing: .buffered, defer: false
         )
         window.isReleasedWhenClosed = false
