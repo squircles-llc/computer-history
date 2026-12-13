@@ -163,16 +163,25 @@ actor TextIndexer {
     private struct Interrupted: Sendable {
         let next: FrameReference
         let reading: FrameText
+        let remaining: Int
+        let lastIndex: Int
     }
 
     /// Reads the frames of one chunk that wait in the library.
     private func readBatch(limit: Int, batch: FrameWorkQueue<Job>.Batch, shouldStop: @Sendable () -> Bool) async throws -> FrameWorkQueue<Job>.BatchOutcome {
-        let waiting = try await library.framesAwaitingText(limit: limit, since: batch.since, skipping: batch.skipped)
-        guard let first = waiting.first?.frame else { return .finished }
+        let selected = try await library.framesAwaitingText(limit: limit, since: batch.since, skipping: batch.skipped)
+        guard let first = selected.first?.frame else { return .finished }
         let chunk = first.chunkRelativePath
+        var waiting = selected[...]
+        var earlier: FrameText?
         // Deleting or rewriting a movie changes the path, even for frames
         // that keep the same id and index. Check the fresh selection first.
-        var earlier = (batch.takeSaved() as? Interrupted).flatMap { $0.next == first ? $0.reading : nil }
+        if let saved = batch.takeSaved() as? Interrupted, saved.next == first {
+            earlier = saved.reading
+            // Keep the original batch boundary. Otherwise each interruption
+            // extends how long small changes can escape pairwise comparison.
+            waiting = waiting.prefix(saved.remaining).prefix { $0.frame.chunkIndex <= saved.lastIndex }
+        }
         let items = Dictionary(uniqueKeysWithValues: waiting.map { ($0.frame.chunkIndex, $0) })
         let frames: ChunkFrames
         do {
@@ -225,8 +234,12 @@ actor TextIndexer {
                 recognized.partitioned(byFrontWindow: window).reading, forFrame: item.frame.id
             )
         }
-        if let following, let earlier, let next = items[following]?.frame {
-            return .interrupted(Interrupted(next: next, reading: earlier))
+        if let following, let earlier, let last = waiting.last,
+           let next = waiting.firstIndex(where: { $0.frame.chunkIndex == following }) {
+            return .interrupted(Interrupted(
+                next: waiting[next].frame, reading: earlier,
+                remaining: waiting[next...].count, lastIndex: last.frame.chunkIndex
+            ))
         }
         return .continuing
     }

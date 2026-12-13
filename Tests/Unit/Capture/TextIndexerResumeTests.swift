@@ -83,27 +83,27 @@ import Testing
         }
     }
 
-    private func makeLibrary(lastWindow: Bool = false) async throws -> Library {
+    private func makeLibrary(count: Int = 4, lastWindow: Bool = false) async throws -> Library {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library"))
         let library = try Library(location: location)
         if lastWindow {
             try await library.insert(frontWindow(
                 id: 1, bundleID: "excluded", appName: "Excluded", windowTitle: nil, url: nil,
-                displayID: 1, startDate: start + 4, endDate: start + 5
+                displayID: 1, startDate: start + Double(count), endDate: start + Double(count + 1)
             ))
         }
         let record = ChunkRecord(id: 1, relativePath: location.chunkRelativePath(id: 1, startDate: start), displayID: 1, width: 320, height: 192, startDate: start)
         try await library.insert(record)
         let writer = try await ChunkWriter(url: location.chunkURL(relativePath: record.relativePath), width: record.width, height: record.height)
-        for number in 1...4 {
+        for number in 1...count {
             let index = try await writer.append(TestImages.pixelBuffer(lines: ["Page \(number)"], width: record.width, height: record.height))
             try await library.insert(FrameRecord(
                 id: Int64(number), date: start + Double(number), chunkID: 1, chunkIndex: index,
-                windowSpanID: lastWindow && number == 4 ? 1 : nil
+                windowSpanID: lastWindow && number == count ? 1 : nil
             ))
         }
         let bytes = try await writer.finish()
-        try await library.sealChunk(id: 1, frameCount: 4, byteCount: bytes)
+        try await library.sealChunk(id: 1, frameCount: count, byteCount: bytes)
         return library
     }
 
@@ -121,6 +121,19 @@ import Testing
         #expect(await reader.retainedDuringCapture == [true, true, true])
         #expect(try await library.textProgress() == (read: 7, total: 7))
         #expect(!(await reader.holdsRecord))
+    }
+
+    @Test(arguments: [false, true]) func capturesDoNotMoveTheEndOfTheBatch(interrupted: Bool) async throws {
+        let library = try await makeLibrary(count: 61)
+        let reader = Reader(interrupt: interrupted ? [1, 16, 39, 59, 60] : [])
+        let indexer = try await reader.makeIndexer(in: library)
+        #expect(await indexer.readWaitingFrames())
+        let previous = await reader.previous
+        let expected: [Int?] = [nil] + (1...59).map { $0 } + [nil]
+        #expect(previous == expected)
+        if interrupted {
+            #expect(await reader.retainedDuringCapture == [true, true, true, true, false])
+        }
     }
 
     @Test(arguments: [false, true]) func aGapStartsFreshOnlyAcrossAnInterruption(interrupted: Bool) async throws {
