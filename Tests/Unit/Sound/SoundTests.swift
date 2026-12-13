@@ -201,7 +201,7 @@ import Testing
     ///   what is written does not depend on how busy the Mac is.
     /// - Returns: The host time after the last buffer.
     private static func feed(
-        _ recorder: SoundRecorder?, seconds: Double, from start: UInt64, inRealTime: Bool = false,
+        _ recorder: SoundRecorder?, seconds: Double, from start: UInt64, inRealTime: Bool = false, player: SoundSource = Self.player,
         loudness: (SoundSource, Double) -> Float
     ) async throws -> UInt64 {
         let sources: [(SoundSource, Double)] = [(player, 48_000), (.microphone("test-microphone"), 44_100)]
@@ -728,7 +728,8 @@ import Testing
         ])
     }
 
-    @Test(.timeLimit(.minutes(1))) func anEndedTrackWritesNothingUntilItIsKeptAgain() async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: ["com.example.player", " \tCOM.example.Player ", "\u{a0}"])
+    func anEndedTrackWritesNothingUntilItIsKeptAgain(_ app: String) async throws {
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let start = mach_absolute_time()
@@ -737,13 +738,14 @@ import Testing
         let ticksPerSecond = 1 / AVAudioTime.seconds(forHostTime: 1)
         // The app is excluded before any second closes, and recorded again from 2 s.
         let bundleID = try #require(Self.player.track.bundleID)
-        recorder.exclude(ExcludedApps([bundleID]), at: start)
+        recorder.exclude(ExcludedApps([bundleID], counterparts: { _ in [] }), at: start)
         recorder.exclude(.none, at: start + UInt64(2.0 * ticksPerSecond))
-        _ = try await Self.feed(recorder, seconds: 4, from: start) { _, time in Self.syllables(at: time) }
+        let source = SoundSource.application(app)
+        _ = try await Self.feed(recorder, seconds: 4, from: start, player: source) { _, time in Self.syllables(at: time) }
         await recorder.stop()
         let sounds = try await library.soundsAwaitingText(limit: 10)
         let microphone = try #require(sounds.first { $0.track == .microphone })
-        let player = try #require(sounds.first { $0.track == Self.player.track })
+        let player = try #require(sounds.first { $0.track == source.track })
         // The app's track begins with the second before its sound came back; the microphones' goes on.
         #expect(player.startDate.timeIntervalSince(microphone.startDate) >= 0.9)
         #expect(sounds.count == 2)

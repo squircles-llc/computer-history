@@ -32,16 +32,20 @@ nonisolated struct ImportBoundaries: Sendable {
     }
 
     mutating func append(_ interval: DateInterval, excluding identifier: String) {
-        Self.append(interval, to: &byApp[identifier, default: []])
+        if let app = ExcludedApps.reportedIdentifier(identifier) {
+            Self.append(interval, to: &byApp[app, default: []])
+        }
         Self.append(interval, to: &anyApp)
     }
 
     /// A report that omits its app could be from any excluded app.
     func exclusions(of app: ImportedFact.App) -> [DateInterval] {
         switch app {
-        case .none: []
-        case .unnamed: anyApp
-        case .named(let id): id.isEmpty ? anyApp : byApp[id.lowercased()] ?? []
+        case .none: return []
+        case .unnamed: return anyApp
+        case .named(let id):
+            guard let app = ExcludedApps.reportedIdentifier(id) else { return anyApp }
+            return byApp[app] ?? []
         }
     }
 

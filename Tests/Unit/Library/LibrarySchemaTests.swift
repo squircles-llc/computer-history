@@ -183,6 +183,7 @@ struct LibrarySchemaTests {
         )
         try await library.insert(rule)
         let database = try SQLiteDatabase.beside(library)
+        try Library.defineReportedIdentifier(in: database)
         let sql = try database.query("SELECT sql FROM sqlite_master WHERE name = 'span_importBoundaries'") { $0.text(0) }
         #expect(sql == ["""
             CREATE INDEX span_importBoundaries ON span(deviceID, startDate) WHERE kind = 'appExclusion' OR (

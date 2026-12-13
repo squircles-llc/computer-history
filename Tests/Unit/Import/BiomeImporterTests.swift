@@ -1041,20 +1041,47 @@ import Testing
         #expect(try await events(setup.library, EventRecord.notificationKind).isEmpty)
     }
 
-    @Test func aLateChangeCanShortenAStateCutByItsOwnExclusion() async throws {
+    @Test func anUnnamedAppStateIsCutByAnyExclusionButFocusIsIndependent() async throws {
+        let setup = try makeSetup()
+        let log = startLog(setup.library, at: at(0))
+        let peer = try await setup.library.deviceID(syncIdentifier: phone, platform: nil, systemBuild: nil)
+        for (kind, source, value) in [
+            (SpanRecord.appFocusKind, BiomeStream.appInFocus.source, "{}"),
+            (SpanRecord.nowPlayingKind, BiomeStream.nowPlaying.source, #"{"bundleID":"  "}"#),
+            (SpanRecord.focusKind, BiomeStream.focusMode.source, "{}")
+        ] {
+            try await setup.library.insert(SpanRecord(
+                kind: kind, deviceID: peer, startDate: at(10), endDate: nil, resolution: 0,
+                identifier: "original", value: value, source: source
+            ))
+        }
+        log.configure(isPaused: false, excludedBundleIDs: ["com.example.notes"], at: at(30))
+        await log.stop(at: at(40))
+        _ = await setup.importer.read()
+        for kind in [SpanRecord.appFocusKind, SpanRecord.nowPlayingKind] {
+            #expect(try await spans(setup.library, kind).map(\.endDate) == [at(30)])
+        }
+        #expect(try await spans(setup.library, SpanRecord.focusKind).map(\.endDate) == [nil])
+        try setup.fixture.write([Fixture.appInFocus("com.example.mail", starting: true, at: at(20))], to: .appInFocus, device: phone)
+        _ = await setup.importer.read()
+        #expect(try await spans(setup.library, SpanRecord.appFocusKind).map(\.endDate) == [at(20), nil])
+    }
+
+    @Test(arguments: ["com.example.notes", " \u{a0}COM.example.notes\n", " \t "])
+    func aLateChangeCanShortenAStateCutByItsOwnExclusion(_ app: String) async throws {
         let setup = try makeSetup()
         let log = startLog(setup.library, at: at(0))
         log.configure(isPaused: false, excludedBundleIDs: ["com.example.Notes"], at: at(30))
         await log.stop(at: at(60))
         try setup.fixture.write([
-            Fixture.appInFocus("com.example.notes", starting: true, at: at(10)),
+            Fixture.appInFocus(app, starting: true, at: at(10)),
         ], to: .appInFocus, device: phone)
         _ = await setup.importer.read()
         #expect(try await spans(setup.library, SpanRecord.appFocusKind).map(\.endDate) == [at(30)])
 
         try setup.fixture.write([
             Fixture.appInFocus("com.example.mail", starting: true, at: at(20)),
-            Fixture.appInFocus("com.example.notes", starting: false, at: at(40)),
+            Fixture.appInFocus(app, starting: false, at: at(40)),
         ], to: .appInFocus, device: phone, segment: "700000000000001")
         _ = await setup.importer.read()
         let focus = try await spans(setup.library, SpanRecord.appFocusKind)
@@ -1155,6 +1182,40 @@ import Testing
         #expect(playing.count == 1)
         #expect(playing[0].endDate == at(200))
         #expect(!playing[0].value.contains("Private"))
+    }
+
+    @Test func exclusionsCompareAppIdentifiersWithoutRewritingReportKeys() async throws {
+        let setup = try makeSetup()
+        let log = startLog(setup.library, at: at(0))
+        let app = "com.example.vault"
+        log.configure(isPaused: false, excludedBundleIDs: [app], at: at(10))
+        await log.drain()
+        try setup.fixture.write([
+            Fixture.interaction(message: "older", app: " COM.EXAMPLE.Vault ", at: at(2)),
+            Fixture.interaction(message: "missing", app: nil, at: at(11)),
+            Fixture.interaction(message: "blank", app: " \n\u{a0}", at: at(12)),
+            Fixture.interaction(message: "catalyst", app: "\tmaccatalyst.COM.EXAMPLE.Vault", at: at(13)),
+            Fixture.interaction(message: " allowed ", app: " com.example.unknown ", at: at(14))
+        ], to: .messageHistory, device: phone)
+        try setup.fixture.write([Fixture.focus(app, starting: true, at: at(12))], to: .focusMode, device: phone)
+        let reports = await setup.importer.read()
+        #expect(reports[.messageHistory]?.excludedCount == 4)
+        let messages = try await events(setup.library, SpanRecord.interactionKind)
+        #expect(messages.map(\.identifier) == ["message: allowed "])
+        #expect(try await spans(setup.library, SpanRecord.focusKind).map(\.identifier) == [app])
+
+        log.configure(isPaused: false, excludedBundleIDs: [], at: at(20))
+        await log.stop(at: at(30))
+        try setup.fixture.write([
+            Fixture.notification(from: " \(app)", identifier: "before", at: at(9)),
+            Fixture.notification(from: " \(app)\t", identifier: "start", at: at(10)),
+            Fixture.notification(from: "", identifier: "empty", at: at(15)),
+            Fixture.notification(from: "\u{a0}", identifier: "blank", at: at(19)),
+            Fixture.notification(from: " \(app)", identifier: "end", at: at(20))
+        ], to: .notificationUsage, device: tablet)
+        let late = await setup.importer.read()
+        #expect(late[.notificationUsage]?.excludedCount == 3)
+        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["before", "end"])
     }
 
     /// An excluded app is left out under its identifiers on every platform, in any letter

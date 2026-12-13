@@ -78,7 +78,7 @@ actor SoundRecorder {
     private var origin: (hostSeconds: Double, date: Date)?
     private var inputs: [SoundSource: Input] = [:]
     private var excluded = ExcludedApps.none
-    private var allowedFrom: [String: Int] = [:]
+    private var allowedFrom: [String?: Int] = [:]
     private var playbackHistory: [(samples: [Float], offset: Int)] = []
     private static let historyLength = secondsBeforeSound + EchoDelay.longest / SoundTrack.sampleRate
     /// The next second to close, counted from the origin.
@@ -234,7 +234,7 @@ actor SoundRecorder {
                 }
             }
             // A late callback captured before the app came back must stay out.
-            for app in prior.identifiers.subtracting(apps.identifiers) {
+            for app in apps.newlyIncluded(since: prior) {
                 allowedFrom[app] = position
             }
         case .settle(let hostTime):
@@ -303,7 +303,8 @@ actor SoundRecorder {
         let byClock = position(ofHostSeconds: AVAudioTime.seconds(forHostTime: hostTime))
         guard byClock + Int(ceil(Double(samples.count) * Double(SoundTrack.sampleRate) / sampleRate)) > nextSecond * SoundTrack.sampleRate else { return }
         if let app = source.track.bundleID {
-            guard !excluded.isExcluded(app), byClock >= (allowedFrom[app.lowercased()] ?? Int.min) else { return }
+            guard !excluded.isExcluded(app) else { return }
+            if !allowedFrom.isEmpty, let start = allowedFrom[ExcludedApps.reportedIdentifier(app)], byClock < start { return }
         }
         if var input = inputs[source] {
             // A device that changed its rate, or samples that do not follow on, begin a new

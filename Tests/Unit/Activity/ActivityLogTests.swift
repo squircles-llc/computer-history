@@ -65,6 +65,31 @@ import Testing
         #expect(tracker.open == [other])
     }
 
+    @Test func anAppCannotBackdateAReadingAcrossItsExclusion() async throws {
+        let (library, _) = try makeLibrary()
+        let recorder = ActivityRecorder(
+            library: library, sources: [], device: device, counterparts: { _ in [] }, clock: TestClock()
+        ) { false }
+        let source = Source()
+        func at(_ second: TimeInterval) -> Date { Date(timeIntervalSince1970: 1_000_000 + second) }
+        recorder.configure(isPaused: false, excludedBundleIDs: ["app", "other"], at: at(0))
+        recorder.start(at: at(0))
+        source.readings = [
+            StateReading(kind: "test", identifier: "padded", value: Value(name: "One"), began: at(2), bundleID: " App "),
+            StateReading(kind: "test", identifier: "unnamed", value: Value(name: "Two"), began: at(2), bundleID: "\u{a0}"),
+            StateReading(kind: "test", identifier: "device", value: Value(name: "Three"), began: at(2))
+        ]
+        _ = await recorder.read(source, at: at(4))
+        recorder.configure(isPaused: false, excludedBundleIDs: ["other"], at: at(10))
+        _ = await recorder.read(source, at: at(15))
+        recorder.configure(isPaused: false, excludedBundleIDs: [], at: at(20))
+        _ = await recorder.read(source, at: at(25))
+        await recorder.stop(at: at(30))
+        let spans = try await library.spans(from: at(0), to: at(30), kinds: ["test"])
+        #expect(spans.map(\.identifier) == ["device", "padded", "unnamed"])
+        #expect(spans.map(\.startDate) == [at(2), at(10), at(20)])
+    }
+
     @Test func aKnownOnsetEndsThePreviousPlayAndUnrelatedSourcesKeepTheirDates() async throws {
         let (library, _) = try makeLibrary()
         let recorder = ActivityRecorder(library: library, sources: [], device: device, clock: TestClock()) { false }

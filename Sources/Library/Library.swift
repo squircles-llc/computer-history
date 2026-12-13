@@ -112,6 +112,12 @@ actor Library {
         }
     }
 
+    static func defineReportedIdentifier(in database: SQLiteDatabase) throws {
+        try database.define(function: "reportedIdentifier", argumentCount: 1) { call in
+            call.answer(ExcludedApps.reportedIdentifier(call.text(0)))
+        }
+    }
+
     /// - Parameter device: The Mac the library is on, for rows a migration writes.
     /// - Parameter commitInterval: How long a change waits for its commit; `nil` to leave every
     ///   commit to the caller of `commit()`.
@@ -156,6 +162,7 @@ actor Library {
         try database.define(function: WindowCondition.hostFunction, argumentCount: 1) { call in
             call.answer(call.text(0).flatMap(SiteRecord.host(of:)))
         }
+        try Self.defineReportedIdentifier(in: database)
         hashes = Hashes(database: database)
         entryUses = try EntryUseIndex(database: database)
         try database.define(function: "readingIsInScope", argumentCount: 1) { [readingScope] call in
@@ -5761,7 +5768,8 @@ actor Library {
     // MARK: Import
 
     /// The kinds of state read from an outside source, each with an index of its spans by device.
-    private static let importedStateKinds: Set<String> = [SpanRecord.appFocusKind, SpanRecord.nowPlayingKind, SpanRecord.focusKind]
+    private static let importedAppStateKinds: Set<String> = [SpanRecord.appFocusKind, SpanRecord.nowPlayingKind]
+    private static let importedStateKinds = importedAppStateKinds.union([SpanRecord.focusKind])
 
     func devices() throws -> [DeviceRecord] {
         var aliases: [Int64: [DeviceRecord.Alias]] = [:]
@@ -6207,15 +6215,22 @@ actor Library {
 
     /// A late change can name a different app from the one whose state it ends.
     /// A pause or app exclusion supplied a cut, not the time the source ended it.
-    private static let endedByRule = """
-        EXISTS (
-            SELECT 1 FROM span AS rule WHERE rule.startDate = span.endDate AND (
-                (rule.kind = '\(SpanRecord.exclusionKind)' AND rule.identifier = lower(json_extract(span.value, '$.bundleID')))
-                OR (rule.kind = '\(SpanRecord.unavailableKind)' AND rule.identifier = '\(ActivityRecorder.logIdentifier)'
-                    AND json_extract(rule.value, '$.reason') = '\(ActivityRecorder.pausedReason)')
+    private static func endedByRule(_ kind: String) -> String {
+        let exclusion = importedAppStateKinds.contains(kind) ? """
+            (rule.kind = '\(SpanRecord.exclusionKind)' AND
+                (reportedIdentifier(json_extract(span.value, '$.bundleID')) IS NULL
+                    OR reportedIdentifier(rule.identifier) = reportedIdentifier(json_extract(span.value, '$.bundleID')))) OR
+            """ : ""
+        return """
+            EXISTS (
+                SELECT 1 FROM span AS rule WHERE rule.startDate = span.endDate AND (
+                    \(exclusion)
+                    (rule.kind = '\(SpanRecord.unavailableKind)' AND rule.identifier = '\(ActivityRecorder.logIdentifier)'
+                        AND json_extract(rule.value, '$.reason') = '\(ActivityRecorder.pausedReason)')
+                )
             )
-        )
-        """
+            """
+    }
 
     /// Each state of this kind replaces the one before it. Seek to its last
     /// reported start rather than scanning all ends later than an old report.
@@ -6223,7 +6238,7 @@ actor Library {
         let states = try importedStates(kind)
         return """
             SELECT id, identifier, value, startDate, endDate, resolution,
-                   endDate IS NOT NULL AND (endDate = ?4 OR \(endedByRule)),
+                   endDate IS NOT NULL AND (endDate = ?4 OR \(endedByRule(kind))),
                    endDate IS NOT NULL AND EXISTS (
                        SELECT 1 FROM importOrigin AS earlier
                        JOIN importOrigin AS later ON earlier.segmentID = later.segmentID AND earlier.offset = later.offset
@@ -6461,9 +6476,9 @@ actor Library {
                     forLocalPlay: local && state.kind == SpanRecord.nowPlayingKind, pausedSince: pauses.ongoingSince
                 )
                 let turnedOff = intervals.first { $0.end > state.start }?.start
-                let excluded = state.app.flatMap { bundleID in
-                    boundaries.exclusions(of: .named(bundleID)).first { $0.end > state.start }?.start
-                }
+                let app: ImportedFact.App = Self.importedAppStateKinds.contains(state.kind)
+                    ? state.app.map(ImportedFact.App.named) ?? .unnamed : .none
+                let excluded = boundaries.exclusions(of: app).first { $0.end > state.start }?.start
                 guard let boundary = [turnedOff, excluded].compactMap({ $0 }).min() else { continue }
                 if boundary <= state.start {
                     try database.run("DELETE FROM span WHERE id = ?", state.id)

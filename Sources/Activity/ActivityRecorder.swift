@@ -158,7 +158,7 @@ actor ActivityRecorder {
     private var lastWritten: [Timeline: Date] = [:]
     private var windowBoundary = Date.distantPast
     private var resumed = Date.distantPast
-    private var includedSince: [String: Date] = [:]
+    private var includedSince: [String?: Date] = [:]
     private var lastCheckpoint = Date.distantPast
     /// Whether every display slept at the last read of the sources.
     private var isScreenDark = false
@@ -428,7 +428,7 @@ actor ActivityRecorder {
             || !changed.isDisjoint(with: RecordingSwitch.imported)
         let switched = sources.filter { $0.recordingSwitch.map(changed.contains) ?? false }.flatMap(\.kinds)
         if applied.excludedBundleIDs != choices.excludedBundleIDs {
-            for app in applied.excludedApps.identifiers.subtracting(choices.excludedApps.identifiers) { includedSince[app] = date }
+            for app in choices.excludedApps.newlyIncluded(since: applied.excludedApps) { includedSince[app] = date }
             for source in sources { source.setExcludedApps(choices.excludedApps) }
             windowBoundary = date
         }
@@ -596,7 +596,7 @@ actor ActivityRecorder {
         var replacements: [Timeline: Date] = [:]
         for case .begin(let reading) in changes {
             let key = Timeline.of(reading)
-            let included = reading.bundleID.flatMap { includedSince[$0.lowercased()] } ?? .distantPast
+            let included = reading.bundleID.flatMap { includedSince[ExcludedApps.reportedIdentifier($0)] } ?? .distantPast
             let start = max(min(reading.began ?? date, date), lastWritten[key] ?? .distantPast, resumed, included)
             starts.append((reading, start))
             if reading.began != nil { replacements[key] = min(replacements[key] ?? start, start) }

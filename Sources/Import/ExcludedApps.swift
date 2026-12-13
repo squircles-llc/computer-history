@@ -25,8 +25,8 @@ nonisolated struct ExcludedApps: Sendable, Equatable {
     init(_ bundleIDs: Set<String>, counterparts: (String) -> [String] = Self.counterparts(of:)) {
         var identifiers = Set<String>()
         for bundleID in bundleIDs {
-            for identifier in [bundleID] + counterparts(bundleID) {
-                let identifier = identifier.lowercased()
+            guard let bundleID = Self.trimmedIdentifier(bundleID) else { continue }
+            for identifier in [bundleID.lowercased()] + counterparts(bundleID).compactMap(Self.reportedIdentifier) {
                 identifiers.insert(identifier)
                 if identifier.hasPrefix(Self.catalystPrefix) {
                     identifiers.insert(String(identifier.dropFirst(Self.catalystPrefix.count)))
@@ -46,8 +46,27 @@ nonisolated struct ExcludedApps: Sendable, Equatable {
     /// named while any is excluded.
     func isExcluded(_ bundleID: String?) -> Bool {
         guard !identifiers.isEmpty else { return false }
-        guard let bundleID, !bundleID.isEmpty else { return true }
-        return identifiers.contains(bundleID.lowercased())
+        guard let app = Self.reportedIdentifier(bundleID) else { return true }
+        return identifiers.contains(app)
+    }
+
+    /// An unnamed app (nil) can resume only when the last exclusion ends.
+    /// Delayed readings and sound buffers must respect that same boundary.
+    func newlyIncluded(since previous: Self) -> Set<String?> {
+        var included = Set(previous.identifiers.subtracting(identifiers).map(Optional.some))
+        if !previous.identifiers.isEmpty && identifiers.isEmpty { included.insert(nil) }
+        return included
+    }
+
+    /// Capture, import and retrieval compare the same spelling without changing
+    /// the source record or the case used to look up an installed app.
+    static func reportedIdentifier(_ bundleID: String?) -> String? {
+        trimmedIdentifier(bundleID)?.lowercased()
+    }
+
+    private static func trimmedIdentifier(_ bundleID: String?) -> String? {
+        guard let app = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines), !app.isEmpty else { return nil }
+        return app
     }
 
     /// The identifiers that the bundle of the app installed on this Mac declares for it on

@@ -314,7 +314,7 @@ nonisolated struct AgentTools: Sendable {
         }
         var kept: [SearchResult] = []
         for result in found where kept.count < limit {
-            if let app = result.interaction?.value.bundleID, excludedApps.contains(app.lowercased()) { continue }
+            if let app = ExcludedApps.reportedIdentifier(result.interaction?.value.bundleID), query.excluded.isExcluded(app) { continue }
             if let frame = result.frame {
                 guard !excludedApps.contains(frame.bundleID.lowercased()), try await !showsExcludedApp(at: frame.date, excluded) else { continue }
             }

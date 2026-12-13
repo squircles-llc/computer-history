@@ -8,6 +8,20 @@ import Testing
     private let excluded = ExcludedApps(["com.example.vault"], counterparts: { _ in [] })
     private let vault = UUID(), editor = UUID(), unknown = UUID()
 
+    @Test func windowOwnersUseTheReportedAppIdentifier() {
+        let apps = ExcludedApps([" com.example.Vault\n"]) { app in
+            app == "com.example.Vault" ? [" \tcom.example.phone ", "  "] : []
+        }
+        for app: String? in [nil, "", " \n\u{a0}", " com.EXAMPLE.VAULT ", "\tmaccatalyst.com.example.phone\n"] {
+            let window = WindowImages.Window(id: 1, processID: 2, source: app.map(WindowImages.Source.app), layer: 0)
+            #expect(!window.isIncluded(excluding: apps))
+            #expect(window.isIncluded(excluding: .none))
+        }
+        #expect(!apps.isExcluded(" com.example.editor "))
+        #expect(!apps.isExcluded("com.example.vault.helper"))
+        #expect(!apps.isExcluded("com.example.unknown"))
+    }
+
     /// A process can quit and its number be reused between consecutive images.
     @Test func aProcessNumberNamesAnAppOnlyWithinOneImage() {
         var sources = WindowImages.Sources()
