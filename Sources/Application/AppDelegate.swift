@@ -47,7 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func launch() async {
         #if DEBUG
-        let preferences = Preferences(defaults: stage?.preferencesStore ?? .standard)
+        let walkthrough = stage == nil ? Stage.walkthrough() : nil
+        let preferences = Preferences(defaults: stage?.preferencesStore ?? walkthrough?.preferences ?? .standard)
         if stage != nil { preferences.prepareForStage() }
         #else
         let preferences = Preferences()
@@ -61,11 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // A Debug build records nothing real, however it was launched and whatever its
             // switches say: its recorders have no screen, sound or activity to read.
             system = system.recordingNothing()
-            if let stage {
-                system.permissions = stage.permissionSystem
-                if UserDefaults.standard.bool(forKey: Stage.reduceMotionArgument) {
-                    system.motion = .system(reducesMotion: { true })
-                }
+            if let permissions = stage?.permissionSystem ?? walkthrough?.permissions { system.permissions = permissions }
+            if stage != nil, UserDefaults.standard.bool(forKey: Stage.reduceMotionArgument) {
+                system.motion = .system(reducesMotion: { true })
             }
             #endif
             services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)

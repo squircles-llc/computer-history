@@ -10,7 +10,7 @@ final class StatusItemController: NSObject {
     /// Opens Settings, at a place of it when one is given.
     var onOpenSettings: ((SettingsDestination?) -> Void)?
 
-    nonisolated fileprivate static var audioTitle: String { String(localized: "menu.audioRecording", defaultValue: "Audio Recording", comment: "A row of the app’s menu that turns audio recording on and off: the recording of the sound the Mac plays and of what the microphone hears. The same name as the switch in Settings.") }
+    nonisolated fileprivate static var audioTitle: String { String(localized: "menu.audio", defaultValue: "Audio", comment: "A row of the app’s menu that turns audio recording on and off: the recording of the sound the Mac plays and of what the microphone hears. Named, like the other rows, by what it records.") }
     private let services: AppServices
     private let statusItem: NSStatusItem?
     /// The menu as it is now; tests read it.
@@ -69,7 +69,9 @@ final class StatusItemController: NSObject {
 
     /// A row for each source, which turns it on and off as its switch in Settings does.
     private(set) lazy var sourceRows: [Source: CircleToggleRowView] = Dictionary(uniqueKeysWithValues: Source.all.map { source in
-        (source, CircleToggleRowView(symbolName: source.symbolName, title: source.title, subtitle: "", target: self, action: #selector(toggleSource(_:))))
+        let row = CircleToggleRowView(symbolName: source.symbolName, title: source.title, subtitle: "", target: self, action: #selector(toggleSource(_:)))
+        row.onAllow = { [weak self] permission in self?.choose(source, permission: permission) }
+        return (source, row)
     })
 
     /// What a source's row shows: whether the source is recorded now, which fills its circle,
@@ -81,38 +83,32 @@ final class StatusItemController: NSObject {
         /// The permissions that keep the source from being recorded while it is on: choosing
         /// the row asks for them, in place of turning it off.
         var missing: [Permission] = []
+        /// A permission that keeps a part of the source from being recorded while the rest is
+        /// allowed: the row turns the source on and off, and a button in it asks for this.
+        var partlyMissing: Permission?
     }
 
     /// What Audio's row shows: off; or the sources of sound that are recorded now, only those,
     /// and, while Audio is on for one use of the microphone, that it turns itself off, or that
     /// the Mac has no microphone; or, while it is on, that recording is paused, or that nothing
-    /// is recorded.
+    /// is recorded. With neither permission for sound given, the row needs them and asks; with
+    /// one of the two given, it turns Audio on and off as with both, and a button in it asks
+    /// for the other.
     static func audioStatus(_ audio: AudioRecording, recording: RecordingState) -> SourceStatus {
         guard audio.isOn else { return SourceStatus(isRecording: false, text: offSubtitle) }
         guard recording.isRecordingEnabled else { return SourceStatus(isRecording: false, text: LocalizedText.recordingPaused) }
-        // A permission keeps the Mac's sound or the microphones from being recorded: the row
-        // says what is recorded without it, if anything, and asks for it.
         let missing = [(Permission.systemAudio, recording.sound.systemSoundPermission), (.microphone, recording.sound.microphonePermission)]
             .filter { !$0.1.isGranted }.map(\.0)
-        guard !missing.isEmpty else { return SourceStatus(isRecording: recording.recordsSound, text: audioText(audio, recording: recording)) }
-        let text = switch (recording.recordsMacSound, recording.recordsMicrophone) {
-        case (true, false):
-            String(localized: "menu.audio.macNeedsPermission", defaultValue: "Mac, Needs Permission", comment: "Under Audio in the app's menu: the sound the Mac plays is recorded, and the microphone is not, since macOS has not given the app the permission. Choosing the row asks for it.")
-        case (false, true):
-            String(localized: "menu.audio.microphoneNeedsPermission", defaultValue: "Microphone, Needs Permission", comment: "Under Audio in the app's menu: the microphone is recorded, and the sound the Mac plays is not, since macOS has not given the app the permission. Choosing the row asks for it.")
-        default:
-            needsPermissionSubtitle
-        }
-        return SourceStatus(isRecording: recording.recordsSound, text: text, missing: missing)
+        guard missing.count < 2 else { return SourceStatus(isRecording: false, text: needsPermissionSubtitle, missing: missing) }
+        return SourceStatus(isRecording: recording.recordsSound, text: audioText(audio, recording: recording), partlyMissing: missing.first)
     }
 
     private static func audioText(_ audio: AudioRecording, recording: RecordingState) -> String {
         let isThisTimeOnly = audio == .thisTimeOnly
-        // No microphone to record, whereas one left out for an excluded app is there.
+        // No microphone to record: the last look found none. Before the first look it is not
+        // known, and one that could not be opened, or is left out for an excluded app, is there.
         let sound = recording.sound
-        let hasNoMicrophone = sound.microphonePermission == .allowed && sound.microphones.isEmpty && sound.microphonesLeftOutSince == nil
-        // The microphone alone is recorded only while the Mac's sound needs its permission
-        // (`audioStatus`).
+        let hasNoMicrophone = sound.hasMicrophone == false
         return switch (recording.recordsMacSound, recording.recordsMicrophone) {
         case (true, true):
             isThisTimeOnly
@@ -120,11 +116,17 @@ final class StatusItemController: NSObject {
                 : String(localized: "Mac and Microphone", comment: "Under Audio in the app's menu: what is recorded now, the sound the Mac plays and the microphone.")
         case (true, false) where hasNoMicrophone && !isThisTimeOnly:
             String(localized: "menu.audio.macNoMicrophone", defaultValue: "Mac, No Microphone", comment: "Under Audio in the app's menu: what is recorded now, the sound the Mac plays, and that the Mac has no microphone to record.")
+        case (true, false) where !isThisTimeOnly && !sound.microphonePermission.isGranted:
+            String(localized: "menu.audio.macOnly", defaultValue: "Mac Only", comment: "Under Audio in the app's menu: only the sound the Mac plays is recorded. The button asks for the microphone.")
         case (true, false):
             isThisTimeOnly
                 ? String(localized: "menu.audio.macThisTimeOnly", defaultValue: "Mac, This Time Only", comment: "Under Audio in the app's menu, while Audio is on only while an app uses the microphone: what is recorded, the sound the Mac plays but no microphone, and that it turns itself off.")
                 : String(localized: "menu.audio.mac", defaultValue: "Mac", comment: "Under Audio in the app's menu: what is recorded now, the sound the Mac plays but no microphone.")
-        case (false, _):
+        case (false, true):
+            isThisTimeOnly
+                ? String(localized: "menu.audio.microphoneThisTimeOnly", defaultValue: "Microphone, This Time Only", comment: "Under Audio in the app's menu, while Audio is on only while an app uses the microphone: what is recorded, the microphone but not the sound the Mac plays, and that it turns itself off.")
+                : String(localized: "menu.audio.microphoneOnly", defaultValue: "Microphone Only", comment: "Under Audio in the app's menu: only the microphone is recorded. When the Mac’s sound needs permission, the button asks for it.")
+        case (false, false):
             notRecordingSubtitle
         }
     }
@@ -180,7 +182,7 @@ final class StatusItemController: NSObject {
     }
 
     private static var needsPermissionSubtitle: String {
-        String(localized: "menu.source.needsPermission", defaultValue: "Needs Permission", comment: "Under a source of recording in the app's menu, such as Screen or Audio Recording, while it is on but macOS has not given the app the permission to record it. Choosing the row asks for the permission.")
+        String(localized: "menu.source.needsPermission", defaultValue: "Needs Permission", comment: "Under a source of recording in the app's menu, such as Screen or Audio, while it is on but macOS has not given the app the permission to record it. Choosing the row asks for the permission.")
     }
 
     private static var onSubtitle: String {
@@ -188,11 +190,11 @@ final class StatusItemController: NSObject {
     }
 
     private static var offSubtitle: String {
-        String(localized: "menu.source.off", defaultValue: "Off", comment: "Under a source of recording in the app's menu, such as Screen or Audio Recording, while it is turned off.")
+        String(localized: "menu.source.off", defaultValue: "Off", comment: "Under a source of recording in the app's menu, such as Screen or Audio, while it is turned off.")
     }
 
     private static var notRecordingSubtitle: String {
-        String(localized: "menu.source.notRecording", defaultValue: "Not Recording", comment: "Under a source of recording in the app's menu, such as Audio Recording or Clipboard, while it and recording are on but nothing of it is recorded.")
+        String(localized: "menu.source.notRecording", defaultValue: "Not Recording", comment: "Under a source of recording in the app's menu, such as Audio or Clipboard, while it and recording are on but nothing of it is recorded.")
     }
 
     // The header and the sources are made once and change in place, so that the open menu they
@@ -279,7 +281,9 @@ final class StatusItemController: NSObject {
         // and keep the user's choices, which apply again when recording is on.
         let permissions = services.permissions
         for (source, row) in sourceRows {
-            row.enclosingMenuItem?.isEnabled = preferences.isRecordingEnabled
+            if row.isEnabled != preferences.isRecordingEnabled {
+                row.enclosingMenuItem?.isEnabled = preferences.isRecordingEnabled
+            }
             let status = switch source {
             case .audio: Self.audioStatus(preferences.audioRecording, recording: recording)
             case .recorded(let recorded): Self.status(
@@ -300,7 +304,7 @@ final class StatusItemController: NSObject {
         // open: AppKit's open menu keeps a row for each item it opened with, and an item put in
         // or taken out under it leaves its rows on the wrong items. They follow when it is next
         // about to open, in `menuNeedsUpdate(_:)`, where AppKit lets a delegate change items.
-        guard !isMenuOpen else { return }
+        guard menuOpening == nil else { return }
         replaceOtherItems()
     }
 
@@ -328,8 +332,9 @@ final class StatusItemController: NSObject {
         }
     }
 
-    /// Whether the menu is open now; tests set it through the menu's delegate.
-    private var isMenuOpen = false
+    /// Identifies this opening. A permission window must not follow the user into
+    /// another menu if the first one closed during a permission check.
+    private var menuOpening: UUID?
 
     /// The items under the sources.
     private var otherItems: [NSMenuItem] {
@@ -393,37 +398,57 @@ final class StatusItemController: NSObject {
     }
 
     /// Turns the source of the row, or of its menu item, on or off; or, while it is on and a
-    /// permission keeps it from being recorded, asks for the permission. The system's request
-    /// alone when it is one request the system still shows; otherwise, a permission refused
-    /// before or more than one, Settings at the source's page, with the rows of the missing
-    /// permissions pointed at. Turned by hand, Audio is plainly on or off: a use of the
-    /// microphone no longer ends it.
+    /// permission keeps it from being recorded, asks for the permission (`ask(for:of:)`).
+    /// Turned by hand, Audio is plainly on or off: a use of the microphone no longer ends it.
     @objc private func toggleSource(_ sender: Any?) {
         let view = (sender as? NSMenuItem)?.view ?? sender as? NSView
         guard let (source, _) = sourceRows.first(where: { $0.value === view }) else { return }
-        // What was last asked can be a minute old. A fresh answer updates the rows before
-        // the choice takes effect, even when the user makes another choice meanwhile.
-        guard !source.permissions.isEmpty else { return toggle(source) }
-        services.permissions.check(permissions: source.permissions) { [weak self] in self?.toggle(source) }
+        choose(source)
+    }
+
+    /// The optional permission is the choice of the button inside the row. A fresh check
+    /// covers only that permission for the button, or all the source needs for the switch.
+    private func choose(_ source: Source, permission: Permission? = nil) {
+        let required = permission.map { [$0] } ?? source.permissions
+        guard !required.isEmpty else { return toggle(source) }
+        let opening = menuOpening
+        services.permissions.check(permissions: required) { [weak self] in
+            guard let self, self.services.preferences.isRecordingEnabled, let status = self.sourceStatuses[source] else { return }
+            let missing: [Permission]
+            if let permission {
+                guard status.partlyMissing == permission else { return }
+                missing = [permission]
+            } else if !status.missing.isEmpty {
+                missing = status.missing
+            } else {
+                // A click on the switch still takes effect if the menu has since closed.
+                return self.toggle(source)
+            }
+            guard opening == self.menuOpening, missing.allSatisfy({ !self.services.permissions.isGranted($0) }) else { return }
+            self.ask(for: missing, of: source)
+        }
     }
 
     private func toggle(_ source: Source) {
         guard services.preferences.isRecordingEnabled else { return }
-        let permissions = services.permissions
-        if let missing = sourceStatuses[source]?.missing, !missing.isEmpty {
-            // What asks is a window in front of the menu.
-            menu.cancelTracking()
-            if missing.count == 1, let permission = missing.first, permission.steps(in: permissions.state(of: permission)) == [.ask] {
-                Task { await permissions.ask(permission) }
-            } else {
-                onOpenSettings?(SettingsCatalog.destination(of: missing, on: source.settingsPage))
-            }
-            return
-        }
         let preferences = services.preferences
         switch source {
         case .audio: preferences.audioRecording = preferences.audioRecording.isOn ? .off : .on
         case .recorded(let recorded): preferences.setRecords(recorded, !preferences.records(recorded))
+        }
+    }
+
+    /// Asks for the permissions a source needs: the system's request alone when it is one
+    /// request the system still shows; otherwise, a permission refused before or more than one,
+    /// Settings at the source's page, with the rows of the missing permissions pointed at.
+    private func ask(for missing: [Permission], of source: Source) {
+        let permissions = services.permissions
+        // What asks is a window in front of the menu.
+        menu.cancelTracking()
+        if missing.count == 1, let permission = missing.first, permission.steps(in: permissions.state(of: permission)) == [.ask] {
+            Task { await permissions.ask(permission) }
+        } else {
+            onOpenSettings?(SettingsCatalog.destination(of: missing, on: source.settingsPage))
         }
     }
 
@@ -439,13 +464,21 @@ extension StatusItemController: NSMenuDelegate {
         replaceOtherItems()
     }
 
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        // A release clears the menu item's highlight but keeps the pointer in place.
+        // A move to a gap, or away from the menu entirely, clears the pointer as well.
+        if item == nil, NSApp.currentEvent?.type == .leftMouseUp { return }
+        for row in sourceRows.values where row !== item?.view { row.clearHover() }
+    }
+
     func menuWillOpen(_ menu: NSMenu) {
-        isMenuOpen = true
+        menuOpening = UUID()
     }
 
     /// AppKit's documentation asks that the menu not be changed here; what changed while it was
     /// open waits for the next `menuNeedsUpdate(_:)`.
     func menuDidClose(_ menu: NSMenu) {
-        isMenuOpen = false
+        menuOpening = nil
+        for row in sourceRows.values { row.clearHover() }
     }
 }

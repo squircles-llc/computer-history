@@ -6,7 +6,7 @@ extension SettingsCatalog {
         let monitor = services.permissions
         let s = strings, k = strings.words
         let recording = SettingsPage.Row(
-            "audio.recording", s(.init("settings.audioRecording", defaultValue: "Audio Recording", comment: "In Settings, Audio: the switch that turns audio recording on and off: the recording of the sound the Mac plays and of what the microphone hears. The same name as the switch in the app’s menu.")),
+            "audio.recording", s(.init("settings.audioRecording", defaultValue: "Audio Recording", comment: "In Settings, Audio: the switch that turns audio recording on and off: the recording of the sound the Mac plays and of what the microphone hears. The same setting as the Audio row of the app’s menu.")),
             keywords: k(.init("record audio, sound, microphone, on, off", comment: "Search words for the switch Audio Recording in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
             control: .toggle(isOn: { preferences.audioRecording != .off }) { isOn, _ in preferences.audioRecording = isOn ? .on : .off }
         )

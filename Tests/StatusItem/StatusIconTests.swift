@@ -23,7 +23,7 @@ import Testing
         RecordingState(
             isRecordingEnabled: isRecordingEnabled, screen: screen,
             sound: SoundCaptureStatus(
-                isOn: macSound || microphone, microphones: microphone ? [MicrophoneDevice(id: 1, uid: "built-in", name: "MacBook Pro Microphone", transport: "bltn")] : [],
+                isOn: macSound || microphone, isTappingMacSound: macSound, microphones: microphone ? [MicrophoneDevice(id: 1, uid: "built-in", name: "MacBook Pro Microphone", transport: "bltn")] : [],
                 systemSoundPermission: macSound ? .allowed : .refused
             ),
             isLogging: isLogging

@@ -1,11 +1,8 @@
 import AppKit
 
-/// A symbol in a filled circle, the image of a menu row that is turned on and off by choosing
-/// it, as Control Center draws its toggles and the networks of its Wi‑Fi menu: while on, the
-/// circle is white and the symbol has the accent colour; while off, the circle has the
-/// system's translucent fill for small shapes and the symbol has the label colour. The symbol
-/// is drawn with its layers, each at its own opacity of that colour (`LayeredSymbol`), as
-/// Control Center draws its modules' symbols.
+/// A source in the menu, like a network in the Wi‑Fi menu. While recording, the circle
+/// takes the accent colour and the layers of the symbol take its contrasting foreground.
+/// Otherwise both use the menu’s neutral colours.
 enum CircleSymbol {
     /// 26 points: the image AppKit holds in an item with a subtitle without making the item
     /// taller.
@@ -15,19 +12,18 @@ enum CircleSymbol {
     /// The widest a symbol is drawn: as wide as `display` and `keyboard` at the text's size.
     static let maximumSymbolWidth: CGFloat = 19
 
-    /// The symbol in the circle: its layers at their opacities of the accent colour while on,
-    /// of the label colour while off.
+    /// The symbol keeps its layers in both states.
     static func symbol(named symbolName: String, isOn: Bool) -> NSImage {
         LayeredSymbol.system(symbolName)
-            .adding(NSImage.SymbolConfiguration(pointSize: symbolPointSize, weight: .regular))
-            .adding(.init(hierarchicalColor: isOn ? .controlAccentColor : .labelColor))
+            .adding(NSImage.SymbolConfiguration(pointSize: symbolPointSize, weight: .medium))
+            .adding(.init(hierarchicalColor: isOn ? AccentContent.color(in: .currentDrawing()) : .secondaryLabelColor))
     }
 
     /// The image, drawn each time with the colours of the appearance it is drawn in.
     static func image(symbolName: String, isOn: Bool) -> NSImage {
         let size = NSSize(width: diameter, height: diameter)
         let image = NSImage(size: size, flipped: false) { bounds in
-            (isOn ? NSColor.white : NSColor.systemFill).setFill()
+            (isOn ? NSColor.controlAccentColor : NSColor.secondarySystemFill).setFill()
             NSBezierPath(ovalIn: bounds).fill()
             let symbol = symbol(named: symbolName, isOn: isOn)
             guard symbol.size.width > 0 else { return true }

@@ -18,6 +18,9 @@ class MenuToggleRowView: NSView {
     var action: Selector?
     /// Whether the pointer over the row shows its selection; the keyboard's always does.
     private let highlightsOnHover: Bool
+    /// AppKit drops the item's highlight on mouse-up even when the menu stays open.
+    /// Keep the pointer's selection until it leaves the row or another item is chosen.
+    private var pointerInside = false
     private var isHighlighted = false
     private var isSelectedByKeyboard = false
     private let selection = CALayer()
@@ -33,6 +36,9 @@ class MenuToggleRowView: NSView {
         selection.cornerCurve = .continuous
         selection.isHidden = true
         layer?.addSublayer(selection)
+        if highlightsOnHover {
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .inVisibleRect, .activeAlways], owner: self))
+        }
     }
 
     @available(*, unavailable)
@@ -42,7 +48,22 @@ class MenuToggleRowView: NSView {
     var isEnabled: Bool { enclosingMenuItem?.isEnabled ?? true }
 
     /// Whether the row shows its selection now.
-    var showsSelection: Bool { isHighlighted && isEnabled && (highlightsOnHover || isSelectedByKeyboard) }
+    var showsSelection: Bool { isEnabled && (highlightsOnHover ? (isHighlighted || pointerInside) : isHighlighted && isSelectedByKeyboard) }
+
+    override func mouseEntered(with event: NSEvent) {
+        pointerInside = true
+        updateSelection()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        clearHover()
+    }
+
+    func clearHover() {
+        guard pointerInside else { return }
+        pointerInside = false
+        updateSelection()
+    }
 
     /// Gives the row the width its content needs. The menu stretches its rows to its own
     /// width while it is open; an open row is not made narrower than that.
@@ -67,6 +88,7 @@ class MenuToggleRowView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        pointerInside = highlightsOnHover
         toggle()
     }
 
@@ -109,8 +131,7 @@ class MenuToggleRowView: NSView {
         // The view spans the menu's width, as AppKit's selection is measured from.
         selection.frame = bounds.insetBy(dx: Self.selectionInset, dy: 0)
         selection.isHidden = !showsSelection
-        // The fill Apple gives medium-size shapes; the circles in the rows use the one for
-        // small shapes, a step stronger, so that they stand out on it.
+        // The fill Apple gives medium-size shapes.
         effectiveAppearance.performAsCurrentDrawingAppearance {
             selection.backgroundColor = NSColor.secondarySystemFill.cgColor
         }

@@ -23802,7 +23802,7 @@
       }
     },
     "Allow %@…" : {
-      "comment" : "A button of the timeline while the screen is not being recorded: it opens, in Settings, the row of the permission the app lacks, where it is asked for. The placeholder is the permission's name in System Settings, such as Screen Recording.",
+      "comment" : "A command that opens where a permission the app lacks is given: a button of the timeline while the screen is not being recorded, which opens the permission's row in Settings, and the button on Audio in the app's menu while one of its two permissions is missing, which asks for it. The placeholder is the permission's name in System Settings, such as Screen Recording or Microphone.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -76357,7 +76357,7 @@
       }
     },
     "menu.source.needsPermission" : {
-      "comment" : "Under a source of recording in the app's menu, such as Screen or Audio Recording, while it is on but macOS has not given the app the permission to record it. Choosing the row asks for the permission.",
+      "comment" : "Under a source of recording in the app's menu, such as Screen or Audio, while it is on but macOS has not given the app the permission to record it. Choosing the row asks for the permission.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
@@ -76897,7 +76897,7 @@
       }
     },
     "menu.source.notRecording" : {
-      "comment" : "Under a source of recording in the app's menu, such as Audio Recording or Clipboard, while it and recording are on but nothing of it is recorded.",
+      "comment" : "Under a source of recording in the app's menu, such as Audio or Clipboard, while it and recording are on but nothing of it is recorded.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
@@ -77167,7 +77167,7 @@
       }
     },
     "menu.source.off" : {
-      "comment" : "Under a source of recording in the app's menu, such as Screen or Audio Recording, while it is turned off.",
+      "comment" : "Under a source of recording in the app's menu, such as Screen or Audio, while it is turned off.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
@@ -84025,272 +84025,272 @@
         }
       }
     },
-    "menu.audio.macNeedsPermission" : {
-      "comment" : "Under Audio in the app's menu: the sound the Mac plays is recorded, and the microphone is not, since macOS has not given the app the permission. Choosing the row asks for it.",
+    "menu.audio.macOnly" : {
+      "comment" : "Under Audio in the app's menu: only the sound the Mac plays is recorded. The button asks for the microphone.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "‏Mac، مطلوب إذن"
+            "value" : "‏Mac فقط"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, permís necessari"
+            "value" : "Només el Mac"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, vyžaduje oprávnění"
+            "value" : "Jen Mac"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, kræver tilladelse"
+            "value" : "Kun Mac"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, Zugriff erforderlich"
+            "value" : "Nur Mac"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, απαιτείται άδεια"
+            "value" : "Mac μόνο"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Mac, Needs Permission"
+            "value" : "Mac Only"
           }
         },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, Needs Permission"
+            "value" : "Mac Only"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, Needs Permission"
+            "value" : "Mac Only"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, Needs Permission"
+            "value" : "Mac Only"
           }
         },
         "en-IN" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, Needs Permission"
+            "value" : "Mac Only"
           }
         },
         "en-PH" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, Needs Permission"
+            "value" : "Mac Only"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, se requiere permiso"
+            "value" : "Solo Mac"
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, se requiere permiso"
+            "value" : "Solo Mac"
           }
         },
         "es-US" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, se requiere permiso"
+            "value" : "Solo Mac"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, käyttöoikeus vaaditaan"
+            "value" : "Vain Mac"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, autorisation requise"
+            "value" : "Mac uniquement"
           }
         },
         "fr-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, autorisation requise"
+            "value" : "Mac uniquement"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ה-Mac, נדרשת הרשאה"
+            "value" : "Mac בלבד"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, अनुमति आवश्यक"
+            "value" : "केवल Mac"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, potrebno je dopuštenje"
+            "value" : "Samo Mac"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, engedély szükséges"
+            "value" : "Csak a Mac"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, Izin Diperlukan"
+            "value" : "Hanya Mac"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, autorizzazione richiesta"
+            "value" : "Solo Mac"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac、許可が必要です"
+            "value" : "Macのみ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, 권한 필요"
+            "value" : "Mac만"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, Keizinan Diperlukan"
+            "value" : "Mac Sahaja"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, tillatelse kreves"
+            "value" : "Kun Mac"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, bevoegdheid vereist"
+            "value" : "Alleen Mac"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, wymagane pozwolenie"
+            "value" : "Tylko Mac"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, Permissão Necessária"
+            "value" : "Apenas Mac"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, é necessária permissão"
+            "value" : "Só o Mac"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, necesită permisiune"
+            "value" : "Doar Mac"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, необходимо разрешение"
+            "value" : "Только Mac"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, vyžaduje sa povolenie"
+            "value" : "Len Mac"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, potrebno je dovoljenje"
+            "value" : "Samo Mac"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Dator, behörighet krävs"
+            "value" : "Endast Mac"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac ต้องมีสิทธิ์"
+            "value" : "Mac เท่านั้น"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, İzin Gerekiyor"
+            "value" : "Yalnızca Mac"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, потрібен дозвіл"
+            "value" : "Тільки Mac"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac, cần được cấp quyền"
+            "value" : "Chỉ Mac"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac，需要權限"
+            "value" : "只限 Mac"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac，需要权限"
+            "value" : "仅 Mac"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mac，需要權限"
+            "value" : "僅 Mac"
           }
         }
       }
@@ -130881,7 +130881,7 @@
       }
     },
     "settings.audioRecording" : {
-      "comment" : "In Settings, Audio: the switch that turns audio recording on and off: the recording of the sound the Mac plays and of what the microphone hears. The same name as the switch in the app’s menu.",
+      "comment" : "In Settings, Audio: the switch that turns audio recording on and off: the recording of the sound the Mac plays and of what the microphone hears. The same setting as the Audio row of the app’s menu.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
@@ -172039,6 +172039,276 @@
         }
       }
     },
+    "menu.audio.allowMac" : {
+      "comment" : "A button in the Audio row of the menu. It asks for permission to record the sound the Mac plays. The microphone is already allowed.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "السماح بصوت الـ Mac…"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Permet l’àudio del Mac…"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Povolit zvuk Macu…"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tillad lyd fra Mac…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac-Audio erlauben …"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Να επιτρέπεται ο ήχος του Mac…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Allow Mac Audio…"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Allow Mac Audio…"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Allow Mac Audio…"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Allow Mac Audio…"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Allow Mac Audio…"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Allow Mac Audio…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Permitir audio del Mac…"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Permitir audio de la Mac…"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Permitir audio de la Mac…"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Salli Macin ääni…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Autoriser l’audio du Mac…"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Autoriser l’audio du Mac…"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "מתן הרשאה לשמע של ה‑Mac…"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac ऑडियो की अनुमति दें…"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dozvoli zvuk s Maca…"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A Mac hangjának engedélyezése…"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Izinkan Audio Mac…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Consenti audio del Mac…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Macのオーディオを許可…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac 오디오 허용…"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Benarkan Audio Mac…"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tillat lyd fra Mac…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sta Mac-audio toe…"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pozwól na dźwięk z Maca…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Permitir Áudio do Mac…"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Permitir áudio do Mac…"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Permiteți accesul la sunetul Mac‑ului…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Разрешить звук Mac…"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Povoliť zvuk Macu…"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dovoli zvok računalnika Mac …"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tillåt ljud från Mac…"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "อนุญาตเสียงจาก Mac…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mac Sesine İzin Ver…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Дозволити звук Mac…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Cho phép âm thanh của máy Mac…"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "允許「Mac 音訊」⋯"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "允许Mac音频…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "允許「Mac 音訊」⋯"
+          }
+        }
+      }
+    },
     "menu.audio.mac" : {
       "comment" : "Under Audio in the app's menu: what is recorded now, the sound the Mac plays but no microphone.",
       "extractionState" : "extracted_with_value",
@@ -172579,542 +172849,542 @@
         }
       }
     },
-    "menu.audio.microphoneNeedsPermission" : {
-      "comment" : "Under Audio in the app's menu: the microphone is recorded, and the sound the Mac plays is not, since macOS has not given the app the permission. Choosing the row asks for it.",
+    "menu.audio.microphoneOnly" : {
+      "comment" : "Under Audio in the app's menu: only the microphone is recorded. When the Mac’s sound needs permission, the button asks for it.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "الميكروفون، مطلوب إذن"
+            "value" : "الميكروفون فقط"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Micròfon, permís necessari"
+            "value" : "Només el micròfon"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofon, vyžaduje oprávnění"
+            "value" : "Jen mikrofon"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofon, kræver tilladelse"
+            "value" : "Kun mikrofon"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofon, Zugriff erforderlich"
+            "value" : "Nur Mikrofon"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Μικρόφωνο, απαιτείται άδεια"
+            "value" : "Μικρόφωνο μόνο"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Microphone, Needs Permission"
+            "value" : "Microphone Only"
           }
         },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Microphone, Needs Permission"
+            "value" : "Microphone Only"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Microphone, Needs Permission"
+            "value" : "Microphone Only"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Microphone, Needs Permission"
+            "value" : "Microphone Only"
           }
         },
         "en-IN" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Microphone, Needs Permission"
+            "value" : "Microphone Only"
           }
         },
         "en-PH" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Microphone, Needs Permission"
+            "value" : "Microphone Only"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Micrófono, se requiere permiso"
+            "value" : "Solo micrófono"
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Micrófono, se requiere permiso"
+            "value" : "Solo micrófono"
           }
         },
         "es-US" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Micrófono, se requiere permiso"
+            "value" : "Solo micrófono"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofoni, käyttöoikeus vaaditaan"
+            "value" : "Vain mikrofoni"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Micro, autorisation requise"
+            "value" : "Micro uniquement"
           }
         },
         "fr-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Micro, autorisation requise"
+            "value" : "Micro uniquement"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "מיקרופון, נדרשת הרשאה"
+            "value" : "מיקרופון בלבד"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "माइक्रोफ़ोन, अनुमति आवश्यक"
+            "value" : "केवल माइक्रोफ़ोन"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofon, potrebno je dopuštenje"
+            "value" : "Samo mikrofon"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofon, engedély szükséges"
+            "value" : "Csak a mikrofon"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofon, Izin Diperlukan"
+            "value" : "Hanya Mikrofon"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Microfono, autorizzazione richiesta"
+            "value" : "Solo microfono"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "マイク、許可が必要です"
+            "value" : "マイクのみ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "마이크, 권한 필요"
+            "value" : "마이크만"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofon, Keizinan Diperlukan"
+            "value" : "Mikrofon Sahaja"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofon, tillatelse kreves"
+            "value" : "Kun mikrofon"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Microfoon, bevoegdheid vereist"
+            "value" : "Alleen microfoon"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofon, wymagane pozwolenie"
+            "value" : "Tylko mikrofon"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Microfone, Permissão Necessária"
+            "value" : "Apenas microfone"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Microfone, é necessária permissão"
+            "value" : "Só o microfone"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Microfon, necesită permisiune"
+            "value" : "Doar microfon"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Микрофон, необходимо разрешение"
+            "value" : "Только микрофон"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofón, vyžaduje sa povolenie"
+            "value" : "Len mikrofón"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofon, potrebno je dovoljenje"
+            "value" : "Samo mikrofon"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofon, behörighet krävs"
+            "value" : "Endast mikrofon"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ไมโครโฟน ต้องมีสิทธิ์"
+            "value" : "ไมโครโฟนเท่านั้น"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mikrofon, İzin Gerekiyor"
+            "value" : "Yalnızca Mikrofon"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Мікрофон, потрібен дозвіл"
+            "value" : "Тільки мікрофон"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Micrô, cần được cấp quyền"
+            "value" : "Chỉ micrô"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "咪高風，需要權限"
+            "value" : "只限咪高風"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "麦克风，需要权限"
+            "value" : "仅麦克风"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "麥克風，需要權限"
+            "value" : "僅麥克風"
           }
         }
       }
     },
-    "menu.audioRecording" : {
-      "comment" : "A row of the app’s menu that turns audio recording on and off: the recording of the sound the Mac plays and of what the microphone hears. The same name as the switch in Settings.",
+    "menu.audio" : {
+      "comment" : "A row of the app’s menu that turns audio recording on and off: the recording of the sound the Mac plays and of what the microphone hears. Named, like the other rows, by what it records.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "تسجيل الصوت"
+            "value" : "الصوت"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Gravació d’àudio"
+            "value" : "Àudio"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nahrávání zvuku"
+            "value" : "Zvuk"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Lydoptagelse"
+            "value" : "Lyd"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Audioaufnahme"
+            "value" : "Audio"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Εγγραφή ήχου"
+            "value" : "Ήχος"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Audio Recording"
+            "value" : "Audio"
           }
         },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Audio Recording"
+            "value" : "Audio"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Audio Recording"
+            "value" : "Audio"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Audio Recording"
+            "value" : "Audio"
           }
         },
         "en-IN" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Audio Recording"
+            "value" : "Audio"
           }
         },
         "en-PH" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Audio Recording"
+            "value" : "Audio"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Grabación de audio"
+            "value" : "Audio"
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Grabación de audio"
+            "value" : "Audio"
           }
         },
         "es-US" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Grabación de audio"
+            "value" : "Audio"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Äänen tallennus"
+            "value" : "Ääni"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Enregistrement audio"
+            "value" : "Audio"
           }
         },
         "fr-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Enregistrement audio"
+            "value" : "Audio"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "הקלטת שמע"
+            "value" : "שמע"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ऑडियो रिकॉर्डिंग"
+            "value" : "ऑडियो"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Snimanje zvuka"
+            "value" : "Audio"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Hangfelvétel"
+            "value" : "Hang"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Perekaman Audio"
+            "value" : "Audio"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Registrazione audio"
+            "value" : "Audio"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "オーディオ録音"
+            "value" : "オーディオ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "오디오 녹음"
+            "value" : "오디오"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Rakaman Audio"
+            "value" : "Audio"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Lydopptak"
+            "value" : "Lyd"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Audio-opname"
+            "value" : "Audio"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nagrywanie dźwięku"
+            "value" : "Dźwięk"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Gravação de Áudio"
+            "value" : "Áudio"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Gravação de áudio"
+            "value" : "Áudio"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Înregistrare audio"
+            "value" : "Audio"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Запись звука"
+            "value" : "Аудио"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nahrávanie audia"
+            "value" : "Audio"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Snemanje zvoka"
+            "value" : "Zvok"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ljudinspelning"
+            "value" : "Ljud"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "การบันทึกเสียง"
+            "value" : "เสียง"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ses Kaydı"
+            "value" : "Ses"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Записування аудіо"
+            "value" : "Аудіо"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ghi âm"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "錄音"
+            "value" : "Âm thanh"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "音频录制"
+            "value" : "音频"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "錄音"
+            "value" : "音訊"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "音訊"
           }
         }
       }
@@ -186191,6 +186461,276 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "「%@」"
+          }
+        }
+      }
+    },
+    "menu.audio.microphoneThisTimeOnly" : {
+      "comment" : "Under Audio in the app's menu, while Audio is on only while an app uses the microphone: what is recorded, the microphone but not the sound the Mac plays, and that it turns itself off.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "الميكروفون، هذه المرة فقط"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Micròfon, només aquesta vegada"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mikrofon, jen tentokrát"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mikrofon, kun denne gang"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mikrofon, nur dieses Mal"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Μικρόφωνο, μόνο αυτή τη φορά"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Microphone, This Time Only"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Microphone, This Time Only"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Microphone, This Time Only"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Microphone, This Time Only"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Microphone, This Time Only"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Microphone, This Time Only"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Micrófono, solo esta vez"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Micrófono, solo esta vez"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Micrófono, sólo esta vez"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mikrofoni, vain tämän kerran"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Micro, cette fois uniquement"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Micro, cette fois seulement"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "מיקרופון, הפעם בלבד"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "माइक्रोफ़ोन, सिर्फ़ इस बार"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mikrofon, samo ovaj put"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mikrofon, csak most"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mikrofon, Hanya Kali Ini"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Microfono, solo questa volta"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "マイク、今回のみ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "마이크, 이번만"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mikrofon, Kali Ini Sahaja"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mikrofon, bare denne gangen"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Microfoon, alleen deze keer"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mikrofon, tylko tym razem"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Microfone, Apenas Desta Vez"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Microfone, só desta vez"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Microfon, doar de această dată"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Микрофон, только сейчас"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mikrofón, len tentoraz"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mikrofon, samo tokrat"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mikrofon, bara den här gången"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ไมโครโฟน เฉพาะครั้งนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mikrofon, Yalnızca Bu Sefer"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Мікрофон, лише цього разу"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Micrô, chỉ lần này"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "麦克风，仅限这一次"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "麥克風，僅限這次"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "咪高風，僅限今次"
           }
         }
       }

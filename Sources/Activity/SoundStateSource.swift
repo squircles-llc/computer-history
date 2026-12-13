@@ -17,6 +17,16 @@ nonisolated enum SoundStateSource {
 
     private struct Unavailable: Encodable {
         let reason: String?
+
+        /// A check with no answer gives no reason. With permission, only a device check
+        /// or an attempt to start recording can establish that the input is unavailable.
+        static func input(_ permission: PermissionState, whenAllowed reason: String?) -> Unavailable? {
+            switch permission {
+            case .unknown: Unavailable(reason: nil)
+            case .allowed: reason.map { Unavailable(reason: $0) }
+            default: Unavailable(reason: "permissionMissing")
+            }
+        }
     }
 
     /// The kinds that sound capture announces a change of.
@@ -35,15 +45,13 @@ nonisolated enum SoundStateSource {
                 kind: SpanRecord.unavailableKind, identifier: Permission.microphone.identifier, value: Unavailable(reason: "excludedApp"), began: since
             ))
         } else if status.microphones.isEmpty {
-            let reason = status.microphonePermission == .allowed ? "noInputDevice" :
-                status.microphonePermission == .unknown ? nil : "permissionMissing"
-            readings.append(StateReading(kind: SpanRecord.unavailableKind, identifier: Permission.microphone.identifier, value: Unavailable(reason: reason)))
+            let reason = status.hasMicrophone.map { $0 ? "captureFailed" : "noInputDevice" }
+            if let unavailable = Unavailable.input(status.microphonePermission, whenAllowed: reason) {
+                readings.append(StateReading(kind: SpanRecord.unavailableKind, identifier: Permission.microphone.identifier, value: unavailable))
+            }
         }
-        if status.systemSoundPermission != .allowed {
-            readings.append(StateReading(
-                kind: SpanRecord.unavailableKind, identifier: Permission.systemAudio.identifier,
-                value: Unavailable(reason: status.systemSoundPermission == .unknown ? nil : "permissionMissing")
-            ))
+        if let unavailable = Unavailable.input(status.systemSoundPermission, whenAllowed: status.isTappingMacSound ? nil : "captureFailed") {
+            readings.append(StateReading(kind: SpanRecord.unavailableKind, identifier: Permission.systemAudio.identifier, value: unavailable))
         }
         return readings
     }

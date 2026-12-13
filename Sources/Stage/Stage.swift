@@ -95,14 +95,7 @@ final class Stage {
         if let name = UserDefaults.standard.string(forKey: Self.appearanceArgument) {
             NSApp.appearance = NSAppearance(named: name == "Dark" ? .darkAqua : .aqua)
         }
-        for pair in (UserDefaults.standard.string(forKey: Self.permissionsArgument) ?? "").split(separator: " ") {
-            let parts = pair.split(separator: "=").map(String.init)
-            guard parts.count == 2, let permission = Permission(rawValue: parts[0]), let state = PermissionState(rawValue: parts[1]) else {
-                logger.error("Not a permission and a state: \(pair, privacy: .public)")
-                continue
-            }
-            permissionStates[permission] = state
-        }
+        permissionStates = Self.initialPermissions()
         do {
             let listener = try UnixSocket.listen(at: socketPath)
             let thread = Thread { [self] in Self.serve(listener) { line in self.answer(line) } }
@@ -248,6 +241,35 @@ final class Stage {
     }
 
     // MARK: - Permissions
+
+    /// The initial states of the stage and of a UI walkthrough with simulated permissions.
+    private static func initialPermissions() -> [Permission: PermissionState] {
+        let logger = Logger(subsystem: "Stage", category: "Permissions")
+        var permissionStates: [Permission: PermissionState] = [:]
+        for pair in (UserDefaults.standard.string(forKey: Self.permissionsArgument) ?? "").split(separator: " ") {
+            let parts = pair.split(separator: "=").map(String.init)
+            guard parts.count == 2, let permission = Permission(rawValue: parts[0]), let state = PermissionState(rawValue: parts[1]) else {
+                logger.error("Not a permission and a state: \(pair, privacy: .public)")
+                continue
+            }
+            permissionStates[permission] = state
+        }
+        return permissionStates
+    }
+
+    /// A UI test that supplies permission states without a virtual display gets isolated
+    /// preferences and simulated replies. No system request or System Settings opens.
+    static func walkthrough() -> (preferences: UserDefaults, permissions: PermissionSystem)? {
+        let states = initialPermissions()
+        guard !states.isEmpty else { return nil }
+        let name = (Bundle.main.bundleIdentifier ?? "app") + ".walkthrough"
+        guard let store = UserDefaults(suiteName: name) else { exit(EXIT_FAILURE) }
+        store.removePersistentDomain(forName: name)
+        let system = PermissionSystem(
+            state: { states[$0] ?? .allowed }, ask: { _ in }, openSettings: { _ in }, isSettingsOpen: { false }
+        )
+        return (store, system)
+    }
 
     /// How the app reads its permissions on the stage: as the system says, except those
     /// the `permission` command gave a state, so that what the interface shows in each
@@ -489,22 +511,26 @@ final class Stage {
     /// before that it left, as the window server does when the pointer moves.
     private func hover(at point: NSPoint) -> String {
         guard let window = window(at: point) else { return "no window there" }
-        let location = window.convertPoint(fromScreen: point)
+        // A menu's glass is a window of its own. The views and their tracking areas
+        // belong to the menu window, which can be absent from the list of visible windows.
+        let menuWindow = isMenuOpen ? actions?.statusMenu().items.compactMap { $0.view?.window }.first : nil
+        let host = menuWindow ?? window
+        let location = host.convertPoint(fromScreen: point)
         var inside: [(area: NSTrackingArea, window: NSWindow)] = []
         func visit(_ view: NSView) {
             guard !view.isHidden else { return }
             for area in view.trackingAreas {
                 let rect = view.convert(area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect, to: nil)
-                if rect.contains(location) { inside.append((area, window)) }
+                if rect.contains(location) { inside.append((area, host)) }
             }
             view.subviews.forEach(visit)
         }
-        if let root = window.contentView?.superview ?? window.contentView { visit(root) }
+        if let root = host.contentView?.superview ?? host.contentView { visit(root) }
         for old in hovered where !inside.contains(where: { $0.area === old.area }) {
             send(.mouseExited, for: old.area, in: old.window, at: old.window.convertPoint(fromScreen: point))
         }
         for new in inside where !hovered.contains(where: { $0.area === new.area }) {
-            send(.mouseEntered, for: new.area, in: window, at: location)
+            send(.mouseEntered, for: new.area, in: host, at: location)
         }
         hovered = inside
         if let moved = mouseEvent(.mouseMoved, at: point, in: window) {

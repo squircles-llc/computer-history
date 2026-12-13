@@ -228,7 +228,7 @@ import Testing
             #expect(!rows.contains { $0.id.localizedCaseInsensitiveContains("audio") } && group.title != "Audio")
         }
 
-        // The switch is the menu's Audio Recording, by the same name; the first line says what it is.
+        // The switch is the setting of the menu's Audio row; the first line says what it is.
         let recording = try #require(pane.rowView("audio.recording"))
         let toggle = try #require(recording.toggle)
         #expect(recording.row.title == "Audio Recording" && toggle.state == (services.preferences.audioRecording.isOn ? .on : .off))

@@ -35,6 +35,10 @@ final class AudioCaptureController {
     private var lastClearLook: (hostTime: UInt64, date: Date)
     /// Since when the microphones are left out because an excluded app is listening.
     private var microphonesLeftOutSince: Date?
+    /// Whether the last look found a microphone. Opening it can fail.
+    private var hasMicrophone: Bool?
+    /// Whether the tap of the Mac's sound started and is open.
+    private var isTapping = false
     /// Device callbacks can already be in flight when an input is closed. Retiring a
     /// run and submitting samples from it must have a single order.
     private nonisolated final class Run: Sendable {
@@ -91,7 +95,7 @@ final class AudioCaptureController {
         let center = NotificationCenter.default
         // A permission given or taken away changes what can be recorded.
         observers.append(center.addObserver(forName: .permissionsDidChange, object: permissions, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.publishStatus() }
+            MainActor.assumeIsolated { self?.permissionsDidChange() }
         })
     }
 
@@ -132,13 +136,17 @@ final class AudioCaptureController {
             lastClearLook = (sources.hostTime(), Date())
             startTap()
             observeDevicesAndProcesses()
+            // With permission, make the first report about both inputs at once. Otherwise
+            // a grant starts the microphone through permissionsDidChange().
+            if permissions.isGranted(.microphone) { updateMicrophones() }
             checkTask = Task { [weak self, permissions, clock] in
                 // Asking for the microphone shows the system's request once.
                 guard !Task.isCancelled else { return }
                 await permissions.ask(.microphone)
                 while !Task.isCancelled {
-                    self?.updateMicrophones()
                     try? await clock.sleep(for: Self.microphoneCheckInterval, tolerance: Self.microphoneCheckTolerance)
+                    guard !Task.isCancelled else { return }
+                    self?.updateMicrophones()
                 }
             }
         }
@@ -164,6 +172,8 @@ final class AudioCaptureController {
         for microphone in microphones.values { microphone.stop() }
         microphones = [:]
         microphonesLeftOutSince = nil
+        hasMicrophone = nil
+        isTapping = false
         finishing = recorder.finishRecording()
     }
 
@@ -181,6 +191,7 @@ final class AudioCaptureController {
     /// Makes the tap again, with the excluded apps of the moment.
     private func startTap() {
         guard let run else { return }
+        isTapping = false
         do {
             try tap.start(
                 excluding: excludedApps.identifiers,
@@ -188,8 +199,10 @@ final class AudioCaptureController {
                 onChange: { [weak self] in
                     guard let self, self.run === run else { return }
                     self.startTap()
+                    self.publishStatus()
                 }
             )
+            isTapping = true
         } catch {
             logger.error("Could not record the Mac's sound: \(String(describing: error))")
         }
@@ -203,6 +216,7 @@ final class AudioCaptureController {
         } catch {
             logger.error("Could not change what the recording of the Mac's sound leaves out: \(String(describing: error))")
             startTap()
+            publishStatus()
         }
     }
 
@@ -212,17 +226,20 @@ final class AudioCaptureController {
     private func updateMicrophones() {
         guard let run else { return }
         let look = (hostTime: sources.hostTime(), date: Date())
-        let choice = permissions.isGranted(.microphone) ? sources.microphoneChoice(excludedApps.identifiers) : .record([])
+        let allowed = permissions.isGranted(.microphone)
+        let choice = allowed ? sources.microphoneChoice(excludedApps.identifiers) : .record([])
         let chosen: [MicrophoneDevice]
         switch choice {
         case .leftOut:
             chosen = []
+            hasMicrophone = nil
             if microphonesLeftOutSince == nil {
                 recorder.leaveOut(.microphone, from: lastClearLook.hostTime)
                 microphonesLeftOutSince = lastClearLook.date
             }
         case .record(let devices):
             chosen = devices
+            hasMicrophone = allowed ? !devices.isEmpty : nil
             if microphonesLeftOutSince != nil {
                 recorder.keep(.microphone, from: look.hostTime)
                 microphonesLeftOutSince = nil
@@ -273,6 +290,7 @@ final class AudioCaptureController {
         let output = sources.listen(kAudioHardwarePropertyDefaultOutputDevice) { [weak self] in
             guard let self, self.run === run else { return }
             self.startTap()
+            self.publishStatus()
         }
         let processes = sources.listen(kAudioHardwarePropertyProcessObjectList) { [weak self] in
             guard let self, self.run === run else { return }
@@ -286,18 +304,27 @@ final class AudioCaptureController {
         listeners = []
     }
 
+    /// Reconcile inputs with the new permissions before announcing what records. A tap
+    /// started without permission hears nothing until it is made again.
+    private func permissionsDidChange() {
+        let before = status
+        if isRunning, before.systemSoundPermission != .allowed, permissions.isGranted(.systemAudio) { startTap() }
+        if isRunning, before.microphonePermission != permissions.state(of: .microphone) {
+            updateMicrophones()
+        } else {
+            publishStatus()
+        }
+    }
+
     private func publishStatus() {
         let current = SoundCaptureStatus(
-            isOn: isRunning, microphones: microphones.values.map(\.device).sorted { $0.uid < $1.uid },
+            isOn: isRunning, isTappingMacSound: isTapping, hasMicrophone: hasMicrophone, microphones: microphones.values.map(\.device).sorted { $0.uid < $1.uid },
             microphonesLeftOutSince: microphonesLeftOutSince,
             microphonePermission: permissions.state(of: .microphone), systemSoundPermission: permissions.state(of: .systemAudio)
         )
-        let before = status
-        guard current != before else { return }
+        guard current != status else { return }
         status = current
         onStatusChange(current)
-        // A tap made before the permission was given hears nothing, so it is made again.
-        if isRunning, before.isOn, before.systemSoundPermission != .allowed, current.systemSoundPermission == .allowed { startTap() }
         NotificationCenter.default.post(name: .soundStatusDidChange, object: self)
     }
 }

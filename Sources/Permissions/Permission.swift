@@ -128,10 +128,10 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         settingsName ?? (self == .notifications ? nil : SystemSettingsNames.privacyAndSecurity) ?? SystemSettingsNames.systemSettings
     }
 
-    /// The button that opens where the permission is given in Settings: "Allow Screen
-    /// Recording…", or "Open" and the place where the permission has no name of its own.
+    /// The command that leads to where the permission is given: "Allow Screen Recording…", or
+    /// "Open" and the place where the permission has no name of its own.
     var allowTitle: String {
-        settingsName.map { String(localized: "Allow \($0)…", comment: "A button of the timeline while the screen is not being recorded: it opens, in Settings, the row of the permission the app lacks, where it is asked for. The placeholder is the permission's name in System Settings, such as Screen Recording.") }
+        settingsName.map { String(localized: "Allow \($0)…", comment: "A command that opens where a permission the app lacks is given: a button of the timeline while the screen is not being recorded, which opens the permission's row in Settings, and the button on Audio in the app's menu while one of its two permissions is missing, which asks for it. The placeholder is the permission's name in System Settings, such as Screen Recording or Microphone.") }
             ?? String(localized: "Open \(settingsPlace)…", comment: "A command that opens a place in System Settings: where a permission is given, or Storage while the disk is full; in the app’s menu, an alert, the timeline or Settings. The placeholder is the name of that place in System Settings.")
     }
 

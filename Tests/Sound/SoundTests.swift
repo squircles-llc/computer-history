@@ -384,7 +384,7 @@ import Testing
     @Test func theLogSaysTheMicrophonesWereLeftOutWithoutNamingTheApp() {
         let since = Date(timeIntervalSince1970: 1_000)
         let status = SoundCaptureStatus(
-            isOn: true, microphonesLeftOutSince: since, microphonePermission: .allowed, systemSoundPermission: .allowed
+            isOn: true, isTappingMacSound: true, microphonesLeftOutSince: since, microphonePermission: .allowed, systemSoundPermission: .allowed
         )
         let readings = SoundStateSource.readings(for: status)
         #expect(readings.count == 1)
@@ -393,6 +393,30 @@ import Testing
         #expect(readings.first?.value == #"{"reason":"excludedApp"}"#)
         #expect(readings.first?.began == since)
         #expect(readings.first?.bundleID == nil)
+    }
+
+    /// The log says no microphone only once a look found none: before the first look it says
+    /// nothing of the microphone, and a chosen microphone that could not be opened, like a tap
+    /// of the Mac's sound that did not start, could not be captured.
+    @Test func theLogSaysWhyNoMicrophoneIsRecordedOnlyOnceItIsKnown() {
+        func reasons(hasMicrophone: Bool?, tapping: Bool = true) -> [String: String] {
+            let status = SoundCaptureStatus(
+                isOn: true, isTappingMacSound: tapping, hasMicrophone: hasMicrophone, microphonePermission: .allowed, systemSoundPermission: .allowed
+            )
+            let readings = SoundStateSource.readings(for: status)
+            return Dictionary(uniqueKeysWithValues: readings.map { ($0.identifier ?? "", $0.value) })
+        }
+        #expect(reasons(hasMicrophone: nil) == [:])
+        #expect(reasons(hasMicrophone: false) == [Permission.microphone.identifier: #"{"reason":"noInputDevice"}"#])
+        #expect(reasons(hasMicrophone: true) == [Permission.microphone.identifier: #"{"reason":"captureFailed"}"#])
+        #expect(reasons(hasMicrophone: nil, tapping: false) == [Permission.systemAudio.identifier: #"{"reason":"captureFailed"}"#])
+    }
+
+    @Test func noReasonIsInferredFromAnUnansweredPermissionCheck() {
+        let status = SoundCaptureStatus(isOn: true, microphonePermission: .unknown, systemSoundPermission: .unknown)
+        let readings = SoundStateSource.readings(for: status)
+        #expect(readings.count == 2)
+        #expect(readings.allSatisfy { $0.kind == SpanRecord.unavailableKind && $0.value == "{}" })
     }
 
     @Test func soundIsStillOpenToBeLeftOutWhenTheMicrophonesAreLookedAt() {

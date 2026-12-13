@@ -21,7 +21,7 @@ nonisolated struct RecordingState: Equatable, Sendable {
     /// Whether images of the screen are taken now.
     var recordsScreen: Bool { screen == .capturing }
     /// Whether the sound the Mac plays is recorded now.
-    var recordsMacSound: Bool { sound.isOn && sound.systemSoundPermission == .allowed }
+    var recordsMacSound: Bool { sound.isOn && sound.isTappingMacSound && sound.systemSoundPermission == .allowed }
     /// Whether a microphone is recorded now.
     var recordsMicrophone: Bool { sound.isOn && !sound.microphones.isEmpty }
     var recordsSound: Bool { recordsMacSound || recordsMicrophone }

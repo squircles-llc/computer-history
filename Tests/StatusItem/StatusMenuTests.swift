@@ -53,7 +53,7 @@ import Testing
         let titles = { controller.menu.items.map(\.title) }
         // The header and a separator, then the sources in the order of Settings' panes.
         #expect(Array(titles().prefix(10)) == [
-            LocalizedText.appName, "", "Screen", "Window Text", "Audio Recording", "Typed Text", "Clipboard", "Now Playing", "Other Devices", "",
+            LocalizedText.appName, "", "Screen", "Window Text", "Audio", "Typed Text", "Clipboard", "Now Playing", "Other Devices", "",
         ])
         #expect(controller.menu.items[0].view === controller.header)
         #expect(controller.menu.items[1].isSeparatorItem)
@@ -97,6 +97,7 @@ import Testing
         granted.remove(.microphone)
         await services.permissions.check().value
         #expect(controller.sourceRows[.audio]?.subtitle == "Off")
+        #expect(controller.sourceRows[.audio]?.permissionButton == nil)
     }
 
     @Test func choosingASourceUsesThePermissionAtTheClick() async throws {
@@ -117,17 +118,229 @@ import Testing
         #expect(!preferences.records(.windowText))
     }
 
-    /// A state of the recorders.
+    /// With one permission, Audio toggles and its button asks for the missing one.
+    /// With neither, the whole row asks for both.
+    @Test(.timeLimit(.minutes(1))) func audioWithOnePermissionTogglesAndItsButtonAsks() async throws {
+        @MainActor final class Permissions {
+            var states: [Permission: PermissionState] = [.microphone: .refused]
+            var asked: [Permission] = []
+        }
+        let permissions = Permissions()
+        let device = MicrophoneDevice(id: 1, uid: "built-in", name: "Microphone", transport: "bltn")
+        var system = SystemSources.test()
+        system.permissions = PermissionSystem(
+            state: { permissions.states[$0] ?? .allowed }, ask: { permissions.asked.append($0) }, openSettings: { _ in }, isSettingsOpen: { false }
+        )
+        system.sound.microphoneChoice = { _ in .record([device]) }
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "StatusMenuTests-\(UUID().uuidString)")))
+        let services = await AppServices(
+            preferences: preferences,
+            library: try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "StatusMenuTests-\(UUID().uuidString)"))),
+            seeds: IdentifierSeeds(chunk: 1, frame: 1), system: system
+        )
+        let controller = StatusItemController(services: services, statusBar: nil)
+        var opened: [SettingsDestination?] = []
+        controller.onOpenSettings = { opened.append($0) }
+        let row = try #require(controller.sourceRows[.audio])
+        let items = controller.menu.items
+        controller.menuWillOpen(controller.menu)
+        defer { controller.menuDidClose(controller.menu) }
+
+        // A refused microphone. The button names what is not recorded and where to allow it.
+        click(row)
+        await services.permissions.settle()
+        #expect(preferences.audioRecording.isOn)
+        #expect(services.recording.recordsMacSound)
+        #expect(row.subtitle == "Mac Only" && row.isRecording)
+        #expect(row.frame.height == CircleToggleRowView.height)
+        let button = try #require(row.permissionButton)
+        #expect(button.isEnabled && button.title == Permission.microphone.allowTitle)
+        #expect(!button.isAccessibilityElement())
+        #expect(row.accessibilityChildren()?.contains { ($0 as? NSButton) === button } != true)
+        #expect(row.accessibilityCustomActions()?.count == 1)
+        #expect(button.toolTip?.contains(Permission.microphone.consequence) == true)
+        #expect(button.toolTip?.contains(Permission.microphone.allowTitle) == true)
+        #expect(row.accessibilitySubrole() == .switch)
+        #expect(row.accessibilityHelp()?.contains(Permission.microphone.consequence) == true)
+        let action = try #require(row.accessibilityCustomActions()?.first)
+        #expect(action.name == Permission.microphone.allowTitle)
+        let destination = SettingsDestination(.audio, row: "audio.permissions.\(Permission.microphone.rawValue)")
+        // Click, VoiceOver and the keyboard each ask, leaving Audio on.
+        button.performClick(nil)
+        await services.permissions.settle()
+        #expect(opened == [destination])
+        #expect(action.handler?() == true)
+        await services.permissions.settle()
+        press("\u{f703}", on: row)
+        press("\r", on: row)
+        await services.permissions.settle()
+        #expect(opened == [destination, destination, destination])
+        #expect(preferences.audioRecording.isOn)
+
+        // Back on the switch, Return turns Audio off. The button disappears with its action.
+        press("\u{f702}", on: row)
+        press("\r", on: row)
+        await services.permissions.settle()
+        #expect(!preferences.audioRecording.isOn)
+        #expect(row.permissionButton == nil && row.subtitle == "Off")
+        #expect(row.accessibilityCustomActions()?.isEmpty != false)
+        #expect(action.handler?() == false)
+        click(row)
+        await services.permissions.settle()
+        #expect(preferences.audioRecording.isOn && row.permissionButton != nil)
+        #expect(opened.count == 3)
+        #expect(controller.menu.items[4].view === row)
+        #expect(holds(controller.menu, items))
+        // Paused, nothing is asked for.
+        preferences.isRecordingEnabled = false
+        #expect(row.permissionButton == nil && row.subtitle == "Recording Paused")
+        preferences.isRecordingEnabled = true
+        #expect(row.permissionButton != nil)
+
+        // Closing the menu before the answer cancels the permission window, even if
+        // the menu has already opened again. A click to stop still takes effect.
+        let newButton = try #require(row.permissionButton)
+        newButton.performClick(nil)
+        controller.menuDidClose(controller.menu)
+        controller.menuWillOpen(controller.menu)
+        await services.permissions.settle()
+        #expect(opened.count == 3 && permissions.asked.isEmpty)
+        click(row)
+        controller.menuDidClose(controller.menu)
+        await services.permissions.settle()
+        #expect(!preferences.audioRecording.isOn)
+        controller.menuWillOpen(controller.menu)
+        click(row)
+        await services.permissions.settle()
+        #expect(preferences.audioRecording.isOn)
+
+        // The Mac's sound never asked for. Tab selects its button and Space asks once.
+        permissions.states = [.systemAudio: .notDecided]
+        await services.permissions.check().value
+        #expect(services.recording.recordsMicrophone)
+        #expect(row.subtitle == "Microphone Only" && row.isRecording)
+        let other = try #require(row.permissionButton)
+        #expect(other.title == "Allow Mac Audio…")
+        #expect(!other.isAccessibilityElement())
+        #expect(row.accessibilityCustomActions()?.first?.name == other.title)
+        #expect(row.accessibilityHelp()?.contains(Permission.systemAudio.consequence) == true)
+        #expect(other.toolTip?.contains(Permission.systemAudio.consequence) == true)
+        #expect(action.handler?() == false)
+        button.performClick(nil)
+        await services.permissions.settle()
+        #expect(permissions.asked.isEmpty)
+        press("\t", on: row)
+        press(" ", on: row)
+        await services.permissions.settle()
+        while permissions.asked.isEmpty {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
+        await services.permissions.settle()
+        #expect(permissions.asked == [.systemAudio])
+        #expect(opened.count == 3)
+        #expect(preferences.audioRecording.isOn)
+
+        // A grant since the button appeared: the click clears the button in place,
+        // without a request or Settings. The row stays a switch.
+        permissions.states = [:]
+        other.performClick(nil)
+        await services.permissions.settle()
+        #expect(permissions.asked == [.systemAudio] && opened.count == 3)
+        #expect(row.subtitle == "Mac and Microphone" && row.isRecording)
+        #expect(row.permissionButton == nil)
+
+        // Neither permission: the row asks for both, without a separate button.
+        permissions.states = [.systemAudio: .refused, .microphone: .refused]
+        await services.permissions.check().value
+        #expect(row.subtitle == "Needs Permission" && !row.isRecording && row.permissionButton == nil)
+        click(row)
+        await services.permissions.settle()
+        #expect(preferences.audioRecording.isOn)
+        #expect(opened.last == SettingsCatalog.destination(of: [.systemAudio, .microphone], on: .audio))
+        #expect(controller.menu.items.elementsEqual(items, by: ===))
+        await services.audio.stop()
+    }
+
+    /// AppKit releases its highlight on mouse-up. With the pointer stationary, the row
+    /// keeps its selection through updates, even as its button comes and goes.
+    @Test func hoverFollowsThePointerAcrossSourceChanges() async throws {
+        let (services, preferences) = try await services(granted: { $0 != .microphone })
+        let controller = StatusItemController(services: services, statusBar: nil)
+        let row = try #require(controller.sourceRows[.audio])
+        let next = try #require(controller.sourceRows[.recorded(.typedText)])
+        let items = controller.menu.items
+        controller.menuWillOpen(controller.menu)
+        click(row)
+        await services.permissions.settle()
+        #expect(row.showsSelection && row.permissionButton != nil)
+        click(row)
+        await services.permissions.settle()
+        #expect(row.showsSelection && row.permissionButton == nil)
+        preferences.setRecords(.clipboard, true)
+        #expect(row.showsSelection && !next.showsSelection)
+        #expect(holds(controller.menu, items))
+        controller.menu(controller.menu, willHighlight: next.enclosingMenuItem)
+        #expect(!row.showsSelection)
+        click(next)
+        await services.permissions.settle()
+        #expect(next.showsSelection)
+        let exit = try #require(NSEvent.enterExitEvent(
+            with: .mouseExited, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+            context: nil, eventNumber: 0, trackingNumber: 0, userData: nil
+        ))
+        next.mouseExited(with: exit)
+        #expect(!next.showsSelection)
+        click(next)
+        await services.permissions.settle()
+        #expect(next.showsSelection)
+        controller.menuDidClose(controller.menu)
+        #expect(!next.showsSelection)
+        await services.audio.stop()
+    }
+
+    /// Sample the circle under and at the edge of an item. It keeps the same fill up
+    /// to its edge, in the accent for a source that records and a neutral fill otherwise.
+    @Test func theMenusCirclesFollowTheWiFiMenu() throws {
+        #expect(CircleSymbol.diameter == 26 && CircleToggleRowView.textSpacing == 8)
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try #require(NSAppearance(named: name))
+            for isOn in [false, true] {
+                let image = CircleSymbol.image(symbolName: "display", isOn: isOn)
+                let rep = try #require(NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: 52, pixelsHigh: 52, bitsPerSample: 8, samplesPerPixel: 4,
+                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+                ))
+                rep.size = image.size
+                let context = try #require(NSGraphicsContext(bitmapImageRep: rep))
+                appearance.performAsCurrentDrawingAppearance {
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = context
+                    image.draw(at: .zero, from: .zero, operation: .copy, fraction: 1)
+                    (isOn ? NSColor.controlAccentColor : .secondarySystemFill).setFill()
+                    NSBezierPath(rect: NSRect(x: 0, y: 0, width: 2, height: 2)).fill()
+                    NSGraphicsContext.restoreGraphicsState()
+                }
+                let expected = try #require(rep.colorAt(x: 1, y: 50))
+                #expect(rep.colorAt(x: 26, y: 4) == expected)
+                #expect(rep.colorAt(x: 26, y: 1) == expected)
+            }
+        }
+    }
+
+    /// A state of the recorders. The microphones were looked for, unless `lookedForMicrophones`
+    /// is false; the look found the one recorded, or none.
     private static func recording(
         _ screen: CaptureController.State, isRecordingEnabled: Bool = true, isLogging: Bool = true, macSound: Bool = false, microphone: Bool = false,
         microphonePermission: PermissionState = .allowed, systemSoundPermission: PermissionState? = nil, microphonesLeftOut: Bool = false,
-        displaysAreAsleep: Bool = false
+        lookedForMicrophones: Bool = true, displaysAreAsleep: Bool = false
     ) -> RecordingState {
-        RecordingState(
+        let microphones = microphone ? [MicrophoneDevice(id: 1, uid: "built-in", name: "Microphone", transport: "bltn")] : []
+        return RecordingState(
             isRecordingEnabled: isRecordingEnabled, screen: screen,
             sound: SoundCaptureStatus(
-                isOn: macSound || microphone || systemSoundPermission != nil,
-                microphones: microphone ? [MicrophoneDevice(id: 1, uid: "built-in", name: "Microphone", transport: "bltn")] : [],
+                isOn: macSound || microphone || systemSoundPermission != nil, isTappingMacSound: macSound,
+                hasMicrophone: lookedForMicrophones && microphonePermission == .allowed && !microphonesLeftOut ? microphone : nil, microphones: microphones,
                 microphonesLeftOutSince: microphonesLeftOut ? .distantPast : nil,
                 microphonePermission: microphonePermission, systemSoundPermission: systemSoundPermission ?? (macSound ? .allowed : .refused)
             ),
@@ -275,19 +488,33 @@ import Testing
         #expect(subtitle(.on, Self.recording(.capturing, macSound: true, microphonesLeftOut: left)) == "Mac")
         #expect(subtitle(.thisTimeOnly, Self.recording(.capturing, macSound: true, microphone: true)) == "Mac and Microphone, This Time Only")
         #expect(subtitle(.thisTimeOnly, Self.recording(.capturing, macSound: true, microphonesLeftOut: left)) == "Mac, This Time Only")
-        #expect(subtitle(.thisTimeOnly, Self.recording(.capturing, microphone: true)) == "Microphone, Needs Permission")
+        #expect(subtitle(.thisTimeOnly, Self.recording(.capturing, microphone: true)) == "Microphone, This Time Only")
         // Audio on, nothing recorded yet, every permission given.
         var starting = Self.recording(.capturing, systemSoundPermission: .allowed)
         starting.sound.isOn = false
         #expect(subtitle(.on, starting) == "Not Recording")
-        // A permission is missing: the row says what is recorded without it, if anything, and
-        // asks for it; "Needs Permission" alone means nothing is recorded.
+        // The Mac's sound allowed and its tap not started yet: it is not recorded.
+        #expect(subtitle(.on, Self.recording(.capturing, systemSoundPermission: .allowed)) == "Not Recording")
+        // While the microphones are still looked for, none is said to be missing.
+        #expect(subtitle(.on, Self.recording(.capturing, macSound: true, lookedForMicrophones: false)) == "Mac")
+        // A chosen microphone that could not be opened is not missing either.
+        var unopened = Self.recording(.capturing, macSound: true)
+        unopened.sound.hasMicrophone = true
+        #expect(subtitle(.on, unopened) == "Mac")
+        // Both permissions missing: nothing is recorded, and the row asks for them.
         #expect(subtitle(.on, Self.recording(.capturing, microphonePermission: .refused, systemSoundPermission: .refused)) == "Needs Permission")
-        #expect(subtitle(.on, Self.recording(.capturing, macSound: true, microphonePermission: .refused)) == "Mac, Needs Permission")
-        #expect(subtitle(.on, Self.recording(.capturing, microphone: true)) == "Microphone, Needs Permission")
         let both = StatusItemController.audioStatus(.on, recording: Self.recording(.capturing, microphonePermission: .notDecided, systemSoundPermission: .refused))
-        #expect(both.missing == [.systemAudio, .microphone] && both.text == "Needs Permission")
-        #expect(StatusItemController.audioStatus(.on, recording: Self.recording(.capturing, macSound: true, microphonePermission: .refused)).missing == [.microphone])
+        #expect(both.missing == [.systemAudio, .microphone] && both.text == "Needs Permission" && both.partlyMissing == nil)
+        // One missing: the row toggles Audio and its button asks for what is missing.
+        #expect(subtitle(.on, Self.recording(.capturing, macSound: true, microphonePermission: .refused)) == "Mac Only")
+        #expect(subtitle(.on, Self.recording(.capturing, microphone: true)) == "Microphone Only")
+        let microphoneMissing = StatusItemController.audioStatus(.on, recording: Self.recording(.capturing, macSound: true, microphonePermission: .refused))
+        #expect(microphoneMissing.missing.isEmpty && microphoneMissing.partlyMissing == .microphone)
+        let macMissing = StatusItemController.audioStatus(.on, recording: Self.recording(.capturing, microphone: true, systemSoundPermission: .notDecided))
+        #expect(macMissing.missing.isEmpty && macMissing.partlyMissing == .systemAudio && macMissing.isRecording)
+        // Nothing is asked for while Audio is off or recording is paused.
+        #expect(StatusItemController.audioStatus(.off, recording: Self.recording(.capturing, macSound: true, microphonePermission: .refused)).partlyMissing == nil)
+        #expect(StatusItemController.audioStatus(.on, recording: Self.recording(.paused, isRecordingEnabled: false, microphonePermission: .refused)).partlyMissing == nil)
         #expect(subtitle(.on, Self.recording(.paused, isRecordingEnabled: false, isLogging: false)) == "Recording Paused")
         #expect(subtitle(.off, Self.recording(.paused, isRecordingEnabled: false, isLogging: false)) == "Off")
     }
@@ -473,7 +700,7 @@ import Testing
     /// Sound is recorded only while recording is on: while it is off, Audio is dimmed and keeps
     /// the user's choice. A click on Audio, or Return or Space, turns it on and off in place, and
     /// its circle shows which.
-    @Test func audioWaitsForRecordingAndToggles() async throws {
+    @Test(.timeLimit(.minutes(1))) func audioWaitsForRecordingAndToggles() async throws {
         let (services, preferences) = try await services()
         let controller = StatusItemController(services: services, statusBar: nil)
         let row = controller.sourceRows[.audio]!
@@ -484,7 +711,7 @@ import Testing
         #expect(!row.isOn)
         #expect(row.accessibilityRole() == .checkBox)
         #expect(row.accessibilitySubrole() == .switch)
-        #expect(row.accessibilityLabel() == "Audio Recording")
+        #expect(row.accessibilityLabel() == "Audio")
         #expect(row.accessibilityHelp() == "Off")
         #expect(row.accessibilityValue() as? NSNumber == false)
 
@@ -502,7 +729,7 @@ import Testing
         press("\r", on: row)
         await services.permissions.settle()
         #expect(!row.accessibilityPerformPress())
-        controller.menu.performActionForItem(at: 3)
+        controller.menu.performActionForItem(at: 4)
         await services.permissions.settle()
         #expect(preferences.audioRecording.isOn)
 
@@ -515,8 +742,9 @@ import Testing
         #expect(preferences.audioRecording.isOn)
         #expect(row.isOn)
         #expect(row.accessibilityValue() as? NSNumber == true)
-        // What is recorded is said, the Mac's sound, and that the test's Mac has no microphone.
+        // The first report includes the microphone check, even before the next main turn.
         #expect(row.accessibilityHelp() == "Mac, No Microphone")
+        #expect(controller.sourceRows[.audio]?.permissionButton == nil)
         press(" ", on: row)
         await services.permissions.settle()
         #expect(!preferences.audioRecording.isOn)
@@ -528,6 +756,7 @@ import Testing
         #expect(!preferences.audioRecording.isOn)
         #expect(row.accessibilityValue() as? NSNumber == false)
         // The header and the sources stayed in place; the rows under them follow what sound needs.
-        #expect(controller.menu.items.prefix(9).elementsEqual(items.prefix(9), by: ===))
+        #expect(controller.menu.items.prefix(10).elementsEqual(items.prefix(10), by: ===))
+        await services.audio.stop()
     }
 }

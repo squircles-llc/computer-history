@@ -5,7 +5,11 @@ import XCTest
 class Walkthrough: XCTestCase {
     @MainActor var app: XCUIApplication { XCUIApplication() }
 
-    /// The library this test's launch of the app records into, made fresh for the test and
+    /// When set, the Debug app uses isolated preferences and these permission states.
+    /// Unspecified permissions are allowed. No system requests are shown.
+    var permissions: String? { nil }
+
+    /// The empty library this test launches the app with, made fresh for the test and
     /// removed after it. A Debug build honours `LIBRARY_DIRECTORY` (see `LibraryLocation`).
     private var libraryDirectory: URL?
 
@@ -25,6 +29,7 @@ class Walkthrough: XCTestCase {
         application.launchEnvironment["MTL_DISABLE_UPGRADER_DAEMON"] = "1"
         // A Debug build runs only for a process that owns its launch, and ends with it.
         application.launchArguments = ["-launchOwner", String(ProcessInfo.processInfo.processIdentifier)]
+        if let permissions { application.launchArguments += ["-stagePermissions", permissions] }
         return application
     }
 

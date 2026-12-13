@@ -43,7 +43,7 @@ xcodebuild test -project App.xcodeproj -scheme App -configuration Debug -derived
 
 Always build first: `xcodebuild test` alone can compile the tests against a stale app. The unit tests use temporary libraries, never start capture, show nothing on screen, and read nothing of the Mac they run on that needs a permission.
 
-The UI tests (`-only-testing:UITests`, and also what runs when `-only-testing` is left out) are different: they launch the Debug app with a fresh library for each test, take over the pointer and keyboard while they run, and quit the app at the end. The app they launch records nothing, so its timeline holds only what the test's library holds.
+The UI tests (`-only-testing:UITests`, and also what runs when `-only-testing` is left out) are different: they launch the Debug app with a fresh library for each test, take over the pointer and keyboard while they run, and quit the app at the end. The app they launch records nothing, so its timeline holds only what the test's library holds. A walkthrough that supplies permission states with `-stagePermissions` gets fresh preferences and simulated permissions. It cannot show a system request or open System Settings through the permission controls.
 
 ## License
 
