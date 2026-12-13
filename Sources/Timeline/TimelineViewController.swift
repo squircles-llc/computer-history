@@ -475,11 +475,7 @@ final class TimelineViewController: NSViewController {
         // Opening at the present, the controls are matched to the screen while the timeline loads.
         if resumedDate == nil, opening == .present || isResuming { adaptToPresent() }
         let openingDate = Date()
-        if !isResuming {
-            loadedStart = openingDate.addingTimeInterval(-Self.loadingInterval)
-            hasLoadedEverything = false
-        }
-        await reloadLayout(through: openingDate)
+        await reloadLayout(through: openingDate, loadingBefore: isResuming ? nil : openingDate)
         if case .moment(let date) = opening, date < loadedStart { await loadEarlier(until: date) }
         if !isResuming {
             // The picture held is of the moment the overlay was left on, which it does not
@@ -588,18 +584,27 @@ final class TimelineViewController: NSViewController {
         await reloadLayout(through: date, advancing: true)
     }
 
-    private func reloadLayout(through date: Date, advancing: Bool = false) async {
+    /// A new stretch reaches back from the last recording before its boundary. Counting
+    /// from the boundary itself could leave the whole stretch inside a long pause.
+    private func reloadLayout(through date: Date, loadingBefore boundary: Date? = nil, advancing: Bool = false) async {
         let previousEnd = now
-        let start = loadedStart
+        let previousStart = loadedStart
+        var start = previousStart
+        var complete = hasLoadedEverything
         let next: TimelineLayout?
         do {
+            if let boundary {
+                let latest = try await services.library.lastFrontWindowDate(before: boundary)
+                start = (latest ?? boundary).addingTimeInterval(-Self.loadingInterval)
+                complete = latest == nil
+            }
             next = try await TimelineLayout.load(
                 from: services.library, since: start, through: date, extending: advancing && !hasLoadFailed ? layout : nil
             )
         } catch {
             next = nil
         }
-        guard !Task.isCancelled, start == loadedStart, !isOpen || date >= now else { return }
+        guard !Task.isCancelled, previousStart == loadedStart, !isOpen || date >= now else { return }
         if advancing, previousEnd != now || stripView.isMoving || isZooming || earlierLoad != nil { return }
         guard let next else {
             // An empty timeline would say that nothing was recorded.
@@ -611,7 +616,9 @@ final class TimelineViewController: NSViewController {
         hasLoadFailed = false
         updateNotice()
         let followsNow = isAtNow && !isFollowingPlayback
-        let previousStart = layout.start
+        loadedStart = start
+        hasLoadedEverything = complete
+        let oldStart = layout.start
         let oldPause = layout.gap(containing: playheadOffset)
         layout = next
         stripView.layout = layout
@@ -621,7 +628,7 @@ final class TimelineViewController: NSViewController {
         } else {
             playheadOffset = stripView.playheadOffset
         }
-        if !advancing || previousStart != layout.start { await reloadMarkers() }
+        if !advancing || oldStart != layout.start { await reloadMarkers() }
         guard advancing, !isAtNow else { return }
         let pause = layout.gap(containing: playheadOffset)
         if oldPause != pause { showPause(pause) }
@@ -686,21 +693,12 @@ final class TimelineViewController: NSViewController {
         }
         guard !hasLoadedEverything, date.map({ $0 < loadedStart }) ?? true else { return }
         let load = Task {
-            await loadStretch(before: date)
+            let boundary = min(date ?? loadedStart, loadedStart, layout.start)
+            await reloadLayout(through: now, loadingBefore: boundary)
             earlierLoad = nil
         }
         earlierLoad = load
         await load.value
-    }
-
-    private func loadStretch(before date: Date?) async {
-        let spanCount = layout.spans.count
-        loadedStart = min(date ?? loadedStart, loadedStart).addingTimeInterval(-Self.loadingInterval)
-        await reloadLayout(through: now)
-        if layout.spans.count == spanCount {
-            let earliest = (try? await services.library.statistics().earliestDate) ?? now
-            hasLoadedEverything = earliest >= loadedStart
-        }
     }
 
     // MARK: Position

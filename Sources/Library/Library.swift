@@ -2536,6 +2536,15 @@ actor Library {
         return spans.count == ids.count && spans.allSatisfy { $0.endDate == nil && ids.contains($0.id) }
     }
 
+    /// When the last window in front before a moment began. This reads the front-window
+    /// index in reverse, so finding a recording across a long pause takes one lookup.
+    func lastFrontWindowDate(before date: Date) throws -> Date? {
+        try database.query(
+            "SELECT startDate FROM span WHERE \(Self.isFrontWindow) AND startDate < ? ORDER BY startDate DESC LIMIT 1",
+            [date]
+        ) { $0.date(0) }.first
+    }
+
     /// The stretches during which a window was in front, within a range, in order.
     func frontWindows(from start: Date, to end: Date) throws -> [FrontWindowRecord] {
         try database.query(

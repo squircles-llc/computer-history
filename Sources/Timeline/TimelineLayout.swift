@@ -34,8 +34,6 @@ nonisolated struct TimelineLayout {
     /// A stretch without recording shorter than this is not a gap: the bar runs through
     /// it, and the picture shown there is the last one recorded before it.
     static let gapThreshold: TimeInterval = 240
-    /// A bar that ends at a gap is drawn this much past its last moment.
-    private static let tail: TimeInterval = 2
 
     private(set) var spans: [Span] = []
     /// The stretches with no recording, as offsets, in order. The last one may end at `duration`.
@@ -99,7 +97,8 @@ nonisolated struct TimelineLayout {
             // The bar runs until the next app takes over, unless nothing was in front for long.
             let following = next < windows.count ? windows[next].startDate : now
             let isFollowedByGap = following.timeIntervalSince(end) >= Self.gapThreshold
-            end = max(isFollowedByGap ? min(end + Self.tail, following) : following, first.startDate)
+            // A jump across the gap must land on the last moment the window was in front.
+            end = max(isFollowedByGap ? end : following, first.startDate)
             bars.append(Span(
                 bundleID: first.bundleID, appName: first.appName, start: first.startDate, end: end,
                 offset: first.startDate.timeIntervalSince(start)

@@ -207,8 +207,7 @@ import Testing
         #expect(layout.duration == 3750)
         #expect(layout.offset(for: Date(timeIntervalSinceReferenceDate: 3700)) == 3700)
         #expect(layout.date(at: 2000) == Date(timeIntervalSinceReferenceDate: 2000))
-        // The pause runs from the end of A's bar (its last frame plus the 2 s tail) to B.
-        #expect(layout.gaps == [102...3700])
+        #expect(layout.gaps == [100...3700])
     }
 
     @Test func spansThatBeginTogetherAreToldApart() {
@@ -225,11 +224,11 @@ import Testing
         ]
         let layout = TimelineLayout(windows: windows, now: Date(timeIntervalSinceReferenceDate: 20_000))
         #expect(layout.skippingGaps(from: 90, to: 150) == 3700)
-        #expect(layout.skippingGaps(from: 3710, to: 3650) == 102)
+        #expect(layout.skippingGaps(from: 3710, to: 3650) == 100)
         #expect(layout.skippingGaps(from: 50, to: 80) == 80)
         // The last pause reaches the end of the timeline, the present.
         #expect(layout.skippingGaps(from: 9050, to: 9200) == 20_000)
-        #expect(layout.skippingGaps(from: 20_000, to: 19_900) == 9102)
+        #expect(layout.skippingGaps(from: 20_000, to: 19_900) == 9100)
 
     }
 

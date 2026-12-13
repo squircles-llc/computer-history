@@ -164,6 +164,25 @@ import Testing
         #expect(content.descendants(ofType: NSGlassEffectView.self).first == nil)
     }
 
+    /// A window seen at a single moment has a bar, without adding time to its recording.
+    @Test func aSingleRecordedMomentHasABarAtItsTime() throws {
+        let (strip, window) = makeStrip()
+        defer { window.close() }
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        let recording = frontWindow(
+            id: 1, bundleID: "com.apple.finder", appName: "Finder", windowTitle: nil, url: nil, displayID: 1,
+            startDate: start, endDate: start
+        )
+        strip.layout = TimelineLayout(windows: [recording], now: start + 3600)
+        strip.playheadOffset = 0
+        let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
+        track.layoutContentIfNeeded()
+        let glass = try #require(track.descendants(ofType: TimelineBarGlass.self).first)
+        #expect(strip.layout.gaps == [0...3600])
+        #expect(glass.bars.count == 1)
+        #expect(glass.bars.first?.width == 2)
+    }
+
     /// When the view comes to the end of what is laid out, the track lays it out again
     /// around the new position, at the next display.
     @Test func atTheEndOfWhatIsLaidOutTheTrackLaysItOutAgain() throws {
@@ -339,7 +358,7 @@ import Testing
         let (strip, window) = makeStripWithGap()
         defer { window.close() }
         let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
-        // Zoomed out so the whole pause (102 s to 3700 s) is in view, the playhead at its end.
+        // Zoomed out so the whole pause (100 s to 3700 s) is in view, the playhead at its end.
         strip.pointsPerSecond = 0.1
         strip.playheadOffset = 3700
         func click(atOffset offset: TimeInterval) throws {
@@ -351,7 +370,7 @@ import Testing
         #expect(strip.playheadOffset == 3700)
         // At this zoom a pixel is five seconds, which is as exactly as a position can be held.
         try click(atOffset: 500)
-        #expect(abs(strip.playheadOffset - 102) <= 5)
+        #expect(abs(strip.playheadOffset - 100) <= 5)
         // A click on a recording goes to the moment clicked.
         try click(atOffset: 40)
         #expect(abs(strip.playheadOffset - 40) <= 5)
@@ -373,15 +392,15 @@ import Testing
     }
 
     /// The scroll view asks the strip where a swipe's momentum should end. An end inside
-    /// a pause (102 s to 3700 s) is moved to the nearer edge; any other is left alone.
+    /// a pause (100 s to 3700 s) is moved to the nearer edge; any other is left alone.
     @Test func momentumThatWouldEndInAPauseEndsAtItsNearerEdge() {
         let (strip, window) = makeStripWithGap()
         defer { window.close() }
         #expect(strip.scrollView.value(forKey: "delegate") as? TimelineStripView === strip)
-        #expect(momentumEnd(of: strip, from: 60, proposed: 500) == 102)
+        #expect(momentumEnd(of: strip, from: 60, proposed: 500) == 100)
         #expect(momentumEnd(of: strip, from: 60, proposed: 3000) == 3700)
         #expect(momentumEnd(of: strip, from: 3750, proposed: 3000) == 3700)
-        #expect(momentumEnd(of: strip, from: 3750, proposed: 500) == 102)
+        #expect(momentumEnd(of: strip, from: 3750, proposed: 500) == 100)
         #expect(momentumEnd(of: strip, from: 60, proposed: 90) == 90)
         #expect(momentumEnd(of: strip, from: 60, proposed: 3750) == 3750)
         // Past the ends the scroll view bounces back by itself.
@@ -394,13 +413,13 @@ import Testing
     @Test func aSwipeFromTheEdgeOfAPauseCrossesIt() {
         let (strip, window) = makeStripWithGap()
         defer { window.close() }
-        #expect(momentumEnd(of: strip, from: 102, proposed: 130) == 3700)
-        #expect(momentumEnd(of: strip, from: 3700, proposed: 3650) == 102)
+        #expect(momentumEnd(of: strip, from: 100, proposed: 130) == 3700)
+        #expect(momentumEnd(of: strip, from: 3700, proposed: 3650) == 100)
         // Away from the pause it is a swipe like any other.
-        #expect(momentumEnd(of: strip, from: 102, proposed: 40) == 40)
+        #expect(momentumEnd(of: strip, from: 100, proposed: 40) == 40)
         #expect(momentumEnd(of: strip, from: 3700, proposed: 3760) == 3760)
         // A swipe that begins a little before the edge stops at it.
-        #expect(momentumEnd(of: strip, from: 95, proposed: 130) == 102)
+        #expect(momentumEnd(of: strip, from: 95, proposed: 130) == 100)
     }
 
     /// A swipe that begins inside a pause, as one that turns back partway across, ends
@@ -409,7 +428,7 @@ import Testing
         let (strip, window) = makeStripWithGap()
         defer { window.close() }
         #expect(momentumEnd(of: strip, from: 500, proposed: 700) == 3700)
-        #expect(momentumEnd(of: strip, from: 3000, proposed: 2800) == 102)
+        #expect(momentumEnd(of: strip, from: 3000, proposed: 2800) == 100)
         #expect(momentumEnd(of: strip, from: 500, proposed: 50) == 50)
     }
 
@@ -449,10 +468,10 @@ import Testing
             NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: strip.scrollView)
             return strip.playheadOffset
         }
-        #expect(stop(at: 300, from: 60) == 102)
+        #expect(stop(at: 300, from: 60) == 100)
         #expect(stop(at: 3000, from: 60) == 3700)
-        #expect(stop(at: 130, from: 102) == 3700)
-        #expect(stop(at: 3650, from: 3700) == 102)
+        #expect(stop(at: 130, from: 100) == 3700)
+        #expect(stop(at: 3650, from: 3700) == 100)
         #expect(stop(at: 50, from: 60) == 50)
     }
 
@@ -474,14 +493,14 @@ import Testing
         #expect(backward.frame.maxX <= 450 && backward.frame.maxX > 450 - 10)
         #expect(button(.forward) == nil)
         backward.performClick(nil)
-        #expect(strip.playheadOffset == 102)
+        #expect(strip.playheadOffset == 100)
 
         // Now at the end of the earlier recording, where the forward button stands.
         let forward = try #require(button(.forward))
         #expect(forward.frame.minX >= 450 && forward.frame.minX < 450 + 10)
         #expect(button(.backward) == nil)
         forward.performClick(nil)
-        #expect(reported == [102, 3700])
+        #expect(reported == [100, 3700])
         #expect(strip.playheadOffset == 3700)
 
         // No pause, no buttons.
@@ -502,12 +521,12 @@ import Testing
         // 24 points further back would land in the pause; the movement crosses it.
         strip.playheadOffset = 3702
         strip.scroll(byPoints: -24)
-        #expect(strip.playheadOffset == 102)
+        #expect(strip.playheadOffset == 100)
         // The timeline ends at 3800 s.
         strip.playheadOffset = 3799
         strip.scroll(byPoints: 24)
         #expect(strip.playheadOffset == 3800)
-        #expect(reported == [3716, 102, 3800])
+        #expect(reported == [3716, 100, 3800])
     }
 
     /// Dragging moves through a pause like through anything else.

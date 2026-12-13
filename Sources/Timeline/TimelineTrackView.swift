@@ -382,7 +382,9 @@ final class TimelineTrackView: NSView {
             let endX = isLast ? high : min(max(contentX(for: end), low), high)
             // Recording shorter than the ticks are apart can begin and end on one
             // tick. Its first bar stays, as small as a bar gets.
-            guard endX > startX || (isFirst && low == high) else { return nil }
+            // The first recording can also be a single moment, with no preceding pause.
+            let beginsTimeline = span.ordinal == 0 && span.offset == 0
+            guard endX > startX || ((isFirst || beginsTimeline) && startX == high) else { return nil }
             return Bar(span: span, startX: startX, endX: endX, hasIcon: CGFloat(span.duration) * pointsPerSecond >= Self.iconSize + 10)
         }
     }

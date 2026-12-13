@@ -136,6 +136,41 @@ import Testing
         #expect(overlay.timeButton.title == title(of: overlay.date(secondsAgo: 40 * day - 1)))
     }
 
+    /// The first stretch holds the newest recording, even after a long time away.
+    /// A step back from Now lands where the window was still in front.
+    @Test(.timeLimit(.minutes(1))) func steppingBackAfterWeeksAwayReachesTheLastRecordedWindow() async throws {
+        let age: TimeInterval = 40 * 86_400
+        let overlay = try await makeOverlay([Recorded(secondsAgo: age + 900), Recorded(secondsAgo: age + 5)])
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .present)
+        let strip = overlay.strip
+        #expect(strip.layout.spans.map(\.appName) == ["App 1"])
+        #expect(overlay.timeButton.title == "Now")
+        strip.scroll(byPoints: -3 * strip.pointsPerSecond)
+        await overlay.controller.settle()
+        let date = strip.layout.date(at: strip.playheadOffset)
+        #expect(abs(date.timeIntervalSince(overlay.date(secondsAgo: age + 4))) < 0.001)
+        #expect(overlay.controller.shownPicture?.frame.id == 2)
+        let moment = try await overlay.library.moment(at: date)
+        #expect(MomentDescription(moment).header.title == "Window 1")
+    }
+
+    /// The stretch loaded for a destination in a long pause reaches the previous
+    /// recording, so the moment keeps its position in the pause.
+    @Test(.timeLimit(.minutes(1))) func aDestinationInALongPauseHasBothEdgesInReach() async throws {
+        let day: TimeInterval = 86_400
+        let overlay = try await makeOverlay([
+            Recorded(secondsAgo: 90 * day), Recorded(secondsAgo: 5, window: 2),
+        ])
+        defer { overlay.close() }
+        let date = overlay.date(secondsAgo: 40 * day)
+        await overlay.controller.prepare(on: nil, opening: .moment(date))
+        let strip = overlay.strip
+        #expect(strip.layout.spans.map(\.appName) == ["App 1", "App 2"])
+        #expect(strip.layout.gap(containing: strip.playheadOffset) != nil)
+        #expect(abs(strip.layout.date(at: strip.playheadOffset).timeIntervalSince(date)) < 0.001)
+    }
+
     /// In the middle of a pause the frame at its edge lies behind the pause's picture; it is
     /// not the picture shown, so Copy Image and Save Image… have nothing to take.
     @Test(.timeLimit(.minutes(1))) func aPauseHasNoPictureToCopy() async throws {
