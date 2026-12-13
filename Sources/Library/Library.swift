@@ -3239,7 +3239,7 @@ actor Library {
     /// name, each marked as one (`SearchResult.nameMatch`): the stretches in which a window
     /// titled with a name of theirs was in front, in an app they have interactions in
     /// (`windows(titled:inApplicationsOf:)`), and the entries that hold the words of a name
-    /// (`mentions(of:with:query:limit:excluded:)`), so that a search about a person finds what their
+    /// (`mentions(of:with:query:limit:)`), so that a search about a person finds what their
     /// name typed as words finds. Without words, the interactions and the titled windows
     /// are one order, the newest first, and the entries that hold a name another. With
     /// words, the words, the meaning and the pictures are searched within the stretches of
@@ -3249,8 +3249,8 @@ actor Library {
     /// (`merging(_:)`); among equal votes the interactions come first and the entries that
     /// hold a name last. An interaction is shown with the frame of its moment when this Mac
     /// recorded it (`recordedFrames(at:)`).
-    /// - Parameter excluded: Lowercase bundle identifiers. A speech match is skipped
-    ///   if a window of any such app was visible during the sentence or on its picture.
+    /// A speech match must satisfy the query's app and site filters. No excluded
+    /// app may have played it or shown a window during the sentence or on its picture.
     /// - Parameter related: Gives the entries closest in meaning to the query, best first and
     ///   as many as asked for, among the entries of the scope when there is one, as the
     ///   semantic index finds them. It runs while the scope is worked out and the words are
@@ -3261,7 +3261,7 @@ actor Library {
     ///   that shows it, as the picture search finds them; it runs and is given the scope as
     ///   `related` is. Leave it out to search text alone.
     func search(
-        _ query: SearchQuery, limit: Int = 300, excludingSpeechFrom excluded: Set<String> = [],
+        _ query: SearchQuery, limit: Int = 300,
         related: (@concurrent @Sendable (_ limit: Int, _ scope: @escaping Scope) async throws -> [RelatedEntry])? = nil,
         pictures: (@concurrent @Sendable (_ limit: Int, _ scope: @escaping Scope) async throws -> [PictureMatch])? = nil
     ) async throws -> [SearchResult] {
@@ -3320,7 +3320,7 @@ actor Library {
             let order = Self.order(of: [byWords, try await byMeaning.map(\.entryID)])
             let entryVotes = Dictionary(uniqueKeysWithValues: order.map { ($0.identifier, $0.votes) })
             let readings = try readings(showing: order.map(\.identifier), among: scope?.readings, limit: limit)
-            let shownMoments = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods, excluded: excluded)
+            let shownMoments = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods)
             let entryPassages = try self.passages(ofEntries: Array(Set(readings.map(\.entryID))))
             // Whether an entry holds the words is asked of the word index for every entry shown,
             // not read from the word order's first entries alone, which a cut-off leaves out, and
@@ -3363,7 +3363,7 @@ actor Library {
             uncertain = Self.following(moments, with: shown.filter { !isSure($0) }.sorted { ($0.picture?.probability ?? 0) > ($1.picture?.probability ?? 0) })
             named = try interactions(with: query.handles, windows: query.windows, period: query.period, naming: terms, limit: Self.orderLength)
         }
-        let mentions = isAboutPeople ? try await self.mentions(of: names, with: terms, query: query, limit: limit, excluded: excluded) : []
+        let mentions = isAboutPeople ? try await self.mentions(of: names, with: terms, query: query, limit: limit) : []
         // Lines are marked in the frame shown, wherever the words were found, and only
         // when the frame shows every word: a result that came in by meaning, or by some
         // of the words, would be marked at whichever common word it shares with the query.
@@ -3482,7 +3482,7 @@ actor Library {
     /// (`order(of:)`). The apps, sites and period of the query hold; the stretches about
     /// the people do not, since a name can stand in any text.
     private func mentions(
-        of names: [PersonName], with terms: [String], query: SearchQuery, limit: Int, excluded: Set<String>
+        of names: [PersonName], with terms: [String], query: SearchQuery, limit: Int
     ) async throws -> [(moment: SearchMoment, name: PersonName)] {
         guard !names.isEmpty else { return [] }
         let periods = query.period.map { [$0] }
@@ -3501,7 +3501,7 @@ actor Library {
         }
         let order = Self.order(of: orders).map(\.identifier)
         let readings = try readings(showing: order, among: scope?.readings, limit: limit)
-        let shown = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods, excluded: excluded)
+        let shown = try self.moments(of: readings.map(\.readingID), windows: query.windows, periods: periods)
         let passages = try self.passages(ofEntries: Array(Set(readings.map(\.entryID))))
         return readings.compactMap { reading in
             guard var moment = shown[reading.readingID], let name = nameOfEntry[reading.entryID] else { return nil }
@@ -3890,7 +3890,7 @@ actor Library {
     /// A frame identifies a screen match. Each spoken sentence has a time and
     /// identity of its own, even when the picture stays still through a whole call.
     private func moments(
-        of readingIDs: [Int64], windows: WindowCondition, periods: [DateInterval]? = nil, excluded: Set<String> = []
+        of readingIDs: [Int64], windows: WindowCondition, periods: [DateInterval]? = nil
     ) throws -> [Int64: SearchMoment] {
         let sources = try sources(ofReadings: readingIDs)
         let screen = readingIDs.filter { sources[$0] != .transcription }
@@ -3899,18 +3899,22 @@ actor Library {
         for (id, picture) in pictures {
             found[id] = SearchMoment(frame: picture.frame, date: picture.date, source: sources[id])
         }
-        // Speech has no document and therefore no app or site.
-        guard windows.isEmpty, screen.count < readingIDs.count else { return found }
+        guard screen.count < readingIDs.count else { return found }
+        // Identical words can be heard from different apps. Apply the scope to
+        // the sentence that played, independently of the window on the screen.
+        let source = windows.sql(span: "span", firstParameter: 6)
         let stretches = periods?.filter { $0.duration > 0 } ?? [DateInterval(start: .distantPast, end: .distantFuture)]
-        for (id, source) in sources where source == .transcription {
-            found[id] = try spokenMoment(of: id, periods: stretches, excluded: excluded)
+        for (id, kind) in sources where kind == .transcription {
+            found[id] = try spokenMoment(of: id, periods: stretches, source: source, excluded: windows.excluded.identifiers)
         }
         return found
     }
 
     /// Seek to the first word of the latest viewable occurrence. The sentence can
     /// start before a matching stretch. Its picture can be older than both.
-    private func spokenMoment(of readingID: Int64, periods: [DateInterval], excluded: Set<String>) throws -> SearchMoment? {
+    private func spokenMoment(
+        of readingID: Int64, periods: [DateInterval], source: (sql: String, bindings: [(any SQLiteBindable)?]), excluded: Set<String>
+    ) throws -> SearchMoment? {
         // The periods are sorted, disjoint stretches. Seek straight to each one
         // by start date and find sentences already in progress by the time tree.
         // Neither walk needs to read the sentences between two calls.
@@ -3920,13 +3924,14 @@ actor Library {
             if date < cursor.0 { cursor = (date, .distantFuture, Int64.max) }
         }
         func next(since start: Date) throws -> Sentence? {
-            let values: [(any SQLiteBindable)?] = [readingID, cursor.0, cursor.1, cursor.2, start]
+            let values: [(any SQLiteBindable)?] = [readingID, cursor.0, cursor.1, cursor.2, start] + source.bindings
             func read(_ row: SQLiteRow) -> Sentence { (row.integer(0), row.date(1), row.date(2), row.integer(3)) }
             if let match = try database.query(
                 """
                 SELECT id, startDate, endDate, deviceID FROM span INDEXED BY span_reading
                 WHERE json_extract(value, '$.reading') = ?1 AND kind = 'speech'
                     AND (startDate, endDate, id) < (?2, ?3, ?4) AND startDate >= ?5 AND endDate > startDate
+                    AND \(source.sql)
                 ORDER BY startDate DESC, endDate DESC, id DESC LIMIT 1
                 """, values, map: read
             ).first { return match }
@@ -3937,7 +3942,7 @@ actor Library {
                 WHERE spanTime.startDate <= ?5 AND spanTime.endDate >= ?5
                     AND span.startDate < ?5 AND span.endDate > ?5
                     AND kind = 'speech' AND json_extract(value, '$.reading') = ?1
-                    AND (span.startDate, span.endDate, span.id) < (?2, ?3, ?4)
+                    AND (span.startDate, span.endDate, span.id) < (?2, ?3, ?4) AND \(source.sql)
                 ORDER BY span.startDate DESC, span.endDate DESC, span.id DESC LIMIT 1
                 """, values, map: read
             ).first

@@ -15,7 +15,7 @@ import Testing
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
         if let windowEnd {
             try await library.insert(frontWindow(
-                id: 1, bundleID: "call", appName: "Call", windowTitle: "Discussion", url: nil, displayID: 1,
+                id: 1, bundleID: "call", appName: "Call", windowTitle: "Discussion", url: "https://example.com/meeting", displayID: 1,
                 startDate: start, endDate: date(windowEnd)
             ))
         }
@@ -29,11 +29,13 @@ import Testing
         return (library, device)
     }
 
-    private func say(_ words: String, from first: TimeInterval, to last: TimeInterval, in library: Library, on device: Int64) async throws {
-        let sound = try await library.beginSound(at: date(first))
+    private func say(
+        _ words: String, from first: TimeInterval, to last: TimeInterval, in library: Library, on device: Int64, track: SoundTrack = .system
+    ) async throws {
+        let sound = try await library.beginSound(track, at: date(first))
         try await library.endSound(id: sound.id, at: date(last), byteCount: 1)
         try await library.storeTestSpeech(
-            [HeardSpeech(track: .system, startDate: date(first), endDate: date(last), text: words)],
+            [HeardSpeech(startDate: date(first), endDate: date(last), text: words)],
             forSound: sound.id, deviceID: device
         )
     }
@@ -47,6 +49,41 @@ import Testing
         #expect(result.reasons == [.speech])
         #expect(try await library.search(SearchQuery(text: "ferry", bundleIDs: ["call"])).isEmpty)
         #expect(try await library.search(SearchQuery(text: "ferry", hosts: ["example.com"])).isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theAppThatPlayedTheSentenceDeterminesItsScope() async throws {
+        let (library, device) = try await recording()
+        try await say("The ferry", from: 10, to: 14, in: library, on: device, track: .application("player"))
+        try await say("The ferry", from: 19, to: 23, in: library, on: device, track: .application("other"))
+        try await say("The ferry", from: 30, to: 34, in: library, on: device, track: .microphone)
+        let player = SearchQuery(text: "ferry", bundleIDs: ["player"])
+        let result = try #require(try await library.search(player).first)
+        #expect(result.date == date(10))
+        #expect(result.frame?.date == start)
+        #expect(result.frame?.bundleID == "call")
+        #expect(try await library.search(SearchQuery(text: "ferry")).map(\.date) == [date(30)])
+        #expect(try await library.search(SearchQuery(text: "ferry", bundleIDs: ["call"])).isEmpty)
+        var query = SearchQuery(text: "ferry", excluded: ExcludedApps(["OTHER"]))
+        query.period = DateInterval(start: date(11), end: date(24))
+        #expect(try await library.search(query).map(\.date) == [date(11)])
+        query.bundleIDs = ["other"]
+        #expect(try await library.search(query).isEmpty)
+        query.period = DateInterval(start: date(21), end: date(22))
+        #expect(try await library.search(query).isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSiteMatchesOnlySpeechPlayedByItsApp() async throws {
+        let (library, device) = try await recording()
+        try await say("The ferry", from: 10, to: 14, in: library, on: device, track: .application("call"))
+        try await say("The ferry", from: 19, to: 23, in: library, on: device, track: .application("player"))
+        var query = SearchQuery(text: "ferry", hosts: ["example.com"])
+        #expect(try await library.search(query).map(\.date) == [date(10)])
+        query.period = DateInterval(start: date(11), end: date(24))
+        query.bundleIDs = ["call", "player"]
+        query.excluded = ExcludedApps(["other"])
+        #expect(try await library.search(query).map(\.date) == [date(11)])
+        query.bundleIDs = ["player"]
+        #expect(try await library.search(query).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1))) func repeatedSpeechUsesTheLatestOccurrenceInsideThePeriod() async throws {

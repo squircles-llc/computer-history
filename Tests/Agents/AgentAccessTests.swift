@@ -177,10 +177,10 @@ struct AgentAccessTests {
         try await library.insert(FrameRecord(id: 1, date: start, chunkID: 1, chunkIndex: 0, windowSpanID: 1))
         let device = try await library.deviceID(identifier: "test-device", model: "Test")
         let first = start.addingTimeInterval(10.25), last = start.addingTimeInterval(16)
-        let sound = try await library.beginSound(at: first)
+        let sound = try await library.beginSound(.system, at: first)
         try await library.endSound(id: sound.id, at: last, byteCount: 1)
         try await library.storeTestSpeech(
-            [HeardSpeech(track: .system, startDate: first, endDate: last, text: "Blue envelope")],
+            [HeardSpeech(startDate: first, endDate: last, text: "Blue envelope")],
             forSound: sound.id, deviceID: device
         )
         let search = tools(library, location, excluding: ["private"])
@@ -203,14 +203,25 @@ struct AgentAccessTests {
         #expect(tail["results"]?.array == [])
 
         let earlier = start.addingTimeInterval(2)
-        let prior = try await library.beginSound(at: earlier)
+        let prior = try await library.beginSound(.system, at: earlier)
         try await library.endSound(id: prior.id, at: first, byteCount: 1)
         try await library.storeTestSpeech(
-            [HeardSpeech(track: .system, startDate: earlier, endDate: first, text: "Blue envelope")],
+            [HeardSpeech(startDate: earlier, endDate: first, text: "Blue envelope")],
             forSound: prior.id, deviceID: device
+        )
+        // The same words are heard again from the excluded app over a clear screen.
+        let later = start.addingTimeInterval(20)
+        let played = try await library.beginSound(.application("Private"), at: later)
+        try await library.endSound(id: played.id, at: later.addingTimeInterval(2), byteCount: 1)
+        try await library.storeTestSpeech(
+            [HeardSpeech(startDate: later, endDate: later.addingTimeInterval(2), text: "Blue envelope")],
+            forSound: played.id, deviceID: device
         )
         let allowed = try await search.search(arguments)
         #expect(allowed["results"]?.array?.first?["time"]?.string == AgentTools.format(earlier))
+        let link = try #require(result["passage"]?["link"])
+        let passage = try answer(await search.call("moment", arguments: ["link": link]))
+        #expect(passage["passage"]?["last"]?.string == AgentTools.format(earlier))
     }
 
     @Test(.timeLimit(.minutes(1))) func aHiddenStillPictureDoesNotHideSpeechOverAnotherDisplay() async throws {
@@ -231,9 +242,9 @@ struct AgentAccessTests {
                 ))
             }
         }
-        let sound = try await library.beginSound(at: start)
+        let sound = try await library.beginSound(.system, at: start)
         try await library.endSound(id: sound.id, at: date(30), byteCount: 1)
-        let speech = [12.0, 22.0].map { HeardSpeech(track: .system, startDate: date($0), endDate: date($0 + 2), text: "Lighthouse") }
+        let speech = [12.0, 22.0].map { HeardSpeech(startDate: date($0), endDate: date($0 + 2), text: "Lighthouse") }
         try await library.storeTestSpeech(speech, forSound: sound.id, deviceID: device)
         let search = tools(library, location, excluding: ["private"])
         let result = try #require(try await search.search(["query": "lighthouse"])["results"]?.array?.first)
@@ -587,7 +598,7 @@ struct AgentAccessTests {
         try await record(1, in: library, minutes: 0, text: "notes")
         let sound = try await library.beginSound(.application("com.example.call"), at: start)
         try await library.endSound(id: sound.id, at: start.addingTimeInterval(2), byteCount: 1)
-        let device = try await library.deviceID(identifier: "TEST", model: "Test1,1")
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
         let words = HeardSpeech(startDate: start, endDate: start.addingTimeInterval(1), text: "confidential conversation")
         try await library.storeTestSpeech([words], forSound: sound.id, deviceID: device)
         let allowed = tools(library, location)

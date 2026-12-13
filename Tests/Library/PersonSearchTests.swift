@@ -103,10 +103,10 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func speechStartsAtTheFirstWordInsideEitherCall() async throws {
         let (library, device) = try await makeLibrary()
-        let sound = try await library.beginSound(at: date(28))
+        let sound = try await library.beginSound(.system, at: date(28))
         try await library.endSound(id: sound.id, at: date(44), byteCount: 1)
         try await library.storeTestSpeech(
-            [HeardSpeech(track: .system, startDate: date(28), endDate: date(44), text: "Lemonade")],
+            [HeardSpeech(startDate: date(28), endDate: date(44), text: "Lemonade")],
             forSound: sound.id, deviceID: device
         )
         for from in [30.0, 40.0] {

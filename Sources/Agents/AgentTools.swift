@@ -270,9 +270,8 @@ nonisolated struct AgentTools: Sendable {
         let pictures: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [PictureMatch])? = pictureSearch.map { search in
             { @concurrent @Sendable limit, scope in try await search.matches(for: text, in: scope, limit: limit) }
         }
-        let excludedApps = Set(excluded.map { $0.lowercased() })
-        // Test each whole sentence before choosing the occurrence to show.
-        var found = try await library.search(query, limit: limit * 2, excludingSpeechFrom: excludedApps, related: related, pictures: pictures)
+        let excludedApps = query.excluded.identifiers
+        var found = try await library.search(query, limit: limit * 2, related: related, pictures: pictures)
         var isJudged = false
         if !query.terms.isEmpty, !query.isLimitedToMarked, let ranked = try await reranker?.rerank(found, query: text, in: library) {
             found = ranked
