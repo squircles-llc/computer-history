@@ -4808,14 +4808,21 @@ actor Library {
     private func momentsAtMarkers(
         holding terms: [String], windows: WindowCondition, periods: [DateInterval]?, limit: Int
     ) async throws -> [Candidate] {
-        let window = windows.sql(span: "window", firstParameter: 2)
+        let window = windows.sql(span: "window", firstParameter: 2, screenAt: "frame.date")
+        // App and site filters select the picture. Check the text held at the marker
+        // against exclusions at its own observation. CASE keeps a hidden reading
+        // from matching without substituting an earlier, overlapping reading.
+        let observed = WindowCondition(excluded: windows.excluded).sql(
+            span: "held", firstParameter: 2 + window.bindings.count, screenAt: "held.startDate"
+        )
         let during: [(any SQLiteBindable)?] = [Self.jsonPeriods(periods)]
         let markers = try database.query(
             """
             SELECT \(Self.frameColumns), marker.date, frame.readingID, json_extract(window.value, '$.reading'), (
-                SELECT json_extract(value, '$.reading') FROM span
-                WHERE kind = '\(WindowContentSource.kind)' AND startDate <= marker.date AND (endDate IS NULL OR endDate > marker.date)
-                ORDER BY startDate DESC LIMIT 1
+                SELECT CASE WHEN \(observed.sql) THEN json_extract(held.value, '$.reading') END FROM span AS held
+                WHERE held.kind = '\(WindowContentSource.kind)' AND held.startDate <= marker.date
+                    AND (held.endDate IS NULL OR held.endDate > marker.date)
+                ORDER BY held.startDate DESC, held.id DESC LIMIT 1
             )
             FROM marker JOIN frame ON frame.id = (
                 SELECT shown.id FROM frame AS shown
@@ -4828,7 +4835,7 @@ actor Library {
             WHERE \(Self.isInsideAny("marker.date", parameter: "?1")) AND \(window.sql)
             ORDER BY marker.date DESC
             """,
-            during + window.bindings
+            during + window.bindings + observed.bindings
         ) { row -> (Candidate, [Int64]) in
             let first = Self.frameColumnCount
             return ((Self.frameReference(row), row.date(first)), (1...3).compactMap { row.optionalInteger(first + $0) })

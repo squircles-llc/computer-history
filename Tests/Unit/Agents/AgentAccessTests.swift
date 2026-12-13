@@ -488,6 +488,106 @@ struct AgentAccessTests {
         #expect(unknown["isError"] == true)
     }
 
+    // MARK: Marked moments
+
+    private func hold(_ text: String, in library: Library, app: String, from first: Date, to last: Date?) async throws {
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: device, startDate: first, endDate: last, resolution: 0,
+            identifier: nil, value: StateReading.encoded(WindowContentValue(bundleID: app, elementCount: 1)), source: "test"
+        ), text: TextReading(windowLines: [text]))
+    }
+
+    /// Compare the library with the agent to catch matches lost only in the final presentation.
+    private func checkMarker(
+        _ words: String, in library: Library, agent: AgentTools, excluding apps: Set<String>, at marker: Date?
+    ) async throws {
+        agent.exclusions.set(apps)
+        let query = SearchQuery(text: words, isLimitedToMarked: true, excluded: ExcludedApps(apps))
+        let direct = try await library.search(query)
+        let reply = try await agent.search(["query": .string(words), "markers": true])
+        let items = try #require(reply["results"]?.array)
+        let dates = marker.map { [$0] } ?? []
+        #expect(direct.map(\.date) == dates, "Marked query \(words)")
+        #expect(items.count == dates.count, "Marked query \(words)")
+        if let marker {
+            #expect(items.first?["time"]?.string == AgentTools.format(marker))
+            #expect(items.first?["moment"]?.string == LibraryLink.moment(of: marker).url(scheme: "test-links").absoluteString)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["reader", "ReAdEr", ""])
+    func aMarkerChecksTheAppThatHeldTheWords(_ app: String) async throws {
+        let (library, location) = try await makeLibrary()
+        try await library.insert(FrameRecord(id: 1, date: start + 1, chunkID: 1, chunkIndex: 0, windowSpanID: nil))
+        try await hold("Hawfinch", in: library, app: app, from: start + 2, to: start + 4)
+        let marker = start + 2.5
+        try await library.addMarker(at: marker)
+        let agent = tools(library, location)
+        for excluded: Set<String> in [[], ["MacCatalyst.READER"], []] {
+            // Words that name no app are of no excluded app.
+            let visible = excluded.isEmpty || app.isEmpty
+            try await checkMarker("hawfinch", in: library, agent: agent, excluding: excluded, at: visible ? marker : nil)
+            let plain = try await agent.search(["query": "hawfinch"])
+            #expect(plain["results"]?.array?.count == (visible ? 1 : 0))
+            try await checkMarker("", in: library, agent: agent, excluding: excluded, at: marker)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aHiddenReadingCannotSupplyOneOfTheWordsOrReviveAnOlderReading() async throws {
+        let (library, location) = try await makeLibrary()
+        try await record(1, in: library, minutes: 0, title: "Harbor", url: "https://example.com", text: "Atlas Cardinal")
+        try await hold("Linnet", in: library, app: "other", from: start + 1, to: nil)
+        try await hold("Hawfinch Cardinal", in: library, app: "reader", from: start + 2, to: nil)
+        let marker = start + 2.5
+        try await library.addMarker(at: marker)
+        let agent = tools(library, location)
+        let hidden: Set<String> = ["reader"]
+        for words in ["hawfinch", "atlas hawf", "harbor hawf", "hawfinch atl"] {
+            try await checkMarker(words, in: library, agent: agent, excluding: ["reader.two"], at: marker)
+            try await checkMarker(words, in: library, agent: agent, excluding: hidden, at: nil)
+        }
+        try await checkMarker("linnet", in: library, agent: agent, excluding: hidden, at: nil)
+        for words in ["", "atlas", "harbor", "atlas har", "cardinal"] {
+            try await checkMarker(words, in: library, agent: agent, excluding: hidden, at: marker)
+        }
+        var marked = SearchQuery(text: "hawfinch", bundleIDs: ["editor"], hosts: ["example.com"], isLimitedToMarked: true)
+        #expect(try await library.search(marked).map(\.date) == [marker])
+        marked.excluded = ExcludedApps(hidden)
+        #expect(try await library.search(marked).isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMarkerChecksThePictureAndTheObservationAtTheirOwnTimes() async throws {
+        let (library, location) = try await makeLibrary()
+        try await record(1, in: library, minutes: 0, title: "Harbor", text: "Atlas")
+        try await hold("Hawfinch", in: library, app: "reader", from: start + 2, to: start + 4)
+        let marker = start + 2.5
+        try await library.addMarker(at: marker)
+        let agent = tools(library, location)
+        let hidden: Set<String> = ["private"]
+        try await addExcludedWindow(in: library, from: start + 2, to: start + 2.25)
+        try await checkMarker("hawfinch", in: library, agent: agent, excluding: hidden, at: nil)
+        try await checkMarker("atlas", in: library, agent: agent, excluding: hidden, at: marker)
+        try await checkMarker("harbor", in: library, agent: agent, excluding: hidden, at: marker)
+        try await addExcludedWindow(in: library, from: start, to: start + 0.5)
+        try await checkMarker("atlas", in: library, agent: agent, excluding: hidden, at: nil)
+        try await checkMarker("", in: library, agent: agent, excluding: hidden, at: nil)
+        try await checkMarker("atlas hawf", in: library, agent: agent, excluding: [], at: marker)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func markerTextStartsWithItsObservationAndStopsAtItsEnd() async throws {
+        let (library, location) = try await makeLibrary()
+        try await record(1, in: library, minutes: 0, text: "Atlas")
+        try await hold("Hawfinch", in: library, app: "reader", from: start + 2, to: start + 4)
+        let agent = tools(library, location)
+        for offset in [1, 2, 4] {
+            let marker = start + Double(offset)
+            try await library.addMarker(at: marker)
+            try await checkMarker("hawfinch", in: library, agent: agent, excluding: ["other"], at: offset == 2 ? marker : nil)
+            _ = try await library.toggleMarker(at: marker, within: marker...marker)
+        }
+    }
+
     // MARK: Protocol
 
     private func request(_ method: String, id: Int = 1, params: [String: JSONValue] = [:], version: String? = "2026-07-28") -> AgentMessage {
