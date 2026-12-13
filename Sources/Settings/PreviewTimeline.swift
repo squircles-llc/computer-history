@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 
 /// Screen and Shortcuts share a timeline. One position moves the recorded picture,
 /// the real timeline strip and the time on its glass button.
@@ -41,6 +42,10 @@ final class PreviewTimeline: NSView {
     private var link: CADisplayLink?
     private var start: CFTimeInterval?
     private var displayOptions: (any NSObjectProtocol)?
+    private var visibilityObservers: [any NSObjectProtocol] = []
+    /// The loop visits the same twelve frames on every pass, in both directions.
+    /// Keep them only for the visible pane and the current appearance and scale.
+    private var pictures: [PreviewDesktop.Frame: CGImage] = [:]
     private var shownSecond = -1
     private(set) var position: Position
     var isAnimating: Bool { link != nil }
@@ -103,6 +108,7 @@ final class PreviewTimeline: NSView {
 
     isolated deinit {
         if let displayOptions { NSWorkspace.shared.notificationCenter.removeObserver(displayOptions) }
+        for observer in visibilityObservers { NotificationCenter.default.removeObserver(observer) }
         link?.invalidate()
     }
 
@@ -114,6 +120,7 @@ final class PreviewTimeline: NSView {
             desktop.frame = bounds
             CATransaction.commit()
             needsDisplay = true
+            updateMotion()
         }
         edge.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 32)
         let strip = NSRect(x: 0, y: 0, width: bounds.width, height: Self.stripHeight)
@@ -127,7 +134,8 @@ final class PreviewTimeline: NSView {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let scale = window?.backingScaleFactor ?? 2
         guard let frameShown else { return }
-        let image = recording.image(frameShown, scale: scale, dark: dark)
+        let image = pictures[frameShown] ?? recording.image(frameShown, scale: scale, dark: dark)
+        if isAnimating { pictures[frameShown] = image }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         desktop.contents = image
@@ -136,11 +144,13 @@ final class PreviewTimeline: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        pictures.removeAll()
         needsDisplay = true
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        pictures.removeAll()
         needsDisplay = true
     }
 
@@ -149,7 +159,18 @@ final class PreviewTimeline: NSView {
         let center = NSWorkspace.shared.notificationCenter
         if let displayOptions { center.removeObserver(displayOptions) }
         displayOptions = nil
-        if window != nil {
+        for observer in visibilityObservers { NotificationCenter.default.removeObserver(observer) }
+        visibilityObservers.removeAll()
+        func observe(_ name: Notification.Name, of object: AnyObject) {
+            visibilityObservers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateMotion() }
+            })
+        }
+        if let window {
+            observe(NSWindow.didChangeOcclusionStateNotification, of: window)
+            if let clip = enclosingScrollView?.contentView {
+                observe(NSView.boundsDidChangeNotification, of: clip)
+            }
             displayOptions = center.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.updateMotion() }
             }
@@ -157,14 +178,29 @@ final class PreviewTimeline: NSView {
         updateMotion()
     }
 
+    override func viewDidHide() {
+        super.viewDidHide()
+        updateMotion()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        updateMotion()
+    }
+
     private func updateMotion() {
-        link?.invalidate()
-        link = nil
-        start = nil
-        guard window != nil, !motion.reducesMotion() else {
-            show(sample(nil), move: .jump)
+        guard window?.occlusionState.contains(.visible) == true, !isHiddenOrHasHiddenAncestor,
+              !visibleRect.isEmpty, !motion.reducesMotion() else {
+            if let link {
+                link.invalidate()
+                self.link = nil
+                start = nil
+                pictures.removeAll()
+                show(sample(nil), move: .jump)
+            }
             return
         }
+        guard link == nil else { return }
         show(sample(0), move: .jump)
         let link = displayLink(target: self, selector: #selector(advance(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
@@ -197,6 +233,9 @@ final class PreviewTimeline: NSView {
         }
         let frame = PreviewDesktop.Frame(at: track.layout.duration - seconds, in: track.layout)
         if frameShown != frame {
+            if frame == nil {
+                Logger(subsystem: "Settings", category: "PreviewTimeline").fault("The playhead in Settings has no recorded window.")
+            }
             frameShown = frame
             needsDisplay = true
         }

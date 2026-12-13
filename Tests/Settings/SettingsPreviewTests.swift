@@ -14,7 +14,7 @@ import Testing
         let privacy = NSImage(size: NSSize(width: 64, height: 64))
         system.settings.privacyIcon = { privacy }
         system.applications.installed = { identifier in
-            let name = identifier == "com.apple.Music" ? "Music" : identifier
+            let name = ["com.apple.Music": "Music", "com.apple.Safari": "Safari"][identifier] ?? identifier
             return .init(name: name, icon: NSImage(size: NSSize(width: 32, height: 32)), defaultIcon: nil)
         }
         let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
@@ -82,6 +82,8 @@ import Testing
                 let row = first.convert(first.bounds, to: group.plate)
                 #expect(abs(preview.frame.minY - row.maxY) <= 0.5)
                 if id == .shortcuts || id == .screen {
+                    let label = try #require(preview.accessibilityLabel())
+                    #expect(id == .screen ? label.contains("Timeline") : label.contains("Hold Control and Option"))
                     let timeline = try #require(preview.descendants(ofType: PreviewTimeline.self).first)
                     #expect(!timeline.isAnimating)
                     #expect(timeline.position == (id == .shortcuts ? ScrollGesturePreview.Step.still.timeline : .screen(at: nil)))
@@ -167,6 +169,7 @@ import Testing
 
     @Test func theMomentHasBothSidesOfTheConversationAndActionsAroundIt() throws {
         let example = PreviewMoment(strings: .app, apps: AppCatalog())
+        #expect(example.formatter.locale == .autoupdatingCurrent)
         let info = example.details
         #expect(info.header.host == "juniper.example")
         #expect(info.quotes.map(\.symbolName) == ["speaker.wave.2", "mic"])
@@ -255,7 +258,7 @@ import Testing
         #expect(windows == [.music, .messages, .safari, .messages, .music])
     }
 
-    @Test func onlyATimelineInAWindowRuns() {
+    @Test func anOffscreenTimelineStaysStill() {
         let apps = AppCatalog()
         let moment = PreviewMoment(strings: .app, apps: apps)
         let recording = PreviewDesktop(moment: moment, apps: apps, strings: .app)
@@ -265,7 +268,7 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.contentView = timeline
-        #expect(timeline.isAnimating)
+        #expect(!timeline.isAnimating)
         window.contentView = nil
         #expect(!timeline.isAnimating && timeline.position == .screen(at: nil))
     }

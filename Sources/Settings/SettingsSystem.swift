@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import ServiceManagement
 
 /// The parts of the Mac that Settings reads and changes besides the app's own settings;
@@ -27,7 +28,10 @@ struct SettingsSystem {
             opensAtLogin: { SMAppService.mainApp.status == .enabled },
             setOpensAtLogin: { if $0 { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } },
             privacyIcon: {
-                guard Bundle(path: SystemSettingsNames.privacyPath) != nil else { return nil }
+                guard Bundle(path: SystemSettingsNames.privacyPath) != nil else {
+                    Logger(subsystem: "Settings", category: "SettingsSystem").fault("The Privacy & Security pane is missing. Using the privacy symbol in Settings.")
+                    return nil
+                }
                 return NSWorkspace.shared.icon(forFile: SystemSettingsNames.privacyPath)
             }
         )

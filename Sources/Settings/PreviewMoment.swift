@@ -28,7 +28,7 @@ struct PreviewMoment {
         self.name = name
         self.place = place
         self.question = question
-        formatter = MomentFormatter(now: date.addingTimeInterval(600), locale: strings.locale)
+        formatter = MomentFormatter(now: date.addingTimeInterval(600))
 
         func json(_ value: some Encodable) -> String {
             guard let data = try? JSONEncoder().encode(value) else { return "" }
@@ -42,7 +42,8 @@ struct PreviewMoment {
             EventRecord(kind: kind, deviceID: 1, date: date.addingTimeInterval(offset), value: value, source: "example")
         }
         let address = "https://juniper.example"
-        let window = WindowValue(bundleID: "com.apple.Safari", applicationName: "Safari", title: place, url: address, displayID: 1, isFront: true)
+        let safari = PreviewDesktop.Window.safari.rawValue
+        let window = WindowValue(bundleID: safari, applicationName: apps.name(for: safari), title: place, url: address, displayID: 1, isFront: true)
         let song = NowPlayingValue(bundleID: PreviewDesktop.Window.music.rawValue, title: place, artist: name, artwork: Self.artwork?.name)
         let content = span(WindowContentSource.kind, -16, "")
         let reading = TextReading(windowLines: [question, place, address])

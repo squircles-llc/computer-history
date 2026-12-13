@@ -10,7 +10,7 @@ struct PreviewDesktop {
         case safari = "com.apple.Safari"
     }
 
-    struct Frame: Equatable {
+    struct Frame: Hashable {
         let window: Window
         let step: Int
         let date: Date
@@ -29,9 +29,11 @@ struct PreviewDesktop {
     var end: Date { sample.date }
     private let names: [Window: String]
     private let menus: [String]
+    private let rightToLeft: Bool
 
     init(moment: PreviewMoment, apps: AppCatalog, strings: SettingsStrings) {
         sample = moment
+        rightToLeft = NSApp.userInterfaceLayoutDirection == .rightToLeft
         names = Dictionary(uniqueKeysWithValues: Window.allCases.map { ($0, apps.name(for: $0.rawValue)) })
         menus = [strings(.file), strings(.view), strings(.window), strings(.help)]
     }
@@ -51,25 +53,31 @@ struct PreviewDesktop {
         }
     }
 
+    /// Window chrome follows the interface language. The recording itself and its
+    /// playback controls keep their physical direction.
+    private func leading(_ x: CGFloat, width: CGFloat = 0, in available: CGFloat) -> CGFloat {
+        rightToLeft ? available - x - width : x
+    }
+
     private func menuBar(of frame: Frame) {
         let clock = frame.date.formatted(date: .omitted, time: .shortened)
         let white = NSColor.white
-        symbol("apple.logo", x: 13, y: 240, color: white)
+        symbol("apple.logo", x: leading(13, in: Self.size.width), y: 240, color: white)
         let menuFont = NSFont.systemFont(ofSize: 8, weight: .medium)
         var x: CGFloat = 26
         for (index, item) in ([names[frame.window] ?? ""] + menus).enumerated() {
             let font = index == 0 ? NSFont.systemFont(ofSize: 8, weight: .bold) : menuFont
             let width = (item as NSString).size(withAttributes: [.font: font]).width
             guard x + width < 330 else { break }
-            (item as NSString).draw(at: NSPoint(x: x, y: 235), withAttributes: [.font: font, .foregroundColor: white])
+            (item as NSString).draw(at: NSPoint(x: leading(x, width: width, in: Self.size.width), y: 235), withAttributes: [.font: font, .foregroundColor: white])
             x += width + 13
         }
         let clockWidth = (clock as NSString).size(withAttributes: [.font: menuFont]).width
         x = Self.size.width - 10 - clockWidth
-        (clock as NSString).draw(at: NSPoint(x: x, y: 235), withAttributes: [.font: menuFont, .foregroundColor: white])
+        (clock as NSString).draw(at: NSPoint(x: leading(x, width: clockWidth, in: Self.size.width), y: 235), withAttributes: [.font: menuFont, .foregroundColor: white])
         for name in ["switch.2", "magnifyingglass", "wifi", "battery.100percent"] {
             x -= 19
-            symbol(name, x: x, y: 240, color: white)
+            symbol(name, x: leading(x, in: Self.size.width), y: 240, color: white)
         }
     }
 
@@ -103,16 +111,17 @@ struct PreviewDesktop {
         }
         for (index, color) in [NSColor.systemRed, .systemYellow, .systemGreen].enumerated() {
             (active ? color : .tertiaryLabelColor).setFill()
-            NSBezierPath(ovalIn: NSRect(x: 10 + CGFloat(index) * 9, y: rect.height - 15, width: 6, height: 6)).fill()
+            let x = leading(10 + CGFloat(index) * 9, width: 6, in: rect.width)
+            NSBezierPath(ovalIn: NSRect(x: x, y: rect.height - 15, width: 6, height: 6)).fill()
         }
         NSColor.white.withAlphaComponent(0.4).setStroke()
         shape.stroke()
     }
 
     private func music(step: Int) {
-        symbol("music.note", x: 106, y: 118, color: .systemPink)
-        label(names[.music], x: 130, y: 118, width: 36, weight: .semibold)
-        symbol("ellipsis.circle", x: 228, y: 118)
+        symbol("music.note", x: leading(106, in: 242), y: 118, color: .systemPink)
+        label(names[.music], x: leading(130, in: 242), y: 118, width: 36, weight: .semibold)
+        symbol("ellipsis.circle", x: leading(228, in: 242), y: 118)
         if let cover = PreviewLandscape.albumCover, let ctx = NSGraphicsContext.current?.cgContext {
             let rect = NSRect(x: 12, y: 14, width: 91, height: 91)
             ctx.saveGState()
@@ -131,7 +140,7 @@ struct PreviewDesktop {
 
     private func messages(step: Int) {
         label(sample.name, x: 121, y: 114, width: 128, weight: .semibold)
-        symbol("video", x: 227, y: 114)
+        symbol("video", x: leading(227, in: 243), y: 114)
         fill(0, 101, 243, 0.5, color: .separatorColor)
         let forReply = step >= 3
         let incomingY: CGFloat = forReply ? 70 : 48
@@ -159,13 +168,13 @@ struct PreviewDesktop {
     }
 
     private func safari(step: Int) {
-        symbol("chevron.left", x: 49, y: 123)
-        symbol("chevron.right", x: 63, y: 123, color: .tertiaryLabelColor)
-        fill(77, 115, 137, 16, radius: 8, color: .quaternaryLabelColor)
-        label(sample.details.header.host, x: 145, y: 123, width: 124, size: 8)
-        symbol("square.and.arrow.up", x: 230, y: 123)
-        symbol("plus", x: 245, y: 123)
-        symbol("square.on.square", x: 260, y: 123)
+        symbol(rightToLeft ? "chevron.right" : "chevron.left", x: leading(49, in: 274), y: 123)
+        symbol(rightToLeft ? "chevron.left" : "chevron.right", x: leading(63, in: 274), y: 123, color: .tertiaryLabelColor)
+        fill(leading(77, width: 137, in: 274), 115, 137, 16, radius: 8, color: .quaternaryLabelColor)
+        label(sample.details.header.host, x: leading(145, in: 274), y: 123, width: 124, size: 8)
+        symbol("square.and.arrow.up", x: leading(230, in: 274), y: 123)
+        symbol("plus", x: leading(245, in: 274), y: 123)
+        symbol("square.on.square", x: leading(260, in: 274), y: 123)
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.saveGState()
         NSRect(x: 0, y: 0, width: 274, height: 111).clip()

@@ -18,11 +18,16 @@ final class SettingsExamples {
     func screen() -> SettingsPreview {
         let timeline = PreviewTimeline(apps: apps, motion: motion, recording: recording)
         timeline.heightAnchor.constraint(equalToConstant: PreviewDesktop.size.height).isActive = true
-        return SettingsPreview(timeline)
+        let timelineTitle = strings(.init("Timeline", comment: "What VoiceOver calls the timeline at the bottom of the screen, whose value is the moment shown."))
+        let names = PreviewDesktop.Window.allCases.map { apps.name(for: $0.rawValue) }
+        return SettingsPreview(timeline, description: LocalizedText.facts([timelineTitle, names.formatted(.list(type: .and))]))
     }
 
+    static let gestureInstruction = LocalizedStringResource("Hold Control and Option while scrolling over any app.", comment: "Under Open with Scroll in Settings, Shortcuts. Control and Option are the two modifier keys to hold together.")
+
     func gesture() -> SettingsPreview {
-        SettingsPreview(ScrollGesturePreview(apps: apps, motion: motion, strings: strings, recording: recording))
+        let gesture = ScrollGesturePreview(apps: apps, motion: motion, strings: strings, recording: recording)
+        return SettingsPreview(gesture, description: strings(Self.gestureInstruction))
     }
 
     func windowText() -> SettingsPreview {
@@ -69,7 +74,7 @@ final class SettingsExamples {
 
     /// An ordinary collapsed banner. This never creates a notice or asks for permission.
     func notification() -> SettingsPreview {
-        let banner = AudioOffer.banner(for: "Safari")
+        let banner = AudioOffer.banner(for: apps.name(for: PreviewDesktop.Window.safari.rawValue))
         let image = icon(NSApp.applicationIconImage ?? NSImage(), side: 38)
         let text = column([label(banner.title, bold: true), label(banner.body)], spacing: 2)
         let row = NSStackView(views: [image, text])

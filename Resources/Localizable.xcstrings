@@ -132765,6 +132765,7 @@
     },
     "textPage.find" : {
       "comment" : "The help tag and VoiceOver label of the button on the page of a text shown in full that finds words in it (⌘F).",
+      "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
