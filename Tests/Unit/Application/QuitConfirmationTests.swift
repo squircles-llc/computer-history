@@ -29,8 +29,8 @@ import Testing
         // that cannot be told is not taken for the user.
         #expect(!QuitConfirmation.asks(about: Self.quitEvent(reason: nil)) { _ in .other })
         #expect(!QuitConfirmation.asks(about: Self.quitEvent(reason: nil)) { _ in .unknown })
-        // This test's own process is not the Dock.
-        #expect(!QuitConfirmation.asks(about: Self.quitEvent(reason: nil)))
+        // A quit with no known sender must proceed even when recording is enabled.
+        #expect(!QuitConfirmation.asks(about: Self.quitEvent(reason: nil), recordingIsEnabled: true))
         // The system's quits carry a reason, whoever sends them.
         for reason in [kAELogOut, kAEReallyLogOut, kAEShowRestartDialog, kAERestart, kAEShowShutdownDialog, kAEShutDown].map({ OSType($0) }) {
             #expect(!QuitConfirmation.asks(about: Self.quitEvent(reason: reason)) { _ in .dock })

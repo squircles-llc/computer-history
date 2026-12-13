@@ -7,6 +7,60 @@ import Testing
 /// the given permissions, takes its displays from the given screen, and hears the given
 /// announcements.
 @MainActor @Suite(.temporaryFolder) struct SystemSourcesTests {
+    /// The activity log can own the library even when the screen has never recorded.
+    /// Quitting must close it without waiting for an answer to a permission request.
+    @Test(.timeLimit(.minutes(1)), arguments: [PermissionState.refused, .notDecided])
+    func quittingWithoutScreenAccessClosesTheLibrary(initial: PermissionState) async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Quit-\(UUID())"))
+        let device = DeviceIdentity(identifier: "TEST", model: "Test1,1")
+        let library = try Library(location: location, device: device)
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "Quit-\(UUID())")))
+        let decisions = TestPermissions()
+        decisions[.screenRecording] = initial
+        let prompt = TestSuspension()
+        defer { prompt.release() }
+        var system = SystemSources.test()
+        system.permissions.state = { decisions[$0] }
+        system.permissions.ask = { permission in
+            guard permission == .screenRecording, initial == .notDecided else {
+                Issue.record("Unexpected permission request")
+                return
+            }
+            await prompt.suspendOnce()
+            decisions[permission] = .allowed
+        }
+        system.screen.displays = { _ in
+            Issue.record("Capture started without permission or after quitting")
+            return []
+        }
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        services.activity.start()
+        let start = services.capture.restart(after: .zero)
+        if initial == .refused {
+            await start.value
+            #expect(services.capture.state == .needsPermission)
+        } else {
+            try await prompt.waitForArrival(during: start)
+        }
+        await services.activity.settle()
+        #expect(services.recording.isLogging)
+
+        services.beginTermination()
+        await withTaskCancellationHandler {
+            await services.finishTermination()
+        } onCancel: {
+            prompt.release()
+        }
+        let reopened = try Library(location: location, device: device)
+        // Even a grant that arrives after the next launch cannot restart the old services.
+        prompt.release()
+        await start.value
+        if initial == .notDecided { #expect(services.permissions.isGranted(.screenRecording)) }
+        #expect(services.capture.state == .paused)
+        #expect(!services.recording.isLogging)
+        try await reopened.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func captureAsksOnlyTheMacItIsGiven() async throws {
         let directory = TemporaryFolder.current.appending(path: "SystemSourcesTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
