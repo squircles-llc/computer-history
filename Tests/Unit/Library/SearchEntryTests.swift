@@ -10,11 +10,11 @@ struct SearchEntryTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
     /// A library with one sealed chunk, ready for frames.
-    private func makeLibrary() async throws -> (library: Library, location: LibraryLocation) {
+    private func makeLibrary(frameCount: Int = 100) async throws -> (library: Library, location: LibraryLocation) {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "SearchEntryTests-\(UUID().uuidString)"))
         let library = try Library(location: location)
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
-        try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
+        try await library.sealChunk(id: 1, frameCount: frameCount, byteCount: 0)
         return (library, location)
     }
 
@@ -121,18 +121,26 @@ struct SearchEntryTests {
         try await record(1, in: library, minutes: 1, window: 1, text: "plover")
         try await library.commit()
         let database = try SQLiteDatabase(url: location.databaseURL)
-        try database.execute("CREATE TRIGGER refuse BEFORE DELETE ON passage BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        // Fail at COMMIT, after the caches and the entry removal count changed.
+        let prior = try await library.entryMarks()
+        try database.execute(
+            """
+            CREATE TABLE trap (chunkID INTEGER REFERENCES chunk(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER refuse AFTER DELETE ON passage BEGIN INSERT INTO trap (chunkID) VALUES (-1); END;
+            """
+        )
         try await library.setNoText(forFrame: 1)
         try await record(2, in: library, minutes: 2, window: 1, text: "lapwing")
         try await library.commit()
         #expect(try database.query("SELECT id FROM frame WHERE readingID IS NOT NULL") { $0.integer(0) } == [2])
         #expect(try await count("passage", of: library, at: location) == 3)
         #expect(try await library.pendingEntryRemoval() == nil)
-        // This time the cleanup succeeds but the containing transaction rolls back.
+        #expect(try await library.entryMarks().removalCount == prior.removalCount)
+        #expect(try await found("lapwing", in: library) == [2])
+        // A failed capture commit must not discard the previous cleanup request.
         try database.execute(
             """
             DROP TRIGGER refuse;
-            CREATE TABLE trap (chunkID INTEGER REFERENCES chunk(id) DEFERRABLE INITIALLY DEFERRED);
             CREATE TRIGGER poison AFTER INSERT ON frame WHEN new.id = 4 BEGIN INSERT INTO trap (chunkID) VALUES (-1); END;
             """
         )
@@ -141,6 +149,10 @@ struct SearchEntryTests {
         #expect(try database.query("SELECT COUNT(*) FROM frame") { $0.integer(0) } == [2])
         try await record(3, in: library, minutes: 3, window: 1, text: "egret")
         try await library.commit()
+        // A persistent fault should not be retried on every recording write.
+        #expect(try await count("passage", of: library, at: location) == 4)
+        #expect(try await found("lapwing", in: library) == [2])
+        await library.recoverReplacedText(atLaunch: false)
         #expect(try await count("passage", of: library, at: location) == 3)
         #expect(try await library.pendingEntryRemoval() != nil)
         #expect(try await found("lapwing", in: library) == [2])
@@ -173,6 +185,72 @@ struct SearchEntryTests {
         #expect(after.pictures?.identifiers == before.pictures?.identifiers)
         #expect(try await found("tern", in: library) == [1])
         #expect(try await found("egret", in: library).isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFailedCleanupSurvivesRestartUntilRecoverySucceeds() async throws {
+        let (library, location) = try await makeLibrary()
+        try await open(1, in: library, minutes: 0, title: "Birds")
+        try await record(1, in: library, minutes: 1, window: 1, text: "plover")
+        try await record(2, in: library, minutes: 2, window: 1, text: "lapwing")
+        try await record(3, in: library, minutes: 3, window: 1, text: "lapwing")
+        try await library.commit()
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        // Force an entire transaction rollback. Neither cleanup nor writing a
+        // recovery note may put the already recorded frames at risk.
+        try database.execute(
+            """
+            CREATE TRIGGER refuse BEFORE DELETE ON passage BEGIN SELECT RAISE(ROLLBACK, 'refused'); END;
+            CREATE TRIGGER unwritable BEFORE INSERT ON property WHEN NEW.name = 'orphanedRowsLeft'
+                BEGIN SELECT RAISE(ABORT, 'unwritable'); END;
+            """
+        )
+        try await library.setNoText(forFrame: 1)
+        try await library.setNoText(forFrame: 2)
+        try await record(4, in: library, minutes: 4, window: 1, text: "egret")
+        try await library.close()
+
+        // The first launch encounters the same fault. The next one must still retry.
+        let device: @Sendable () -> DeviceIdentity = { DeviceIdentity(identifier: "TEST", model: "Test1,1") }
+        let blocked = try await Library.open(at: { location }, device: device)
+        await blocked.recoverReplacedText(atLaunch: true)
+        #expect(try await count("frame", of: blocked, at: location) == 4)
+        #expect(try await count("passage", of: blocked, at: location) == 4)
+        try await blocked.close()
+        try database.execute("DROP TRIGGER refuse")
+
+        let recovered = try await Library.open(at: { location }, device: device)
+        await recovered.recoverReplacedText(atLaunch: true)
+        #expect(try await count("passage", of: recovered, at: location) == 3)
+        #expect(try await count("entry", of: recovered, at: location) == 3)
+        #expect(try await count("reading", of: recovered, at: location) == 3)
+        #expect(try await recovered.pendingEntryRemoval() != nil)
+        #expect(try await found("plover", in: recovered).isEmpty)
+        #expect(try await found("lapwing", in: recovered) == [3])
+        #expect(try await found("egret", in: recovered) == [4])
+        #expect(try database.query("PRAGMA foreign_key_check") { $0.text(0) }.isEmpty)
+        #expect(try database.query("PRAGMA integrity_check") { $0.text(0) } == ["ok"])
+        try await recovered.close()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func backgroundRecoveryFindsLateOrphansWithoutCommittingOpenCaptures() async throws {
+        let (library, location) = try await makeLibrary(frameCount: 522)
+        try await open(1, in: library, minutes: 0, title: "Birds")
+        for id: Int64 in 1...520 {
+            try await record(id, in: library, minutes: Double(id), window: 1, text: "tern \(id)")
+        }
+        try await library.commit()
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        // Simulate interruption after the replacement committed but before cleanup.
+        try database.execute("UPDATE frame SET readingID = NULL WHERE id = 520")
+        try await record(521, in: library, minutes: 521, window: 1, text: "egret")
+        await library.recoverReplacedText(atLaunch: true)
+        #expect(try database.query("SELECT COUNT(*) FROM frame") { $0.integer(0) } == [520])
+        try await library.commit()
+        #expect(try await count("reading", of: library, at: location) == 521)
+        #expect(try await count("entry", of: library, at: location) == 521)
+        #expect(try await found("egret", in: library) == [521])
+        #expect(try database.query("PRAGMA foreign_key_check") { $0.text(0) }.isEmpty)
+        try await library.close()
     }
 
     @Test(.timeLimit(.minutes(1))) func textReplacementLeavesAnInterruptedDeletionToRecovery() async throws {

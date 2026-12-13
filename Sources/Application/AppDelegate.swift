@@ -245,7 +245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         indexingTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.indexRecordedText() }
         }
-        indexRecordedText()
+        indexRecordedText(atLaunch: true)
         switch opening {
         case .link(let link): open(link)
         case .reopen: openForReopen()
@@ -282,8 +282,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Has the words and the meaning of text recorded since the last pass indexed, at
     /// background priority, as all indexing of what is recorded.
-    private func indexRecordedText() {
-        Task(priority: .background) { [library = services.library] in try? await library.indexWords() }
+    private func indexRecordedText(atLaunch: Bool = false) {
+        Task(priority: .background) { [library = services.library] in
+            await library.recoverReplacedText(atLaunch: atLaunch)
+            try? await library.indexWords()
+        }
         Task(priority: .background) { [index = services.semanticIndex] in await index.indexRecent() }
     }
 

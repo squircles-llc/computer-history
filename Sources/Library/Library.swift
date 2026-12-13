@@ -53,6 +53,9 @@ actor Library {
     /// Possible orphans only. Recheck references at commit in case the same text
     /// was used again, an edit rolled back, or a recording was removed meanwhile.
     private var replacedReadings = Set<Int64>()
+    /// After a failure let background indexing retry, without accumulating IDs
+    /// or trying the same failing deletion on each recording commit.
+    private var needsTextRecovery = false
     private let logger = Logger(subsystem: "Library", category: "Library")
     /// How long after its first change a transaction of gathered changes is committed; `nil`
     /// to leave every commit to the caller of `commit()`.
@@ -2035,10 +2038,8 @@ actor Library {
             return
         }
         do {
-            let cleaned = try deleteReplacedText()
             try keepUp()
             try database.run("COMMIT")
-            if cleaned { replacedReadings.removeAll() }
             finishActivityCommit(.committed)
         } catch {
             finishActivityCommit(.rolledBack)
@@ -2048,6 +2049,7 @@ actor Library {
             try? reconcilePictureVectors()
             throw error
         }
+        deleteReplacedText()
         if checkpointIfDue && database.logPageCount >= Self.checkpointPageCount {
             // COMMIT has already succeeded. A maintenance failure cannot roll it back.
             do { try database.checkpoint() }
@@ -2443,7 +2445,7 @@ actor Library {
             // A frame read is no longer counted as tried.
             "UPDATE frame SET readingID = ?, textState = ?, textTries = 0 WHERE id = ?", readingID, TextState.read.rawValue, frameID
         )
-        if let former, former != readingID { replacedReadings.insert(former) }
+        if !needsTextRecovery, let former, former != readingID { replacedReadings.insert(former) }
     }
 
     /// Notes that a frame was read and has no text: text it showed before goes.
@@ -2480,23 +2482,52 @@ actor Library {
         "(SELECT relativePath FROM chunk WHERE chunk.id = frame.chunkID) = \(path)"
     }
 
-    /// Remove detached readings before packing and committing the same changes.
-    /// Batch the work so adjacent replacements rewrite a compressed block once.
-    /// A cleanup failure must not discard unrelated captures in this transaction.
-    private func deleteReplacedText() throws -> Bool {
-        guard !replacedReadings.isEmpty else { return false }
-        try database.run("SAVEPOINT replacements")
+    /// Cleanup can run out of disk space and roll back even an outer transaction.
+    /// Commit captures first, then remove the values they replaced.
+    private func deleteReplacedText() {
+        guard !replacedReadings.isEmpty else { return }
+        let removalsBeforeCleanup = entryRemovalCount
+        defer { replacedReadings.removeAll() }
         do {
-            try deleteOrphanedText(replacing: replacedReadings)
-            try database.run("RELEASE replacements")
-            return true
+            try database.transaction { try deleteOrphanedText(replacing: replacedReadings) }
         } catch {
+            needsTextRecovery = true
+            entryRemovalCount = removalsBeforeCleanup
             forgetStoredRows()
-            guard !database.isAutocommit else { throw error }
-            try database.run("ROLLBACK TO replacements")
-            try database.run("RELEASE replacements")
             logger.fault("Could not delete replaced text: \(String(describing: error))")
-            return false
+        }
+    }
+
+    /// A quit between the capture and cleanup commits leaves the former readings
+    /// themselves as the record of work to retry. Check a page of IDs at a time in
+    /// the first background indexing pass. Deletion checks the references again.
+    func recoverReplacedText(atLaunch: Bool) async {
+        guard !isClosed, atLaunch || needsTextRecovery else { return }
+        needsTextRecovery = false
+        do {
+            let last = try database.query("SELECT MAX(id) FROM reading") { $0.integer(0) }.first ?? 0
+            var cursor: Int64 = 0
+            while !isClosed, !needsTextRecovery, cursor < last {
+                if Task.isCancelled {
+                    needsTextRecovery = true
+                    return
+                }
+                // Page by row count so even a large gap in identifiers costs one seek.
+                let end = try database.query(
+                    "SELECT id FROM reading WHERE id > ? AND id <= ? ORDER BY id LIMIT 1 OFFSET 511", [cursor, last]
+                ) { $0.integer(0) }.first ?? last
+                let detached = try database.query(
+                    "SELECT id FROM reading WHERE id > ? AND id <= ? AND \(Self.detachedReading)", [cursor, end]
+                ) { $0.integer(0) }
+                replacedReadings.formUnion(detached)
+                // An open capture transaction does this itself after commit.
+                if database.isAutocommit { deleteReplacedText() }
+                cursor = end
+                await Task.yield()
+            }
+        } catch {
+            needsTextRecovery = true
+            logger.error("Could not check for replaced text: \(String(describing: error))")
         }
     }
 
@@ -7039,6 +7070,20 @@ actor Library {
         return (readings, Self.jsonArray(titles + uses.compactMap(\.entry)), Self.jsonArray(uses.map(\.passage)))
     }
 
+    // json_extract has no column affinity. Unary + on the other operand
+    // lets SQLite seek the integer key in the span_reading expression index.
+    private static func noSpan(_ key: String) -> String {
+        "NOT EXISTS (SELECT 1 FROM span WHERE json_extract(value, '$.reading') = +\(key))"
+    }
+
+    // Window descriptions are reached through the detached children of each
+    // document and checked again after the last child goes.
+    private static let detachedReading = """
+        source != '\(TextReading.Source.window.rawValue)'
+        AND NOT EXISTS (SELECT 1 FROM frame WHERE frame.readingID = reading.id)
+        AND \(noSpan("reading.id"))
+        """
+
     /// A reading goes when no frame and no span names it. A description stays
     /// while a reading stands in its document. An entry goes with the last use
     /// of its passage in that document, a passage with its last use anywhere.
@@ -7049,19 +7094,9 @@ actor Library {
         // Keep the two statement shapes separate. An OR with a null parameter
         // would cause SQLite to scan the table even for a single replacement.
         let scope = keys == nil ? "?1 IS NULL" : "id IN (SELECT value FROM json_each(?1))"
-        // json_extract has no column affinity. Unary + on the other operand
-        // lets SQLite seek the integer key in the span_reading expression index.
-        func noSpan(_ key: String) -> String {
-            "NOT EXISTS (SELECT 1 FROM span WHERE json_extract(value, '$.reading') = +\(key))"
-        }
         let readings = try database.query(
-            """
-            DELETE FROM reading WHERE \(scope) AND source != ?2
-                AND NOT EXISTS (SELECT 1 FROM frame WHERE frame.readingID = reading.id)
-                AND \(noSpan("reading.id"))
-            RETURNING id
-            """,
-            [keys?.readings, TextReading.Source.window.rawValue], map: { $0.integer(0) }
+            "DELETE FROM reading WHERE \(scope) AND \(Self.detachedReading) RETURNING id",
+            [keys?.readings], map: { $0.integer(0) }
         )
         try blocks.removeValues(of: .readingLayout, rows: readings)
         // Remove entries before their descriptions so that the count includes
@@ -7069,7 +7104,7 @@ actor Library {
         try database.run(
             """
             DELETE FROM entry WHERE \(scope) AND (
-                (passageID IS NULL AND \(noSpan("entry.descriptionID"))) OR
+                (passageID IS NULL AND \(Self.noSpan("entry.descriptionID"))) OR
                 (passageID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM main.entryUse WHERE entryID = entry.id)
                     AND NOT EXISTS (SELECT 1 FROM temp.recentEntryUse WHERE entryID = entry.id))
             )
@@ -7078,7 +7113,7 @@ actor Library {
         let entriesRemoved = database.changedRowCount > 0
         try database.run(
             """
-            DELETE FROM reading WHERE \(scope) AND source = ?2 AND \(noSpan("reading.id"))
+            DELETE FROM reading WHERE \(scope) AND source = ?2 AND \(Self.noSpan("reading.id"))
                 AND NOT EXISTS (SELECT 1 FROM frame WHERE frame.readingID = reading.id)
                 AND NOT EXISTS (SELECT 1 FROM reading AS child WHERE child.descriptionID = reading.id)
             """, keys?.readings, TextReading.Source.window.rawValue
