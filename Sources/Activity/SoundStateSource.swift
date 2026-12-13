@@ -16,7 +16,7 @@ nonisolated enum SoundStateSource {
     }
 
     private struct Unavailable: Encodable {
-        let reason: String
+        let reason: String?
     }
 
     /// The kinds that sound capture announces a change of.
@@ -35,12 +35,14 @@ nonisolated enum SoundStateSource {
                 kind: SpanRecord.unavailableKind, identifier: Permission.microphone.identifier, value: Unavailable(reason: "excludedApp"), began: since
             ))
         } else if status.microphones.isEmpty {
-            let reason = status.microphonePermission == .allowed ? "noInputDevice" : "permissionMissing"
+            let reason = status.microphonePermission == .allowed ? "noInputDevice" :
+                status.microphonePermission == .unknown ? nil : "permissionMissing"
             readings.append(StateReading(kind: SpanRecord.unavailableKind, identifier: Permission.microphone.identifier, value: Unavailable(reason: reason)))
         }
         if status.systemSoundPermission != .allowed {
             readings.append(StateReading(
-                kind: SpanRecord.unavailableKind, identifier: Permission.systemAudio.identifier, value: Unavailable(reason: "permissionMissing")
+                kind: SpanRecord.unavailableKind, identifier: Permission.systemAudio.identifier,
+                value: Unavailable(reason: status.systemSoundPermission == .unknown ? nil : "permissionMissing")
             ))
         }
         return readings

@@ -69,7 +69,7 @@ final class ActivityController {
         recorder = ActivityRecorder(
             library: library,
             sources: [session, windows, nowPlaying] + sources.others + [
-                PermissionStateSource(isGranted: permissions.states.isGranted), CaptureStateSource(state: captureState),
+                PermissionStateSource(state: permissions.states.state(of:)), CaptureStateSource(state: captureState),
             ],
             counterparts: sources.counterparts, clock: clock, displaysAreAsleep: displaysAreAsleep,
             onRead: { [readings] in readings.send($0) },

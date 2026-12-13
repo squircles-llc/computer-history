@@ -3,7 +3,9 @@ import os
 import Synchronization
 
 extension Notification.Name {
-    /// Posted by `PermissionMonitor` when a permission was given or taken away.
+    /// A preflight is taking longer than expected or can be checked again.
+    static let permissionCheckDidChange = Notification.Name("PermissionMonitor.permissionCheckDidChange")
+    /// Posted when the app learns of a permission decision or it changes.
     static let permissionsDidChange = Notification.Name("PermissionMonitor.permissionsDidChange")
 }
 
@@ -17,7 +19,7 @@ nonisolated final class PermissionStates: Sendable {
     }
 
     func state(of permission: Permission) -> PermissionState {
-        states.withLock { $0[permission] ?? .notDecided }
+        states.withLock { $0[permission] ?? .unknown }
     }
 
     func isGranted(_ permission: Permission) -> Bool {
@@ -38,47 +40,77 @@ nonisolated final class PermissionStates: Sendable {
 private final class PermissionPreflight {
     private let system: PermissionSystem
     private let limit: TimeLimit.Bound
-    private var running: Set<Permission> = []
-    private var waits: [Permission: Task<PermissionState?, Never>] = [:]
+    private enum Call {
+        case reading(Task<PermissionState, Never>)
+        case overdue
+    }
+
+    private var calls: [Permission: Call] = [:]
     private let logger = Logger(subsystem: "Permissions", category: "Preflight")
+    var onTimeout: (() -> Void)?
+    var onReturn: ((Permission) -> Void)?
 
     init(system: PermissionSystem, limit: TimeLimit.Bound) {
         self.system = system
         self.limit = limit
     }
 
-    func read(_ permissions: [Permission] = Permission.allCases) async -> [Permission: PermissionState] {
-        // A click that arrived during another check needs an answer taken
-        // after the click. Concurrent waiters can then share that new check.
-        let earlier = permissions.compactMap { waits[$0] }
+    func isOverdue(_ permission: Permission) -> Bool {
+        if case .overdue = calls[permission] { return true }
+        return false
+    }
+
+    func read(_ permissions: [Permission]) async -> [Permission: PermissionState] {
+        // A click needs an answer taken after the click. Concurrent waiters
+        // can share the next check, but never a call already past its deadline.
+        let earlier = permissions.compactMap { permission -> Task<PermissionState, Never>? in
+            if case .reading(let task) = calls[permission] { return task }
+            return nil
+        }
         for pending in earlier { _ = await pending.value }
-        let tasks = permissions.map { permission in (permission, check(permission)) }
+        let tasks = permissions.map { ($0, check($0)) }
         var answers: [Permission: PermissionState] = [:]
         for (permission, task) in tasks { answers[permission] = await task.value }
         return answers
     }
 
-    private func check(_ permission: Permission) -> Task<PermissionState?, Never> {
-        if let wait = waits[permission] { return wait }
-        guard !running.contains(permission) else { return Task { nil } }
-        let wait = Task<PermissionState?, Never> {
-            defer { waits[permission] = nil }
-            do {
-                return try await limit.run { [self] in try await readSystem(permission) }
-            } catch {
-                logger.error("Permission service did not answer for \(permission.identifier, privacy: .public)")
-                return nil
+    private func check(_ permission: Permission) -> Task<PermissionState, Never> {
+        switch calls[permission] {
+        case .reading(let task): return task
+        case .overdue: return Task { .unknown }
+        case nil: break
+        }
+        let task = Task<PermissionState, Never> {
+            await withCheckedContinuation { answer in
+                Task { await self.readSystem(permission, answering: answer) }
             }
         }
-        waits[permission] = wait
-        return wait
+        calls[permission] = .reading(task)
+        return task
     }
 
-    private func readSystem(_ permission: Permission) async throws -> PermissionState {
-        try Task.checkCancellation()
-        running.insert(permission)
-        defer { running.remove(permission) }
-        return await system.state(permission)
+    /// Start the call and decide which result arrived first on the same actor.
+    /// Waiting to reach this actor does not count against the service. The
+    /// system itself runs the blocking parts of a read on its own queue.
+    private func readSystem(_ permission: Permission, answering answer: CheckedContinuation<PermissionState, Never>) async {
+        let deadline = Task {
+            do { try await limit.clock.sleep(for: limit.duration) } catch { return }
+            guard !Task.isCancelled else { return }
+            calls[permission] = .overdue
+            logger.error("Still waiting for the permission service to answer for \(permission.identifier, privacy: .public)")
+            answer.resume(returning: .unknown)
+            onTimeout?()
+        }
+        let state = await system.state(permission)
+        deadline.cancel()
+        if case .overdue = calls.removeValue(forKey: permission) {
+            // A delayed answer may already be stale. Ask again, without repeating
+            // the click or the prompt that was waiting for the first answer.
+            logger.notice("Permission service responding again for \(permission.identifier, privacy: .public)")
+            onReturn?(permission)
+        } else {
+            answer.resume(returning: state)
+        }
     }
 }
 
@@ -102,7 +134,6 @@ final class PermissionMonitor {
     private(set) var missing: Set<Permission>
     private let system: PermissionSystem
     private let preflight: PermissionPreflight
-    private var unavailable: Set<Permission> = []
     private var checks: [Int: Task<Void, Never>] = [:]
     private var nextCheck = 0
     private var published: [Permission: Int] = [:]
@@ -125,15 +156,31 @@ final class PermissionMonitor {
         self.system = system
         let preflight = PermissionPreflight(system: system, limit: limit)
         self.preflight = preflight
-        let asked = await preflight.read()
-        states = PermissionStates(asked)
-        unavailable = Set(Permission.allCases).subtracting(asked.keys)
-        missing = Set(Permission.allCases.filter { asked[$0]?.isGranted != true })
+        states = PermissionStates([:])
+        missing = []
+        preflight.onTimeout = { [weak self] in self?.announceCheck() }
+        preflight.onReturn = { [weak self] permission in
+            guard let self else { return }
+            let check = check(permission)
+            Task { [weak self] in
+                await check.value
+                self?.announceCheck()
+            }
+        }
+        await check().value
         schedule()
         observe(.default, NSApplication.didBecomeActiveNotification) { $0.check() }
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             observe(workspace, name) { $0.settingsMayHaveOpenedOrClosed() }
         }
+    }
+
+    private func announceCheck() {
+        NotificationCenter.default.post(name: .permissionCheckDidChange, object: self)
+    }
+
+    func isChecking(_ permission: Permission) -> Bool {
+        preflight.isOverdue(permission) || state(of: permission) == .unknown
     }
 
     isolated deinit {
@@ -156,8 +203,7 @@ final class PermissionMonitor {
     @discardableResult
     func ask(_ permission: Permission) async -> PermissionState {
         if let request = requests[permission] { return await request.value }
-        await check(permission).value
-        guard !unavailable.contains(permission) else { return .notDecided }
+        guard await hasFreshAnswer(permission) else { return state(of: permission) }
         return await promptIfNeeded(permission)
     }
 
@@ -177,14 +223,19 @@ final class PermissionMonitor {
 
     /// The system may have stopped offering a request since the row was drawn.
     func allow(_ permission: Permission) async {
-        await check(permission).value
-        guard !unavailable.contains(permission) else { return }
+        guard await hasFreshAnswer(permission) else { return }
         for step in permission.steps(in: state(of: permission)) {
             switch step {
             case .ask: _ = await promptIfNeeded(permission)
             case .openSettings: system.openSettings(permission)
             }
         }
+    }
+
+    private func hasFreshAnswer(_ permission: Permission) async -> Bool {
+        var answered = false
+        await check(permissions: [permission]) { answered = true }.value
+        return answered
     }
 
     /// A source's action waits only on the permissions it needs. A slower check that
@@ -203,21 +254,16 @@ final class PermissionMonitor {
             var updated = Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, state(of: $0)) })
             for permission in permissions where number > published[permission, default: 0] {
                 published[permission] = number
-                if let answer = asked[permission] {
-                    updated[permission] = answer
-                    unavailable.remove(permission)
-                } else {
-                    // Do not act on a stale grant, open Settings or show a request.
-                    unavailable.insert(permission)
-                    updated[permission] = .notDecided
-                }
+                // A timeout says nothing about an existing decision. It cannot
+                // withdraw a grant, grant access or cause a new request.
+                if let answer = asked[permission], answer != .unknown { updated[permission] = answer }
             }
             if states.set(updated) {
-                missing = Set(updated.filter { !$0.value.isGranted }.keys)
+                missing = Set(updated.filter { $0.value != .unknown && !$0.value.isGranted }.keys)
                 NotificationCenter.default.post(name: .permissionsDidChange, object: self)
             }
             checks[number] = nil
-            if asked.count == permissions.count, unavailable.isDisjoint(with: permissions) { action() }
+            if permissions.allSatisfy({ asked[$0] != .unknown && !isChecking($0) }) { action() }
         }
         checks[number] = task
         return task

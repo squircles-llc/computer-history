@@ -12,7 +12,7 @@ import Testing
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "SystemSourcesTests-\(UUID().uuidString)")))
         let decisions = TestPermissions()
-        decisions[.screenRecording] = .notDecided
+        decisions[.screenRecording] = .unknown
         var requestCount = 0
         let listCount = Mutex(0)
         let areDisplaysAsleep = Mutex(false)
@@ -34,8 +34,15 @@ import Testing
             while services.capture.state != expected { try await Task.sleep(for: .milliseconds(10)) }
         }
 
+        // While the answer is unknown there is no recording, prompt or claim of refusal.
+        try await state(.checkingPermission) { services.capture.restart(after: .zero) }
+        #expect(requestCount == 0)
+        #expect(listCount.withLock { $0 } == 0)
+        #expect(RecordingNotice.Reason(isRecordingEnabled: true, state: services.capture.state) == nil)
+
         // Not allowed: the user is asked through the given permissions, and no display is listed.
-        try await state(.needsPermission) { services.capture.restart(after: .zero) }
+        decisions[.screenRecording] = .notDecided
+        try await state(.needsPermission) { services.permissions.check() }
         #expect(requestCount == 1)
         #expect(listCount.withLock { $0 } == 0)
 

@@ -35631,7 +35631,7 @@
       }
     },
     "Checking…" : {
-      "comment" : "In Settings, while the app counts what is still to be prepared for search.",
+      "comment" : "While waiting for a permission or checking the progress of search preparation.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

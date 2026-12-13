@@ -16,6 +16,8 @@ final class CaptureController {
         /// rest records.
         case turnedOff
         case capturing
+        /// No permission decision has arrived yet. The user has nothing to respond to.
+        case checkingPermission
         /// Capture is wanted but macOS has not granted screen recording access.
         case needsPermission
         /// Capture is wanted and allowed, but it could not start. It is tried again.
@@ -260,8 +262,12 @@ final class CaptureController {
     }
 
     private func permissionsDidChange() {
-        let isGranted = permissions.isGranted(.screenRecording)
-        if (state == .needsPermission) == isGranted, state != .paused, state != .turnedOff { restart(after: .zero) }
+        guard state != .paused, state != .turnedOff else { return }
+        let answer = permissions.state(of: .screenRecording)
+        guard answer != .unknown else { return }
+        if state == .checkingPermission || (state == .needsPermission) == answer.isGranted {
+            restart(after: .zero)
+        }
     }
 
     /// Frames stopped being stored, or are stored again, while images are taken.
@@ -285,7 +291,11 @@ final class CaptureController {
             // Asking can itself announce a changed permission and cause a new restart.
             let permission = await permissions.ask(.screenRecording)
             guard recorder.isCurrent(round) else { return }
-            stopped = permission == .allowed ? nil : .needsPermission
+            stopped = switch permission {
+            case .allowed, .limited: nil
+            case .unknown: .checkingPermission
+            case .refused, .notDecided: .needsPermission
+            }
         }
         if let stopped {
             await recorder.stop(in: round)

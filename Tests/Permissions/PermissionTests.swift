@@ -26,7 +26,9 @@ import UserNotifications
         try await held.waitForArrival(during: launch)
         await clock.advance(by: .seconds(1))
         let monitor = await launch.value
-        #expect(!monitor.isGranted(.notifications))
+        #expect(monitor.state(of: .notifications) == .unknown)
+        #expect(!monitor.missing.contains(.notifications))
+        #expect(Permission.notifications.steps(in: .unknown).isEmpty)
         for _ in 0..<5 {
             monitor.checkIfIdle()
             await monitor.settle()
@@ -49,8 +51,8 @@ import UserNotifications
             calls += 1
             if calls == 2 {
                 await held.suspendOnce()
-                finished.continuation.yield()
             }
+            if calls == 3 { finished.continuation.yield() }
             return calls > 2 ? .refused : .allowed
         }
         system.ask = { _ in actions += 1 }
@@ -60,15 +62,17 @@ import UserNotifications
         try await held.waitForArrival(during: click)
         await clock.advance(by: .seconds(1))
         await click.value
-        #expect(!monitor.isGranted(.microphone))
+        #expect(monitor.isGranted(.microphone))
+        #expect(monitor.isChecking(.microphone))
         await monitor.allow(.microphone)
         _ = await monitor.ask(.microphone)
         #expect(calls == 2 && actions == 0)
         held.release()
         var iterator = finished.stream.makeAsyncIterator()
         _ = await iterator.next()
-        #expect(!monitor.isGranted(.microphone))
-        await monitor.check(.microphone).value
+        await monitor.settle()
+        #expect(calls == 3 && actions == 0)
+        #expect(!monitor.isChecking(.microphone))
         #expect(monitor.state(of: .microphone) == .refused)
     }
 
@@ -219,8 +223,16 @@ import UserNotifications
         }
     }
 
+    @Test(.timeLimit(.minutes(1))) func anUnansweredCheckIsNotLoggedAsARefusal() async {
+        let activity = await PermissionStateSource { _ in .unknown }.read()
+        let sound = SoundStateSource.readings(for: SoundCaptureStatus(isOn: true, microphonePermission: .unknown, systemSoundPermission: .unknown))
+        let readings = activity + sound
+        #expect(Set(readings.compactMap(\.identifier)) == Set(Permission.allCases.filter(\.isForRecording).map(\.identifier)))
+        #expect(readings.allSatisfy { $0.kind == SpanRecord.unavailableKind && $0.value == "{}" })
+    }
+
     @Test(.timeLimit(.minutes(1))) func theLogNamesWhatIsMissing() async {
-        let missing = Set(await PermissionStateSource { $0 == .screenRecording }.read().map(\.identifier))
+        let missing = Set(await PermissionStateSource { $0 == .screenRecording ? .allowed : .refused }.read().map(\.identifier))
         // The permissions for sound are the sound source's to report, with its reasons.
         #expect(missing == [Permission.accessibility.identifier])
         #expect(Permission.screenRecording.identifier == "screen" && Permission.accessibility.identifier == "accessibility")

@@ -111,6 +111,6 @@ nonisolated struct SearchReadiness: Equatable {
     }
 
     private static var needsModelText: String { String(localized: "Model Not Downloaded", comment: "In Settings, Search: the status when a model needed for search is missing.") }
-    private static var checkingText: String { String(localized: "Checking…", comment: "In Settings, while the app counts what is still to be prepared for search.") }
+    private static var checkingText: String { String(localized: "Checking…", comment: "While waiting for a permission or checking the progress of search preparation.") }
     private static var upToDateText: String { String(localized: "Up to Date", comment: "In Settings, Search: the state of one kind of the work that prepares recordings for search, when nothing of it is left to do.") }
 }

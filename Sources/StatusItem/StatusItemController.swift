@@ -150,6 +150,7 @@ final class StatusItemController: NSObject {
             // Capture is starting, or still stopping from before the switches were turned on.
             case .paused, .turnedOff: notRecording
             case .displaysAsleep: not(displaysAsleep)
+            case .checkingPermission: not(checkingSubtitle)
             case .needsPermission: needs(.screenRecording)
             case .couldNotStart: not(String(localized: "Can’t Record the Screen", comment: "Under Screen in the app's menu: recording the screen could not start, and is tried again."))
             case .couldNotSave(.diskFull): not(String(localized: "Not Enough Storage", comment: "Under Screen in the app's menu: the pictures of the screen cannot be saved because the disk is full."))
@@ -172,6 +173,10 @@ final class StatusItemController: NSObject {
         case .reportedActivity:
             return isAllowed(.fullDiskAccess) ? on : needs(.fullDiskAccess)
         }
+    }
+
+    private static var checkingSubtitle: String {
+        String(localized: "Checking…", comment: "While waiting for a permission or checking the progress of search preparation.")
     }
 
     private static var needsPermissionSubtitle: String {
@@ -220,7 +225,8 @@ final class StatusItemController: NSObject {
         // What is recorded, and what keeps something from being recorded.
         let announcers: [(Notification.Name, AnyObject)] = [
             (.captureStateDidChange, services.capture), (.soundStatusDidChange, services.audio), (.activityLogDidChange, services.activity),
-            (.permissionsDidChange, services.permissions), (.preferencesDidChange, services.preferences),
+            (.permissionsDidChange, services.permissions), (.permissionCheckDidChange, services.permissions),
+            (.preferencesDidChange, services.preferences),
         ]
         for (name, announcer) in announcers {
             NotificationCenter.default.addObserver(forName: name, object: announcer, queue: .main) { [weak self] _ in
@@ -281,8 +287,13 @@ final class StatusItemController: NSObject {
                 canReadNowPlaying: services.activity.canReadNowPlaying
             )
             }
-            sourceStatuses[source] = status
-            row.update(isOn: isOn(source), status: status)
+            let checking = preferences.isRecordingEnabled && source.permissions.contains(where: permissions.isChecking)
+            let shown = checking ? SourceStatus(
+                isRecording: status.isRecording,
+                text: Self.checkingSubtitle
+            ) : status
+            sourceStatuses[source] = shown
+            row.update(isOn: isOn(source), status: shown)
         }
 
         // The items under them are replaced only when they differ, and never while the menu is

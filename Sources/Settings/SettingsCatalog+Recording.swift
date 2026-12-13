@@ -75,6 +75,7 @@ extension SettingsCatalog {
             keywords: permissionKeywords(permission),
             control: .state {
                 switch monitor.state(of: permission) {
+                case .unknown: return SettingsPage.State(value: s(.init("Checking…", comment: "While waiting for a permission or checking the progress of search preparation.")))
                 case .allowed:
                     return SettingsPage.State(value: s(.init("Allowed", comment: "In Settings: beside a permission’s name, when the user has given it.")))
                 case .limited:

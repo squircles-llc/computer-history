@@ -7,6 +7,8 @@ import UserNotifications
 
 /// Whether the user lets the app have a permission.
 nonisolated enum PermissionState: String, Sendable, Codable {
+    /// No answer has arrived from the permission service yet.
+    case unknown
     case allowed
     /// Allowed, but the user gets less of it than the app asks for: notifications that are
     /// delivered and not shown on the desktop.
@@ -219,6 +221,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// system logs that it chose not to show it, and puts the app in no list), so the list
     /// is opened as well.
     func steps(in state: PermissionState) -> [Step] {
+        guard state != .unknown else { return [] }
         guard state == .notDecided, self != .fullDiskAccess else { return [.openSettings] }
         return self == .accessibility ? [.ask, .openSettings] : [.ask]
     }

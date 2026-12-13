@@ -11,16 +11,22 @@ import Foundation
 /// them.
 nonisolated struct PermissionStateSource: StateSource {
     private struct Value: Encodable {
-        let reason = "permissionMissing"
+        let reason: String?
     }
 
     /// Whether a permission is given, as the monitor last asked.
-    let isGranted: @Sendable (Permission) -> Bool
+    let state: @Sendable (Permission) -> PermissionState
     let kinds: Set<String> = [SpanRecord.unavailableKind]
 
     func read() async -> [StateReading] {
-        Permission.allCases.filter { !$0.isForSound && $0.isForRecording && !isGranted($0) }.map {
-            StateReading(kind: SpanRecord.unavailableKind, identifier: $0.identifier, value: Value())
+        Permission.allCases.compactMap { permission in
+            guard !permission.isForSound, permission.isForRecording else { return nil }
+            let answer = state(permission)
+            guard !answer.isGranted else { return nil }
+            return StateReading(
+                kind: SpanRecord.unavailableKind, identifier: permission.identifier,
+                value: Value(reason: answer == .unknown ? nil : "permissionMissing")
+            )
         }
     }
 }
