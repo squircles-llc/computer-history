@@ -46,6 +46,75 @@ struct SearchEntryTests {
         return try SQLiteDatabase(url: location.databaseURL).query("SELECT COUNT(*) FROM \(table)") { $0.integer(0) }.first ?? -1
     }
 
+    @Test(.timeLimit(.minutes(1))) func replacingTextPreservesSharedReadingsUntilTheirLastFrameChanges() async throws {
+        let (library, location) = try await makeLibrary()
+        try await open(1, in: library, minutes: 0, title: "Field Notes")
+        try await record(1, in: library, minutes: 1, window: 1, text: "albatross")
+        try await record(2, in: library, minutes: 2, window: 1, text: "albatross")
+        let replacement = TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "sandpiper")])
+        try await library.setReading(replacement, forFrame: 1)
+        try await library.deleteReplacedText()
+        #expect(try await found("albatross", in: library) == [2])
+        #expect(try await found("sandpiper", in: library) == [1])
+        #expect(try await count("entry WHERE passageID IS NOT NULL", of: library, at: location) == 2)
+
+        try await library.setNoText(forFrame: 2)
+        try await library.deleteReplacedText()
+        #expect(try await library.pendingEntryRemoval() != nil)
+        #expect(try await count("entry WHERE passageID IS NOT NULL", of: library, at: location) == 1)
+        #expect(try await found("albatross", in: library).isEmpty)
+        #expect(try await found("sandpiper", in: library) == [1])
+        // Storing the old words again has to work after the hash indexes lost them.
+        try await record(3, in: library, minutes: 3, window: 1, text: "albatross")
+        #expect(try await found("albatross", in: library) == [3])
+        try await library.commit()
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        #expect(try database.query("PRAGMA integrity_check") { $0.text(0) } == ["ok"])
+        #expect(try database.query("PRAGMA foreign_key_check") { $0.text(0) }.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func textReplacementLeavesAnInterruptedDeletionToRecovery() async throws {
+        let (library, location) = try await makeLibrary()
+        try await open(1, in: library, minutes: 0, app: "com.example.Editor", title: "Journal")
+        try await record(1, in: library, minutes: 1, window: 1, text: "Voyage")
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        for value in [#"{"bundleID":"com.example.Calendar"}"#, #"{"bundleID":null}"#, #"{"bundleID":""}"#, "{}"] {
+            try await library.insert(EventRecord(
+                kind: "event", deviceID: device, date: date(1), identifier: nil, value: value, source: "Tests"
+            ))
+        }
+        #expect(try await library.applicationIdentifiers() == ["com.example.Calendar", "com.example.Editor"])
+        try await library.commit()
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        // Simulate records deleted just before shutdown, with their cleanup still pending.
+        try database.execute(
+            """
+            INSERT INTO application(bundleID, icon, red, green, blue) VALUES
+                ('com.example.editor', X'01', 0, 0, 0),
+                ('com.example.calendar', X'02', 0, 0, 0),
+                ('com.example.removed', X'03', 0, 0, 0);
+            INSERT INTO storeApplication(bundleID, storefront, askedDate, expiryDate)
+                SELECT bundleID, 'us', 1, 2 FROM application;
+            INSERT INTO artwork(name, data) VALUES ('unused', X'01');
+            INSERT OR REPLACE INTO property(name, value) VALUES ('orphanedRowsLeft', '1');
+            """
+        )
+        try await library.setNoText(forFrame: 1)
+        try await library.deleteReplacedText()
+        #expect(try await library.applicationAppearances().count == 3)
+        #expect(try await library.storeApplications().count == 3)
+        #expect(try database.query("SELECT name FROM artwork") { $0.text(0) } == ["unused"])
+        #expect(try await found("voyage", in: library).isEmpty)
+
+        try await library.deleteOrphanedRowsIfNoted()
+        let kept = ["com.example.calendar", "com.example.editor"]
+        #expect(try await library.applicationAppearances().keys.sorted() == kept)
+        #expect(try await library.storeApplications().keys.sorted() == kept)
+        #expect(try database.query("SELECT name FROM artwork") { $0.text(0) }.isEmpty)
+        #expect(try database.query("SELECT name FROM property WHERE name = 'orphanedRowsLeft'") { $0.text(0) }.isEmpty)
+        #expect(try database.query("PRAGMA integrity_check") { $0.text(0) } == ["ok"])
+    }
+
     /// A word of the title and a word of a paragraph together find the frame that shows the
     /// paragraph, which is not the last frame of the window.
     @Test(.timeLimit(.minutes(1))) func aWordOfTheTitleAndAWordOfAParagraphFindTheFrameThatShowsTheParagraph() async throws {

@@ -2458,7 +2458,8 @@ actor Library {
     /// reading (0.3 s for a library of 50,000 frames), so it is not done for each frame.
     func deleteReplacedText() throws {
         guard hasReplacedText else { return }
-        try change(commit: .atOnce) { _ = try deleteOrphanedRows() }
+        // Replacing a reading cannot remove a record of an app or a picture.
+        try change(commit: .atOnce) { try deleteOrphanedText() }
         hasReplacedText = false
     }
 
@@ -3131,26 +3132,30 @@ actor Library {
         return frames
     }
 
+    /// Step from one bundle identifier to the next through the index on spans
+    /// or events. The work grows with the number of apps. Match case only
+    /// after this walk, so the expression still matches the index.
+    private static func recordedApplications(in table: String) -> String {
+        """
+        WITH RECURSIVE recorded(bundleID) AS (
+            SELECT MIN(json_extract(value, '$.bundleID')) FROM \(table)
+            UNION ALL
+            SELECT (
+                SELECT MIN(json_extract(value, '$.bundleID')) FROM \(table)
+                WHERE json_extract(value, '$.bundleID') > recorded.bundleID
+            ) FROM recorded WHERE bundleID IS NOT NULL
+        )
+        SELECT bundleID FROM recorded WHERE bundleID IS NOT NULL
+        """
+    }
+
     /// Every app the library has records of, by its bundle identifier as recorded: the
     /// apps of windows on this Mac and of what the system reported of the user's devices.
-    ///
-    /// The apps are found by stepping through the indexes of spans and events by app from
-    /// one app to the next, so the cost grows with the number of apps rather than of records.
     func applicationIdentifiers() throws -> [String] {
         var identifiers = Set<String>()
         for table in ["span", "event"] {
             identifiers.formUnion(try database.query(
-                """
-                WITH RECURSIVE recorded(bundleID) AS (
-                    SELECT MIN(json_extract(value, '$.bundleID')) FROM \(table)
-                    UNION ALL
-                    SELECT (
-                        SELECT MIN(json_extract(value, '$.bundleID')) FROM \(table)
-                        WHERE json_extract(value, '$.bundleID') > recorded.bundleID
-                    ) FROM recorded WHERE bundleID IS NOT NULL
-                )
-                SELECT bundleID FROM recorded WHERE bundleID IS NOT NULL AND bundleID != ''
-                """
+                "SELECT bundleID FROM (\(Self.recordedApplications(in: table))) WHERE bundleID != ''"
             ) { $0.text(0) })
         }
         return identifiers.sorted()
@@ -6953,15 +6958,11 @@ actor Library {
         try change(commit: .atOnce) { try database.run("DELETE FROM property WHERE name = ?", Self.orphanedRowsProperty) }
     }
 
-    /// Deletes text that no frame or span refers to any more, and the looks of apps of which no
-    /// window is on record.
-    ///
     /// A reading goes when no frame and no span names it; a description stays also while a
     /// reading that was read in its document is there. An entry goes when nothing shows it
     /// any more: a passage in a document when no reading holds the passage there, a
     /// description by itself when no window has it. A passage goes when no reading holds it.
-    @discardableResult
-    private func deleteOrphanedRows() throws -> Int {
+    private func deleteOrphanedText() throws {
         let namedBySpans = "SELECT json_extract(value, '$.reading') FROM span WHERE json_extract(value, '$.reading') IS NOT NULL"
         let entryCount = try database.query("SELECT COUNT(*) FROM entry") { $0.integer(0) }.first ?? 0
         // The readings read in a document first, so that a description goes with the last of them.
@@ -7004,7 +7005,18 @@ actor Library {
             entryRemovalCount += 1
             try noteEntryRemoval()
         }
+        try hashes.readings.rowsWereDeleted()
+        try hashes.passages.rowsWereDeleted()
+        try entryUses.readingsWereDeleted()
+    }
+
+    /// Removing recordings can also leave pictures, artwork and the looks of
+    /// apps without a record to show them for.
+    @discardableResult
+    private func deleteOrphanedRows() throws -> Int {
+        try deleteOrphanedText()
         try database.execute("DELETE FROM picture WHERE id NOT IN (SELECT pictureID FROM framePicture)")
+        try hashes.pictures.rowsWereDeleted()
         try database.execute(
             """
             DELETE FROM artwork WHERE name NOT IN (
@@ -7013,24 +7025,14 @@ actor Library {
             )
             """
         )
-        for index in hashes.all { try index.rowsWereDeleted() }
-        try entryUses.readingsWereDeleted()
-        try database.run(
+        let recorded = """
+            SELECT lower(bundleID) FROM (\(Self.recordedApplications(in: "span")))
+            UNION ALL
+            SELECT lower(bundleID) FROM (\(Self.recordedApplications(in: "event")))
             """
-            DELETE FROM application
-            WHERE NOT EXISTS (SELECT 1 FROM span WHERE lower(json_extract(value, '$.bundleID')) = lower(application.bundleID))
-                AND NOT EXISTS (SELECT 1 FROM event WHERE lower(json_extract(value, '$.bundleID')) = lower(application.bundleID))
-            """
-        )
+        try database.run("DELETE FROM application WHERE bundleID IS NULL OR lower(bundleID) NOT IN (\(recorded))")
         let applications = database.changedRowCount
-        try database.run(
-            """
-            DELETE FROM storeApplication WHERE lower(bundleID) NOT IN (
-                SELECT lower(json_extract(value, '$.bundleID')) FROM span WHERE json_extract(value, '$.bundleID') IS NOT NULL
-                UNION SELECT lower(json_extract(value, '$.bundleID')) FROM event WHERE json_extract(value, '$.bundleID') IS NOT NULL
-            )
-            """
-        )
+        try database.run("DELETE FROM storeApplication WHERE lower(bundleID) NOT IN (\(recorded))")
         return applications + database.changedRowCount
     }
 
