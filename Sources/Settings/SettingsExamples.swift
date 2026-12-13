@@ -137,7 +137,7 @@ final class SettingsExamples {
                 tile.widthAnchor.constraint(equalToConstant: size.width), tile.heightAnchor.constraint(equalToConstant: size.height),
             ])
             spoken.append(tile.nameLabel.stringValue)
-            if !tile.unrecordedNote.isHidden { spoken.append(tile.unrecordedNote.stringValue) }
+            if let note = tile.unrecordedNote { spoken.append(note) }
         }
         let padding: CGFloat = 12
         return .card(column([query, divider(), grid], spacing: 10), on: .twilight, description: LocalizedText.facts(spoken),

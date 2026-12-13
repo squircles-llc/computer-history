@@ -8,8 +8,8 @@ final class SearchResultTile: NSView {
     static let size = NSSize(width: SearchThumbnail.pointSize.width, height: SearchThumbnail.pointSize.height + 54)
     private static let iconSide: CGFloat = 20
 
-    // Symbols align with a line of text by default. Here the whole image view is
-    // the thumbnail, including when a symbol stands in for an unavailable picture.
+    // In a thumbnail or above a caption, lay out the full image. The default
+    // alignment rectangle of a symbol fits it to the height of a line of text.
     private final class ThumbnailView: NSImageView {
         override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
     }
@@ -21,8 +21,13 @@ final class SearchResultTile: NSView {
     /// Why the result was found, on a line of its own under the time; empty where the picture
     /// shows why.
     let reasonLabel = NSTextField(labelWithString: "")
-    /// Said in the tile, under the symbol of a message or call that this Mac did not record.
-    let unrecordedNote = NSTextField(wrappingLabelWithString: String(localized: "Not recorded on this Mac", comment: "In the place of the picture of a search result that is a message or call the system reported but this Mac did not record, under its symbol: there is no picture to open."))
+    private var placeholder: (stack: NSStackView, symbol: NSImageView, note: NSTextField)?
+
+    /// The visible caption for the spoken description of the example in Settings.
+    var unrecordedNote: String? {
+        guard let placeholder, !placeholder.stack.isHidden else { return nil }
+        return placeholder.note.stringValue
+    }
 
     private let apps: AppCatalog
 
@@ -46,27 +51,16 @@ final class SearchResultTile: NSView {
             label.lineBreakMode = .byTruncatingTail
             label.allowsExpansionToolTips = true
         }
-        unrecordedNote.font = .systemFont(ofSize: 10)
-        unrecordedNote.textColor = .secondaryLabelColor
-        unrecordedNote.alignment = .center
-        // Leave room for two or three lines under the symbol in longer translations.
-        unrecordedNote.maximumNumberOfLines = 3
-        unrecordedNote.preferredMaxLayoutWidth = SearchThumbnail.pointSize.width - 12
-        unrecordedNote.isHidden = true
-        for subview in [thumbnailView, unrecordedNote, iconView, nameLabel, dateLabel, reasonLabel] {
+        for subview in [thumbnailView, iconView, nameLabel, dateLabel, reasonLabel] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             addSubview(subview)
         }
-        for label in [nameLabel, dateLabel, reasonLabel, unrecordedNote] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        for label in [nameLabel, dateLabel, reasonLabel] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         NSLayoutConstraint.activate([
             thumbnailView.topAnchor.constraint(equalTo: topAnchor),
             thumbnailView.leadingAnchor.constraint(equalTo: leadingAnchor),
             thumbnailView.trailingAnchor.constraint(equalTo: trailingAnchor),
             thumbnailView.heightAnchor.constraint(equalToConstant: SearchThumbnail.pointSize.height),
-            // Under the symbol, which stands in the middle of the tile.
-            unrecordedNote.centerXAnchor.constraint(equalTo: thumbnailView.centerXAnchor),
-            unrecordedNote.leadingAnchor.constraint(greaterThanOrEqualTo: thumbnailView.leadingAnchor, constant: 6),
-            unrecordedNote.topAnchor.constraint(equalTo: thumbnailView.centerYAnchor, constant: 20),
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor),
             iconView.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: Self.iconSide),
@@ -151,18 +145,13 @@ final class SearchResultTile: NSView {
            previous?.pictureBox == result.pictureBox, thumbnailState != nil { return }
         thumbnailTask?.cancel()
         thumbnailTask = nil
-        unrecordedNote.isHidden = result.frame != nil
+        thumbnailView.image = nil
         guard let frame = result.frame else {
-            // An interaction that this Mac did not record has no picture: what it is stands in for one.
-            let symbol = result.interaction.map { InteractionSymbol.name(for: $0.value) }
-            thumbnailView.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
-                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 28, weight: .regular))
-            thumbnailView.imageScaling = .scaleNone
-            thumbnailView.contentTintColor = .secondaryLabelColor
+            showPlaceholder(for: result.interaction?.value)
             thumbnailState = nil
             return
         }
-        thumbnailView.image = nil
+        placeholder?.stack.isHidden = true
         thumbnailState = .loading
         let scale = window?.backingScaleFactor ?? 2
         thumbnailTask = Task { [weak self] in
@@ -176,6 +165,42 @@ final class SearchResultTile: NSView {
             guard !Task.isCancelled else { return }
             self?.showThumbnail(thumbnail)
         }
+    }
+
+    /// Only interactions without a recording need this stack. Center it as a unit so
+    /// the symbol moves up with the caption when a translation wraps.
+    private func showPlaceholder(for interaction: InteractionValue?) {
+        if placeholder == nil {
+            let inset: CGFloat = 6
+            let symbol = ThumbnailView()
+            symbol.imageScaling = .scaleNone
+            symbol.contentTintColor = .secondaryLabelColor
+            symbol.setAccessibilityElement(false)
+            let note = NSTextField(wrappingLabelWithString: String(localized: "Not recorded on this Mac", comment: "In the place of the picture of a search result that is a message or call the system reported but this Mac did not record, under its symbol: there is no picture to open."))
+            note.font = .systemFont(ofSize: 10)
+            note.textColor = .secondaryLabelColor
+            note.alignment = .center
+            note.maximumNumberOfLines = 3
+            note.cell?.truncatesLastVisibleLine = true
+            note.preferredMaxLayoutWidth = SearchThumbnail.pointSize.width - 2 * inset
+            let stack = NSStackView(views: [symbol, note])
+            stack.orientation = .vertical
+            stack.alignment = .centerX
+            stack.spacing = 4
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(stack, positioned: .above, relativeTo: thumbnailView)
+            NSLayoutConstraint.activate([
+                stack.centerXAnchor.constraint(equalTo: thumbnailView.centerXAnchor),
+                stack.centerYAnchor.constraint(equalTo: thumbnailView.centerYAnchor),
+                stack.widthAnchor.constraint(lessThanOrEqualTo: thumbnailView.widthAnchor, constant: -2 * inset),
+                stack.heightAnchor.constraint(lessThanOrEqualTo: thumbnailView.heightAnchor, constant: -2 * inset),
+            ])
+            placeholder = (stack, symbol, note)
+        }
+        let name = interaction.map { InteractionSymbol.name(for: $0) }
+        placeholder?.symbol.image = name.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 28, weight: .regular))
+        placeholder?.stack.isHidden = false
     }
 
     private func showThumbnail(_ image: CGImage?) {
@@ -228,7 +253,7 @@ final class SearchResultTile: NSView {
         result = nil
         thumbnailState = nil
         thumbnailView.image = nil
-        unrecordedNote.isHidden = true
+        placeholder?.stack.isHidden = true
     }
 
     private func showPerson(_ person: Person?, in interaction: InteractionValue) {

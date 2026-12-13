@@ -93,16 +93,52 @@ import Testing
             item.view.descendants(ofType: NSTextField.self).first { $0.stringValue == "Not recorded on this Mac" }
         }
         item.configure(with: SearchResult(interaction: message, frame: nil), person: nil, image: picture)
-        #expect(note().map { !$0.isHidden } == true)
+        #expect(note().map { !$0.isHiddenOrHasHiddenAncestor } == true)
         item.configure(with: result(bundleID: "com.example", appName: "Example"), person: nil, image: picture)
-        #expect(note().map(\.isHidden) == true)
+        #expect(note().map(\.isHiddenOrHasHiddenAncestor) == true)
         // Reuse while the frame is still loading must leave the next message intact.
         item.prepareForReuse()
         #expect(item.result == nil && item.thumbnailState == nil)
         item.configure(with: SearchResult(interaction: message, frame: nil), person: nil, image: picture)
         await item.thumbnailSettled()
-        #expect(item.thumbnailState == nil && note()?.isHidden == false)
+        #expect(item.thumbnailState == nil && note()?.isHiddenOrHasHiddenAncestor == false)
         #expect(try name(of: item) == "Message from Sam Rivera")
+    }
+
+    /// The full symbol and caption share the center of the picture, even when the
+    /// caption wraps or the grid reuses a message tile for a call.
+    @Test func thePlaceholderCentersTheSymbolAndCaptionTogether() throws {
+        let item = SearchResultItem()
+        let tile = try #require(item.view as? SearchResultTile)
+        for (type, app) in [
+            ("INSendMessageIntent", "com.apple.MobileSMS"), ("INSendMessageIntent", "com.example"),
+            ("INStartCallIntent", "com.apple.FaceTime"), ("INStartAudioCallIntent", "com.apple.FaceTime"),
+        ] {
+            let value = InteractionValue(type: type, bundleID: app, direction: "received", entities: [])
+            let record = InteractionRecord(row: .event(1), deviceID: 2, date: Date(timeIntervalSinceReferenceDate: 800_000_000), endDate: nil, value: value)
+            item.configure(with: SearchResult(interaction: record, frame: nil), person: nil, image: picture)
+            let symbol = try #require(tile.descendants(ofType: NSImageView.self).first { $0 !== tile.iconView && $0 !== tile.thumbnailView })
+            let note = try #require(tile.descendants(ofType: NSTextField.self).first { $0.stringValue == tile.unrecordedNote })
+            #expect(symbol.image != nil && !symbol.isHiddenOrHasHiddenAncestor)
+            let caption = note.stringValue
+            defer { note.stringValue = caption }
+            var lineHeight: CGFloat = 0
+            for lines in 1...3 {
+                note.stringValue = Array(repeating: caption, count: lines).joined(separator: " ")
+                tile.layoutSubtreeIfNeeded()
+                let icon = symbol.convert(symbol.bounds, to: tile)
+                let text = note.convert(note.bounds, to: tile)
+                let picture = tile.thumbnailView.frame
+                if lines == 1 { lineHeight = text.height }
+                #expect(abs(text.height - CGFloat(lines) * lineHeight) <= 1)
+                #expect(picture.size == SearchThumbnail.pointSize)
+                #expect(picture.contains(icon.union(text)))
+                #expect(icon.minY >= text.maxY)
+                #expect(abs(icon.midX - picture.midX) <= 0.5)
+                #expect(abs(text.midX - picture.midX) <= 0.5)
+                #expect(abs(icon.union(text).midY - picture.midY) <= 0.5)
+            }
+        }
     }
 
     /// A message in a group names the group as well as the sender, so that a group message
