@@ -17,6 +17,7 @@ nonisolated struct ModelDownloaderTests {
         /// The archive's bytes, as the server has them.
         let archive: Data
         let pauses = Mutex<[Duration]>([])
+        let retry = TestSuspension()
 
         static let archiveName = "test-model.aar"
         /// Bytes that do not compress, made once for every test: drawing them byte by byte
@@ -56,12 +57,28 @@ nonisolated struct ModelDownloaderTests {
         }
 
         func downloader(
-            network: NetworkState = .unlimited, availableSpace: Int64? = nil, allowsLimitedNetwork: Bool = false
+            network: NetworkState = .unlimited, availableSpace: Int64? = nil,
+            allowsLimitedNetwork: Bool = false, stallingAfter count: Int? = nil
         ) -> ModelDownloader {
             ModelDownloader(
-                conditions: .test(network: network, availableSpace: availableSpace) { [self] duration in pauses.withLock { $0.append(duration) } },
+                conditions: conditions(network: network, availableSpace: availableSpace, stallingAfter: count),
                 allowsLimitedNetwork: allowsLimitedNetwork
             )
+        }
+
+        /// When the server stops after a prefix, hold the retry until the test
+        /// releases it. The session can time out before the test closes the connection.
+        func conditions(
+            network: NetworkState = .unlimited, availableSpace: Int64? = nil, stallingAfter count: Int? = nil
+        ) -> ModelDownloader.Conditions {
+            if let count { server.addFaults([.stallAfter(count)], at: Self.archiveName) }
+            return .test(network: network, availableSpace: availableSpace) { [self] duration in
+                pauses.withLock { $0.append(duration) }
+                if count != nil {
+                    await retry.suspendOnce()
+                    try Task.checkCancellation()
+                }
+            }
         }
 
         func archiveRequests() -> [TestHTTPServer.Request] { server.requests.filter { $0.path == Self.archiveName } }
@@ -110,13 +127,16 @@ nonisolated struct ModelDownloaderTests {
 
     @Test func aConnectionThatDropsMidFileIsPickedUpWhereItStopped() async throws {
         let scene = try await Scene()
-        scene.server.addFaults([.stallAfter(120_000)], at: Scene.archiveName)
-        let downloader = scene.downloader()
+        defer { scene.retry.release() }
+        let downloader = scene.downloader(stallingAfter: 120_000)
         let package = scene.package()
         let task = Task { try await downloader.fetch(package, into: scene.staging) }
         // The connection is cut once what was sent has arrived.
         while downloader.receivedByteCount < 120_000 { try await Task.sleep(for: .milliseconds(10)) }
         scene.server.cutConnections()
+        try await scene.retry.waitForArrival(during: Task { await task.result })
+        #expect(scene.archiveRequests().count == 1)
+        scene.retry.release()
         try await task.value
         #expect(try Data(contentsOf: scene.staging.appending(path: Scene.archiveName)) == scene.archive)
         let requests = scene.archiveRequests()
@@ -268,14 +288,20 @@ nonisolated struct ModelDownloaderTests {
         #expect(try Data(contentsOf: scene.staging.appending(path: Scene.archiveName)) == scene.archive)
     }
 
-    @Test func aDownloadStoppedByQuittingGoesOnAfterARelaunch() async throws {
+    @Test(arguments: [false, true])
+    func aDownloadStoppedByQuittingGoesOnAfterARelaunch(duringRetry: Bool) async throws {
         let scene = try await Scene()
-        scene.server.addFaults([.stallAfter(150_000)], at: Scene.archiveName)
+        defer { scene.retry.release() }
         let package = scene.package()
-        let first = scene.downloader()
+        let first = scene.downloader(stallingAfter: 150_000)
         let task = Task { try await first.install(package, in: scene.location) }
         while first.receivedByteCount < 150_000 { try await Task.sleep(for: .milliseconds(10)) }
+        if duringRetry {
+            scene.server.cutConnections()
+            try await scene.retry.waitForArrival(during: Task { await task.result })
+        }
         task.cancel()
+        scene.retry.release()
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(!package.isInstalled(in: scene.location))
         #expect(!FileManager.default.fileExists(atPath: package.directory(in: scene.location).path))
@@ -345,18 +371,26 @@ nonisolated struct ModelDownloaderTests {
         #expect(store.state == .installed)
     }
 
-    @Test @MainActor func aStoppedDownloadIsNotStartedOnItsOwn() async throws {
+    @Test(arguments: [false, true]) @MainActor
+    func aStoppedDownloadIsNotStartedOnItsOwn(duringRetry: Bool) async throws {
         let scene = try await Scene()
-        scene.server.addFaults([.stallAfter(150_000)], at: Scene.archiveName)
+        defer { scene.retry.release() }
         let package = scene.package()
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ModelDownloaderTests-\(UUID().uuidString)")))
         let store = ModelStore(
-            package: package, location: scene.location, conditions: .test(), preferences: preferences, onInstalled: { _ in }, onDeleted: {}
+            package: package, location: scene.location, conditions: scene.conditions(stallingAfter: 150_000), preferences: preferences,
+            onInstalled: { _ in }, onDeleted: {}
         )
         store.download()
+        let finished = Task { await store.downloadAutomatically() }
         while case .downloading(let fraction) = store.state, fraction == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        if duringRetry {
+            scene.server.cutConnections()
+            try await scene.retry.waitForArrival(during: finished)
+        }
         store.cancelDownload()
-        await store.downloadAutomatically()
+        scene.retry.release()
+        await finished.value
         #expect(store.state == .notDownloaded)
         #expect(store.lastError == nil)
 

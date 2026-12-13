@@ -70,10 +70,9 @@ extension Motion {
 
 extension ModelDownloader.Conditions {
     /// A Mac whose network stays in one state, whose disk has the room given (or says
-    /// nothing of it), and which does not wait between tries but notes each wait it was asked
-    /// for, taken whole.
+    /// nothing of it), and whose caller controls the waits between tries.
     static func test(
-        network: NetworkState = .unlimited, availableSpace: Int64? = nil, onPause: @escaping @Sendable (Duration) -> Void = { _ in }
+        network: NetworkState = .unlimited, availableSpace: Int64? = nil, onPause: @escaping @Sendable (Duration) async throws -> Void = { _ in }
     ) -> ModelDownloader.Conditions {
         test(networkStates: { AsyncStream { $0.yield(network) } }, availableSpace: availableSpace, onPause: onPause)
     }
@@ -81,10 +80,10 @@ extension ModelDownloader.Conditions {
     /// The same with the network's states given by a stream made for each wait.
     static func test(
         networkStates: @escaping @Sendable () -> AsyncStream<NetworkState>, availableSpace: Int64? = nil,
-        onPause: @escaping @Sendable (Duration) -> Void = { _ in }
+        onPause: @escaping @Sendable (Duration) async throws -> Void = { _ in }
     ) -> ModelDownloader.Conditions {
         ModelDownloader.Conditions(
-            availableSpace: { _ in availableSpace }, networkStates: networkStates, pause: { onPause($0) }, jitter: { $0 }
+            availableSpace: { _ in availableSpace }, networkStates: networkStates, pause: onPause, jitter: { $0 }
         )
     }
 }
