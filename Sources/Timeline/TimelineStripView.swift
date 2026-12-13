@@ -4,10 +4,10 @@ import QuartzCore
 /// The timeline: a track of app sessions that scrolls under the middle of the view,
 /// where the moment shown is. The track shows it by the nearest tick of its scale, the playhead tick.
 ///
-/// Scrolling is done by a standard `NSScrollView`, so distance, momentum and the bounce at
-/// the ends are the system's own. The playhead offset is simply the scroll position. The
-/// scroll view's content is an empty view as long as the timeline; `TimelineTrackView`
-/// lies over the scroll view and draws what is at the scroll position.
+/// A standard `NSScrollView` handles scrolling and momentum. The playhead offset
+/// is the scroll position. The scroll view's content is an empty view as long as
+/// the timeline. `TimelineTrackView` lies over the scroll view and draws what
+/// is at the scroll position.
 ///
 /// Pauses in recording scroll by like everything else, at their real length. A swipe is
 /// only kept from coming to rest in one: when its momentum begins, the scroll view asks
@@ -89,8 +89,7 @@ final class TimelineStripView: NSView {
     }
 
     /// Called when the user scrolls, drags or steps the timeline or goes to a moment on
-    /// it, with the new playhead offset. While the timeline bounces at an end the offset
-    /// can lie outside the timeline.
+    /// it, with the new playhead offset.
     var onScroll: ((TimeInterval, Movement) -> Void)?
 
     /// Called when the user takes hold of the timeline, before it has moved: the scroll
@@ -160,7 +159,9 @@ final class TimelineStripView: NSView {
         scrollView.drawsBackground = false
         scrollView.hasHorizontalScroller = false
         scrollView.hasVerticalScroller = false
-        scrollView.horizontalScrollElasticity = .allowed
+        // Elastic scrolling would spend the first part of a reverse swipe
+        // unwinding the stretch while the playhead stayed at Now or the start.
+        scrollView.horizontalScrollElasticity = .none
         scrollView.verticalScrollElasticity = .none
         scrollView.frame = bounds
         scrollView.autoresizingMask = [.width, .height]
@@ -488,7 +489,7 @@ final class TimelineStripView: NSView {
     /// nearer edge. One that began in the pause, at an edge or between the two, rests at
     /// the edge it is heading for.
     private func restingOffset(for offset: TimeInterval, scrolledFrom origin: TimeInterval?) -> TimeInterval? {
-        // Past either end the scroll view bounces back by itself.
+        // Let the scroll view limit momentum to the ends of its document.
         guard offset > 0, offset < layout.duration, let gap = layout.gap(containing: offset) else { return nil }
         // Scroll positions are whole points.
         let tolerance = TimeInterval(1 / track.pointsPerSecond)

@@ -414,7 +414,7 @@ import Testing
         #expect(momentumEnd(of: strip, from: 3750, proposed: 500) == 100)
         #expect(momentumEnd(of: strip, from: 60, proposed: 90) == 90)
         #expect(momentumEnd(of: strip, from: 60, proposed: 3750) == 3750)
-        // Past the ends the scroll view bounces back by itself.
+        // The scroll view handles targets beyond either end.
         #expect(momentumEnd(of: strip, from: 60, proposed: -20) == -20)
         #expect(momentumEnd(of: strip, from: 3750, proposed: 3900) == 3900)
     }
