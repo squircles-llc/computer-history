@@ -4808,6 +4808,7 @@ actor Library {
     private func momentsAtMarkers(
         holding terms: [String], windows: WindowCondition, periods: [DateInterval]?, limit: Int
     ) async throws -> [Candidate] {
+        guard limit > 0 else { return [] }
         let window = windows.sql(span: "window", firstParameter: 2, screenAt: "frame.date")
         // App and site filters select the picture. Check the text held at the marker
         // against exclusions at its own observation. CASE keeps a hidden reading
@@ -4840,7 +4841,20 @@ actor Library {
             let first = Self.frameColumnCount
             return ((Self.frameReference(row), row.date(first)), (1...3).compactMap { row.optionalInteger(first + $0) })
         }
-        guard !terms.isEmpty else { return markers.prefix(limit).map(\.0) }
+        // Two markers on the same frame can have different window text. Test
+        // each marker before counting its frame toward the result limit.
+        func distinct(where matches: (Int) -> Bool) -> [Candidate] {
+            var seen = Set<Int64>()
+            var results: [Candidate] = []
+            for index in markers.indices where matches(index) {
+                let moment = markers[index].0
+                guard seen.insert(moment.frame.id).inserted else { continue }
+                results.append(moment)
+                if results.count == limit { break }
+            }
+            return results
+        }
+        guard !terms.isEmpty else { return distinct { _ in true } }
         // The words of a marker's moment may stand in any entry that any of its readings shows.
         let uses = try database.query(
             """
@@ -4860,7 +4874,7 @@ actor Library {
             let readings = Set(uses.filter { entries.contains($0.1) }.map(\.0))
             for (index, marker) in markers.enumerated() where !readings.isDisjoint(with: marker.1) { held[index, default: []].insert(word) }
         }
-        return markers.indices.filter { held[$0]?.count == terms.count }.prefix(limit).map { markers[$0].0 }
+        return distinct { held[$0]?.count == terms.count }
     }
 
     /// Identifiers as one JSON array, so that a statement is the same whatever their number.

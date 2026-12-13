@@ -588,6 +588,72 @@ struct AgentAccessTests {
         }
     }
 
+    private func checkMarkedLimit(_ query: SearchQuery, in library: Library, agent: AgentTools, dates: [Date]) async throws {
+        let direct = try await library.search(query, limit: 2)
+        #expect(direct.map(\.date) == dates)
+
+        agent.exclusions.set(query.excluded.identifiers)
+        var arguments: [String: JSONValue] = ["query": .string(query.text), "markers": true, "limit": .integer(2)]
+        if !query.bundleIDs.isEmpty { arguments["apps"] = .array(query.bundleIDs.map(JSONValue.string)) }
+        if !query.hosts.isEmpty { arguments["sites"] = .array(query.hosts.map(JSONValue.string)) }
+        if let period = query.period {
+            arguments["from"] = .string(AgentTools.format(period.start))
+            arguments["to"] = .string(AgentTools.format(period.end))
+        }
+        let reply = try answer(await agent.call("search", arguments: arguments))
+        let items = try #require(reply["results"]?.array)
+        #expect(items.count == dates.count)
+        #expect(items.compactMap { $0["time"]?.string } == dates.map(AgentTools.format))
+        #expect(items.compactMap { $0["moment"]?.string } == dates.map { LibraryLink.moment(of: $0).url(scheme: "test-links").absoluteString })
+    }
+
+    @Test(.timeLimit(.minutes(1))) func repeatedMarkersCountOnceTowardTheLimit() async throws {
+        let (library, location) = try await makeLibrary()
+        let agent = tools(library, location)
+        try await record(1, in: library, minutes: 0, text: "Atlas")
+        try await record(2, in: library, minutes: 1, text: "Atlas")
+        try await library.addMarker(at: start + 1)
+        for newest in [start + 62, start + 64] {
+            try await library.addMarker(at: newest - 1)
+            try await library.addMarker(at: newest)
+            for words in ["", "atlas"] {
+                var query = SearchQuery(text: words, isLimitedToMarked: true)
+                try await checkMarkedLimit(query, in: library, agent: agent, dates: [newest, start + 1])
+                #expect(try await library.search(query, limit: 0).isEmpty)
+                query.period = DateInterval(start: start + 60, end: newest)
+                try await checkMarkedLimit(query, in: library, agent: agent, dates: [newest])
+            }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFrameCountsAtItsNewestEligibleMarker() async throws {
+        let (library, location) = try await makeLibrary()
+        let agent = tools(library, location)
+        try await record(1, in: library, minutes: 0, title: "Harbor", url: "https://example.com", text: "Atlas Hawfinch")
+        try await record(2, in: library, minutes: 1, app: "reader", title: "Harbor", url: "https://example.org", text: "Atlas Hawfinch")
+        try await record(3, in: library, minutes: 2, title: "Harbor", url: "https://example.com", text: "Atlas")
+        try await hold("Hawfinch", in: library, app: "editor", from: start + 121, to: start + 125)
+        try await hold("Hawfinch", in: library, app: "reader", from: start + 125, to: nil)
+        for offset in [1, 61, 121, 122, 123, 124, 125] { try await library.addMarker(at: start + Double(offset)) }
+        var query = SearchQuery(text: "hawfinch", isLimitedToMarked: true)
+        try await checkMarkedLimit(query, in: library, agent: agent, dates: [start + 125, start + 61])
+        query.bundleIDs = ["editor"]
+        query.hosts = ["example.com"]
+        try await checkMarkedLimit(query, in: library, agent: agent, dates: [start + 125, start + 1])
+        query.bundleIDs = []
+        query.hosts = []
+        query.excluded = ExcludedApps(["reader"], counterparts: { _ in [] })
+        for words in ["hawfinch", "atlas hawf", "harbor hawf"] {
+            query.text = words
+            try await checkMarkedLimit(query, in: library, agent: agent, dates: [start + 124, start + 1])
+        }
+        query.period = DateInterval(start: start + 61, end: start + 125)
+        try await checkMarkedLimit(query, in: library, agent: agent, dates: [start + 124])
+        query.period = nil
+        query.text = ""
+        try await checkMarkedLimit(query, in: library, agent: agent, dates: [start + 125, start + 1])
+    }
+
     // MARK: Protocol
 
     private func request(_ method: String, id: Int = 1, params: [String: JSONValue] = [:], version: String? = "2026-07-28") -> AgentMessage {
