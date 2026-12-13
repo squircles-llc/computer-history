@@ -103,6 +103,51 @@ struct LibrarySchemaTests {
         }
     }
 
+    /// The main file may already contain the pages of an uncommitted
+    /// change. SQLite has to undo that change before reading the names.
+    @Test(arguments: [false, true])
+    func anInterruptedTransactionIsRolledBackBeforeCheckingMigrations(newer: Bool) async throws {
+        let manager = FileManager.default
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Rollback-\(UUID())"))
+        let source = LibraryLocation(directory: location.directory.appending(path: "Source"))
+        let device = DeviceIdentity(identifier: "TEST", model: "Test1,1")
+        try await Library(location: source, device: device).close()
+        let writer = try SQLiteDatabase(url: source.databaseURL)
+        try writer.execute("""
+            PRAGMA journal_mode = DELETE;
+            PRAGMA synchronous = FULL;
+            PRAGMA cache_size = 3;
+            PRAGMA cache_spill = 3;
+            CREATE TABLE extra (value BLOB);
+            WITH RECURSIVE rows(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM rows WHERE n<80)
+            INSERT INTO extra SELECT zeroblob(16384) FROM rows;
+            """)
+        if newer { try writer.execute("UPDATE migration SET name = 'later' WHERE position = 1") }
+        try writer.execute("""
+            BEGIN IMMEDIATE;
+            UPDATE migration SET name = 'uncommitted' WHERE position = 1;
+            UPDATE extra SET value = randomblob(16384);
+            """)
+        for suffix in ["", "-journal"] {
+            try manager.copyItem(atPath: source.databaseURL.path + suffix, toPath: location.databaseURL.path + suffix)
+        }
+        try writer.execute("ROLLBACK")
+        #expect(try Data(contentsOf: location.databaseURL).range(of: Data("uncommitted".utf8)) != nil)
+
+        if newer {
+            #expect {
+                _ = try Library(location: location, device: device)
+            } throws: { error in
+                guard case Library.MigrationError.unknownMigrations(["later"]) = error else { return false }
+                return true
+            }
+            #expect(!manager.fileExists(atPath: location.chunksDirectory.path))
+        } else {
+            try await Library(location: location, device: device).close()
+        }
+        #expect(!manager.fileExists(atPath: location.databaseURL.path + "-journal"))
+    }
+
     /// A library from before the migrations were named counts the migrations it had in its
     /// version: it is given their names, in order, and the migrations after them.
     @Test func aLibraryOfNumberedMigrationsIsGivenTheirNames() async throws {

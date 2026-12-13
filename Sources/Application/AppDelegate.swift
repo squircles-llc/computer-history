@@ -31,48 +31,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var audioOffer: AudioOffer?
     private var retentionTimer: Timer?
     private var indexingTimer: Timer?
-    /// The link that opened the app, opened once the app has launched.
-    private var linkAtLaunch: LibraryLink?
+    private let launch = AppLaunch()
+    /// The Recording switch also governs a user's quit while the library opens.
+    private var preferencesAtLaunch: Preferences?
+    /// A link takes precedence over a request to reopen at no particular time.
+    private enum Opening {
+        case link(LibraryLink)
+        case reopen
+    }
+    private var opening: Opening?
     private let logger = Logger(subsystem: "Application", category: "AppDelegate")
     /// How long quitting may take. Longer than the time a frame's text may take to read.
     private static let terminationTimeLimit: DispatchTimeInterval = .seconds(15)
-    /// Whether the system has been told that the app may exit.
-    private var hasRepliedToTermination = false
+    private enum Termination {
+        case running, waiting, replied
+    }
+    private var termination = Termination.running
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The names System Settings gives its lists are read from its bundles once, here
         // and away from the main thread, before any menu or pane shows them.
         Task.detached(priority: .utility) { SystemSettingsNames.load() }
-        Task { await launch() }
-    }
-
-    private func launch() async {
+        // A notification that launched the app can be answered while the library opens.
+        _ = notices
         #if DEBUG
         let preferences = Preferences(defaults: stage?.preferencesStore ?? walkthrough?.preferences ?? .standard)
         if stage != nil { preferences.prepareForStage() }
         #else
         let preferences = Preferences()
         #endif
+        preferencesAtLaunch = preferences
+        launch.start(
+            open: { try await Library.open(at: { .standard }, device: { .current }) },
+            prepare: { [self] in try await prepare($0, preferences: preferences) },
+            finish: finishLaunch
+        )
+    }
+
+    private func prepare(_ library: Library, preferences: Preferences) async throws -> AppServices {
+        var system = SystemSources.real
+        #if DEBUG
+        // A Debug build records nothing real, however it was launched and whatever its
+        // switches say: its recorders have no screen, sound or activity to read.
+        system = system.recordingNothing()
+        if let permissions = stage?.permissionSystem ?? walkthrough?.permissions { system.permissions = permissions }
+        if walkthrough != nil, ProcessInfo.processInfo.environment[LibraryLocation.directoryEnvironmentKey] != nil,
+           ProcessInfo.processInfo.environment["WALKTHROUGH_MARKED_FRAME"] == "1" {
+            try await Stage.addMarkedFrame(to: library)
+        }
+        if stage != nil, UserDefaults.standard.bool(forKey: Stage.reduceMotionArgument) {
+            system.motion = .system(reducesMotion: { true })
+        }
+        #endif
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        await AppCatalog.shared.restore(from: library, sources: system.applications)
+        return services
+    }
+
+    private func finishLaunch(_ result: Result<AppServices, any Error>) {
+        preferencesAtLaunch = nil
         do {
-            let library = try await Library.open(at: { .standard }, device: { .current })
-            var system = SystemSources.real
-            #if DEBUG
-            // A Debug build records nothing real, however it was launched and whatever its
-            // switches say: its recorders have no screen, sound or activity to read.
-            system = system.recordingNothing()
-            if let permissions = stage?.permissionSystem ?? walkthrough?.permissions { system.permissions = permissions }
-            if walkthrough != nil, ProcessInfo.processInfo.environment[LibraryLocation.directoryEnvironmentKey] != nil,
-               ProcessInfo.processInfo.environment["WALKTHROUGH_MARKED_FRAME"] == "1" {
-                try await Stage.addMarkedFrame(to: library)
-            }
-            if stage != nil, UserDefaults.standard.bool(forKey: Stage.reduceMotionArgument) {
-                system.motion = .system(reducesMotion: { true })
-            }
-            #endif
-            services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
-            // The menu opens Settings and About, which need the services.
-            NSApp.mainMenu = MainMenu.make(target: self, aboutAction: #selector(openAbout), settingsAction: #selector(openSettings as () -> Void))
-            await AppCatalog.shared.restore(from: library, sources: system.applications)
+            services = try result.get()
         } catch {
             // Nothing is recorded: without the library there is nowhere to keep it.
             logger.fault("Could not open the library: \(error)")
@@ -88,6 +107,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        let preferences = services.preferences
+        // The menu opens Settings and About, which need the services.
+        NSApp.mainMenu = MainMenu.make(target: self, aboutAction: #selector(openAbout), settingsAction: #selector(openSettings as () -> Void))
         timelineWindowController = TimelineWindowController(services: services, foreground: foreground)
         timelineWindowController.onOpenSettings = { [weak self] in self?.openSettings(at: $0) }
         statusItemController = StatusItemController(services: services)
@@ -224,10 +246,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.indexRecordedText() }
         }
         indexRecordedText()
-        if let linkAtLaunch {
-            self.linkAtLaunch = nil
-            open(linkAtLaunch)
+        switch opening {
+        case .link(let link): open(link)
+        case .reopen: openForReopen()
+        case nil: break
         }
+        opening = nil
     }
 
     /// Brings shortcuts, the Dock icon and agents' access in line with the preferences.
@@ -276,13 +300,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opens the overlay at the moment a link names (`LibraryLink`). A link that opens the
     /// app is opened once the app has launched.
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.last else { return }
+        guard termination == .running, let url = urls.last else { return }
         guard let link = LibraryLink(url: url) else {
             logger.notice("Not a link of the library: \(url, privacy: .private)")
             NSSound.beep()
             return
         }
-        if timelineWindowController == nil { linkAtLaunch = link } else { open(link) }
+        if timelineWindowController == nil { opening = .link(link) } else { open(link) }
     }
 
     private func open(_ link: LibraryLink) {
@@ -310,6 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// that belongs to a click on a notification opens nothing: the click opens its alert.
     /// Which it is, is decided before anything is drawn.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard termination == .running else { return false }
         let sender = AppleEventSender(NSAppleEventManager.shared().currentAppleEvent)
         switch notices.reopened(by: sender, open: { [weak self] in self?.openForReopen() }) {
         case .click, .undecided: return false
@@ -322,7 +347,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// What the user's reopen opens: the overlay, or the app's open windows in front.
     private func openForReopen() {
-        if foreground.hasOpenWindow { foreground.bringForward() } else { timelineWindowController?.show() }
+        guard termination == .running else { return }
+        if foreground.hasOpenWindow {
+            foreground.bringForward()
+        } else if let timelineWindowController {
+            timelineWindowController.show()
+        } else if opening == nil {
+            opening = .reopen
+        }
     }
 
     #if DEBUG
@@ -369,13 +401,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Tells the system, once, that the app may exit.
     private func replyToTermination() {
-        guard !hasRepliedToTermination else { return }
-        hasRepliedToTermination = true
+        guard termination == .waiting else { return }
+        termination = .replied
         NSApp.reply(toApplicationShouldTerminate: true)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let services else { return .terminateNow }
+        switch termination {
+        case .waiting: return .terminateLater
+        case .replied: return .terminateNow
+        case .running: break
+        }
+        guard let enabled = services?.recording.isRecordingEnabled ?? preferencesAtLaunch?.isRecordingEnabled else { return .terminateNow }
         // Quitting stops recording, so the user who quits from the app is asked first; a Debug
         // build whose owner has ended asks no one.
         #if DEBUG
@@ -383,40 +420,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #else
         let isOwnersEnd = false
         #endif
-        if !isOwnersEnd, QuitConfirmation.asks(about: NSAppleEventManager.shared().currentAppleEvent, while: services.recording) {
-            switch QuitConfirmation.ask(through: foreground) {
+        if !isOwnersEnd, QuitConfirmation.asks(about: NSAppleEventManager.shared().currentAppleEvent, recordingIsEnabled: enabled) {
+            launch.isConfirmingQuit = true
+            let choice = QuitConfirmation.ask(through: foreground)
+            launch.isConfirmingQuit = false
+            switch choice {
             case .quit: break
             case .keepRecording: return .terminateCancel
             case .cancel: return .terminateCancel
             }
         }
-        // Agents are answered no more, and the socket goes with the app.
-        services.agents.stop()
+        if let opening = launch.stop() {
+            return terminate { await opening.value }
+        }
+        guard let services else { return .terminateNow }
         retentionTimer?.invalidate()
+        indexingTimer?.invalidate()
         services.beginTermination()
         // The app's windows are closed by the system as it exits; the overlay is closed first,
         // with its popovers, whose windows only the popovers may close.
-        // A quit while the app starts can come before the overlay is made.
         timelineWindowController?.close(animated: false)
-        // The open movie and sound files are finished and the open spans are ended before exiting,
-        // so nothing recorded is lost. The frames that wait for their text or pictures are
-        // given up, the frame in work too, and stay waiting; and the whole of it has a time limit:
-        // what is not on disk by then is found and put right at the next launch, and
-        // nothing may keep the app from quitting. The limit is timed on the main thread's
-        // own queue, not by a task: tasks share threads, and work that holds them all
-        // would hold the limit's task as well.
+        return terminate { await services.finishTermination() }
+    }
+
+    private func terminate(after finish: @escaping () async -> Void) -> NSApplication.TerminateReply {
+        termination = .waiting
+        // Leave anything still open after the limit for the next launch to repair.
+        // Time it on the main queue so work that holds every task thread cannot delay it.
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.terminationTimeLimit) { [weak self] in
             MainActor.assumeIsolated { self?.replyToTermination() }
         }
         Task {
-            await services.finishDeletions()
-            await services.capture.endCapture()
-            await services.audio.stop()
-            await services.activity.shutDown()
-            await services.capture.finishFrameInWork()
-            await services.importer.finishTermination()
-            // What the library gathered is committed: closing it does not wait for the interval.
-            try? await services.library.close()
+            await finish()
             replyToTermination()
         }
         return .terminateLater

@@ -73,6 +73,10 @@ actor Library {
     /// can run while the actor waits for the writer.
     private var filesBeingWritten: Set<String> = []
     private var sweepDue = true
+    struct LibraryClosedError: LocalizedError {
+        var errorDescription: String? { "The library was closed." }
+    }
+
     /// Whether `close()` was called: work that was under way must not commit after it.
     private var isClosed = false
 
@@ -113,10 +117,9 @@ actor Library {
         lock = try LibraryLock(directory: location.directory)
         // Hold the same lock across both connections so no other build can
         // migrate the library between the check and the first write.
-        if let reader = try SQLiteDatabase(checking: location.databaseURL) {
-            _ = try Self.appliedMigrations(in: reader)
+        database = try SQLiteDatabase.open(at: location.databaseURL) { database in
+            _ = try Self.appliedMigrations(in: database)
         }
-        database = try SQLiteDatabase(url: location.databaseURL)
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         // Rows deleted leave their pages free in the file. In incremental mode the file keeps
         // what it needs to give them back (`giveBackFreePages`); a new file takes the mode here,
@@ -1931,6 +1934,9 @@ actor Library {
     /// pages once for all of them. The library reads through the same connection and sees
     /// every change at once, committed or not.
     private func change<T>(commit: Commit = .gathered, importing revision: Int? = nil, _ body: () throws -> T) throws -> T {
+        // A callback that outlives shutdown, such as a catalog lookup,
+        // must not write after another copy can have the library.
+        guard !isClosed else { throw LibraryClosedError() }
         // Changes that could not be committed are gone. The next change fails in their
         // place, so that whoever makes it reports what its own failure would have.
         if let failure = commitFailure {
@@ -6715,11 +6721,6 @@ actor Library {
     /// rows stopped naming wait: a loss of power could still bring the rows back.
     private struct CheckpointNotCompleteError: LocalizedError {
         var errorDescription: String? { "The database's log of writes could not be written into its file yet." }
-    }
-
-    /// The library was closed while a chunk was written again; the chunk is as it was.
-    private struct LibraryClosedError: LocalizedError {
-        var errorDescription: String? { "The library was closed." }
     }
 
     /// How many times a chunk that keeps changing while it is written again is tried.

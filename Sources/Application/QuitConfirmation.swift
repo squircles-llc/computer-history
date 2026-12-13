@@ -26,8 +26,8 @@ enum QuitConfirmation {
 
     /// Whether to ask before this quit: the Recording switch is on, so quitting stops what it
     /// records, and the quit is one to ask about.
-    static func asks(about event: NSAppleEventDescriptor?, while recording: RecordingState) -> Bool {
-        recording.isRecordingEnabled && asks(about: event)
+    static func asks(about event: NSAppleEventDescriptor?, recordingIsEnabled: Bool) -> Bool {
+        recordingIsEnabled && asks(about: event)
     }
 
     /// The alert, with the buttons in the order the choices are listed: the default first.

@@ -211,7 +211,7 @@ import Testing
         try reader.execute("BEGIN; SELECT id FROM chunk")
         let writer = try SQLiteDatabase(url: location.databaseURL)
         try writer.execute("UPDATE chunk SET byteCount = 42")
-        let reopened = try await Library.open(at: { location }, device: { DeviceIdentity(identifier: "TEST", model: "Test1,1") })
+        let reopened = try Library(location: location)
         #expect(FileManager.default.fileExists(atPath: lost.path))
         try reader.execute("ROLLBACK")
         let path = location.chunkRelativePath(id: 2, startDate: start)

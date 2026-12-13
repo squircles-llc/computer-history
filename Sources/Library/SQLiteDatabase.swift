@@ -153,7 +153,7 @@ nonisolated final class SQLiteDatabase {
 
     /// Inspects an existing library under its folder lock. Even closing a
     /// writable connection can checkpoint the log of a library we must refuse.
-    convenience init?(checking url: URL) throws {
+    static func open(at url: URL, checking check: (SQLiteDatabase) throws -> Void) throws -> SQLiteDatabase {
         func exists(_ path: String) throws -> Bool {
             do {
                 _ = try FileManager.default.attributesOfItem(atPath: path)
@@ -162,17 +162,33 @@ nonisolated final class SQLiteDatabase {
                 return false
             }
         }
-        guard try exists(url.path) else { return nil }
-        if try exists(url.path + "-wal") || exists(url.path + "-journal") {
-            // SQLite must include any committed pages still in the log.
-            try self.init(filename: url.path, flags: SQLITE_OPEN_READONLY)
-        } else {
-            // A clean shutdown removes the log. A plain read-only open can
-            // then fail trying to create it. With the folder locked and no
-            // journal, this database is fixed for the duration of the check.
+        guard try exists(url.path) else { return try SQLiteDatabase(url: url) }
+        let log = url.path + "-wal"
+        let journal = url.path + "-journal"
+        if try !exists(log), try !exists(journal) {
+            // A plain read-only open can fail if a clean shutdown removed
+            // the log. Only this app writes the database and the folder lock
+            // excludes other copies of the app. Check again for a log in
+            // case an outside connection opened the file in the meantime.
             let uri = url.appending(queryItems: [URLQueryItem(name: "immutable", value: "1")])
-            try self.init(filename: uri.absoluteString, flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI)
+            let result = Result { try check(SQLiteDatabase(filename: uri.absoluteString, flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI)) }
+            if try !exists(log), try !exists(journal) {
+                try result.get()
+                return try SQLiteDatabase(url: url)
+            }
         }
+        do {
+            // SQLite must include any committed pages still in the log.
+            try check(SQLiteDatabase(filename: url.path, flags: SQLITE_OPEN_READONLY))
+        } catch let error as SQLiteError where error.code & 0xff == SQLITE_READONLY {
+            // SQLite needs a writer to undo an interrupted transaction in
+            // rollback mode. Check the restored database before any other work.
+            guard try exists(journal), try !exists(log) else { throw error }
+            let restored = try SQLiteDatabase(url: url)
+            try check(restored)
+            return restored
+        }
+        return try SQLiteDatabase(url: url)
     }
 
     private init(filename: String, flags: Int32) throws {

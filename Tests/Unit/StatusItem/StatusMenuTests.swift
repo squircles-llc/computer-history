@@ -588,7 +588,7 @@ import Testing
         let device = MicrophoneDevice(id: 1, uid: "built-in", name: "Microphone", transport: "bltn")
         let (services, preferences) = try await services(granted: { $0 != .screenRecording }, microphones: { microphones.choice })
         let controller = StatusItemController(services: services, statusBar: nil)
-        let asksBeforeQuitting = { QuitConfirmation.asks(about: nil, while: services.recording) }
+        let asksBeforeQuitting = { QuitConfirmation.asks(about: nil, recordingIsEnabled: services.recording.isRecordingEnabled) }
         // Nothing has started; the switch is on, so quitting asks.
         #expect(controller.icon.symbolName == "backward.badge.exclamationmark.slash.fill")
         #expect(asksBeforeQuitting())

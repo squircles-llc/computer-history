@@ -21,7 +21,8 @@ import Testing
     /// program, a script included, are not.
     @Test func onlyAQuitTheUserStartsIsAskedAbout() {
         // ⌘Q and the Quit commands come without an event.
-        #expect(QuitConfirmation.asks(about: nil))
+        #expect(QuitConfirmation.asks(about: nil, recordingIsEnabled: true))
+        #expect(!QuitConfirmation.asks(about: nil, recordingIsEnabled: false))
         // The Dock's Quit is the quit event sent by the Dock.
         #expect(QuitConfirmation.asks(about: Self.quitEvent(reason: nil)) { _ in .dock })
         // A script, `osascript` or another program sends the same event, from itself; a sender

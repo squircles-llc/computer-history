@@ -402,9 +402,25 @@ final class AppServices {
     /// before the library releases its lock.
     func beginTermination() {
         isQuitting = true
+        agents.stop()
         importer.beginTermination()
         requestedCutoff = nil
         suspendRecording()
+    }
+
+    /// Also used when the app quits as these services are being created.
+    /// Installed models can start preparing the library during initialization.
+    func finishTermination() async {
+        await finishDeletions()
+        await capture.endCapture()
+        await audio.stop()
+        await activity.shutDown()
+        await capture.finishFrameInWork()
+        await importer.finishTermination()
+        await pictureModel.finishChanges()
+        await transcriptionModel.finishChanges()
+        await rerankerModel.finishChanges()
+        try? await library.close()
     }
 
     func finishDeletions() async {
