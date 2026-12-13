@@ -279,6 +279,17 @@ import Testing
         #expect(found.map(\.reasons) == [[.nowPlaying]])
     }
 
+    @Test func aChangedPlayLooksUpOnlyItsIDsAndOverlappingTimes() throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Plays-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try Library.migrate(database, at: location, device: Self.mac)
+        let changed = try database.query("EXPLAIN QUERY PLAN " + Library.changedPlayRange) { $0.text(3) }
+        #expect(changed.contains { $0.contains("SEARCH span USING INTEGER PRIMARY KEY") })
+        let overlaps = try database.query("EXPLAIN QUERY PLAN " + Library.intersectingPlays) { $0.text(3) }
+        #expect(overlaps.contains { $0.contains("span_nowPlayingEnd (deviceID=? AND endDate>? AND endDate<?)") })
+    }
+
     @Test func upgradingKeepsEveryUnrecordedPartOfAReport() throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Plays-\(UUID().uuidString)"))
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)

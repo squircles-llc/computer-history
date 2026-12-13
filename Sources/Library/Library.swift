@@ -5073,10 +5073,20 @@ actor Library {
         let item: NowPlayingValue
     }
 
+    /// Check the device first, then seek to each changed row by its ID. An
+    /// IN list can make SQLite scan every play of the device for those IDs.
+    static let changedPlayRange = """
+        SELECT MIN(span.startDate), MAX(span.endDate)
+        FROM device CROSS JOIN json_each(?1) AS changed CROSS JOIN span ON span.id = changed.value
+        WHERE device.id = ?2 AND device.identifier IS NOT NULL AND span.deviceID = device.id
+            AND span.kind = 'nowPlaying' AND span.endDate > span.startDate
+        HAVING MIN(span.startDate) IS NOT NULL
+        """
+
     /// Closed plays intersecting a changed interval. The end index bounds
     /// both sides of the first range. Only an older change can have a play
     /// across its far edge. Look up just that instant in the time index.
-    private static let intersectingPlays = """
+    static let intersectingPlays = """
         SELECT id, startDate, endDate, resolution, value, source = ?4
         FROM span INDEXED BY span_nowPlayingEnd
         WHERE kind = 'nowPlaying' AND deviceID = ?1 AND endDate > ?2 AND endDate <= ?3 AND endDate > startDate
@@ -5104,12 +5114,7 @@ actor Library {
         if let ids {
             // Only a Mac that recorded its own plays has a hardware identifier.
             guard !ids.isEmpty, let range = try database.query(
-                """
-                SELECT MIN(startDate), MAX(endDate) FROM span WHERE id IN (SELECT value FROM json_each(?))
-                    AND deviceID = (SELECT id FROM device WHERE id = ? AND identifier IS NOT NULL)
-                    AND kind = 'nowPlaying' AND endDate > startDate
-                HAVING MIN(startDate) IS NOT NULL
-                """, [StateReading.encoded(ids), deviceID], map: { ($0.date(0), $0.date(1)) }
+                changedPlayRange, [StateReading.encoded(ids), deviceID], map: { ($0.date(0), $0.date(1)) }
             ).first else { return [] }
             query = intersectingPlays
             bindings = [deviceID, range.0, range.1, BiomeStream.nowPlaying.source]
