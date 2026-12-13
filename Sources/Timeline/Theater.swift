@@ -92,80 +92,39 @@ final class Theater {
     }
 }
 
-/// The floor and its diffuse spill share the bottom strip of the picture. The
-/// ceiling receives diffuse light from the entire picture.
+/// A flat mirror puts the virtual screen directly below the real one.
+/// Light scattered by the room spreads independently of the reflection.
 final class TheaterLight {
     let layer = CALayer()
-    private let floor = CALayer()
-    private let spill = CALayer()
-    private let ceiling = TheaterCeiling()
+    private let diffuse = TheaterDiffuse()
+    private let reflection = CALayer()
+    private let overlay = CALayer()
     private let edge = CALayer()
-    private let vignette = CAGradientLayer()
     private var lastScreen: CGRect?
     // Both views are unflipped. The bottom of a contents rectangle is y = 0.
     private static let bottom = CGRect(x: 0, y: 0, width: 1, height: 0.27)
 
-    /// Each surface sees a fixed strip of the screen. During a pause the
-    /// two pictures drift behind it, so the strip samples each at its own scale.
-    private struct Surface {
-        let layer: CALayer
-        let strength: Float
-        let blurRadius: Float
-        let overlay = CALayer()
-
-        func crop(scale: CGFloat) -> CGRect {
-            let inset = (1 - 1 / scale) / 2
-            return CGRect(x: inset, y: inset, width: 1 / scale, height: TheaterLight.bottom.height / scale)
-        }
-
-        /// Pause pictures are already blurred. The compositor can blend
-        /// them directly without filtering the group on every scroll.
-        func setBlending(_ blending: Bool) {
-            if blending {
-                layer.filters = nil
-                overlay.frame = layer.bounds
-                layer.addSublayer(overlay)
-            } else {
-                overlay.removeFromSuperlayer()
-                overlay.contents = nil
-                let blur = CIFilter.gaussianBlur()
-                blur.radius = blurRadius
-                layer.filters = [blur]
-                layer.contentsRect = TheaterLight.bottom
-                layer.opacity = strength
-            }
-        }
-    }
-
-    private let surfaces: [Surface]
-    private var isBlending: Bool?
-
     init() {
-        surfaces = [
-            Surface(layer: spill, strength: 0.26, blurRadius: 32),
-            Surface(layer: floor, strength: 0.54, blurRadius: 3),
-        ]
         layer.opacity = 0
-        for surface in surfaces {
-            let fade = CAGradientLayer()
-            fade.startPoint = CGPoint(x: 0.5, y: 0)
-            fade.endPoint = CGPoint(x: 0.5, y: 1)
-            fade.colors = [NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.4).cgColor, NSColor.clear.cgColor]
-            fade.locations = [0, 0.36, 1]
-            surface.layer.mask = fade
-            surface.layer.anchorPoint = CGPoint(x: 0.5, y: 0)
-            layer.addSublayer(surface.layer)
-        }
+        layer.addSublayer(diffuse.ceiling.layer)
+        layer.addSublayer(diffuse.floor.layer)
+
+        let fade = CAGradientLayer()
+        fade.startPoint = CGPoint(x: 0.5, y: 0)
+        fade.endPoint = CGPoint(x: 0.5, y: 1)
+        fade.colors = [NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.27).cgColor, NSColor.clear.cgColor]
+        fade.locations = [0, 0.24, 0.8]
+        reflection.mask = fade
+        reflection.anchorPoint = CGPoint(x: 0.5, y: 0)
+        reflection.transform = CATransform3DMakeScale(1, -1, 1)
+        // Mix the small glossy component over the matte surface. An additive
+        // filter can round dark colors to eight bits in linear light before
+        // the display transfer function, leaving visible bands in the fade.
+        reflection.contentsFormat = .RGBA16Float
+        layer.addSublayer(reflection)
+
         edge.borderWidth = 1
         edge.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
-        // Let the sides of the room disappear into shadow without a second
-        // bright outline along the edge of the spill.
-        vignette.startPoint = CGPoint(x: 0, y: 0.5)
-        vignette.endPoint = CGPoint(x: 1, y: 0.5)
-        vignette.colors = [NSColor.black.cgColor, NSColor.clear.cgColor, NSColor.clear.cgColor, NSColor.black.cgColor]
-        vignette.locations = [0, 0.21, 0.79, 1]
-        layer.addSublayer(vignette)
-        layer.addSublayer(ceiling.layer)
         layer.addSublayer(edge)
     }
 
@@ -195,28 +154,39 @@ final class TheaterLight {
         let dimming: Float
     }
 
+    /// During a pause each picture moves behind the same mirrored strip.
+    private static func crop(scale: CGFloat) -> CGRect {
+        let inset = (1 - 1 / scale) / 2
+        return CGRect(x: inset, y: inset, width: 1 / scale, height: bottom.height / scale)
+    }
+
     /// Only source pictures light the room. Captions, selections and
     /// controls never enter the reflection.
     func show(_ picture: CGImage?, blending blend: Blend? = nil) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let blending = blend != nil
-        if isBlending != blending {
-            for surface in surfaces { surface.setBlending(blending) }
-            isBlending = blending
-        }
         layer.isHidden = picture == nil && blend?.after == nil
-        ceiling.show(picture, blending: blend?.after, mix: blend?.mix ?? 0, dimming: blend?.dimming ?? 0)
-        for surface in surfaces {
-            surface.layer.contents = picture
-            if let blend {
-                surface.layer.contentsRect = surface.crop(scale: blend.beforeScale)
-                surface.layer.opacity = surface.strength * (1 - blend.dimming)
-                surface.overlay.contents = blend.after
-                surface.overlay.contentsRect = surface.crop(scale: blend.afterScale)
-                surface.overlay.opacity = blend.mix
+        diffuse.show(picture, blending: blend?.after, mix: blend?.mix ?? 0, dimming: blend?.dimming ?? 0)
+        reflection.contents = picture
+        reflection.opacity = 0.075 * (1 - (blend?.dimming ?? 0))
+        if let blend {
+            // Pause pictures are already blurred.
+            if overlay.superlayer == nil {
+                reflection.filters = nil
+                reflection.addSublayer(overlay)
             }
+            reflection.contentsRect = Self.crop(scale: blend.beforeScale)
+            overlay.contents = blend.after
+            overlay.contentsRect = Self.crop(scale: blend.afterScale)
+            overlay.opacity = blend.mix
+        } else if reflection.filters == nil {
+            overlay.removeFromSuperlayer()
+            overlay.contents = nil
+            let blur = CIFilter.gaussianBlur()
+            blur.radius = 18
+            reflection.filters = [blur]
+            reflection.contentsRect = Self.bottom
         }
     }
 
@@ -228,34 +198,13 @@ final class TheaterLight {
         defer { CATransaction.commit() }
         layer.frame = bounds
         edge.frame = screen.insetBy(dx: -1, dy: -1)
-        let gap = min(12, screen.height * 0.015)
-        // Grow the floor with the picture even when its destination fills the view.
-        let depth = screen.height * Self.bottom.height
-        // Mirror the bottom edge. Perspective widens the reflection toward the
-        // viewer, with the near edge of the screen fixed at the back of the floor.
-        floor.bounds = CGRect(x: 0, y: 0, width: screen.width, height: depth)
-        floor.position = CGPoint(x: screen.midX, y: screen.minY - gap)
-        var perspective = CATransform3DMakeScale(1, -0.85, 1)
-        perspective.m24 = -0.15 / depth
-        floor.transform = perspective
+        diffuse.layout(screen: screen, bounds: bounds, exiting: layer.opacity == 0)
 
-        spill.bounds = CGRect(x: 0, y: 0, width: screen.width * 1.13, height: depth * 1.3)
-        spill.position = floor.position
-        spill.transform = CATransform3DMakeScale(1, -1, 1)
-
-        ceiling.layout(screen: screen, bounds: bounds)
-
-        // On exit the screen fills the view, but the transition still brings
-        // the light outside those bounds into sight. Fade its sides there too.
-        let bottom = spill.position.y - spill.bounds.height
-        vignette.frame = CGRect(x: screen.midX - spill.bounds.width / 2, y: bottom,
-                                width: spill.bounds.width, height: screen.minY - bottom)
-
-        // Autoresizing rounds fractional bounds on each resize. Keep both
-        // pictures aligned with each other and with their shared mask.
-        for surface in surfaces {
-            surface.layer.mask?.frame = surface.layer.bounds
-            surface.overlay.frame = surface.layer.bounds
-        }
+        // The floor bisects the distance between the two lower edges.
+        let gap = TheaterDiffuse.Plane.floorGap(screen)
+        reflection.position = CGPoint(x: screen.midX, y: screen.minY - 2 * gap)
+        reflection.bounds = CGRect(x: 0, y: 0, width: screen.width, height: screen.height * Self.bottom.height)
+        reflection.mask?.frame = reflection.bounds
+        overlay.frame = reflection.bounds
     }
 }

@@ -315,7 +315,7 @@ import Testing
         let covers = overlay.views.compactMap { $0 as? PauseView }
         let pause = try #require(covers.first { $0.alphaValue == 1 })
         let room = try #require(pause.layer?.sublayers?.first)
-        let floor = try #require(room.sublayers?.first { $0.transform.m24 != 0 })
+        let floor = try #require(room.sublayers?.first { $0.transform.m22 == -1 && $0.transform.m24 == 0 })
         let blurred = try #require(pause.subviews.first?.layer?.sublayers?.first?.contents)
         #expect(!room.isHidden)
         #expect((floor.contents as AnyObject?) === (blurred as AnyObject))
