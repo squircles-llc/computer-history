@@ -255,8 +255,19 @@ nonisolated final class SQLiteDatabase {
         }
     }
 
+    /// Read several statements against the same snapshot. A pending write
+    /// transaction already supplies one and must keep its uncommitted changes.
+    func readSnapshot<T>(_ body: () throws -> T) throws -> T {
+        guard isAutocommit else { return try body() }
+        return try transaction(begin: "BEGIN DEFERRED", body)
+    }
+
     func transaction<T>(_ body: () throws -> T) throws -> T {
-        try execute("BEGIN IMMEDIATE")
+        try transaction(begin: "BEGIN IMMEDIATE", body)
+    }
+
+    private func transaction<T>(begin: String, _ body: () throws -> T) throws -> T {
+        try execute(begin)
         do {
             let result = try body()
             try execute("COMMIT")

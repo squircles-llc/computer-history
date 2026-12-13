@@ -93,6 +93,153 @@ struct SearchScopeTests {
         #expect(try await library.scope(of: query, periods: [both], withPictures: false) == nil)
     }
 
+    @Test func aSearchSnapshotKeepsTheSameViewWithoutCommittingPendingWrites() throws {
+        try FileManager.default.createDirectory(at: TemporaryFolder.current, withIntermediateDirectories: true)
+        let file = TemporaryFolder.current.appending(path: "snapshot.sqlite")
+        let reader = try SQLiteDatabase(url: file)
+        try reader.execute("PRAGMA journal_mode = WAL; CREATE TABLE item (id INTEGER PRIMARY KEY)")
+        let writer = try SQLiteDatabase(url: file)
+        func items() throws -> [Int64] { try reader.query("SELECT id FROM item ORDER BY id") { $0.integer(0) } }
+        func interruptRead() throws {
+            try reader.readSnapshot {
+                _ = try items()
+                throw CancellationError()
+            }
+        }
+        try reader.readSnapshot {
+            #expect(try items().isEmpty)
+            try writer.execute("INSERT INTO item VALUES (1)")
+            #expect(try items().isEmpty)
+        }
+        #expect(try items() == [1])
+        #expect(throws: CancellationError.self) { try interruptRead() }
+        #expect(reader.isAutocommit)
+        try reader.transaction {
+            try reader.execute("INSERT INTO item VALUES (2)")
+            #expect(throws: CancellationError.self) { try interruptRead() }
+            #expect(try reader.readSnapshot { try items() } == [1, 2])
+            #expect(!reader.isAutocommit)
+        }
+        #expect(try items() == [1, 2])
+    }
+
+    @Test func aPeriodSearchOrdersTheLatestPermittedFrameIDsByTheirDates() async throws {
+        let library = try await makeLibrary()
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 2, width: 10, height: 10, startDate: start))
+        try await library.insert(ChunkRecord(id: 3, relativePath: "3.mov", displayID: 1, width: 10, height: 10, startDate: date(101)))
+        for id in 1...2 {
+            try await library.insert(frontWindow(
+                id: Int64(id), bundleID: "editor", appName: "Editor", windowTitle: "Window \(id)", url: nil,
+                displayID: UInt32(id), startDate: start, endDate: date(120)
+            ))
+        }
+        // The last insert for window 1 predates the picture of window 2.
+        try await library.insert(FrameRecord(id: 1, date: date(100), chunkID: 1, chunkIndex: 0, windowSpanID: 1))
+        try await library.insert(FrameRecord(id: 2, date: date(70), chunkID: 1, chunkIndex: 1, windowSpanID: 1))
+        try await library.insert(FrameRecord(id: 3, date: date(90), chunkID: 2, chunkIndex: 0, windowSpanID: 2))
+        try await library.insert(FrameRecord(id: 4, date: date(105), chunkID: 3, chunkIndex: 0, windowSpanID: 1))
+        try await library.sealChunk(id: 1, frameCount: 2, byteCount: 1)
+        try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
+        let period = DateInterval(start: date(70), end: date(105))
+        var query = SearchQuery(period: period, excluded: ExcludedApps(["private"]))
+        #expect(try await library.search(query, limit: 1).map(\.id) == [.frame(3)])
+        #expect(try await library.search(query).map(\.id) == [.frame(3), .frame(2)])
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        let behind = WindowValue(
+            bundleID: "Private", applicationName: "Private", title: nil, url: nil, displayID: 2, frame: nil, isFront: false
+        )
+        for (first, last) in [(70.0, 71.0), (89.75, 90.0), (89.0, 89.875)] {
+            try await library.insert(SpanRecord(
+                kind: SpanRecord.windowKind, deviceID: device, startDate: date(first), endDate: date(last),
+                resolution: 0, identifier: nil, value: StateReading.encoded(behind), source: "test"
+            ))
+        }
+        #expect(try await library.search(query, limit: 1).map(\.id) == [.frame(1)])
+        let permitted = try await library.search(query).compactMap(\.frame)
+        #expect(permitted.map(\.id) == [1, 3])
+        #expect(permitted.map(\.date) == [date(100), date(90)])
+        #expect(permitted.compactMap(\.displayID) == [1, 2])
+        query.period = DateInterval(start: date(71), end: date(90))
+        #expect(try await library.search(query, limit: 1).map(\.id) == [.frame(3)])
+        query.excluded = ExcludedApps(["editor"])
+        #expect(try await library.search(query, limit: 1).isEmpty)
+        query.period = DateInterval(start: date(70), end: date(70))
+        query.excluded = ExcludedApps(["private"])
+        #expect(try await library.search(query).isEmpty)
+        query.excluded = .none
+        #expect(try await library.search(query).map(\.id) == [.frame(2)])
+    }
+
+    @Test func aDatePageIncludesBothEndsAndSkipsAdjacentAndOverlappingExclusions() async throws {
+        let library = try await makeLibrary()
+        for id in 1...6 {
+            try await library.insert(frontWindow(
+                id: Int64(id), bundleID: "editor", appName: "Editor", windowTitle: "Window \(id)", url: nil,
+                displayID: 1, startDate: start, endDate: date(12)
+            ))
+        }
+        for index in 0..<12 {
+            try await library.insert(FrameRecord(
+                id: Int64(index + 1), date: date(Double(index) + 0.25), chunkID: 1,
+                chunkIndex: index, windowSpanID: Int64(index / 2 + 1)
+            ))
+        }
+        try await library.sealChunk(id: 1, frameCount: 12, byteCount: 1)
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        let behind = WindowValue(
+            bundleID: "private", applicationName: "Private", title: nil, url: nil, displayID: 2, frame: nil, isFront: false
+        )
+        for (first, last) in [(3.25, 5.25), (4.25, 7.25), (7.25, 8.25)] {
+            try await library.insert(SpanRecord(
+                kind: SpanRecord.windowKind, deviceID: device, startDate: date(first), endDate: date(last),
+                resolution: 0, identifier: nil, value: StateReading.encoded(behind), source: "test"
+            ))
+        }
+        var query = SearchQuery(period: DateInterval(start: date(2.25), end: date(10.25)), excluded: ExcludedApps(["private"]))
+        #expect(try await library.search(query, limit: 2).map(\.id) == [.frame(11), .frame(10)])
+        #expect(try await library.search(query, limit: 3).map(\.id) == [.frame(11), .frame(10), .frame(3)])
+        query.period = DateInterval(start: date(2.25), end: date(8.25))
+        #expect(try await library.search(query, limit: 2).map(\.id) == [.frame(9), .frame(3)])
+    }
+
+    @Test func periodAndWindowLookupsAgreeOnTiesAndOverlappingExclusions() async throws {
+        let library = try await makeLibrary()
+        for id in 1...9 {
+            try await library.insert(frontWindow(
+                id: Int64(id), bundleID: "editor", appName: "Editor", windowTitle: "Window \(id)", url: nil,
+                displayID: 1, startDate: start, endDate: date(120)
+            ))
+        }
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        let behind = WindowValue(
+            bundleID: "private", applicationName: "Private", title: nil, url: nil, displayID: 1, frame: nil, isFront: false
+        )
+        for (first, last) in [(7, 24), (17, 32), (48, 64), (80, 120)] {
+            try await library.insert(SpanRecord(
+                kind: SpanRecord.windowKind, deviceID: device, startDate: date(Double(first)), endDate: date(Double(last)),
+                resolution: 0, identifier: nil, value: StateReading.encoded(behind), source: "test"
+            ))
+        }
+        for index in 0..<180 {
+            let time = index >= 171 ? 75 : (index * 47) % 113
+            try await library.insert(FrameRecord(
+                id: Int64(index + 1), date: date(Double(time)), chunkID: 1, chunkIndex: index, windowSpanID: Int64(index % 9 + 1)
+            ))
+        }
+        try await library.sealChunk(id: 1, frameCount: 180, byteCount: 1)
+        for (first, last) in [(0, 120), (5, 74), (7, 31), (32, 32), (40, 74), (80, 115)] {
+            let period = DateInterval(start: date(Double(first)), end: date(Double(last)))
+            let byDate = SearchQuery(period: period, excluded: ExcludedApps(["private"]))
+            var byWindow = byDate
+            byWindow.bundleIDs = ["editor"]
+            for limit in [1, 3, 9, 20] {
+                let expected = try await library.search(byWindow, limit: limit).compactMap(\.frame)
+                let actual = try await library.search(byDate, limit: limit).compactMap(\.frame)
+                #expect(actual == expected)
+            }
+        }
+    }
+
     @Test func anOpenMovieDoesNotHideEarlierMatchesInTheSameWindow() async throws {
         let library = try await makeLibrary()
         try await library.insert(frontWindow(

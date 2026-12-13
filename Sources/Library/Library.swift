@@ -4600,6 +4600,109 @@ actor Library {
     /// for) was in front, within the stretches when some are given, newest first.
     /// - Parameter spanIDs: When given, only these windows' spans are looked at.
     private func latestFrameOfEachWindow(windows: WindowCondition, periods: [DateInterval]?, limit: Int, among spanIDs: [Int64]? = nil) throws -> [Candidate] {
+        // A date-only page can seek over a whole exclusion. An app, site
+        // or named window already leads straight to the requested spans.
+        if spanIDs == nil, windows.bundleIDs.isEmpty, windows.hosts.isEmpty, !windows.excluded.identifiers.isEmpty,
+           let periods, periods.count == 1, limit > 0, limit < Int.max {
+            return try database.readSnapshot {
+                try windowPage(in: periods[0], windows: windows, limit: limit)
+                    ?? framesByWindow(windows: windows, periods: periods, limit: limit, spanIDs: nil)
+            }
+        }
+        return try framesByWindow(windows: windows, periods: periods, limit: limit, spanIDs: spanIDs)
+    }
+
+    /// Visit a page in date order. A seek can walk past many frames
+    /// of the same window. A blocker lets us jump to its start.
+    /// Keep the window index for ties, interleaved windows, out-of-order
+    /// inserts and requests covering every window.
+    private func windowPage(in period: DateInterval, windows: WindowCondition, limit: Int) throws -> [Candidate]? {
+        let span = windows.sql(span: "latest", firstParameter: 5, screenAt: "shown.date")
+        guard let hidden = span.blockedSince else { return nil }
+        let next = """
+            SELECT shown.id, shown.date, shown.windowSpanID, \(hidden), \(span.span)
+            FROM frame AS shown INDEXED BY frame_date
+            CROSS JOIN chunk AS movie ON movie.id = shown.chunkID AND movie.isSealed
+            CROSS JOIN span AS latest ON latest.id = shown.windowSpanID
+            WHERE shown.date BETWEEN ?1 AND ?2 AND (?3 OR shown.date < ?2)
+                AND shown.windowSpanID IS NOT ?4 AND latest.kind = 'window'
+            ORDER BY shown.date DESC, shown.id DESC LIMIT 1
+            """
+        let start = period.start.timeIntervalSince1970
+        var end = period.end.timeIntervalSince1970
+        var includeEnd = true
+        var skip: Int64?
+        var lastDate: Double?
+        var seen: Set<Int64> = []
+        var ids: [Int64] = []
+        while end >= start {
+            try Task.checkCancellation()
+            let low = ids.count == limit ? end : start
+            let position: [(any SQLiteBindable)?] = [low, end, includeEnd, skip]
+            guard let hit = try database.query(next, position + span.bindings, map: { row in
+                (id: row.integer(0), date: row.double(1), window: row.integer(2),
+                 blocked: row.isNull(3) ? nil : row.double(3), allowed: row.bool(4))
+            }).first else { break }
+            if let blocked = hit.blocked {
+                // All displays are excluded from this start through the hit.
+                end = blocked
+                includeEnd = false
+                skip = nil
+                continue
+            }
+            // Check the front span even if its dates disagree with the frame.
+            // A second visit to a winner means displays are interleaved.
+            guard hit.allowed, lastDate != hit.date, seen.insert(hit.window).inserted else { return nil }
+            // A later insert can have an earlier date. The window index picks
+            // the highest eligible ID. Higher IDs at this or a later date have
+            // already been visited, so check only the dates still ahead.
+            let newer: [(any SQLiteBindable)?] = [hit.window, hit.id, start, hit.date]
+            let deferred = try database.query(
+                """
+                SELECT 1 FROM frame AS shown INDEXED BY frame_windowSpanID
+                CROSS JOIN chunk AS movie ON movie.id = shown.chunkID AND movie.isSealed
+                WHERE shown.windowSpanID = ?1 AND shown.id > ?2 AND shown.date >= ?3 AND shown.date < ?4
+                    AND \(hidden) IS NULL LIMIT 1
+                """, newer + span.bindings
+            ) { _ in true }
+            guard deferred.isEmpty else { return nil }
+            end = hit.date
+            includeEnd = true
+            skip = hit.window
+            lastDate = hit.date
+            ids.append(hit.id)
+            if ids.count == 1 {
+                // A loose index scan bounds the number of possible windows
+                // without counting duplicate frames in a long recording.
+                let maximum = try database.query(
+                    """
+                    WITH RECURSIVE keys(id) AS (
+                        SELECT MIN(windowSpanID) FROM frame WHERE windowSpanID IS NOT NULL
+                        UNION ALL
+                        SELECT (SELECT MIN(f.windowSpanID) FROM frame AS f WHERE f.windowSpanID > keys.id)
+                        FROM keys WHERE keys.id IS NOT NULL LIMIT ?1
+                    ) SELECT COUNT(id) FROM keys
+                    """, [limit + 1]
+                ) { Int($0.integer(0)) }.first
+                if let maximum, maximum <= limit {
+                    if maximum == 1 { break }
+                    return nil
+                }
+            }
+        }
+        guard !ids.isEmpty else { return [] }
+        return try database.query(
+            """
+            SELECT \(Self.frameColumns) FROM json_each(?1) AS choice JOIN frame ON frame.id = choice.value
+            \(Self.frameJoins) ORDER BY frame.date DESC
+            """, [Self.jsonArray(ids)]
+        ) {
+            let frame = Self.frameReference($0)
+            return (frame, frame.date)
+        }
+    }
+
+    private func framesByWindow(windows: WindowCondition, periods: [DateInterval]?, limit: Int, spanIDs: [Int64]?) throws -> [Candidate] {
         let latest = windows.sql(span: "latest", firstParameter: spanIDs == nil ? 3 : 4, screenAt: "shown.date")
         // The app and site stay the same throughout the span. Windows behind it can change
         // between frames. Check each candidate before LIMIT, using CASE so SQLite looks up

@@ -39,9 +39,10 @@ nonisolated struct WindowCondition: Sendable, Equatable {
     /// that share the same bindings, when a subquery chooses the frame.
     nonisolated struct SQL {
         let span: String
-        let screen: String?
+        let blockedSince: String?
         let bindings: [(any SQLiteBindable)?]
 
+        var screen: String? { blockedSince.map { "\($0) IS NULL" } }
         var sql: String { screen.map { "\(span) AND \($0)" } ?? span }
     }
 
@@ -54,7 +55,7 @@ nonisolated struct WindowCondition: Sendable, Equatable {
     func sql(span: String, firstParameter: Int, screenAt date: String? = nil) -> SQL {
         var conditions: [String] = []
         var bindings: [(any SQLiteBindable)?] = []
-        var screen: String?
+        var blockedSince: String?
         if !bundleIDs.isEmpty {
             conditions.append("json_extract(\(span).value, '$.bundleID') IN (SELECT value FROM json_each(?\(firstParameter + bindings.count)))")
             bindings.append(Self.jsonArray(bundleIDs))
@@ -66,7 +67,7 @@ nonisolated struct WindowCondition: Sendable, Equatable {
                 conditions.append("lower(COALESCE(json_extract(\(span).value, '$.\(key)'), '')) NOT IN (SELECT value FROM json_each(?\(apps)))")
             }
             if let date {
-                screen = Self.excludedWindow(from: date, to: date, apps: apps) + " IS NULL"
+                blockedSince = Self.excludedWindow(from: date, to: date, apps: apps)
             }
             bindings.append(Self.jsonArray(excluded.identifiers))
         }
@@ -91,7 +92,7 @@ nonisolated struct WindowCondition: Sendable, Equatable {
             bindings.append(Self.jsonArray(self.hosts))
         }
         let sql = conditions.isEmpty ? "1" : conditions.map { "(\($0))" }.joined(separator: " AND ")
-        return SQL(span: sql, screen: screen, bindings: bindings)
+        return SQL(span: sql, blockedSince: blockedSince, bindings: bindings)
     }
 
     /// The earliest start of an excluded window visible during the given interval,

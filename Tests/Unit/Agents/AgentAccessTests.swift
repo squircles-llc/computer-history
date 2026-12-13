@@ -189,6 +189,8 @@ struct AgentAccessTests {
         let search = tools(library, location, excluding: ["private"])
         let matches = try await search.search(["apps": ["editor"], "limit": 1])
         #expect(matches["results"]?.array?.compactMap { $0["time"]?.string } == [AgentTools.format(start)])
+        let page = try await search.search(["from": .string(LibraryLink.format(start)), "limit": 1])
+        #expect(page["results"]?.array?.compactMap { $0["time"]?.string } == [AgentTools.format(start)])
         let hidden = try await search.search(["apps": ["editor"], "from": .string(LibraryLink.format(start + 1))])
         #expect(hidden["results"]?.array?.isEmpty == true)
     }
