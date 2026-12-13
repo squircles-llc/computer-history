@@ -2727,10 +2727,11 @@ actor Library {
         """
     /// The display that was active at a moment: the one holding the window that was in
     /// front then, or last before then. `NULL` when no window is on record up to then.
-    private static func activeDisplay(at date: String) -> String {
+    private static func activeDisplay(at date: String, includingStart: Bool = true) -> String {
         """
         (SELECT json_extract(value, '$.displayID') FROM span
-         WHERE \(isFrontWindow) AND startDate <= \(date) ORDER BY startDate DESC LIMIT 1)
+         WHERE \(isFrontWindow) AND startDate \(includingStart ? "<=" : "<") \(date)
+         ORDER BY startDate DESC, id DESC LIMIT 1)
         """
     }
     private static let isFrontWindow = "kind = 'window' AND json_extract(value, '$.isFront')"
@@ -3039,7 +3040,7 @@ actor Library {
                 SELECT \(Self.frameColumns) FROM frame \(joins)
                 WHERE frame.date \(comparison) ?1 \(recording == nil ? "" : boundary)
                 \(onActiveDisplay ? "AND chunk.displayID = \(Self.activeDisplay(at: "?1"))" : "")
-                ORDER BY frame.date \(order) LIMIT 1
+                ORDER BY frame.date \(order), frame.id \(order) LIMIT 1
                 """,
                 recording.map { [date, before ? $0.lowerBound : $0.upperBound] } ?? [date], map: Self.frameReference
             ).first
@@ -4765,24 +4766,43 @@ actor Library {
                     if let frame = pictures.first { return candidate(frame) }
                     continue
                 }
-                while through >= max(period.start, span.start) {
+                let first = max(period.start, span.start)
+                while through >= first {
                     try Task.checkCancellation()
-                    guard let frame = try frame(at: through) else { break }
-                    // Only a change of front window can switch the display.
-                    // Without one, asking again at the reading would search
-                    // the same pictures twice.
-                    if span.start >= period.start, through > span.start, frame.date < span.start || frame.date > through {
-                        let activations = try database.query(
-                            "SELECT 1 FROM span WHERE \(Self.isFrontWindow) AND startDate > ?1 AND startDate <= ?2 LIMIT 1",
-                            [span.start, through]
-                        ) { _ in true }
-                        if !activations.isEmpty {
-                            through = span.start
-                            continue
-                        }
-                    }
+                    // Skip switches between pictures. Keep the newest picture
+                    // if the timeline would show it at its own time.
+                    let newest = try database.query(
+                        """
+                        SELECT \(Self.frameColumns),
+                            chunk.displayID = COALESCE(\(Self.activeDisplay(at: "frame.date")), chunk.displayID)
+                        FROM frame \(Self.frameJoins)
+                        WHERE frame.date BETWEEN ?1 AND ?2 ORDER BY frame.date DESC, frame.id DESC LIMIT 1
+                        """,
+                        [first, through]
+                    ) { row in
+                        (date: row.date(1), visible: row.bool(Self.frameColumnCount) ? Self.frameReference(row) : nil)
+                    }.first
+                    let date = newest?.date ?? span.start
+                    guard date >= first, let frame = try newest?.visible ?? self.frame(at: date) else { break }
                     let match = candidate(frame)
-                    guard match.date >= period.start, match.date <= through else { break }
+                    // The active display may have an older picture or only a
+                    // future one. Check intervening displays before accepting a
+                    // still or skipping a blocked time. A change of window on
+                    // the same display needs no further picture lookup.
+                    let since = frame.date > date ? first : max(first, match.date)
+                    if since < date, let change = try database.query(
+                        """
+                        SELECT startDate FROM span AS visit
+                        WHERE \(Self.isFrontWindow) AND startDate > ?1 AND startDate <= ?2
+                            AND json_extract(value, '$.displayID') IS NOT \(Self.activeDisplay(at: "visit.startDate", includingStart: false))
+                        ORDER BY startDate DESC LIMIT 1
+                        """,
+                        [since, date], map: { $0.date(0) }
+                    ).first {
+                        through = Self.lastMoment(before: change)
+                        continue
+                    }
+                    guard match.date >= first, match.date <= date else { break }
                     if let blocked = try excludedWindow(from: frame.date, to: frame.date, excluding: excluded) {
                         through = Self.lastMoment(before: blocked)
                         continue
@@ -5012,7 +5032,7 @@ actor Library {
                 JOIN chunk AS shownChunk ON shownChunk.id = shown.chunkID
                 WHERE shown.date <= marker.date
                     AND shownChunk.displayID = COALESCE(\(Self.activeDisplay(at: "marker.date")), shownChunk.displayID)
-                ORDER BY shown.date DESC LIMIT 1
+                ORDER BY shown.date DESC, shown.id DESC LIMIT 1
             )
             \(Self.frameJoins)
             WHERE \(dates) AND \(window.sql)

@@ -342,21 +342,144 @@ struct AgentAccessTests {
         #expect(results.compactMap(\.frame?.date) == [start + 1])
     }
 
-    @Test(.timeLimit(.minutes(1))) func anOlderStillBelongsToTheDisplayActiveAtTheRead() async throws {
-        let (library, _) = try await makeLibrary()
+    private func recordDisplaySwitch(in library: Library, picture: Double, display: UInt32 = 2) async throws {
         try await recordWindowText(overAttachedPicture: true, in: library)
         try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 2, width: 10, height: 10, startDate: start))
-        try await library.insert(FrameRecord(id: 2, date: start, chunkID: 2, chunkIndex: 0, windowSpanID: nil))
+        try await library.insert(FrameRecord(id: 2, date: start + picture, chunkID: 2, chunkIndex: 0, windowSpanID: nil))
         try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
         try await library.insert(frontWindow(
-            id: 10, bundleID: "other", appName: "Other", windowTitle: nil, url: nil, displayID: 2,
+            id: 10, bundleID: "other", appName: "Other", windowTitle: nil, url: nil, displayID: display,
             startDate: start + 3, endDate: start + 5
         ))
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [0.0, 2.0, 2.5, 3.0, 3.5, 4.0])
+    func aMatchReopensOnTheDisplayActiveAtItsTime(_ picture: Double) async throws {
+        let (library, location) = try await makeLibrary()
+        try await recordDisplaySwitch(in: library, picture: picture)
+        if picture == 3 {
+            // The later insertion at the same instant is on the inactive display.
+            try await library.insert(FrameRecord(id: 3, date: start + 3, chunkID: 1, chunkIndex: 1, windowSpanID: nil))
+        }
+        // The reading lasts from 2 up to 4. Display 2 takes focus at 3.
+        let second = (3.0..<4.0).contains(picture)
+        let expectedTime = start + (second ? picture : 2)
+        let expectedFrame: Int64 = second ? 2 : 1
         let result = try #require(try await library.search(SearchQuery(text: "hawfinch")).first)
-        #expect(result.frame?.id == 1)
-        #expect(result.date == start + 2)
-        let hidden = try await library.search(SearchQuery(text: "hawfinch", excluded: ExcludedApps(["editor"])))
-        #expect(hidden.isEmpty)
+        #expect(result.frame?.id == expectedFrame)
+        #expect(result.date == expectedTime)
+        let reopened = try await library.frame(at: result.date)
+        #expect(reopened?.id == result.frame?.id)
+
+        try await library.addMarker(at: expectedTime)
+        let marked = try await library.search(SearchQuery(text: "hawfinch", isLimitedToMarked: true))
+        #expect(marked.map(\.date) == [expectedTime])
+        #expect(marked.compactMap(\.frame?.id) == [expectedFrame])
+
+        let agent = tools(library, location)
+        let query: [String: JSONValue] = ["query": "hawfinch"]
+        let hits = try await agent.search(query)
+        let hit = try #require(hits["results"]?.array?.first)
+        let passage = try #require(hit["passage"]?["link"])
+        let time = try #require(hit["moment"])
+        for link in [time, passage] {
+            let opened = try answer(await agent.call("moment", arguments: ["link": link]))
+            #expect(opened["time"]?.string == AgentTools.format(expectedTime))
+            #expect(opened["screen"]?["time"]?.string == AgentTools.format(start + (second ? picture : 1)))
+            #expect(opened["windowText"]?["passages"]?.array?.first?["text"]?.string == "Hawfinch")
+        }
+        let firstOnly = try await agent.search([
+            "query": "hawfinch", "from": .string(LibraryLink.format(start + 2.5)), "to": .string(LibraryLink.format(start + 2.5))
+        ])
+        #expect(firstOnly["results"]?.array == [])
+
+        agent.exclusions.set(["editor"])
+        let restricted = try await agent.search(query)
+        #expect(restricted["results"]?.array?.count == (second ? 1 : 0))
+        let changed = await agent.call("moment", arguments: ["link": passage])
+        if second {
+            let opened = try answer(changed)
+            #expect(opened["screen"]?["hidden"] == nil)
+            #expect(opened["screen"]?["time"]?.string == AgentTools.format(start + picture))
+        } else {
+            #expect(changed["isError"] == true)
+        }
+        agent.exclusions.set(["reader"])
+        #expect(try await agent.search(query)["results"]?.array == [])
+        #expect(await agent.call("moment", arguments: ["link": passage])["isError"] == true)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aChangeOfDisplayKeepsTheLatestActivePicture(_ back: Bool) async throws {
+        let (library, _) = try await makeLibrary()
+        try await recordDisplaySwitch(in: library, picture: 2.5)
+        try await library.insert(FrameRecord(id: 3, date: start + 2.75, chunkID: 1, chunkIndex: 1, windowSpanID: nil))
+        if back {
+            try await library.insert(FrameRecord(id: 4, date: start + 3.25, chunkID: 2, chunkIndex: 1, windowSpanID: nil))
+            try await library.insert(frontWindow(
+                id: 11, bundleID: "return", appName: "Return", windowTitle: nil, url: nil, displayID: 1,
+                startDate: start + 3.5, endDate: start + 3.625
+            ))
+            try await library.insert(frontWindow(
+                id: 12, bundleID: "again", appName: "Again", windowTitle: nil, url: nil, displayID: 1,
+                startDate: start + 3.625, endDate: start + 5
+            ))
+            try await library.insert(FrameRecord(id: 5, date: start + 3.75, chunkID: 2, chunkIndex: 2, windowSpanID: nil))
+        }
+        try await addExcludedWindow(in: library, from: start + 2.5, to: start + 2.75)
+        let query = SearchQuery(text: "hawfinch", excluded: ExcludedApps(["private"]))
+        let found = try #require(try await library.search(query).first)
+        #expect(found.frame?.id == (back ? 4 : 3))
+        #expect(found.date == start + (back ? 3.25 : 2.75))
+        let reopened = try await library.frame(at: found.date)
+        #expect(reopened?.id == found.frame?.id)
+        try await addExcludedWindow(in: library, from: start + 3.25, to: start + 3.5)
+        let earlier = try #require(try await library.search(query).first)
+        #expect(earlier.frame?.id == 3)
+        #expect(earlier.date == start + 2.75)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aReassignedDisplayUsesTheSameFallbackAsTheLink() async throws {
+        let (library, _) = try await makeLibrary()
+        // No recording has the display's new identifier.
+        try await recordDisplaySwitch(in: library, picture: 3.25, display: 99)
+        let found = try #require(try await library.search(SearchQuery(text: "hawfinch")).first)
+        #expect(found.frame?.id == 2)
+        #expect(found.date == start + 3.25)
+        let reopened = try await library.frame(at: found.date)
+        #expect(reopened?.id == found.frame?.id)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func simultaneousPicturesWithoutAFrontWindowReopenOnTheSameDisplay() async throws {
+        let (library, _) = try await makeLibrary()
+        try await recordWindowText(overAttachedPicture: false, in: library)
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 2, width: 10, height: 10, startDate: start))
+        try await library.insert(FrameRecord(id: 2, date: start + 3, chunkID: 2, chunkIndex: 0, windowSpanID: nil))
+        try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
+        try await library.insert(FrameRecord(id: 3, date: start + 3, chunkID: 1, chunkIndex: 1, windowSpanID: nil))
+        let found = try #require(try await library.search(SearchQuery(text: "hawfinch")).first)
+        let reopened = try #require(try await library.frame(at: start + 3))
+        #expect(found.date == start + 3)
+        #expect(found.frame?.id == reopened.id)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMarkerAndAReadingBreakTiesLikeTheTimeline() async throws {
+        let (library, _) = try await makeLibrary()
+        try await recordDisplaySwitch(in: library, picture: 3)
+        let time = start + 3
+        try await library.insert(frontWindow(
+            id: 11, bundleID: "return", appName: "Return", windowTitle: nil, url: nil, displayID: 1,
+            startDate: time, endDate: start + 5
+        ))
+        try await library.insert(FrameRecord(id: 3, date: time, chunkID: 1, chunkIndex: 1, windowSpanID: 11))
+        try await library.insert(FrameRecord(id: 4, date: time, chunkID: 1, chunkIndex: 2, windowSpanID: 11))
+        try await library.addMarker(at: time)
+        #expect(try await library.frame(at: time)?.id == 4)
+        for marked in [false, true] {
+            let hits = try await library.search(SearchQuery(text: "hawfinch", isLimitedToMarked: marked))
+            #expect(hits.map(\.date) == [time])
+            #expect(hits.compactMap(\.frame?.id) == [4])
+        }
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: [1.0, 2.0])
