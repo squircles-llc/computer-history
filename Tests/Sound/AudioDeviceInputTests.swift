@@ -130,19 +130,24 @@ import Testing
         #expect(Double(heard) > rate * seconds * 0.8)
     }
 
-    /// Records what the Mac plays for the same time through the taps' aggregate device, the
-    /// processes of no app in one tap. Silence counts: the tap delivers it while nothing plays.
+    /// Check the aggregate device's clock on an empty tap. Count frames before delivery to
+    /// the recorder, where the silent buffers of such a tap would all have been skipped.
     @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] != nil))
-    @MainActor func theMacsSoundIsHeardWithoutInterruption() async throws {
+    @MainActor func theTapDeviceDeliversFramesWithoutInterruption() async throws {
         let seconds = try #require(Double(ProcessInfo.processInfo.environment["LIVE_MICROPHONE_SECONDS"] ?? ""))
         let frames = Mutex(0)
         let rates = Mutex<Set<Double>>([])
         var changes = 0
-        let tap = SystemSoundTaps()
-        try tap.start([.system: []], sink: { _, samples, sampleRate, _ in
-            frames.withLock { $0 += samples.count }
-            rates.withLock { _ = $0.insert(sampleRate) }
-        }, onChange: { changes += 1 })
+        let tap = try TapDevice(
+            taps: [[]], sources: [.system], queue: DispatchQueue(label: "TestTap"),
+            receive: { _, buffers, sampleRate, _ in
+                guard let buffer = buffers.first, buffer.mNumberChannels > 0 else { return }
+                let count = Int(buffer.mDataByteSize) / (Int(buffer.mNumberChannels) * MemoryLayout<Float>.size)
+                frames.withLock { $0 += count }
+                rates.withLock { _ = $0.insert(sampleRate) }
+            },
+            onChange: { changes += 1 }
+        )
         try await Task.sleep(for: .seconds(seconds))
         tap.stop()
         let heard = frames.withLock { $0 }

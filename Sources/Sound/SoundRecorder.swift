@@ -440,7 +440,7 @@ actor SoundRecorder {
 
     private func writeReference(_ samples: [Float], at second: Int, offset: Int = 0, count: Int = SoundTrack.sampleRate) async {
         if tracks[.played]?.file == nil {
-            guard samples[offset..<count].contains(where: { $0 != 0 }) else { return }
+            guard !SoundGate.isDigitalSilence(samples[offset..<count]) else { return }
             await beginFile(of: .played, at: second, offset: offset)
         }
         await write(samples, to: .played, at: second, count: count)

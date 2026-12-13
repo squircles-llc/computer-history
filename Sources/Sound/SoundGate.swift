@@ -34,6 +34,14 @@ nonisolated struct SoundGate {
     static let floorSeconds = 60
     static let silentSecondsToEnd = 30
 
+    /// A silent app tap and the padding in a recording are exactly zero. Most playing
+    /// buffers can be recognized at the first sample. Scan a quiet buffer in one pass.
+    static func isDigitalSilence<Buffer: AccelerateBuffer>(_ samples: Buffer) -> Bool where Buffer.Element == Float {
+        samples.withUnsafeBufferPointer { values in
+            values.isEmpty || (values[0] == 0 && vDSP.maximumMagnitude(values) == 0)
+        }
+    }
+
     enum Decision: Equatable {
         /// Nothing is recorded, and this second is not either.
         case skip

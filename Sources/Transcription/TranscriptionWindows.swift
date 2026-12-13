@@ -35,11 +35,6 @@ nonisolated enum TranscriptionWindows {
         return max(1, quietest(in: samples, from: start + length - search, to: start + length, step: step) - start)
     }
 
-    /// Whether every one of `samples` is exactly zero.
-    static func isDigitalSilence(_ samples: ArraySlice<Float>) -> Bool {
-        vDSP.maximumMagnitude(samples) == 0
-    }
-
     /// The start of the quietest `step` samples stepped through `from..<to`; the middle when
     /// the range is no longer than one step.
     private static func quietest(in samples: ArraySlice<Float>, from: Int, to: Int, step: Int) -> Int {

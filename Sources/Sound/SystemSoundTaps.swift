@@ -127,7 +127,7 @@ final class SystemSoundTaps: SystemSoundInput {
                     let buffer = buffers[index]
                     guard let data = buffer.mData else { continue }
                     let values = UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: Int(buffer.mDataByteSize) / MemoryLayout<Float>.stride)
-                    guard values.contains(where: { $0 != 0 }) else { continue }
+                    guard !SoundGate.isDigitalSilence(values) else { continue }
                     let mono = AudioDeviceInput.mono(buffer)
                     guard part.skip < mono.count else { continue }
                     sink(source, Array(mono.dropFirst(part.skip)), rate, part.time)
@@ -159,7 +159,7 @@ final class SystemSoundTaps: SystemSoundInput {
 }
 
 /// A private aggregate device of process taps, read by one input procedure.
-private final class TapDevice {
+final class TapDevice {
     typealias Receive = @Sendable ([SoundSource?], UnsafeMutableAudioBufferListPointer, Double, UInt64) -> Void
 
     private nonisolated final class Routing: Sendable {

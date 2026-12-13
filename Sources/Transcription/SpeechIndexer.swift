@@ -540,7 +540,7 @@ actor SpeechIndexer {
     private func store(_ window: SoundReading.Window, of sound: SoundRecord, with engines: Engines, provenance: Provenance) async throws -> Outcome {
         var heard: [HeardSpeech] = []
         // A window of digital silence holds nothing to transcribe.
-        if !TranscriptionWindows.isDigitalSilence(window.samples[...]) {
+        if !SoundGate.isDigitalSilence(window.samples[...]) {
             guard var transcript = await transcribe(window.samples, with: engines) else { return .failed }
             var cleaned: [Range<Int>] = []
             if let clean = window.cleaned {
@@ -599,7 +599,7 @@ actor SpeechIndexer {
         // In pieces the model reads: the stretch is a window and the time before it.
         for first in stride(from: 0, to: played.count, by: TranscriptionWindows.length) {
             let piece = Array(played[first..<min(first + TranscriptionWindows.length, played.count)])
-            guard !TranscriptionWindows.isDigitalSilence(piece[...]) else { continue }
+            guard !SoundGate.isDigitalSilence(piece[...]) else { continue }
             guard let text = await transcribe(piece, with: engines) else { return nil }
             heard.append(text.text)
         }

@@ -321,6 +321,26 @@ import Testing
         #expect(references[1].startDate.timeIntervalSince(references[0].startDate) == 0.5)
     }
 
+    @Test(.timeLimit(.minutes(1))) func samplesAfterALongGapKeepTheirOwnTime() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
+        let recorder = Self.recorder(library, at: 0) { _ in }
+        let offset = Double(SoundRecorder.longestGap + 2)
+        let tone = second(noise: 0, burst: 0.3)
+        recorder.start()
+        for time in [0, offset] {
+            let host = UInt64(time / AVAudioTime.seconds(forHostTime: 1))
+            recorder.submit(tone, from: Self.player, sampleRate: Double(SoundTrack.sampleRate), hostTime: host)
+        }
+        await recorder.stop()
+        let sounds = try await library.sounds(from: .distantPast, to: .distantFuture)
+        try #require(sounds.count == 2)
+        #expect(sounds[1].startDate.timeIntervalSince(sounds[0].startDate) == offset)
+        for sound in sounds {
+            let end = try #require(sound.endDate)
+            #expect(end.timeIntervalSince(sound.startDate) == 1)
+        }
+    }
+
     @Test(.timeLimit(.minutes(1))) func secondsAwaitingTheirTurnToBeWrittenAreNotAGap() async throws {
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
         let start = mach_absolute_time()
@@ -604,11 +624,17 @@ import Testing
     }
 
     @Test func onlyDigitalSilenceIsLeftUnread() {
+        for quiet in [[Float](), [0, -0.0], [0, 0, 0, 0]] {
+            #expect(quiet.withUnsafeBufferPointer { SoundGate.isDigitalSilence($0) })
+        }
+        for playing: [Float] in [[1, 0, 0], [0, 0, -0.000001]] {
+            #expect(!playing.withUnsafeBufferPointer { SoundGate.isDigitalSilence($0) })
+        }
         var samples = [Float](repeating: 0, count: TranscriptionWindows.length)
-        #expect(TranscriptionWindows.isDigitalSilence(samples[...]))
+        #expect(SoundGate.isDigitalSilence(samples[...]))
         // A single quiet sample is not digital silence: the window that holds it is read.
         samples[100] = 0.000_01
-        #expect(!TranscriptionWindows.isDigitalSilence(samples[...]))
+        #expect(!SoundGate.isDigitalSilence(samples[...]))
     }
 
     @Test func eachProcessGoesToTheAppItWorksFor() {
