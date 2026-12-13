@@ -33,30 +33,75 @@ struct DecodingFallbackTests {
             return Transcript(text: word + ".", words: [.init(text: word, start: 1, end: 2)])
         }
         #expect(lengths == [33, 15, 18])
-        #expect(kept.text == "First.\nLast.")
+        #expect(kept.text == "First. Last.")
         #expect(kept.words.map(\.start) == [1, 16])
         #expect(kept.words.map(\.end) == [2, 17])
         #expect(!kept.reachedTokenLimit)
     }
 
-    @Test func aShorterReadingThatFindsNoWordsKeepsTheFirstReading() async {
-        let samples = [Float](repeating: 1, count: 30 * SoundTrack.sampleRate)
-        let first = Transcript(text: "First.", words: [], reachedTokenLimit: true)
+    @Test(arguments: [["We meet", "tomorrow.", "We meet tomorrow."], ["明天", "见。", "明天见。"], ["また", "明日。", "また明日。"]])
+    func aCutInTheMiddleOfASentenceDoesNotBreakIt(parts: [String]) async {
+        let rate = SoundTrack.sampleRate
+        let samples = [Float](repeating: 1, count: 30 * rate)
         let kept = await DecodingFallback.transcript(in: samples) { chunk, _ in
-            chunk.count == samples.count ? first : Transcript(text: "", words: [])
+            if chunk.count == samples.count { return Transcript(text: parts[0], words: [], reachedTokenLimit: true) }
+            return Transcript(text: chunk.count == 10 * rate ? parts[0] : parts[1], words: [])
         }
-        #expect(kept == first)
+        #expect(kept.text == parts[2])
+        #expect(kept.sentences.map(\.text) == [parts[2]])
     }
 
-    @Test func aShortWindowAtTheTokenLimitCannotSplitAgain() async {
+    @Test func emptyPiecesResumeTemperatureRetriesWithoutSplittingAgain() async {
+        let samples = [Float](repeating: 1, count: 30 * SoundTrack.sampleRate)
+        var temperatures: [Float] = []
+        var pieces = 0
+        let kept = await DecodingFallback.transcript(in: samples) { chunk, temperature in
+            if chunk.count < samples.count {
+                pieces += 1
+                return Transcript(text: "", words: [])
+            }
+            temperatures.append(temperature)
+            if temperature < 0.4 { return Transcript(text: Self.loop, words: [], reachedTokenLimit: true) }
+            return Transcript(text: "Numbers.", words: [])
+        }
+        #expect(kept.text == "Numbers.")
+        #expect(temperatures == [0, 0.2, 0.4])
+        #expect(pieces == 2)
+    }
+
+    @Test func anEarlierCompleteReadingCanWinAfterACapAndAnEmptySplit() async {
+        let samples = [Float](repeating: 1, count: 30 * SoundTrack.sampleRate)
+        let complete = Transcript(text: Self.sentence, words: [], averageLogProbability: -1.3)
+        let kept = await DecodingFallback.transcript(in: samples) { chunk, temperature in
+            if chunk.count < samples.count { return Transcript(text: "", words: []) }
+            if temperature == 0 { return complete }
+            return Transcript(text: "First", words: [], reachedTokenLimit: true)
+        }
+        #expect(kept == complete)
+    }
+
+    @Test func aShortWindowAtTheTokenLimitTriesAnotherTemperature() async {
         let samples = [Float](repeating: 1, count: 20 * SoundTrack.sampleRate)
-        var lengths: [Int] = []
+        var temperatures: [Float] = []
+        let kept = await DecodingFallback.transcript(in: samples) { chunk, temperature in
+            #expect(chunk.count == samples.count)
+            temperatures.append(temperature)
+            if temperature == 0 { return Transcript(text: "First", words: [], reachedTokenLimit: true) }
+            return Transcript(text: "First and last.", words: [])
+        }
+        #expect(temperatures == [0, 0.2])
+        #expect(kept.text == "First and last.")
+    }
+
+    @Test func anIncompleteReadingStaysWhenEveryShortAttemptHitsTheLimit() async {
+        let samples = [Float](repeating: 1, count: 20 * SoundTrack.sampleRate)
+        var attempts = 0
         let first = Transcript(text: "First.", words: [], reachedTokenLimit: true)
-        let kept = await DecodingFallback.transcript(in: samples) { chunk, _ in
-            lengths.append(chunk.count)
+        let kept = await DecodingFallback.transcript(in: samples) { _, _ in
+            attempts += 1
             return first
         }
-        #expect(lengths == [samples.count])
+        #expect(attempts == DecodingFallback.temperatures.count)
         #expect(kept == first)
     }
 

@@ -4,8 +4,8 @@ import zlib
 /// section 4.5, and `decode_with_fallback` in its `transcribe.py`): a window is decoded with
 /// the likeliest token at each step first, and again with tokens drawn at a rising temperature
 /// while its text compresses too well, which is how a decoder caught in a loop writes, or the
-/// model was not sure of its tokens. The first decoding that passes is kept. When none passes,
-/// the one kept is chosen as faster-whisper chooses it (`generate_with_fallback` in its
+/// model was not sure of its tokens. The first complete decoding that passes is kept. When
+/// none passes, complete readings are preferred, and the one kept is chosen as faster-whisper chooses it (`generate_with_fallback` in its
 /// `transcribe.py`): the decoding the model was surest of among those that do not compress
 /// too well, or among all when every one does. Nothing is dropped. The values are Whisper's.
 ///
@@ -31,18 +31,24 @@ nonisolated enum DecodingFallback {
         in samples: [Float], _ decode: (_ samples: [Float], _ temperature: Float) async throws -> Transcript
     ) async rethrows -> Transcript {
         var failed: [Transcript] = []
+        var triedShorter = false
         for temperature in temperatures {
             let attempt = try await decode(samples, temperature)
-            if attempt.reachedTokenLimit && samples.count > retryLength {
-                let shorter = try await readShorterWindows(in: samples, decode)
-                return shorter.text.isEmpty ? attempt : shorter
-            }
             if passes(attempt) { return attempt }
             failed.append(attempt)
+            if attempt.reachedTokenLimit && samples.count > retryLength && !triedShorter {
+                triedShorter = true
+                let shorter = try await readShorterWindows(in: samples, decode)
+                // Silence in every piece gives no evidence for the words in the
+                // original reading. Keep trying the original at the next temperature.
+                if !shorter.text.isEmpty { return shorter }
+            }
         }
-        let loose = failed.filter { compressionRatio(of: $0.text) <= compressionRatioLimit }
+        let complete = failed.filter { !$0.reachedTokenLimit }
+        let readings = complete.isEmpty ? failed : complete
+        let loose = readings.filter { compressionRatio(of: $0.text) <= compressionRatioLimit }
         // Of equals the first, the lowest temperature, as Python's `max` gives.
-        let candidates = loose.isEmpty ? failed : loose
+        let candidates = loose.isEmpty ? readings : loose
         var kept = candidates[0]
         for transcript in candidates.dropFirst() where transcript.averageLogProbability > kept.averageLogProbability {
             kept = transcript
@@ -69,11 +75,14 @@ nonisolated enum DecodingFallback {
             words += piece.words.map { Transcript.Word(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
             if piece.reachedTokenLimit { reachedLimit = true }
         }
-        return Transcript(text: texts.joined(separator: "\n"), words: words, reachedTokenLimit: reachedLimit)
+        // Match the pipeline's pause-aligned join. A cut need not end a sentence.
+        let separator = texts.allSatisfy(CoherePipeline.looksSpaceless) ? "" : " "
+        return Transcript(text: texts.joined(separator: separator), words: words, reachedTokenLimit: reachedLimit)
     }
 
     static func passes(_ transcript: Transcript) -> Bool {
-        compressionRatio(of: transcript.text) <= compressionRatioLimit && transcript.averageLogProbability >= averageLogProbabilityLimit
+        !transcript.reachedTokenLimit && compressionRatio(of: transcript.text) <= compressionRatioLimit
+            && transcript.averageLogProbability >= averageLogProbabilityLimit
     }
 
     /// The length of the text's UTF-8 bytes over their length as zlib compresses them at its

@@ -95,9 +95,9 @@ actor SpeechIndexer {
     /// decoded again (`DecodingFallback`), and the sentences and their times (`Transcript`,
     /// here). Raise it with any change there that changes what is stored: the speech is kept
     /// under it (`Provenance`), and a new version transcribes every sound again.
-    static let processingVersion = 6
+    static let processingVersion = 7
 
-    /// The longest one decoding of a window may take before the window is left for a later
+    /// The longest a window, including its retries, may take before it is left for a later
     /// reading. A window of 35 seconds takes about a second on the Neural Engine; this allows
     /// for a busy Mac.
     static let windowTimeLimit: Duration = .seconds(60)
@@ -569,9 +569,10 @@ actor SpeechIndexer {
     /// did not finish a decoding in time.
     private func transcribe(_ samples: [Float], with engines: Engines) async -> Transcript? {
         do {
-            return try await DecodingFallback.transcript(in: samples) { samples, temperature in
-                try await TimeLimit.run(Self.windowTimeLimit, on: clock) {
-                    try await engines.transcriber.transcribe(samples, temperature: temperature)
+            return try await TimeLimit.run(Self.windowTimeLimit, on: clock) {
+                try await DecodingFallback.transcript(in: samples) { piece, temperature in
+                    try Task.checkCancellation()
+                    return try await engines.transcriber.transcribe(piece, temperature: temperature)
                 }
             }
         } catch {
