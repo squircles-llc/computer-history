@@ -91,7 +91,7 @@ struct PreviewDesktop {
         defer { NSGraphicsContext.restoreGraphicsState() }
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.translateBy(x: rect.minX, y: rect.minY)
-        let shape = NSBezierPath(roundedRect: NSRect(origin: .zero, size: rect.size), xRadius: 10, yRadius: 10)
+        let shape = NSBezierPath(continuousRect: NSRect(origin: .zero, size: rect.size), radius: 10)
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 12, color: NSColor.black.withAlphaComponent(0.35).cgColor)
         NSColor.windowBackgroundColor.setFill()
@@ -125,7 +125,7 @@ struct PreviewDesktop {
         if let cover = PreviewLandscape.albumCover, let ctx = NSGraphicsContext.current?.cgContext {
             let rect = NSRect(x: 12, y: 14, width: 91, height: 91)
             ctx.saveGState()
-            NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).addClip()
+            NSBezierPath(continuousRect: rect, radius: 5).addClip()
             ctx.draw(cover, in: rect)
             ctx.restoreGState()
         }
@@ -189,7 +189,7 @@ struct PreviewDesktop {
         for (index, sky) in [PreviewLandscape.Sky.sunset, .twilight, .moonlight].enumerated() {
             ctx.saveGState()
             ctx.translateBy(x: CGFloat(index) * 88 + 9, y: -65)
-            NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 80, height: 57), xRadius: 5, yRadius: 5).addClip()
+            NSBezierPath(continuousRect: NSRect(x: 0, y: 0, width: 80, height: 57), radius: 5).addClip()
             PreviewLandscape.paint(sky: sky, sun: .at(0.65), size: NSSize(width: 80, height: 57), dark: false)
             ctx.restoreGState()
         }

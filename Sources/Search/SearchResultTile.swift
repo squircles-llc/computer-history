@@ -8,7 +8,13 @@ final class SearchResultTile: NSView {
     static let size = NSSize(width: SearchThumbnail.pointSize.width, height: SearchThumbnail.pointSize.height + 54)
     private static let iconSide: CGFloat = 20
 
-    let thumbnailView = NSImageView()
+    // Symbols align with a line of text by default. Here the whole image view is
+    // the thumbnail, including when a symbol stands in for an unavailable picture.
+    private final class ThumbnailView: NSImageView {
+        override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+    }
+
+    let thumbnailView: NSImageView = ThumbnailView()
     let iconView = NSImageView()
     let nameLabel = NSTextField(labelWithString: "")
     let dateLabel = NSTextField(labelWithString: "")

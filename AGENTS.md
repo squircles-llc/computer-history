@@ -25,6 +25,7 @@ An instruction marked `[owner]` came from the owner, quoted where possible; only
 
 - `[owner]` It "should feel native, and technically should be using as native APIs as possible." Use the system control that already has the behavior (a real `NSScrollView` for anything that scrolls) instead of rebuilding it from raw events.
 - `[owner]` AppKit over SwiftUI "unless SwiftUI has evident advantage".
+- `[owner]` Prefer continuous corners for rounded rectangles. Keep native controls, circles and capsules in their own shapes. Match the outline of a fill, mask, stroke and shadow.
 - A small control (a pop-up button, a switch, a text field, a button) may be a SwiftUI control hosted in the AppKit view through `NSHostingView` where that takes less code and gives the system's exact look and behavior. Windows, panes, groups and rows stay AppKit.
 - `[owner]` Adopt the design principles of macOS 26 and 27 around Liquid Glass. `Documentation/LiquidGlass.md` holds what Apple's guidance says and how this app applies it.
 - `[owner]` "Feel free to use private APIs." Try the public way first. Look private classes and functions up by name, keep a fallback for when they are missing, and record the use in `Documentation/Lessons.md`.

@@ -45,7 +45,9 @@ extension Notification.Name {
     @discardableResult
     func start() -> Task<Void, Never> {
         reading?.cancel()
-        take(nil)
+        // Keep the last count while refreshing the same indexes. A different set of
+        // models changes which counts belong in the total.
+        if missingModels() != missing { take(nil) }
         let task = Task { [weak self, clock] in
             while !Task.isCancelled, let read = self?.read {
                 let progress = await read()

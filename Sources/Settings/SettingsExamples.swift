@@ -150,7 +150,7 @@ final class SettingsExamples {
         let size = SearchThumbnail.pointSize
         return PreviewLandscape.image(sky: .sunset, sun: .at(0.14), size: size, scale: 3, dark: false) {
             let window = NSRect(x: size.width * 0.23, y: 14, width: size.width * 0.63, height: size.height - 28)
-            let shape = NSBezierPath(roundedRect: window, xRadius: 10, yRadius: 10)
+            let shape = NSBezierPath(continuousRect: window, radius: 10)
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current?.cgContext.setShadow(offset: CGSize(width: 0, height: -3), blur: 9, color: NSColor.black.withAlphaComponent(0.35).cgColor)
             NSColor.black.setFill()

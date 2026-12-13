@@ -49,8 +49,8 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     }()
     /// The fill that marks the row for a moment; made when the row is first marked.
     private var mark: SettingsFillView?
+    private let column = NSStackView()
     private let hasNote: Bool
-    /// Holds the row's bottom edge under what is under the title; less while nothing is there.
     /// The controls at the trailing edge, at the middle of the title's line.
     private(set) var controls: NSStackView?
     /// The frames of the title and of the note, in the row, for tests.
@@ -202,15 +202,8 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             // right before the value it qualifies, then progress, then the buttons.
             trailing += [status, valueLabel, progress] + actionButtons
         case .progress:
-            // A bar under the text, across the row.
-            let bar = NSProgressIndicator()
-            bar.style = .bar
-            bar.controlSize = .small
-            bar.minValue = 0
-            bar.maxValue = 1
-            bar.isIndeterminate = false
-            progress = bar
-            below = bar
+            // Insert the bar only when the first count is available.
+            break
         case .view(let make):
             below = make()
             content = below
@@ -222,7 +215,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         var under: [NSView] = [titleLabel]
         if hasNote { under.append(noteLabel) }
         if let below { under.append(below) }
-        let column = NSStackView(views: under)
+        for view in under { column.addArrangedSubview(view) }
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = Self.noteGap
@@ -401,8 +394,26 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             let (text, fraction) = read()
             titleLabel.stringValue = text
             valueText = text
-            progress?.isHidden = fraction == nil
-            progress?.doubleValue = fraction ?? 0
+            guard let fraction else {
+                progress?.removeFromSuperview()
+                progress = nil
+                return
+            }
+            if let progress {
+                progress.doubleValue = fraction
+            } else {
+                // AppKit animates changes to a bar already in a window. Set its
+                // first value before attaching it so only real changes animate.
+                let bar = NSProgressIndicator()
+                bar.style = .bar
+                bar.controlSize = .small
+                bar.isIndeterminate = false
+                bar.maxValue = 1
+                bar.doubleValue = fraction
+                column.addArrangedSubview(bar)
+                bar.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+                progress = bar
+            }
         case .subpage(_, let value):
             let text = value()
             valueText = text ?? ""

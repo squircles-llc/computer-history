@@ -119,7 +119,7 @@ final class ScrollGesturePreview: NSView {
             let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             drawKeys(dark: dark)
             let pad = NSRect(x: bounds.midX - 48.5, y: bounds.midY - 69, width: 97, height: 73.5)
-            let outline = NSBezierPath(roundedRect: pad, xRadius: 9, yRadius: 9)
+            let outline = NSBezierPath(continuousRect: pad, radius: 9)
             outline.lineWidth = 2
             (dark ? NSColor.white : .black).withAlphaComponent(0.25).setStroke()
             outline.stroke()
@@ -155,9 +155,9 @@ final class ScrollGesturePreview: NSView {
                 let x = index == 0 ? bounds.midX - 4 - width : bounds.midX + 4
                 let base = NSRect(x: x, y: bounds.midY + 24, width: width, height: 43)
                 NSColor.black.withAlphaComponent(dark ? 0.6 : 0.22).setFill()
-                NSBezierPath(roundedRect: base, xRadius: 7, yRadius: 7).fill()
+                NSBezierPath(continuousRect: base, radius: 7).fill()
                 let rect = base.offsetBy(dx: 0, dy: 3 - 2.5 * step.held)
-                let cap = NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7)
+                let cap = NSBezierPath(continuousRect: rect, radius: 7)
                 (face.blended(withFraction: step.held * (dark ? 0.26 : 0.16), of: .black) ?? face).setFill()
                 cap.fill()
                 NSColor.labelColor.withAlphaComponent(0.16).setStroke()

@@ -140,7 +140,10 @@ import Testing
         #expect(call.nameLabel.stringValue == "Call from Mira Chen")
         #expect(call.thumbnailState == .shown && call.unrecordedNote.isHidden)
         #expect(call.thumbnailView.image?.size == SearchThumbnail.pointSize && call.thumbnailView.imageScaling == .scaleAxesIndependently)
+        preview.layoutSubtreeIfNeeded()
+        #expect(message.thumbnailView.frame == call.thumbnailView.frame)
         for tile in tiles {
+            #expect(tile.thumbnailView.frame.size == SearchThumbnail.pointSize)
             #expect(tile.frame.size == SearchResultTile.size)
             #expect(tile.iconView.image != nil && tile.nameLabel.stringValue.contains("Mira Chen"))
             #expect(tile.thumbnailView.descendants(ofType: PreviewLandscape.self).isEmpty)

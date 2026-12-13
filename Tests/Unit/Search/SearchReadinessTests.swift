@@ -82,7 +82,7 @@ import Testing
         )
         controller.catalog.readiness.take(progress, missing: [.ranking])
         let status = try #require(pane.rowView("search.status.overall"))
-        #expect(!group.isHidden && !status.isHidden && status.progress?.isHidden == true)
+        #expect(!group.isHidden && !status.isHidden && status.progress == nil)
         #expect(status.valueText == "Model Not Downloaded")
         #expect(pane.rowView("search.status.ranking")?.valueText == status.valueText)
         controller.catalog.readiness.take(progress, missing: [])
@@ -122,6 +122,46 @@ import Testing
         reader.take(nil)
         #expect(reader.readiness == .checking)
         try await library.close()
+    }
+
+    @Test func onlyCountedWorkHasABarAndRefreshingDoesNotRestartIt() throws {
+        var fraction: Double?
+        let row = SettingsRowView(row: .init("progress", "Indexing", control: .progress { ("Preparing", fraction) }))
+        #expect(row.progress == nil)
+        fraction = 0.83
+        row.refresh()
+        let bar = try #require(row.progress)
+        #expect(bar.doubleValue == 0.83)
+        let column = try #require(bar.superview as? NSStackView)
+        #expect(column.arrangedSubviews.last === bar)
+        row.frame = NSRect(x: 0, y: 0, width: 400, height: row.fittingSize.height)
+        row.layoutSubtreeIfNeeded()
+        #expect(bar.frame.width == column.bounds.width && bar.frame.width > 0)
+        fraction = 0.9
+        row.refresh()
+        #expect(row.progress === bar && bar.doubleValue == 0.9)
+        fraction = nil
+        row.refresh()
+        #expect(row.progress == nil && bar.superview == nil)
+        fraction = 0.72
+        row.refresh()
+        #expect(row.progress !== bar && row.progress?.doubleValue == 0.72)
+    }
+
+    @Test func openingTheSameIndexesAgainKeepsTheirLastCountUntilTheNextReading() {
+        let count = IndexingProgress.Count(done: 7, total: 10)
+        let working = IndexingProgress(text: count, speech: .checking, words: count, meaning: .checking, pictures: .checking)
+        var missing = Set<SearchReadiness.Kind>()
+        let reader = SearchReadinessReader(clock: TestClock(), missingModels: { missing }) { working }
+        reader.take(working)
+        reader.stop()
+        reader.start()
+        #expect(reader.readiness.fraction == 0.7)
+        reader.stop()
+        missing.insert(.pictures)
+        reader.start()
+        #expect(reader.readiness == SearchReadiness(nil, missing: missing))
+        reader.stop()
     }
 
     @Test func theStatusSaysWhatTheUserCanSearch() throws {
