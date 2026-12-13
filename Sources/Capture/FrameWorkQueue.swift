@@ -1,5 +1,6 @@
 import Foundation
 import Synchronization
+import os
 
 /// The delay between attempts after repeated failures. An open search retries once.
 nonisolated struct FrameRetry: Sendable {
@@ -41,9 +42,11 @@ nonisolated struct FrameRetry: Sendable {
 /// waiting in the library.
 nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     /// What became of a batch of the frames that wait in the library.
-    enum BatchOutcome: Sendable, Equatable {
+    enum BatchOutcome: Sendable {
         /// Frames were done, or the batch stopped early: more may wait.
         case continuing
+        /// A value to hand to the next batch of this run after a capture.
+        case interrupted(any Sendable)
         /// This frame failed. Leave it waiting for the next request and try the others.
         case skipped(Int64)
         /// No more frames to try.
@@ -51,6 +54,13 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         /// The work failed for a reason that is not the frame's, such as a busy Neural
         /// Engine, failing models or the library: it would fail for the next frame too.
         case failed
+
+        var continues: Bool {
+            switch self {
+            case .continuing, .interrupted: true
+            default: false
+            }
+        }
     }
 
     /// Which stored frames to try in a run. A failure on one image cannot block every
@@ -59,10 +69,25 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         let since: Date?
         private(set) var skipped: [Int64] = []
 
+        /// Taking the value releases it from every copy of the batch, including
+        /// the one the queue holds until all the frames in this batch are done.
+        fileprivate var saved: OSAllocatedUnfairLock<(any Sendable)?>?
+
+        func takeSaved() -> (any Sendable)? {
+            saved?.withLock { value in
+                defer { value = nil }
+                return value
+            }
+        }
+
         /// Whether the run finished its work, or nil when it has another batch to do.
         fileprivate mutating func result(after outcome: BatchOutcome) -> Bool? {
+            saved = nil
             switch outcome {
             case .continuing: return nil
+            case .interrupted(let value):
+                saved = OSAllocatedUnfairLock(initialState: value)
+                return nil
             case .skipped(let id):
                 skipped.append(id)
                 return nil
@@ -113,6 +138,11 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         var retry = FrameRetry()
         var retryAt: Duration?
 
+        mutating func discardSavedWork() {
+            if !requests.isEmpty { requests[0].batch.saved = nil }
+            raise?.batch.saved = nil
+        }
+
         mutating func makeIdentifier() -> Int {
             identifierCount += 1
             return identifierCount
@@ -140,6 +170,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     func modelFailed() {
         state.withLock { state in
             guard !Task.isCancelled else { return }
+            state.discardSavedWork()
             if state.retry.delay > .zero {
                 state.retryAt = elapsed() + state.retry.delay
                 state.jobs.removeAll()
@@ -175,6 +206,9 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     func enqueue(_ job: Job) {
         state.withLock { state in
             guard !isDeferring(state) else { return }
+            // Complete the captures already queued together, such as one per
+            // display. Further arrivals could delay stored work indefinitely.
+            if state.isCapturedInWork { state.discardSavedWork() }
             state.jobs.append(job)
             if state.jobs.count > maximumCapturedCount { state.jobs.removeFirst() }
             beginNext(&state)
@@ -206,6 +240,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
             let replaced = state.withLock { state -> CheckedContinuation<Bool, Never>? in
                 guard !Task.isCancelled else { return continuation }
                 let replaced = state.raise?.continuation
+                state.discardSavedWork()
                 state.raise = Raise(identifier: state.makeIdentifier(), batch: Batch(since: date), continuation: continuation)
                 // Whatever frame is in work is in the way of the raised ones, or one of them.
                 state.inWork?.escalatePriority(to: .userInitiated)
@@ -232,6 +267,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
             defer {
                 state.requests = []
                 state.raise?.continuation = nil
+                state.raise?.batch.saved = nil
             }
             state.jobs = []
             state.retry = FrameRetry()
@@ -294,7 +330,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
                             !state.jobs.isEmpty || state.raise?.continuation != nil || !state.requests.contains { $0.identifier == request.identifier }
                         } || request.shouldDefer()
                     }
-                    if outcome == .continuing, request.shouldDefer() { outcome = .failed }
+                    if outcome.continues, request.shouldDefer() { outcome = .failed }
                 }
                 ended(.request(request.identifier), outcome: outcome)
             }
@@ -320,6 +356,8 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
                 state.raise?.continuation = nil
                 return (asker, done)
             case .request(let identifier):
+                // A raise may have arrived while this request was running.
+                if case .interrupted = result, state.raise?.continuation != nil { return nil }
                 guard let index = state.requests.firstIndex(where: { $0.identifier == identifier }),
                       let done = state.requests[index].batch.result(after: result) else { return nil }
                 return (state.requests.remove(at: index).continuation, done)

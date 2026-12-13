@@ -1,0 +1,212 @@
+import CoreVideo
+import Foundation
+import Synchronization
+import Testing
+@testable import App
+
+/// Exercise the real queue, chunk decoder and library. The reader remembers
+/// which previous image was supplied instead of asking Vision to read it.
+@Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct TextIndexerResumeTests {
+    private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    private final class Record: Sendable {
+        let number: Int
+        init(_ number: Int) { self.number = number }
+    }
+
+    private actor Reader: TextReader {
+        let provenance = "test"
+        private weak var indexer: TextIndexer?
+        private let interrupt: Set<Int>
+        enum ExtraCapture { case queuedDisplay, later }
+        private let extra: ExtraCapture?
+        private let duringCapture: @Sendable () async throws -> Void
+        private(set) var previous: [Int?] = []
+        private(set) var retainedDuringCapture: [Bool] = []
+        private weak var last: Record?
+        var holdsRecord: Bool { last != nil }
+
+        init(interrupt: Set<Int>, extra: ExtraCapture? = nil, duringCapture: @escaping @Sendable () async throws -> Void = {}) {
+            self.interrupt = interrupt
+            self.extra = extra
+            self.duringCapture = duringCapture
+        }
+
+        func makeIndexer(in library: Library) async throws -> TextIndexer {
+            // These frames are still being captured. Only sealed movies are
+            // candidates for the stored work that they interrupt.
+            let start = Date(timeIntervalSinceReferenceDate: 800_000_100)
+            try await library.insert(ChunkRecord(id: 2, relativePath: "new.mov", displayID: 1, width: 320, height: 192, startDate: start))
+            let frames = interrupt.sorted() + (extra == .later ? [5] : [])
+            for (index, number) in frames.enumerated() {
+                try await library.insert(FrameRecord(
+                    id: Int64(100 + number), date: start + Double(index), chunkID: 2, chunkIndex: index, windowSpanID: nil
+                ))
+            }
+            if extra == .queuedDisplay {
+                try await library.insert(ChunkRecord(id: 3, relativePath: "other.mov", displayID: 2, width: 320, height: 192, startDate: start))
+                try await library.insert(FrameRecord(id: 105, date: start, chunkID: 3, chunkIndex: 0, windowSpanID: nil))
+            }
+            let indexer = TextIndexer(library: library, clock: TestClock(), reader: self)
+            self.indexer = indexer
+            return indexer
+        }
+
+        func prepare() {}
+
+        func read(_ pixels: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound) async throws -> FrameText {
+            if noise == 0 {
+                #expect(earlier?.record == nil)
+                retainedDuringCapture.append(holdsRecord)
+                if extra == .later, retainedDuringCapture.count == 1 {
+                    indexer?.enqueue(frameID: 105, displayID: 1, pixelBuffer: pixels)
+                }
+                try await duringCapture()
+                return FrameText(content: FrameContent(lines: []), record: nil)
+            }
+            previous.append((earlier?.record as? Record)?.number)
+            let number = previous.count
+            let record = Record(number)
+            last = record
+            if interrupt.contains(number) {
+                // The next capture arrives during recognition. Enqueue it before
+                // returning so the stored batch must yield before its next frame.
+                indexer?.enqueue(frameID: Int64(100 + number), displayID: 1, pixelBuffer: pixels)
+                if extra == .queuedDisplay {
+                    indexer?.enqueue(frameID: 105, displayID: 2, pixelBuffer: pixels)
+                }
+            }
+            let lines = number.isMultiple(of: 2) ? [] : [
+                FrameContent.Line(text: "Page \(number)", box: CGRect(x: 0, y: 0, width: 1, height: 1))
+            ]
+            return FrameText(content: FrameContent(lines: lines), record: record)
+        }
+    }
+
+    private func makeLibrary(lastWindow: Bool = false) async throws -> Library {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library"))
+        let library = try Library(location: location)
+        if lastWindow {
+            try await library.insert(frontWindow(
+                id: 1, bundleID: "excluded", appName: "Excluded", windowTitle: nil, url: nil,
+                displayID: 1, startDate: start + 4, endDate: start + 5
+            ))
+        }
+        let record = ChunkRecord(id: 1, relativePath: location.chunkRelativePath(id: 1, startDate: start), displayID: 1, width: 320, height: 192, startDate: start)
+        try await library.insert(record)
+        let writer = try await ChunkWriter(url: location.chunkURL(relativePath: record.relativePath), width: record.width, height: record.height)
+        for number in 1...4 {
+            let index = try await writer.append(TestImages.pixelBuffer(lines: ["Page \(number)"], width: record.width, height: record.height))
+            try await library.insert(FrameRecord(
+                id: Int64(number), date: start + Double(number), chunkID: 1, chunkIndex: index,
+                windowSpanID: lastWindow && number == 4 ? 1 : nil
+            ))
+        }
+        let bytes = try await writer.finish()
+        try await library.sealChunk(id: 1, frameCount: 4, byteCount: bytes)
+        return library
+    }
+
+    @Test(arguments: [false, true]) func capturesBetweenEveryPairStillNeedOnlyOneFullReading(raised: Bool) async throws {
+        let library = try await makeLibrary()
+        let reader = Reader(interrupt: [1, 2, 3])
+        let indexer = try await reader.makeIndexer(in: library)
+        if raised {
+            #expect(await indexer.raise(since: start))
+            indexer.lower()
+        } else {
+            #expect(await indexer.readWaitingFrames())
+        }
+        #expect(await reader.previous == [nil, 1, 2, 3])
+        #expect(await reader.retainedDuringCapture == [true, true, true])
+        #expect(try await library.textProgress() == (read: 7, total: 7))
+        #expect(!(await reader.holdsRecord))
+    }
+
+    @Test(arguments: [false, true]) func aGapStartsFreshOnlyAcrossAnInterruption(interrupted: Bool) async throws {
+        let library = try await makeLibrary()
+        let reader = Reader(interrupt: interrupted ? [1, 2] : [])
+        try await library.prepareText(for: reader.provenance)
+        try await library.setNoText(forFrame: 2)
+        let indexer = try await reader.makeIndexer(in: library)
+        #expect(await indexer.readWaitingFrames())
+        let previous = await reader.previous
+        #expect(previous == [nil, interrupted ? nil : 1, 2])
+    }
+
+    @Test func rewritingTheMovieInvalidatesTheReferenceEvenAtTheSameIndex() async throws {
+        let library = try await makeLibrary(lastWindow: true)
+        let before = try #require(try await library.frame(id: 2))
+        let reader = Reader(interrupt: [1]) {
+            let deletion = await library.deleteRecordings(ofApps: ["excluded"])
+            #expect(deletion.isComplete)
+        }
+        let indexer = try await reader.makeIndexer(in: library)
+        #expect(await indexer.readWaitingFrames())
+        let after = try #require(try await library.frame(id: 2))
+        #expect(try await library.frame(id: 4) == nil)
+        #expect(before.chunkIndex == after.chunkIndex)
+        #expect(before.chunkRelativePath != after.chunkRelativePath)
+        #expect(await reader.previous == [nil, nil, 2])
+    }
+
+    @Test func deferralReleasesTheReferenceAndANewRunStartsFresh() async throws {
+        let library = try await makeLibrary()
+        let stopped = Mutex(false)
+        let reader = Reader(interrupt: [1]) { stopped.withLock { $0 = true } }
+        let indexer = try await reader.makeIndexer(in: library)
+        #expect(!(await indexer.readWaitingFrames { stopped.withLock { $0 } }))
+        #expect(!(await reader.holdsRecord))
+        #expect(await indexer.readWaitingFrames())
+        #expect(await reader.previous == [nil, nil, 2, 3])
+    }
+
+    @Test(arguments: [false, true]) func theReferenceLastsThroughTheQueuedDisplaysOnly(queued: Bool) async throws {
+        let library = try await makeLibrary()
+        let reader = Reader(interrupt: [1], extra: queued ? .queuedDisplay : .later)
+        let indexer = try await reader.makeIndexer(in: library)
+        #expect(await indexer.readWaitingFrames())
+        #expect(await reader.retainedDuringCapture == [true, queued])
+        #expect(await reader.previous == [nil, queued ? 1 : nil, 2, 3])
+    }
+
+    @Test func preparingTheReaderAgainStartsFresh() async throws {
+        struct Offline: Error {}
+        let library = try await makeLibrary()
+        let reader = Reader(interrupt: [1]) { throw Offline() }
+        let indexer = try await reader.makeIndexer(in: library)
+        #expect(await indexer.readWaitingFrames())
+        #expect(await reader.previous == [nil, nil, 2, 3])
+    }
+
+    @Test(arguments: [false, true]) func aCancelledOrReplacedRaiseReleasesTheReference(replaced: Bool) async throws {
+        let library = try await makeLibrary()
+        let (started, startCapture) = AsyncStream.makeStream(of: Void.self)
+        let (finish, endCapture) = AsyncStream.makeStream(of: Void.self)
+        let reader = Reader(interrupt: [1]) {
+            startCapture.yield()
+            for await _ in finish { break }
+        }
+        let indexer = try await reader.makeIndexer(in: library)
+        let first = Task { await indexer.raise(since: start) }
+        for await _ in started { break }
+        #expect(await reader.holdsRecord)
+        let second: Task<Bool, Never>?
+        if replaced {
+            second = Task { await indexer.raise(since: start) }
+        } else {
+            indexer.giveUpWaitingFrames()
+            second = nil
+        }
+        #expect(!(await first.value))
+        #expect(!(await reader.holdsRecord))
+        endCapture.finish()
+        if let second {
+            #expect(await second.value)
+        } else {
+            #expect(await indexer.raise(since: start))
+        }
+        indexer.lower()
+        #expect(await reader.previous == [nil, nil, 2, 3])
+    }
+}

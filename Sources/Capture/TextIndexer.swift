@@ -49,6 +49,7 @@ actor TextIndexer {
     /// What was read of the last captured frame of each display, from which the next is read:
     /// only what changed since is read again.
     private var latestReading: [CGDirectDisplayID: FrameText] = [:]
+    private static let signposter = OSSignposter(subsystem: "Capture", category: .pointsOfInterest)
     private let logger = Logger(subsystem: "Capture", category: "TextIndexer")
 
     /// - Parameter reader: What reads the text: Vision's `TextRecognizer` in the app.
@@ -117,7 +118,7 @@ actor TextIndexer {
     private func index(_ job: Job) async {
         do {
             guard await prepare(), case .read(let reading) = try await recognize(
-                job.pixelBuffer, frameID: job.frameID, after: latestReading[job.displayID], noise: 0
+                job.pixelBuffer, frameID: job.frameID, after: latestReading[job.displayID], source: .captured
             ) else { return }
             latestReading[job.displayID] = reading
             let recognized = reading.content
@@ -159,10 +160,19 @@ actor TextIndexer {
         return outcome
     }
 
+    private struct Interrupted: Sendable {
+        let next: FrameReference
+        let reading: FrameText
+    }
+
     /// Reads the frames of one chunk that wait in the library.
     private func readBatch(limit: Int, batch: FrameWorkQueue<Job>.Batch, shouldStop: @Sendable () -> Bool) async throws -> FrameWorkQueue<Job>.BatchOutcome {
         let waiting = try await library.framesAwaitingText(limit: limit, since: batch.since, skipping: batch.skipped)
-        guard let chunk = waiting.first?.frame.chunkRelativePath else { return .finished }
+        guard let first = waiting.first?.frame else { return .finished }
+        let chunk = first.chunkRelativePath
+        // Deleting or rewriting a movie changes the path, even for frames
+        // that keep the same id and index. Check the fresh selection first.
+        var earlier = (batch.takeSaved() as? Interrupted).flatMap { $0.next == first ? $0.reading : nil }
         let items = Dictionary(uniqueKeysWithValues: waiting.map { ($0.frame.chunkIndex, $0) })
         let frames: ChunkFrames
         do {
@@ -174,7 +184,7 @@ actor TextIndexer {
             return .continuing
         }
         // The frames of a chunk are of one display, in the order they were captured.
-        var earlier: FrameText?
+        var following: Int?
         while !shouldStop() {
             let next: (index: Int, pixelBuffer: CVReadOnlyPixelBuffer)?
             do {
@@ -189,13 +199,19 @@ actor TextIndexer {
                 try await library.setTextState(.unreadable, forFrames: frames.missing.compactMap { items[$0]?.frame.id }, readFrom: chunk)
                 return .continuing
             }
+            // The decoder can pass over a missing frame, and the movie can
+            // change while it opens. Check the handoff only on resumption.
+            if following == nil, next.index != first.chunkIndex { earlier = nil }
+            let resumed = following == nil && earlier != nil
+            if resumed, try await library.frame(id: first.id) != first { return .continuing }
             let reading: FrameText
-            switch try await recognize(next.pixelBuffer, frameID: item.frame.id, after: earlier, noise: ChunkFrames.decodingNoise) {
+            switch try await recognize(next.pixelBuffer, frameID: item.frame.id, after: earlier, source: resumed ? .resumed : .stored) {
             case .read(let frame): reading = frame
             case .skip: return .skipped(item.frame.id)
             case .stop: return .failed
             }
             earlier = reading
+            following = next.index + 1
             let recognized = reading.content
             guard !recognized.lines.isEmpty else {
                 try await library.setNoText(forFrame: item.frame.id)
@@ -208,6 +224,9 @@ actor TextIndexer {
             try await library.setReading(
                 recognized.partitioned(byFrontWindow: window).reading, forFrame: item.frame.id
             )
+        }
+        if let following, let earlier, let next = items[following]?.frame {
+            return .interrupted(Interrupted(next: next, reading: earlier))
         }
         return .continuing
     }
@@ -243,14 +262,27 @@ actor TextIndexer {
         case stop
     }
 
+    private enum Source { case captured, stored, resumed }
+
     /// A timeout can be specific to one costly image. A service error, including a request
     /// cancelled by the service itself, calls for another warm-up on the next attempt.
     private func recognize(
-        _ buffer: CVReadOnlyPixelBuffer, frameID: Int64, after earlier: FrameText?, noise: UInt8
+        _ buffer: CVReadOnlyPixelBuffer, frameID: Int64, after earlier: FrameText?, source: Source
     ) async throws -> Attempt {
         guard !Task.isCancelled, !busy else { return .stop }
         do {
-            let reading = try await reader.read(buffer, after: earlier, noise: noise, limit: limit)
+            let noise: UInt8 = source == .captured ? 0 : ChunkFrames.decodingNoise
+            let name: StaticString = switch source {
+            case .captured: "Read captured frame"
+            case .resumed: "Read resumed stored frame"
+            case .stored: earlier == nil ? "Read first stored frame" : "Read stored frame"
+            }
+            let reading: FrameText
+            do {
+                let interval = Self.signposter.beginInterval(name)
+                defer { Self.signposter.endInterval(name, interval) }
+                reading = try await reader.read(buffer, after: earlier, noise: noise, limit: limit)
+            }
             guard !Task.isCancelled else { return .stop }
             if reading.usedModel { queue.modelSucceeded() }
             return .read(reading)
