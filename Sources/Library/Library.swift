@@ -5152,10 +5152,10 @@ actor Library {
     /// An end inside a removed interval leaves the preceding piece intact but
     /// prevents the original report from resuming after that interval.
     private func end(_ previous: PreviousState, at end: Date, exactly: Bool) throws {
-        if previous.end == nil || previous.end.map({ $0 > end }) == true {
+        if previous.end.map({ $0 > end }) ?? true {
             try database.run(
                 "UPDATE span SET endDate = ?, resolution = ? WHERE id = ?",
-                end, exactly ? 0 : max(previous.resolution, end.timeIntervalSince(previous.start)), previous.id
+                end, exactly ? 0 : end.timeIntervalSince(previous.start), previous.id
             )
         }
         guard previous.continues else { return }
