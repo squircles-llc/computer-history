@@ -207,7 +207,7 @@ nonisolated struct NowPlayingValue: Sendable, Codable, Equatable {
     /// both name one, else the same title and artist. The app, not the process: one reading
     /// can name the process that plays for a browser and another the browser itself.
     func isSameItem(as other: NowPlayingValue) -> Bool {
-        guard applicationBundleID == other.applicationBundleID else { return false }
+        guard applicationBundleID.caseInsensitiveCompare(other.applicationBundleID) == .orderedSame else { return false }
         if let storeIdentifier, let other = other.storeIdentifier { return storeIdentifier == other }
         return title == other.title && artist == other.artist
     }

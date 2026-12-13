@@ -279,6 +279,51 @@ import Testing
         #expect(found.map(\.reasons) == [[.nowPlaying]])
     }
 
+    @Test func upgradingKeepsEveryUnrecordedPartOfAReport() throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Plays-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try Library.migrate(database, at: location, through: "originsOfPausedReports", device: Self.mac)
+        let mac = try #require(try database.query("SELECT id FROM device WHERE identifier = ?", [Self.mac.identifier]) { $0.integer(0) }.first)
+        try database.run("INSERT INTO device (id) VALUES (?)", mac + 1)
+        let report = "Biome.Media.NowPlaying"
+        try database.run("INSERT INTO importSegment (id, source, folder, name, deviceID, recordCount) VALUES (1, ?, 'local', '1', ?, 4)", report, mac)
+        let logged = #"{"bundleID":"com.apple.WebKit.GPU","parentBundleID":"com.apple.Safari","title":"Waves"}"#
+        let same = #"{"bundleID":"com.apple.safari","title":"Waves"}"#
+        let different = #"{"bundleID":"com.apple.Safari","title":"Wind"}"#
+        let rows: [(Int64, Double, Double, String, String)] = [
+            (mac, 100, 120, logged, "NowPlayingHelper"), (mac, 300, 320, logged, "NowPlayingScript"),
+            (mac, 99, 900, same, report), (mac, 102, 117, same, report), (mac, 101, 110, different, report),
+            (mac + 1, 99, 900, same, report),
+        ]
+        for (index, row) in rows.enumerated() {
+            try database.run(
+                """
+                INSERT INTO span (id, kind, deviceID, startDate, endDate, resolution, value, source, uuid)
+                VALUES (?, 'nowPlaying', ?, ?, ?, ?, ?, ?, randomblob(16))
+                """,
+                index + 1, row.0, row.1, row.2, row.4 == report ? 1 : index + 3, row.3, row.4
+            )
+            if row.4 == report {
+                try database.run("INSERT INTO importOrigin (segmentID, offset, length, spanID) VALUES (1, ?, 20, ?)", index * 20, index + 1)
+            }
+        }
+        try Library.migrate(database, at: location, through: "playsOutsideLocalRecordings", device: Self.mac)
+        let parts = try database.query(
+            """
+            SELECT offset, part, startDate, endDate, resolution FROM importOrigin JOIN span ON span.id = spanID
+            ORDER BY offset, part
+            """
+        ) { row in (0..<5).map { row.integer($0) } }
+        #expect(parts == [
+            [40, 0, 99, 100, 3], [40, 1, 120, 300, 4], [40, 2, 320, 900, 4],
+            [80, 0, 101, 110, 1], [100, 0, 99, 900, 1],
+        ])
+        #expect(try database.query("SELECT COUNT(*) FROM spanTime") { $0.integer(0) } == [7])
+        #expect(try database.query("PRAGMA foreign_key_check") { $0.text(0) }.isEmpty)
+        #expect(try database.query("SELECT value FROM property WHERE name = 'orphanedRowsLeft'") { $0.text(0) } == ["1"])
+    }
+
     /// The stretches the log guessed Now Playing could not be read are dropped, and so are
     /// the plays macOS reported with no app, whose text is then left for the next launch to
     /// delete; every other record stays.

@@ -1150,6 +1150,16 @@ actor Library {
             )
         );
         """, then: { database, _ in try restorePausedOrigins(database) }),
+        // Each remaining piece needs the part key added by originsOfPausedReports.
+        Migration("playsOutsideLocalRecordings", sql: "", then: { database, _ in
+            let devices = try database.query(
+                """
+                SELECT DISTINCT deviceID FROM span INDEXED BY span_nowPlaying
+                WHERE kind = 'nowPlaying' AND source IN ('NowPlayingHelper', 'NowPlayingScript')
+                """
+            ) { $0.integer(0) }
+            for device in devices { try separatePlays(of: device, in: database) }
+        }),
     ]
 
     /// Where the R*Tree of spans by time (`spanTime`) ends a span that is still open: far
@@ -4463,6 +4473,9 @@ actor Library {
             for (reading, date, resolution) in transition.ends {
                 if let id = ids.removeValue(forKey: reading) {
                     try endSpan(id: id, at: date, resolution: resolution)
+                    if reading.kind == SpanRecord.nowPlayingKind {
+                        try Self.separatePlays(of: deviceID, changed: [id], in: database)
+                    }
                 }
             }
             for (reading, span) in transition.starts {
@@ -4609,13 +4622,16 @@ actor Library {
                 """,
                 [deviceID, source, ActivityRecorder.pausedReason, end], map: { _ in true }
             ).isEmpty
-            try database.run(
+            let ended = try database.query(
                 """
                 UPDATE span SET endDate = MAX(?, startDate), resolution = MAX(resolution, ?)
                 WHERE endDate IS NULL AND deviceID = ? AND source IN (SELECT value FROM json_each(?))
+                RETURNING kind, id
                 """,
-                end, resolution, deviceID, StateReading.encoded(sources)
-            )
+                [end, resolution, deviceID, StateReading.encoded(sources)]
+            ) { ($0.text(0), $0.integer(1)) }
+            let plays = ended.compactMap { $0.0 == SpanRecord.nowPlayingKind ? $0.1 : nil }
+            try Self.separatePlays(of: deviceID, changed: plays, in: database)
             guard checkpoint != nil, date > end else { return }
             let value = wasPaused && isPaused
                 ? StateReading.encoded(["reason": ActivityRecorder.pausedReason])
@@ -4946,6 +4962,7 @@ actor Library {
             var outcome = ImportBatch.Outcome()
             // The spans the batch made or changed, which a pause may cut.
             var touched: [Int64] = []
+            var newPlays: [Int64: Int] = [:]
             for record in batch.records {
                 guard try database.query(
                     "SELECT 1 FROM importOrigin WHERE segmentID = ? AND offset = ?", [segmentID, record.offset], map: { _ in true }
@@ -4958,15 +4975,7 @@ actor Library {
                 // A report from after the cut cannot extend it.
                 let turnedOff = batch.turnedOff.first { $0.start > date }?.start
                 let boundary = [turnedOff, record.excludedAt].compactMap { $0 }.min()
-                var change = record.fact.change
-                if case .begin(let kind, _, let value, let endsOthersExactly) = change, kind == SpanRecord.nowPlayingKind,
-                   try Self.isPlayRecorded(value, at: date, deviceID: batch.deviceID, in: database) {
-                    // The app's own record of the play is the one kept; the report still ends
-                    // what the system had said played before it.
-                    change = .end(kind: kind, identifier: nil, exactly: endsOthersExactly)
-                    outcome.recordedCount += 1
-                }
-                switch change {
+                switch record.fact.change {
                 case .begin(let kind, let identifier, let value, let endsOthersExactly):
                     let states = try Self.importedStates(kind)
                     let value = kind == SpanRecord.nowPlayingKind ? try Self.describingPlay(value, artwork: nil, in: database, hashes: hashes) : value
@@ -5015,7 +5024,10 @@ actor Library {
                     }
                 }
                 guard spanID != nil || eventID != nil else { continue }
-                if let spanID { touched.append(spanID) }
+                if let spanID {
+                    touched.append(spanID)
+                    if batch.source == BiomeStream.nowPlaying.source { newPlays[spanID] = record.offset }
+                }
                 outcome.rowCount += 1
                 try database.run(
                     "INSERT INTO importOrigin (segmentID, offset, length, spanID, eventID) VALUES (?, ?, ?, ?, ?)",
@@ -5028,8 +5040,19 @@ actor Library {
                     )
                 }
             }
-            if try Self.cut(touched, by: batch.pauses.ended, in: database) { try deleteOrphanedRows() }
-            try Self.endReportedPlays(touched, whereRecorded: batch.deviceID, in: database)
+            if try Self.cut(&touched, by: batch.pauses.ended, in: database) { try deleteOrphanedRows() }
+            if batch.source == BiomeStream.nowPlaying.source {
+                let removed = try Self.separatePlays(of: batch.deviceID, changed: touched, in: database)
+                // A pause may have split the report first. Count one record,
+                // and only if the recording replaced its last remaining piece.
+                for (id, offset) in newPlays where removed.contains(id) {
+                    guard try database.query(
+                        "SELECT 1 FROM importOrigin WHERE segmentID = ? AND offset = ? LIMIT 1", [segmentID, offset], map: { _ in true }
+                    ).isEmpty else { continue }
+                    outcome.recordedCount += 1
+                    outcome.rowCount -= 1
+                }
+            }
             // Never expose an open state in a pause between batches of an interrupted pass.
             if let since = batch.pauses.ongoingSince { try cutImportedStates(at: since) }
             try importRevision.check(revision)
@@ -5039,65 +5062,104 @@ actor Library {
         }
     }
 
-    /// How far apart two readings of one change may be dated: the app's reading of what plays
-    /// and the system's record of it are made by two processes, each when it hears of it.
-    static let playDateTolerance: TimeInterval = 2
-
-    /// Whether the app's own record holds a play of the item that a report of a device's
-    /// media says began at `date`: a span of the same item, by the app's own reading, that
-    /// held then, as exactly as either is dated.
-    private static func isPlayRecorded(_ value: String, at date: Date, deviceID: Int64, in database: SQLiteDatabase) throws -> Bool {
-        guard let reported = try? JSONDecoder().decode(NowPlayingValue.self, from: Data(value.utf8)) else { return false }
-        return try recordedPlays(deviceID: deviceID, around: date, in: database).contains { play in
-            let reach = play.resolution + playDateTolerance
-            return play.value.isSameItem(as: reported) && play.start.addingTimeInterval(-reach) <= date
-                && (play.end?.addingTimeInterval(reach) ?? .distantFuture) >= date
-        }
+    /// A closed interval of playback. A pending report or one ended only for a
+    /// pause may still change either way. Its original start must survive until
+    /// the source says where it ended.
+    private struct PlayInterval {
+        let id: Int64
+        let start: Date
+        let end: Date
+        let resolution: TimeInterval
+        let item: NowPlayingValue
     }
 
-    /// The plays of a device that the app recorded itself and that held around a moment:
-    /// those still open, and those that ended no more than the coarsest resolution before it.
-    private static func recordedPlays(
-        deviceID: Int64, around date: Date, in database: SQLiteDatabase
-    ) throws -> [(start: Date, end: Date?, resolution: TimeInterval, value: NowPlayingValue)] {
-        let reach = ActivityRecorder.pollingInterval + playDateTolerance
-        return try database.query(
-            """
-            SELECT startDate, endDate, resolution, value FROM span INDEXED BY span_open
-            WHERE endDate IS NULL AND kind = '\(SpanRecord.nowPlayingKind)' AND deviceID = ?1 AND NOT \(importedSource)
-            UNION ALL
-            SELECT startDate, endDate, resolution, value FROM span INDEXED BY span_nowPlayingEnd
-            WHERE kind = '\(SpanRecord.nowPlayingKind)' AND deviceID = ?1 AND endDate >= ?2 AND NOT \(importedSource)
-            """,
-            [deviceID, date.addingTimeInterval(-reach)]
-        ) { row in
-            (row.date(0), row.isNull(1) ? nil : row.date(1), row.double(2), try? JSONDecoder().decode(NowPlayingValue.self, from: Data(row.text(3).utf8)))
-        }.compactMap { play in play.3.map { (play.0, play.1, play.2, $0) } }
-    }
+    /// Closed plays intersecting a changed interval. The end index bounds
+    /// both sides of the first range. Only an older change can have a play
+    /// across its far edge. Look up just that instant in the time index.
+    private static let intersectingPlays = """
+        SELECT id, startDate, endDate, resolution, value, source = ?4
+        FROM span INDEXED BY span_nowPlayingEnd
+        WHERE kind = 'nowPlaying' AND deviceID = ?1 AND endDate > ?2 AND endDate <= ?3 AND endDate > startDate
+            AND (source = ?4 OR source IN \(nowPlayingSources))
+        UNION ALL
+        SELECT span.id, span.startDate, span.endDate, span.resolution, span.value, span.source = ?4
+        FROM (
+            SELECT 1 FROM span INDEXED BY span_nowPlayingEnd
+            WHERE kind = 'nowPlaying' AND deviceID = ?1 AND endDate > ?3 LIMIT 1
+        ) CROSS JOIN spanTime AS edge CROSS JOIN span ON span.id = edge.id
+        WHERE edge.startDate <= ?3 AND edge.endDate >= ?3 AND span.startDate < ?3 AND span.endDate > ?3
+            AND span.kind = 'nowPlaying' AND span.deviceID = ?1 AND (span.source = ?4 OR span.source IN \(nowPlayingSources))
+        ORDER BY 2
+        """
 
-    /// Ends each play of the spans that a device's report began, where the app's own record
-    /// of the same item begins, so that the part both hold is held once: the app's.
-    private static func endReportedPlays(_ spanIDs: [Int64], whereRecorded deviceID: Int64, in database: SQLiteDatabase) throws {
-        for id in Set(spanIDs) {
-            guard let span = try database.query(
-                "SELECT startDate, endDate, value FROM span WHERE id = ? AND kind = '\(SpanRecord.nowPlayingKind)'", [id],
-                map: { (start: $0.date(0), end: $0.isNull(1) ? nil : $0.date(1), value: $0.text(2)) }
-            ).first,
-                let reported = try? JSONDecoder().decode(NowPlayingValue.self, from: Data(span.value.utf8)) else { continue }
-            let plays = try database.query(
+    /// Sweep the two sequences by start date, removing exactly the recorded time
+    /// of the same item. A report can straddle any number of recordings. Both its
+    /// first and last pieces, and all the gaps between, belong to the report.
+    @discardableResult
+    private static func separatePlays(
+        of deviceID: Int64, changed ids: [Int64]? = nil, in database: SQLiteDatabase
+    ) throws -> Set<Int64> {
+        let query: String
+        let bindings: [(any SQLiteBindable)?]
+        if let ids {
+            // Only a Mac that recorded its own plays has a hardware identifier.
+            guard !ids.isEmpty, let range = try database.query(
                 """
-                SELECT startDate, resolution, value FROM span INDEXED BY span_nowPlaying
-                WHERE kind = '\(SpanRecord.nowPlayingKind)' AND deviceID = ?1 AND startDate > ?2 AND startDate < COALESCE(?3, 1e300)
-                    AND NOT \(importedSource)
+                SELECT MIN(startDate), MAX(endDate) FROM span WHERE id IN (SELECT value FROM json_each(?))
+                    AND deviceID = (SELECT id FROM device WHERE id = ? AND identifier IS NOT NULL)
+                    AND kind = 'nowPlaying' AND endDate > startDate
+                HAVING MIN(startDate) IS NOT NULL
+                """, [StateReading.encoded(ids), deviceID], map: { ($0.date(0), $0.date(1)) }
+            ).first else { return [] }
+            query = intersectingPlays
+            bindings = [deviceID, range.0, range.1, BiomeStream.nowPlaying.source]
+        } else {
+            // The migration reads one device at a time, using the columns and
+            // source names at originsOfPausedReports.
+            query = """
+                SELECT id, startDate, endDate, resolution, value, source = 'Biome.Media.NowPlaying'
+                FROM span INDEXED BY span_nowPlaying
+                WHERE deviceID = ? AND kind = 'nowPlaying' AND endDate > startDate
+                    AND source IN ('Biome.Media.NowPlaying', 'NowPlayingHelper', 'NowPlayingScript')
                 ORDER BY startDate
-                """,
-                [deviceID, span.start, span.end]
-            ) { (start: $0.date(0), resolution: $0.double(1), value: $0.text(2)) }
-            guard let play = plays.first(where: {
-                (try? JSONDecoder().decode(NowPlayingValue.self, from: Data($0.value.utf8)))?.isSameItem(as: reported) == true
-            }) else { continue }
-            try database.run("UPDATE span SET endDate = ?, resolution = ? WHERE id = ?", play.start, play.resolution, id)
+                """
+            bindings = [deviceID]
         }
+        let pending = try cutStates(in: database)
+        let plays = try database.query(query, bindings) { row -> (play: PlayInterval, reported: Bool)? in
+            let id = row.integer(0), end = row.date(2)
+            if let pending, pending.date == end, pending.spans.contains(id) { return nil }
+            guard let item = try? JSONDecoder().decode(NowPlayingValue.self, from: Data(row.text(4).utf8)) else { return nil }
+            return (PlayInterval(id: id, start: row.date(1), end: end, resolution: row.double(3), item: item), row.bool(5))
+        }.compactMap { $0 }
+        let recorded = plays.compactMap { $0.reported ? nil : $0.play }
+        var first = recorded.startIndex
+        var removed: Set<Int64> = []
+        for (report, reported) in plays where reported {
+            while first < recorded.endIndex, recorded[first].end <= report.start { first += 1 }
+            var covered: [DateInterval] = []
+            var uncertainty = [report.start: report.resolution, report.end: report.resolution]
+            for play in recorded[first...] {
+                if play.start >= report.end { break }
+                if play.end > report.start, play.item.isSameItem(as: report.item) {
+                    covered.append(DateInterval(start: play.start, end: play.end))
+                    uncertainty[play.start] = max(uncertainty[play.start] ?? 0, play.resolution)
+                    uncertainty[play.end] = max(uncertainty[play.end] ?? 0, play.resolution)
+                }
+            }
+            guard var parts = pieces(of: (report.start, report.end, report.resolution), outside: covered) else { continue }
+            // The span holds one resolution for both edges. Carry the coarser
+            // of the two observations that supplied the surviving boundaries.
+            for i in parts.indices {
+                let start = parts[i].start, end = parts[i].end ?? report.end
+                parts[i].resolution = max(uncertainty[start] ?? 0, uncertainty[end] ?? 0)
+            }
+            if try replaceImportedSpan(report.id, with: parts, in: database).isEmpty { removed.insert(report.id) }
+        }
+        if !removed.isEmpty {
+            try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('orphanedRowsLeft', '1')")
+        }
+        return removed
     }
 
     /// A late change can name a different app from the one whose state it ends.
@@ -5258,7 +5320,7 @@ actor Library {
         try database.run(
             "DELETE FROM event WHERE date >= ? AND date < ? AND \(Self.importedSource)", pause.start, pause.end
         )
-        let closed = try database.query(
+        var closed = try database.query(
             """
             SELECT span.id FROM spanTime CROSS JOIN span ON span.id = spanTime.id
             WHERE spanTime.startDate <= ?1 AND spanTime.endDate >= ?2
@@ -5284,7 +5346,7 @@ actor Library {
             RETURNING kind
             """, [pause.start, pause.end]
         ) { $0.text(0) }
-        if try Self.cut(closed, by: [pause], in: database) || removed.contains(SpanRecord.nowPlayingKind) {
+        if try Self.cut(&closed, by: [pause], in: database) || removed.contains(SpanRecord.nowPlayingKind) {
             try deleteOrphanedRows()
         }
         try cutImportedStates(at: pause.start)
@@ -5304,7 +5366,7 @@ actor Library {
     /// reported of any device and that are still open, and notes them, so that they go on
     /// when the pause ends (`prepareImportedStates`).
     private func cutImportedStates(at date: Date) throws {
-        var cut = try cutStates() ?? CutStates(date: date, spans: [])
+        var cut = try Self.cutStates(in: database) ?? CutStates(date: date, spans: [])
         guard cut.date == date else { return }
         let ended = try database.query(
             """
@@ -5327,7 +5389,7 @@ actor Library {
     /// A pause can resume an earlier state. Turning off its source ends it even
     /// if the system never sends another record for that device.
     func prepareImportedStates(deviceID: Int64, pauses: RecordingPauses, boundaries: ImportBoundaries, revision: Int?) throws {
-        let cut = try cutStates()
+        let cut = try Self.cutStates(in: database)
         let resume = cut?.date == pauses.ongoingSince ? nil : cut
         guard resume != nil || !boundaries.isEmpty || !pauses.ended.isEmpty || pauses.ongoingSince != nil else { return }
         try change(importing: revision) {
@@ -5367,12 +5429,13 @@ actor Library {
                     touched.append(state.id)
                 }
             }
-            if try Self.cut(touched, by: pauses.ended, in: database) || removedPlay { try deleteOrphanedRows() }
+            if try Self.cut(&touched, by: pauses.ended, in: database) || removedPlay { try deleteOrphanedRows() }
+            try Self.separatePlays(of: deviceID, changed: touched, in: database)
             if let since = pauses.ongoingSince { try cutImportedStates(at: since) }
         }
     }
 
-    private func cutStates() throws -> CutStates? {
+    private static func cutStates(in database: SQLiteDatabase) throws -> CutStates? {
         let parts = try database.query("SELECT value FROM property WHERE name = ?", [Self.cutStatesProperty]) { $0.text(0) }.first?
             .split(separator: " ") ?? []
         guard let seconds = parts.first.flatMap({ Double($0) }) else { return nil }
@@ -5382,9 +5445,9 @@ actor Library {
     /// Takes out of the spans the times of the pauses, which are in order: a span within a
     /// pause goes, one that crosses a pause's edge ends or begins at it, and one that goes
     /// across a whole pause is two, before it and after it. A span of no length at a pause's
-    /// edge goes.
+    /// edge goes. The IDs of new pieces join the list for further cuts.
     /// - Returns: Whether a play was removed and its text may no longer be in use.
-    private static func cut(_ spanIDs: [Int64], by pauses: [DateInterval], in database: SQLiteDatabase) throws -> Bool {
+    private static func cut(_ spanIDs: inout [Int64], by pauses: [DateInterval], in database: SQLiteDatabase) throws -> Bool {
         guard !pauses.isEmpty else { return false }
         var removedPlay = false
         for id in Set(spanIDs) {
@@ -5393,7 +5456,7 @@ actor Library {
                 map: { ($0.date(0), $0.isNull(1) ? nil : $0.date(1) as Date?, $0.double(2), $0.text(3)) }
             ).first, let pieces = pieces(of: (span.0, span.1, span.2), outside: pauses) else { continue }
             if pieces.isEmpty && span.3 == SpanRecord.nowPlayingKind { removedPlay = true }
-            _ = try replaceImportedSpan(id, with: pieces, in: database)
+            spanIDs += try replaceImportedSpan(id, with: pieces, in: database).dropFirst()
         }
         return removedPlay
     }

@@ -541,20 +541,109 @@ import Testing
         #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).filter { $0.deviceID != thisMac }.map(\.startDate) == [at(1)])
     }
 
-    /// A play that the system reported from before the app read it ends where the app's own
-    /// record of it begins.
-    @Test func aReportedPlayEndsWhereTheAppsRecordOfItBegins() async throws {
+    /// A report can reach beyond the app's own play at either end. Its original
+    /// start survives until the system supplies the end, even in a later pass.
+    @Test func aReportKeepsTheTimeOutsideEveryRecording() async throws {
         let setup = try makeSetup()
-        try await recordedPlay(setup.library, from: at(50), to: nil)
-        try setup.fixture.write([Fixture.nowPlaying("Recorded", state: 1, at: at(0))], to: .nowPlaying)
+        try await recordedPlay(setup.library, from: at(100), to: at(120))
+        try await recordedPlay(setup.library, from: at(300), to: at(320))
+        let first = Fixture.nowPlaying("Recorded", state: 1, at: at(99))
+        try setup.fixture.write([first], to: .nowPlaying)
         _ = await setup.importer.read()
-        let playing = try await spans(setup.library, SpanRecord.nowPlayingKind)
-        #expect(playing.map(\.source) == [BiomeStream.nowPlaying.source, NowPlayingSource.Method.helper.rawValue])
-        #expect(playing.map(\.startDate) == [at(0), at(50)])
-        #expect(playing.map(\.endDate) == [at(50), nil])
-        // Imported, it is found by what played like the app's own.
-        let value = try JSONDecoder().decode(NowPlayingValue.self, from: Data(playing[0].value.utf8))
+        let open = try await spans(setup.library, SpanRecord.nowPlayingKind).filter(\.isImported)
+        #expect(open.map(\.startDate) == [at(99)])
+        #expect(open.map(\.endDate) == [nil])
+        try setup.fixture.write([first, Fixture.nowPlaying("Recorded", state: 2, at: at(900))], to: .nowPlaying)
+        _ = await setup.importer.read()
+        _ = await setup.importer.read()
+        let parts = try await spans(setup.library, SpanRecord.nowPlayingKind).filter(\.isImported)
+        #expect(parts.map(\.startDate) == [at(99), at(120), at(320)])
+        #expect(parts.map(\.endDate) == [at(100), at(300), at(900)])
+        #expect(Set(parts.map(\.value)).count == 1)
+        let value = try JSONDecoder().decode(NowPlayingValue.self, from: Data(try #require(parts.first).value.utf8))
         #expect(value.reading != nil)
+        #expect(try await setup.library.reportedDevices().first?.recordCount == 1)
+    }
+
+    /// An older report may lie within a longer recording whose end falls
+    /// beyond the entire batch, with other recordings already stored after it.
+    @Test func anEarlierReportFindsTheRecordingAcrossItsLastDate() async throws {
+        let setup = try makeSetup()
+        try await recordedPlay(setup.library, from: at(40), to: at(80))
+        try await recordedPlay(setup.library, from: at(100), to: at(120))
+        try setup.fixture.write([
+            Fixture.nowPlaying("Recorded", state: 1, at: at(20)),
+            Fixture.nowPlaying("Recorded", state: 2, at: at(60)),
+        ], to: .nowPlaying)
+        _ = await setup.importer.read()
+        let parts = try await spans(setup.library, SpanRecord.nowPlayingKind).filter(\.isImported)
+        #expect(parts.map(\.startDate) == [at(20)])
+        #expect(parts.map(\.endDate) == [at(40)])
+    }
+
+    /// The end of the app's own record may arrive last, either from the log or
+    /// from its checkpoint when the next run recovers an interrupted play.
+    @Test(arguments: [false, true]) func aReportContinuesAfterALocalPlayEnds(recovered: Bool) async throws {
+        let setup = try makeSetup()
+        let library = setup.library
+        try await recordedPlay(library, from: at(300), to: nil)
+        try setup.fixture.write([
+            Fixture.nowPlaying("Recorded", state: 1, at: at(250)),
+            Fixture.nowPlaying("Recorded", state: 2, at: at(350)),
+        ], to: .nowPlaying)
+        _ = await setup.importer.read()
+        let playing = try await spans(library, SpanRecord.nowPlayingKind)
+        #expect(playing.map(\.startDate) == [at(250), at(300)])
+        #expect(playing.map(\.endDate) == [at(350), nil])
+        let log = try #require(playing.last)
+        if recovered {
+            try await library.setActivityCheckpoint(ActivityCheckpoint(date: at(320), resolution: 5))
+            try await library.resumeActivity(
+                at: at(400), deviceID: log.deviceID, isPaused: false, source: "ActivityRecorder", otherSources: [log.source], application: .current
+            )
+        } else {
+            let reading = StateReading(kind: log.kind, identifier: log.identifier, value: log.value)
+            _ = try await library.recordActivity(
+                .init(ends: [(reading, at(320), 0)]), deviceID: log.deviceID, open: [reading: log.id], after: nil
+            )
+        }
+        let parts = try await spans(library, SpanRecord.nowPlayingKind).filter(\.isImported)
+        #expect(parts.map(\.startDate) == [at(250), at(320)])
+        #expect(parts.map(\.endDate) == [at(300), at(350)])
+        #expect(parts.map(\.resolution) == (recovered ? [5, 5] : [0, 0]))
+    }
+
+    @Test func aPauseAndARecordingEachRemoveOnlyTheirOwnTime() async throws {
+        let setup = try makeSetup()
+        try await recordedPlay(setup.library, from: at(10), to: at(15))
+        try await notRecording(setup.library, from: at(20), to: at(30), reason: ActivityRecorder.pausedReason)
+        try await recordedPlay(setup.library, from: at(40), to: at(45))
+        try setup.fixture.write([
+            Fixture.nowPlaying("Recorded", state: 1, at: at(5)),
+            Fixture.nowPlaying("Recorded", state: 2, at: at(55)),
+        ], to: .nowPlaying)
+        _ = await setup.importer.read()
+        let parts = try await spans(setup.library, SpanRecord.nowPlayingKind).filter(\.isImported)
+        #expect(parts.map(\.startDate) == [at(5), at(15), at(30), at(45)])
+        #expect(parts.map(\.endDate) == [at(10), at(20), at(40), at(55)])
+        #expect(try await setup.library.reportedDevices().first?.recordCount == 1)
+    }
+
+    @Test func replacingTheFirstPieceOfAPlayKeepsItsReportAfterAPause() async throws {
+        let setup = try makeSetup()
+        try await recordedPlay(setup.library, from: at(5), to: at(20))
+        try await notRecording(setup.library, from: at(20), to: at(30), reason: ActivityRecorder.pausedReason)
+        try setup.fixture.write([
+            Fixture.nowPlaying("Recorded", state: 1, at: at(5)),
+            Fixture.nowPlaying("Recorded", state: 2, at: at(55)),
+        ], to: .nowPlaying)
+        let report = await setup.importer.read()[.nowPlaying]
+        #expect(report?.recordedCount == 0)
+        #expect(report?.rowCount == 1)
+        let parts = try await spans(setup.library, SpanRecord.nowPlayingKind).filter(\.isImported)
+        #expect(parts.map(\.startDate) == [at(30)])
+        #expect(parts.map(\.endDate) == [at(55)])
+        #expect(try await setup.library.reportedDevices().first?.recordCount == 1)
     }
 
     /// This Mac's newest records of what played wait until the app's own record of the same
