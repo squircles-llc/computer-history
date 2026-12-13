@@ -50,9 +50,9 @@ actor Library {
     /// How many times entries were deleted since the library was opened, by which the
     /// indexes of entries tell that they hold entries that are gone.
     private var entryRemovalCount = 0
-    /// Whether a frame was given other text than it had since the text that no frame shows
-    /// any more was last deleted (`deleteReplacedText()`).
-    private var hasReplacedText = false
+    /// Possible orphans only. Recheck references at commit in case the same text
+    /// was used again, an edit rolled back, or a recording was removed meanwhile.
+    private var replacedReadings = Set<Int64>()
     private let logger = Logger(subsystem: "Library", category: "Library")
     /// How long after its first change a transaction of gathered changes is committed; `nil`
     /// to leave every commit to the caller of `commit()`.
@@ -2035,8 +2035,10 @@ actor Library {
             return
         }
         do {
+            let cleaned = try deleteReplacedText()
             try keepUp()
             try database.run("COMMIT")
+            if cleaned { replacedReadings.removeAll() }
             finishActivityCommit(.committed)
         } catch {
             finishActivityCommit(.rolledBack)
@@ -2437,11 +2439,11 @@ actor Library {
     private func show(readingID: Int64?, inFrame frameID: Int64) throws {
         if let readingID { try Self.makeEntries(ofReading: readingID, in: database) }
         let former = try database.query("SELECT readingID FROM frame WHERE id = ?", [frameID]) { $0.optionalInteger(0) }.first ?? nil
-        if let former, former != readingID { hasReplacedText = true }
         try database.run(
             // A frame read is no longer counted as tried.
             "UPDATE frame SET readingID = ?, textState = ?, textTries = 0 WHERE id = ?", readingID, TextState.read.rawValue, frameID
         )
+        if let former, former != readingID { replacedReadings.insert(former) }
     }
 
     /// Notes that a frame was read and has no text: text it showed before goes.
@@ -2478,14 +2480,24 @@ actor Library {
         "(SELECT relativePath FROM chunk WHERE chunk.id = frame.chunkID) = \(path)"
     }
 
-    /// Deletes the text that frames showed before they were read again and no frame or span
-    /// shows any more, once a batch of frames was read again. The deletion goes through every
-    /// reading (0.3 s for a library of 50,000 frames), so it is not done for each frame.
-    func deleteReplacedText() throws {
-        guard hasReplacedText else { return }
-        // Replacing a reading cannot remove a record of an app or a picture.
-        try change(commit: .atOnce) { try deleteOrphanedText() }
-        hasReplacedText = false
+    /// Remove detached readings before packing and committing the same changes.
+    /// Batch the work so adjacent replacements rewrite a compressed block once.
+    /// A cleanup failure must not discard unrelated captures in this transaction.
+    private func deleteReplacedText() throws -> Bool {
+        guard !replacedReadings.isEmpty else { return false }
+        try database.run("SAVEPOINT replacements")
+        do {
+            try deleteOrphanedText(replacing: replacedReadings)
+            try database.run("RELEASE replacements")
+            return true
+        } catch {
+            forgetStoredRows()
+            guard !database.isAutocommit else { throw error }
+            try database.run("ROLLBACK TO replacements")
+            try database.run("RELEASE replacements")
+            logger.fault("Could not delete replaced text: \(String(describing: error))")
+            return false
+        }
     }
 
     /// Makes the stored text of frames that which `provenance` reads: every frame that was
@@ -7006,56 +7018,92 @@ actor Library {
         try change(commit: .atOnce) { try database.run("DELETE FROM property WHERE name = ?", Self.orphanedRowsProperty) }
     }
 
-    /// A reading goes when no frame and no span names it; a description stays also while a
-    /// reading that was read in its document is there. An entry goes when nothing shows it
-    /// any more: a passage in a document when no reading holds the passage there, a
-    /// description by itself when no window has it. A passage goes when no reading holds it.
-    private func deleteOrphanedText() throws {
-        let namedBySpans = "SELECT json_extract(value, '$.reading') FROM span WHERE json_extract(value, '$.reading') IS NOT NULL"
-        let entryCount = try database.query("SELECT COUNT(*) FROM entry") { $0.integer(0) }.first ?? 0
-        // The readings read in a document first, so that a description goes with the last of them.
+    /// A frame can detach its former reading and, through it, its document,
+    /// entries and passages. Collect their keys before cascading deletes remove
+    /// the links. An indexed lookup for each key keeps work local to this commit.
+    private func candidates(for replacements: Set<Int64>) throws -> (readings: String, entries: String, passages: String) {
+        let former = Self.jsonArray(Array(replacements))
+        let descriptions = try database.query(
+            "SELECT descriptionID FROM reading WHERE id IN (SELECT value FROM json_each(?)) AND descriptionID IS NOT NULL",
+            [former], map: { $0.integer(0) }
+        )
+        let readings = Self.jsonArray(Array(replacements.union(descriptions)))
+        let uses = try database.query(
+            "SELECT passageID, entryID FROM readingPassage WHERE readingID IN (SELECT value FROM json_each(?))",
+            [readings], map: { (passage: $0.integer(0), entry: $0.optionalInteger(1)) }
+        )
+        let titles = try database.query(
+            "SELECT id FROM entry WHERE passageID IS NULL AND descriptionID IN (SELECT value FROM json_each(?))",
+            [readings], map: { $0.integer(0) }
+        )
+        return (readings, Self.jsonArray(titles + uses.compactMap(\.entry)), Self.jsonArray(uses.map(\.passage)))
+    }
+
+    /// A reading goes when no frame and no span names it. A description stays
+    /// while a reading stands in its document. An entry goes with the last use
+    /// of its passage in that document, a passage with its last use anywhere.
+    /// Removing recordings checks the entire library. Replacing text checks only
+    /// the dependencies of the affected frames.
+    private func deleteOrphanedText(replacing replacements: Set<Int64>? = nil) throws {
+        let keys = try replacements.map { try candidates(for: $0) }
+        // Keep the two statement shapes separate. An OR with a null parameter
+        // would cause SQLite to scan the table even for a single replacement.
+        let scope = keys == nil ? "?1 IS NULL" : "id IN (SELECT value FROM json_each(?1))"
+        // json_extract has no column affinity. Unary + on the other operand
+        // lets SQLite seek the integer key in the span_reading expression index.
+        func noSpan(_ key: String) -> String {
+            "NOT EXISTS (SELECT 1 FROM span WHERE json_extract(value, '$.reading') = +\(key))"
+        }
         let readings = try database.query(
             """
-            DELETE FROM reading WHERE source != ? AND id NOT IN (SELECT readingID FROM frame WHERE readingID IS NOT NULL)
-                AND id NOT IN (\(namedBySpans))
+            DELETE FROM reading WHERE \(scope) AND source != ?2
+                AND NOT EXISTS (SELECT 1 FROM frame WHERE frame.readingID = reading.id)
+                AND \(noSpan("reading.id"))
             RETURNING id
             """,
-            [TextReading.Source.window.rawValue], map: { $0.integer(0) }
+            [keys?.readings, TextReading.Source.window.rawValue], map: { $0.integer(0) }
         )
         try blocks.removeValues(of: .readingLayout, rows: readings)
+        // Remove entries before their descriptions so that the count includes
+        // entries that would otherwise disappear through the foreign key.
         try database.run(
             """
-            DELETE FROM reading WHERE source = ? AND id NOT IN (\(namedBySpans))
-                AND id NOT IN (SELECT descriptionID FROM reading WHERE descriptionID IS NOT NULL)
-            """,
-            TextReading.Source.window.rawValue
+            DELETE FROM entry WHERE \(scope) AND (
+                (passageID IS NULL AND \(noSpan("entry.descriptionID"))) OR
+                (passageID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM main.entryUse WHERE entryID = entry.id)
+                    AND NOT EXISTS (SELECT 1 FROM temp.recentEntryUse WHERE entryID = entry.id))
+            )
+            """, keys?.entries
         )
-        try database.execute(
+        let entriesRemoved = database.changedRowCount > 0
+        try database.run(
             """
-            DELETE FROM entry WHERE passageID IS NULL AND descriptionID NOT IN (\(namedBySpans));
-            DELETE FROM entry WHERE passageID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM main.entryUse WHERE entryID = entry.id)
-                AND NOT EXISTS (SELECT 1 FROM temp.recentEntryUse WHERE entryID = entry.id);
-            """
+            DELETE FROM reading WHERE \(scope) AND source = ?2 AND \(noSpan("reading.id"))
+                AND NOT EXISTS (SELECT 1 FROM frame WHERE frame.readingID = reading.id)
+                AND NOT EXISTS (SELECT 1 FROM reading AS child WHERE child.descriptionID = reading.id)
+            """, keys?.readings, TextReading.Source.window.rawValue
         )
-        // A reading holds a passage through an entry of the passage, or, in a window's
-        // description, by itself.
+        let descriptionsRemoved = database.changedRowCount > 0
         let passages = try database.query(
             """
-            DELETE FROM passage WHERE id NOT IN (SELECT passageID FROM entry WHERE passageID IS NOT NULL)
-                AND id NOT IN (SELECT passageID FROM readingPassage WHERE entryID IS NULL)
+            DELETE FROM passage WHERE \(scope)
+                AND NOT EXISTS (SELECT 1 FROM entry WHERE entry.passageID = passage.id)
+                AND NOT EXISTS (SELECT 1 FROM readingPassage WHERE entryID IS NULL AND passageID = passage.id)
             RETURNING id
             """,
-            map: { $0.integer(0) }
+            [keys?.passages], map: { $0.integer(0) }
         )
         try blocks.removeValues(of: .passageText, rows: passages)
-        // The indexes of entries hold what was removed until they compare themselves again.
-        if try database.query("SELECT COUNT(*) FROM entry", map: { $0.integer(0) }).first ?? 0 != entryCount {
-            entryRemovalCount += 1
+        // SQLite does not count entries deleted by a description’s cascade.
+        if entriesRemoved || descriptionsRemoved {
             try noteEntryRemoval()
+            entryRemovalCount += 1
         }
-        try hashes.readings.rowsWereDeleted()
-        try hashes.passages.rowsWereDeleted()
-        try entryUses.readingsWereDeleted()
+        if !readings.isEmpty || descriptionsRemoved {
+            try hashes.readings.rowsWereDeleted()
+            try entryUses.readingsWereDeleted()
+        }
+        if !passages.isEmpty { try hashes.passages.rowsWereDeleted() }
     }
 
     /// Removing recordings can also leave pictures, artwork and the looks of

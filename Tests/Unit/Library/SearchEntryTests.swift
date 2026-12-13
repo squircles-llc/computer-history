@@ -53,13 +53,13 @@ struct SearchEntryTests {
         try await record(2, in: library, minutes: 2, window: 1, text: "albatross")
         let replacement = TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "sandpiper")])
         try await library.setReading(replacement, forFrame: 1)
-        try await library.deleteReplacedText()
+        try await library.commit()
         #expect(try await found("albatross", in: library) == [2])
         #expect(try await found("sandpiper", in: library) == [1])
         #expect(try await count("entry WHERE passageID IS NOT NULL", of: library, at: location) == 2)
 
         try await library.setNoText(forFrame: 2)
-        try await library.deleteReplacedText()
+        try await library.commit()
         #expect(try await library.pendingEntryRemoval() != nil)
         #expect(try await count("entry WHERE passageID IS NOT NULL", of: library, at: location) == 1)
         #expect(try await found("albatross", in: library).isEmpty)
@@ -71,6 +71,81 @@ struct SearchEntryTests {
         let database = try SQLiteDatabase(url: location.databaseURL)
         #expect(try database.query("PRAGMA integrity_check") { $0.text(0) } == ["ok"])
         #expect(try database.query("PRAGMA foreign_key_check") { $0.text(0) }.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aReplacementKeepsTextHeldByASpanAndPassagesSharedWithOtherDocuments() async throws {
+        let (library, location) = try await makeLibrary()
+        try await open(1, in: library, minutes: 0, until: 10, title: "Library")
+        try await open(2, in: library, minutes: 10, title: "Index")
+        let id = try await library.deviceID(identifier: "test-device", model: "Test")
+        let content = WindowContentValue(bundleID: "editor", reading: nil, elementCount: 1, isTruncated: nil)
+        let text = TextReading(windowLines: ["oystercatcher"])
+        try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: id, startDate: date(1), endDate: date(2), resolution: 5,
+            identifier: nil, value: StateReading.encoded(content), source: "test"
+        ), text: text)
+        try await library.insert(FrameRecord(id: 1, date: date(1), chunkID: 1, chunkIndex: 1, windowSpanID: 1))
+        let shared = try #require(try await library.setReading(text, forFrame: 1))
+        try await record(2, in: library, minutes: 2, window: 1, text: "curlew")
+        try await record(3, in: library, minutes: 11, window: 2, text: "curlew")
+        try await library.commit()
+        try await library.setNoText(forFrame: 1)
+        try await library.setNoText(forFrame: 2)
+        try await library.commit()
+        #expect(try await library.reading(id: shared) == text)
+        #expect(try await count("entry WHERE passageID IS NOT NULL", of: library, at: location) == 2)
+        #expect(try await found("curlew", in: library) == [3])
+        #expect(try await count("passage", of: library, at: location) == 4)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func replacingTheLastChildRemovesAnUnreferencedDescriptionAndInvalidatesItsEntries() async throws {
+        let (library, location) = try await makeLibrary()
+        try await open(1, in: library, minutes: 0, title: "Marsh")
+        try await record(1, in: library, minutes: 1, window: 1, text: "heron")
+        try await library.commit()
+        // Only the reading still names the document.
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try database.execute("UPDATE frame SET windowSpanID = NULL; DELETE FROM span WHERE id = 1;")
+        try await library.setNoText(forFrame: 1)
+        try await library.commit()
+        #expect(try await library.pendingEntryRemoval() != nil)
+        #expect(try await count("entry", of: library, at: location) == 0)
+        #expect(try await count("reading", of: library, at: location) == 0)
+        #expect(try await count("passage", of: library, at: location) == 0)
+        #expect(try database.query("PRAGMA foreign_key_check") { $0.text(0) }.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFailedCleanupPreservesNewFramesAndRetriesTheDeletion() async throws {
+        let (library, location) = try await makeLibrary()
+        try await open(1, in: library, minutes: 0, title: "Birds")
+        try await record(1, in: library, minutes: 1, window: 1, text: "plover")
+        try await library.commit()
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try database.execute("CREATE TRIGGER refuse BEFORE DELETE ON passage BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        try await library.setNoText(forFrame: 1)
+        try await record(2, in: library, minutes: 2, window: 1, text: "lapwing")
+        try await library.commit()
+        #expect(try database.query("SELECT id FROM frame WHERE readingID IS NOT NULL") { $0.integer(0) } == [2])
+        #expect(try await count("passage", of: library, at: location) == 3)
+        #expect(try await library.pendingEntryRemoval() == nil)
+        // This time the cleanup succeeds but the containing transaction rolls back.
+        try database.execute(
+            """
+            DROP TRIGGER refuse;
+            CREATE TABLE trap (chunkID INTEGER REFERENCES chunk(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER poison AFTER INSERT ON frame WHEN new.id = 4 BEGIN INSERT INTO trap (chunkID) VALUES (-1); END;
+            """
+        )
+        try await record(4, in: library, minutes: 4, window: 1, text: "uncommitted")
+        await #expect(throws: (any Error).self) { try await library.commit() }
+        #expect(try database.query("SELECT COUNT(*) FROM frame") { $0.integer(0) } == [2])
+        try await record(3, in: library, minutes: 3, window: 1, text: "egret")
+        try await library.commit()
+        #expect(try await count("passage", of: library, at: location) == 3)
+        #expect(try await library.pendingEntryRemoval() != nil)
+        #expect(try await found("lapwing", in: library) == [2])
+        #expect(try await found("egret", in: library) == [3])
+        #expect(try await found("plover", in: library).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1))) func textReplacementLeavesAnInterruptedDeletionToRecovery() async throws {
@@ -100,7 +175,7 @@ struct SearchEntryTests {
             """
         )
         try await library.setNoText(forFrame: 1)
-        try await library.deleteReplacedText()
+        try await library.commit()
         #expect(try await library.applicationAppearances().count == 3)
         #expect(try await library.storeApplications().count == 3)
         #expect(try database.query("SELECT name FROM artwork") { $0.text(0) } == ["unused"])
