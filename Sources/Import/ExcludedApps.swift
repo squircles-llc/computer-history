@@ -53,6 +53,13 @@ nonisolated struct ExcludedApps: Sendable, Equatable {
         trimmedIdentifier(bundleID)?.lowercased()
     }
 
+    /// An identifier as the library stores it: without white space around it, `nil` when
+    /// nothing is left. The library's queries compare stored identifiers in lower case only,
+    /// so an identifier read from outside is stored in this form.
+    static func storedIdentifier(_ bundleID: String?) -> String? {
+        trimmedIdentifier(bundleID)
+    }
+
     private static func trimmedIdentifier(_ bundleID: String?) -> String? {
         guard let app = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines), !app.isEmpty else { return nil }
         return app

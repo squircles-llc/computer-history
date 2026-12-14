@@ -65,7 +65,7 @@ nonisolated enum BiomeStream: String, CaseIterable, Sendable {
     }
 
     private static func appInFocus(_ message: ProtobufMessage) throws(BiomeFormatError) -> ImportedFact {
-        let bundleID = try message.required(6, message.string)
+        let bundleID = ExcludedApps.storedIdentifier(try message.required(6, message.string)) ?? ""
         let date = Date(timeIntervalSinceReferenceDate: try message.required(4, message.double))
         guard try message.required(3, message.bool) else {
             return ImportedFact(change: .end(kind: SpanRecord.appFocusKind, identifier: bundleID, exactly: true), date: date, app: bundleID)
@@ -84,7 +84,7 @@ nonisolated enum BiomeStream: String, CaseIterable, Sendable {
     }
 
     private static func nowPlaying(_ message: ProtobufMessage) throws(BiomeFormatError) -> ImportedFact {
-        let bundleID = try message.required(15, message.string)
+        let bundleID = ExcludedApps.storedIdentifier(try message.required(15, message.string)) ?? ""
         let date = Date(timeIntervalSinceReferenceDate: try message.required(2, message.double))
         let states = ["Unknown", "Playing", "Paused", "Stopped", "Interrupted", "Seeking"]
         // A record that names no app says of nothing that it plays.
@@ -133,7 +133,7 @@ nonisolated enum BiomeStream: String, CaseIterable, Sendable {
     }
 
     private static func notificationUsage(_ message: ProtobufMessage) throws(BiomeFormatError) -> ImportedFact {
-        let bundleID = try message.required(4, message.string)
+        let bundleID = ExcludedApps.storedIdentifier(try message.required(4, message.string)) ?? ""
         let value = NotificationValue(bundleID: bundleID, usageType: Int(try message.required(3, message.integer)))
         return ImportedFact(
             change: .event(kind: EventRecord.notificationKind, identifier: try message.string(5), value: StateReading.encoded(value)),
@@ -176,7 +176,7 @@ nonisolated enum BiomeStream: String, CaseIterable, Sendable {
         case 2: "sent"
         case let other: throw BiomeFormatError("direction \(other)")
         }
-        let bundleID = try interaction.string(4)
+        let bundleID = ExcludedApps.storedIdentifier(try interaction.string(4))
         let value = InteractionValue(
             type: try interaction.required(2, interaction.string), domain: try interaction.string(3), bundleID: bundleID,
             direction: direction, status: try interaction.integer(5).map(Int.init), groupIdentifier: try interaction.string(12),

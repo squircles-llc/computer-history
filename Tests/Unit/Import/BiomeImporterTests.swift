@@ -1203,6 +1203,8 @@ import Testing
         let messages = try await events(setup.library, SpanRecord.interactionKind)
         #expect(messages.map(\.identifier) == ["message:missing", "message:blank", "message: allowed "])
         #expect(try await spans(setup.library, SpanRecord.focusKind).map(\.identifier) == [app])
+        // An identifier is stored without the white space around it, as the library's queries compare it.
+        #expect(messages.compactMap { try? JSONDecoder().decode(InteractionValue.self, from: Data($0.value.utf8)).bundleID } == ["com.example.unknown"])
 
         log.configure(isPaused: false, excludedBundleIDs: [], at: at(20))
         await log.stop(at: at(30))
