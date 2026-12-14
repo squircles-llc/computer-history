@@ -50,4 +50,16 @@ struct KeyCommand: Equatable {
         if modifiers.contains(.command) { string += "⌘" }
         return string + (character == "\u{1B}" ? "⎋" : character.uppercased())
     }
+
+    /// The combination spelled out in words, as a sentence names it, for example
+    /// "Control-Option-T": the modifier keys in the order a menu shows them, each by the name
+    /// `name` gives it (macOS's own, `SystemString`), then the character, joined by `separator`,
+    /// the language's mark between keys.
+    func spelledOut(_ name: (SystemString) -> String, joinedBy separator: String) -> String {
+        let keys: [(NSEvent.ModifierFlags, SystemString)] = [(.control, .controlKey), (.option, .optionKey), (.shift, .shiftKey), (.command, .commandKey)]
+        return (keys.filter { modifiers.contains($0.0) }.map { name($0.1) } + [character.uppercased()]).joined(separator: separator)
+    }
+
+    /// The mark between the keys of a combination spelled out in words.
+    static let separator = LocalizedStringResource("keys.separator", defaultValue: "-", comment: "The mark between the names of the keys of a key combination spelled out in a sentence, as in Control-Option-T. Write the mark your language puts between them, with any spaces it needs, such as “ + ”.")
 }

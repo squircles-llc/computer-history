@@ -23,6 +23,14 @@ final class SettingsExamples {
         return SettingsPreview(timeline, description: LocalizedText.facts([timelineTitle, names.formatted(.list(type: .and))]))
     }
 
+    /// The timeline at one moment, at the size of the recorded display: filling the
+    /// screen, or in the room of Cinema Mode.
+    func timeline(in room: PreviewTimeline.Room) -> NSView {
+        let timeline = PreviewTimeline(apps: apps, motion: motion, recording: recording, room: room, isStill: true)
+        timeline.frame = NSRect(origin: .zero, size: PreviewDesktop.size)
+        return timeline
+    }
+
     static let gestureInstruction = LocalizedStringResource("Hold Control and Option while scrolling over any app.", comment: "Under Open with Scroll in Settings, Shortcuts. Control and Option are the two modifier keys to hold together.")
 
     func gesture() -> SettingsPreview {

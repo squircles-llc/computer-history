@@ -95,6 +95,19 @@ struct SettingsPage {
         case progress(() -> (text: String, fraction: Double?))
         /// A view of the app's own under the title.
         case view(() -> NSView)
+        /// A choice between looks, each shown as a picture with its name under it, side by
+        /// side under the title across the row.
+        case pictures([Picture], selection: () -> Int, select: (Int) -> Void)
+    }
+
+    /// One look of a choice between pictures.
+    struct Picture {
+        /// What comes after the row's identifier and a period in the identifier of the look's button.
+        var id: String
+        var title: String
+        /// The picture at the size it is drawn for, which is its frame's; the row scales
+        /// it as a whole. It is made only when the pane is opened.
+        var make: () -> NSView
     }
 
     /// What a row shows of something the app reads, at the trailing edge and in this order:

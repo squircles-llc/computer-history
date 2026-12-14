@@ -333,6 +333,27 @@ import Testing
         #expect(windows == [.music, .messages, .safari, .messages, .music])
     }
 
+    /// Going back through the recording, the desktop's wallpaper goes back through the day.
+    @Test func theWallpaperFollowsTheTimeOfDayUnderThePlayhead() {
+        typealias Position = PreviewTimeline.Position
+        #expect(Position.wallpapers(dark: false) == [.dusk, .afternoon, .morning])
+        #expect(Position.wallpapers(dark: true) == [.night, .dusk, .afternoon])
+        let latest = Position.light(before: Position.latest), middle = Position.light(before: Position.latest + Position.distance / 2)
+        let earliest = Position.light(before: Position.latest + Position.distance)
+        #expect(latest.index == 0 && latest.mix == 0)
+        #expect(middle.index == 1 && middle.mix == 0)
+        #expect(earliest.index == 1 && earliest.mix == 1)
+        // Outside the interval the light stays that of its end.
+        #expect(Position.light(before: 0) == latest && Position.light(before: 500) == earliest)
+        var last = 0.0
+        for step in 0...220 {
+            let light = Position.light(before: Position.latest + Double(step) / 10)
+            let depth = Double(light.index) + light.mix
+            #expect(depth >= last && depth - last < 0.02 && (0...1).contains(light.mix))
+            last = depth
+        }
+    }
+
     @Test func anOffscreenTimelineStaysStill() {
         let apps = AppCatalog()
         let moment = PreviewMoment(strings: .app, apps: apps)

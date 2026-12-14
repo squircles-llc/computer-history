@@ -38,8 +38,10 @@ struct PreviewDesktop {
         menus = [strings(.file), strings(.view), strings(.window), strings(.help)]
     }
 
-    func image(_ frame: Frame, scale: CGFloat, dark: Bool, controls: PreviewWindowControls) -> CGImage? {
-        PreviewLandscape.image(sky: .twilight, size: Self.size, scale: scale, dark: dark) {
+    /// The menu bar and the windows on nothing. The wallpaper behind them changes with
+    /// the time of day, between one picture of the windows and the next.
+    func image(_ frame: Frame, scale: CGFloat, controls: PreviewWindowControls) -> CGImage? {
+        PreviewLandscape.image(size: Self.size, scale: scale) {
             menuBar(of: frame)
             // Each window keeps its place when another window comes to the front.
             let order: [Window] = switch frame.window {

@@ -92,6 +92,8 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
     private(set) var valueTask: Task<Void, Never>?
     /// The view of the app's own under the title.
     private(set) var content: NSView?
+    /// The looks to choose between, under the title.
+    private(set) var pictures: SettingsPictureChoice?
 
     /// What the row says, for tests.
     var noteText: String { hasNote ? noteLabel.stringValue : "" }
@@ -207,6 +209,10 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         case .view(let make):
             below = make()
             content = below
+        case .pictures(let options, _, let select):
+            let pictures = SettingsPictureChoice(id: row.id, title: row.title, options: options, select: select)
+            self.pictures = pictures
+            below = pictures
         }
         // Whoever presses a row's control by name finds it by the row's identifier.
         (toggle ?? popUp ?? field ?? recorder ?? button ?? actionButtons.first)?.setAccessibilityIdentifier(row.id)
@@ -219,7 +225,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = Self.noteGap
-        if hasNote { column.setCustomSpacing(6, after: noteLabel) }
+        if hasNote { column.setCustomSpacing(pictures == nil ? 6 : 8, after: noteLabel) }
         if !hasNote, below != nil { column.setCustomSpacing(4, after: titleLabel) }
         if case .progress = row.control { column.setCustomSpacing(6, after: titleLabel) }
         column.translatesAutoresizingMaskIntoConstraints = false
@@ -329,6 +335,7 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
         }
         let isEnabled = row.isEnabled()
         for control in [toggle, popUp, button, recorder, field] + actionButtons as [NSControl?] { control?.isEnabled = isEnabled }
+        pictures?.isEnabled = isEnabled
         // A dimmed row's words are dimmed with its control, as in System Settings, since a
         // switch that is on changes little when it is dimmed.
         titleLabel.textColor = isEnabled ? .labelColor : .disabledControlTextColor
@@ -419,6 +426,8 @@ final class SettingsRowView: NSView, NSTextFieldDelegate {
             valueText = text ?? ""
             valueLabel.stringValue = valueText
             valueLabel.isHidden = text == nil
+        case .pictures(_, let selection, _):
+            pictures?.selectedIndex = selection()
         case .none, .button, .textField, .view, .link:
             break
         }

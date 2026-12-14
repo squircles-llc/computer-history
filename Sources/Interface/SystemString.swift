@@ -30,7 +30,7 @@ nonisolated enum SystemString: CaseIterable, Sendable {
     /// picker names them to VoiceOver (AppKit, `Accessibility`).
     case previousMonth, nextMonth
     /// Keys in shortcuts and on the keyboard (AppKit, `FunctionKeyNames`).
-    case spaceKey, controlKey, optionKey, commandKey
+    case spaceKey, controlKey, optionKey, shiftKey, commandKey
     /// A button that puts a question off without answering it (AppKit, `Document`, `Not Now`).
     case notNow
     /// The alert of System Settings for a keyboard shortcut the system or another app already
@@ -121,6 +121,7 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .spaceKey: .appKit("FunctionKeyNames", "Space")
         case .controlKey: .appKit("FunctionKeyNames", "Control")
         case .optionKey: .appKit("FunctionKeyNames", "Option")
+        case .shiftKey: .appKit("FunctionKeyNames", "Shift")
         case .commandKey: .appKit("FunctionKeyNames", "Command")
         case .notNow: .appKit("Document", "Not Now")
         case .shortcutInUse: .path(Self.shortcutSettingsPath, "Localizable", "HOT_KEY_IN_USE_TITLE")
@@ -205,7 +206,8 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .spaceKey: LocalizedStringResource("Space", comment: "The space bar, as a keyboard shortcut names it, such as Control-Option-Space.")
         case .controlKey: LocalizedStringResource("Control", comment: "The name of the Control key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings and in the alert of the shortcut recorder about the Option key. Use the name in AppKit’s FunctionKeyNames table.")
         case .optionKey: LocalizedStringResource("Option", comment: "The name of the Option key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings and in the alert of the shortcut recorder about the Option key. Use the name in AppKit’s FunctionKeyNames table.")
-        case .commandKey: LocalizedStringResource("Command", comment: "The name of the Command key on a Mac keyboard, in the alert of the shortcut recorder about the Option key. Use the name in AppKit’s FunctionKeyNames table.")
+        case .shiftKey: LocalizedStringResource("Shift", comment: "The name of the Shift key on a Mac keyboard, in a key combination spelled out in words, such as Shift-Command-C. Use the name in AppKit’s FunctionKeyNames table.")
+        case .commandKey: LocalizedStringResource("Command", comment: "The name of the Command key on a Mac keyboard, in the alert of the shortcut recorder about the Option key and in a key combination spelled out in words. Use the name in AppKit’s FunctionKeyNames table.")
         case .notNow: LocalizedStringResource("Not Now", comment: "A button that puts a question off without answering it.")
         case .shortcutInUse: LocalizedStringResource("Keyboard Shortcut in Use", comment: "The title of the alert shown when the keys pressed to record a keyboard shortcut are already in use. System Settings’ own title for it.")
         case .shortcutInUseBySystem: LocalizedStringResource("This keyboard shortcut is already in use by the system or another application. Please choose another shortcut or use Keyboard settings to customize other system shortcuts.", comment: "The message of the alert shown when the keys pressed to record a keyboard shortcut are already a shortcut of macOS. System Settings’ own message for it. Keyboard settings are in System Settings.")

@@ -10,6 +10,12 @@ apps notsuggested
 settings
 wait 1.5
 shot general
+# The timeline's look: the two pictures, with each chosen.
+press general.cinemaMode.cinema
+wait 1.5
+shot general-cinema-mode
+press general.cinemaMode.fullScreen
+wait 1
 permission notifications refused
 wait 1.2
 shot general-notifications-off

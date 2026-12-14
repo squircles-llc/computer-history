@@ -59,6 +59,18 @@ extension SettingsCatalog {
                     control: .toggle(isOn: { preferences.showsInDock }) { isOn, _ in preferences.showsInDock = isOn }
                 ),
             ])),
+            SettingsPage.Group(id: "general.timeline", content: .rows([
+                SettingsPage.Row(
+                    "general.cinemaMode", s(.init("settings.timeline", defaultValue: "Timeline", comment: "In Settings, General: the title over the two pictures that choose how the timeline shows a recording, filling the screen or in Cinema Mode.")),
+                    searchTitle: s(Self.cinemaMode),
+                    note: s(.init("Press \(KeyCommand.toggleCinemaMode.spelledOut({ s($0) }, joinedBy: s(KeyCommand.separator))) in the timeline to switch.", comment: "In Settings, General: the note under the title Timeline, over the two pictures Full Screen and Cinema Mode. The placeholder is the key combination spelled out in words, such as Control-Option-T.")),
+                    keywords: k(.init("cinema, theater, movie, full screen, reflection, dark, room, picture", comment: "Search words for the choice between Full Screen and Cinema Mode in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
+                    control: .pictures([
+                        SettingsPage.Picture(id: "fullScreen", title: s(.init("Full Screen", comment: "In Settings, General: the name under the picture of the timeline whose recording fills the screen, the other choice than Cinema Mode."))) { [examples] in examples.timeline(in: .fullScreen) },
+                        SettingsPage.Picture(id: "cinema", title: s(Self.cinemaMode)) { [examples] in examples.timeline(in: .cinema) },
+                    ], selection: { preferences.isCinemaModeEnabled ? 1 : 0 }) { preferences.isCinemaModeEnabled = $0 == 1 }
+                ),
+            ])),
             SettingsPage.Group(id: "general.reminder", content: .rows(notificationRows(for: reminder))),
             SettingsPage.Group(
                 id: Self.excludedAppsGroup, title: s(.init("Excluded Apps", comment: "In Settings, General: the title of the list of apps that are left out of everything the app records.")),
@@ -83,6 +95,8 @@ extension SettingsCatalog {
             ])),
         ] + storageGroups, refreshes: [(.permissionsDidChange, monitor), (.libraryDidFinishCleanup, services.library)], willAppear: { monitor.check() })
     }
+
+    private static let cinemaMode = LocalizedStringResource("settings.cinemaMode", defaultValue: "Cinema Mode", comment: "In Settings, General: the name under the picture of the timeline in Cinema Mode, where the recording stands above the controls in a dark room, and the name search shows for the choice. Use the name of the command Cinema Mode in the timeline’s More menu.")
 
     /// What a list of apps says while it is empty.
     static let noApps = LocalizedStringResource("No Apps", comment: "In Settings, what a list of apps the user chose shows when it is empty.")

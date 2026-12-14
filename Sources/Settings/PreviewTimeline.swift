@@ -4,6 +4,14 @@ import OSLog
 /// Screen and Shortcuts share a timeline. One position moves the recorded picture,
 /// the real timeline strip and the time on its glass button.
 final class PreviewTimeline: NSView {
+    /// Where the recorded picture stands behind the controls.
+    enum Room {
+        /// It fills the screen.
+        case fullScreen
+        /// It stands above the controls in the dark room of Cinema Mode.
+        case cinema
+    }
+
     /// Distance into the past, and how much of the overlay is visible over the desktop.
     struct Position: Equatable {
         let secondsBack: TimeInterval
@@ -20,6 +28,21 @@ final class PreviewTimeline: NSView {
             (1 - cos(elapsed * 2 * .pi / duration)) / 2
         }
 
+        /// The wallpapers the desktop had over that interval, the latest first. The
+        /// evening comes to a dark desktop.
+        static func wallpapers(dark: Bool) -> [PreviewLandscape.Wallpaper] {
+            dark ? [.night, .dusk, .afternoon] : [.dusk, .afternoon, .morning]
+        }
+
+        /// The light of the desktop that far before the end of the recording: a
+        /// wallpaper, by its place among those of the interval, and how much of the one
+        /// before it lies over it. The day passes evenly from one end to the other.
+        static func light(before end: TimeInterval, of count: Int = 3) -> (index: Int, mix: CGFloat) {
+            let depth = min(1, max(0, (end - latest) / distance)) * Double(count - 1)
+            let index = min(count - 2, Int(depth))
+            return (index, depth - Double(index))
+        }
+
         static func screen(at elapsed: TimeInterval?) -> Position {
             let progress = elapsed.map(progress(at:)) ?? 0.5
             return Position(secondsBack: latest + distance * (1 - progress))
@@ -34,7 +57,18 @@ final class PreviewTimeline: NSView {
     private let forward: NSButton
     private let transport: NSStackView
     private let formatter: MomentFormatter
+    /// The recorded display. Its windows keep their places in it wherever it stands.
+    private let picture = NSView()
+    /// The wallpaper of the moment shown, and over it the one before, as far as the
+    /// moment lies toward it.
+    private let sky = CALayer()
+    private let earlierSky = CALayer()
+    private var skyShown: Sky?
+    /// How long before the end of the recording the timeline's Now is.
+    private let nowOffset: TimeInterval
     private let desktop = CALayer()
+    private let theater = Theater()
+    private let isStill: Bool
     private let messageTools: NSView
     private let browserTools: NSView
     private let recording: PreviewDesktop
@@ -54,8 +88,13 @@ final class PreviewTimeline: NSView {
     var isAnimating: Bool { link != nil }
 
     /// Shortcuts supplies the position of its fingers at the same display time.
-    init(apps: AppCatalog, motion: Motion, recording: PreviewDesktop, gesture: (@MainActor (TimeInterval?) -> Position)? = nil) {
+    /// A still timeline stays at the middle of the recording.
+    init(
+        apps: AppCatalog, motion: Motion, recording: PreviewDesktop, room: Room = .fullScreen, isStill: Bool = false,
+        gesture: (@MainActor (TimeInterval?) -> Position)? = nil
+    ) {
         self.motion = motion
+        self.isStill = isStill
         self.recording = recording
         messageTools = recording.makeTools(for: .messages)
         browserTools = recording.makeTools(for: .safari)
@@ -63,7 +102,8 @@ final class PreviewTimeline: NSView {
         self.sample = sample
         position = sample(nil)
         let end = recording.end
-        let now = gesture == nil ? end : end.addingTimeInterval(-Position.latest)
+        nowOffset = gesture == nil ? 0 : Position.latest
+        let now = end.addingTimeInterval(-nowOffset)
         formatter = MomentFormatter(now: now)
         track = TimelineTrackView(motion: motion)
         track.catalog = apps
@@ -81,9 +121,12 @@ final class PreviewTimeline: NSView {
         track.appearance = NSAppearance(named: .darkAqua)
         wantsLayer = true
         layer?.masksToBounds = true
-        layer?.addSublayer(desktop)
-        addSubview(messageTools)
-        addSubview(browserTools)
+        picture.autoresizesSubviews = false
+        picture.wantsLayer = true
+        for layer in [sky, earlierSky, desktop] { picture.layer?.addSublayer(layer) }
+        picture.addSubview(messageTools)
+        picture.addSubview(browserTools)
+        addSubview(picture)
         addSubview(edge)
         addSubview(track)
         addSubview(transport)
@@ -107,6 +150,13 @@ final class PreviewTimeline: NSView {
         }
         track.layout = TimelineLayout(windows: windows, now: now)
         track.markerOffsets = [36, 61, 79]
+        if room == .cinema {
+            // The room of the timeline itself, with the picture above these controls.
+            let controls = Self.stripHeight + 8 + transport.fittingSize.height
+            theater.configure(on: self, enabled: true, controlsInset: controls, animated: false) { .zero }
+            // The controls stand on the dark floor, whatever the appearance of Settings.
+            transport.appearance = NSAppearance(named: .darkAqua)
+        }
         show(position, move: .jump)
     }
 
@@ -121,39 +171,91 @@ final class PreviewTimeline: NSView {
 
     override func layout() {
         super.layout()
-        if desktop.frame != bounds {
+        let screen = screen
+        if picture.frame != screen {
+            // The picture is drawn at one size and scaled as a whole to where it stands.
+            let size = theater.isEnabled ? PreviewDesktop.size : screen.size
+            picture.frame = screen
+            picture.bounds = NSRect(origin: .zero, size: size)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            desktop.frame = bounds
+            for layer in [sky, earlierSky, desktop] { layer.frame = picture.bounds }
             CATransaction.commit()
             needsDisplay = true
             updateMotion()
         }
+        theater.light?.layout(screen: screen, bounds: bounds)
         edge.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 32)
         let strip = NSRect(x: 0, y: 0, width: bounds.width, height: Self.stripHeight)
         if track.frame != strip { track.frame = strip }
         if track.leadingInset != bounds.midX { track.leadingInset = bounds.midX }
     }
 
+    /// The part of the view the recorded display covers.
+    var screen: CGRect {
+        guard theater.isEnabled else { return bounds }
+        let available = theater.available(in: bounds)
+        let scale = min(available.width / PreviewDesktop.size.width, available.height / PreviewDesktop.size.height)
+        let size = CGSize(width: PreviewDesktop.size.width * scale, height: PreviewDesktop.size.height * scale)
+        return CGRect(x: available.midX - size.width / 2, y: available.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
+        showSky()
         guard let frameShown else { return }
+        let scale = window?.backingScaleFactor ?? 2
         let image: CGImage?
         if let cached = pictures[frameShown] {
             image = cached
         } else {
             let appearance = effectiveAppearance
-            let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             let controls = windowControls ?? PreviewWindowControls(appearance: appearance, rightToLeft: recording.rightToLeft)
             windowControls = controls
-            image = recording.image(frameShown, scale: window?.backingScaleFactor ?? 2, dark: dark, controls: controls)
+            image = recording.image(frameShown, scale: scale, controls: controls)
             if isAnimating { pictures[frameShown] = image }
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         desktop.contents = image
         CATransaction.commit()
+        guard let light = theater.light else { return }
+        // The room is lit by the whole picture: the wallpaper with the windows on it.
+        let rect = NSRect(origin: .zero, size: PreviewDesktop.size)
+        light.show(PreviewLandscape.image(size: rect.size, scale: scale) {
+            guard let context = NSGraphicsContext.current?.cgContext else { return }
+            for layer in [sky, earlierSky, desktop] {
+                guard let contents = layer.contents else { continue }
+                context.setAlpha(CGFloat(layer.opacity))
+                // A layer's contents are an image. Core Foundation types cast unconditionally.
+                context.draw(contents as! CGImage, in: rect)
+            }
+        })
+    }
+
+    private struct Sky: Equatable {
+        let index: Int
+        let dark: Bool
+        let size: CGSize
+        let scale: CGFloat
+    }
+
+    /// Moving the playhead changes only how much of the earlier wallpaper shows.
+    private func showSky() {
+        let light = Position.light(before: position.secondsBack + nowOffset)
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let next = Sky(index: light.index, dark: dark, size: picture.bounds.size, scale: window?.backingScaleFactor ?? 2)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if skyShown != next {
+            skyShown = next
+            let wallpapers = Position.wallpapers(dark: dark)
+            sky.contents = wallpapers[light.index].image(size: next.size, scale: next.scale)
+            earlierSky.contents = wallpapers[light.index + 1].image(size: next.size, scale: next.scale)
+        }
+        earlierSky.opacity = Float(light.mix)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -205,7 +307,7 @@ final class PreviewTimeline: NSView {
 
     private func updateMotion() {
         guard window?.occlusionState.contains(.visible) == true, !isHiddenOrHasHiddenAncestor,
-              !visibleRect.isEmpty, !motion.reducesMotion() else {
+              !visibleRect.isEmpty, !isStill, !motion.reducesMotion() else {
             if let link {
                 link.invalidate()
                 self.link = nil
@@ -232,6 +334,7 @@ final class PreviewTimeline: NSView {
     /// The playhead is the tick in the middle. Earlier bars slide to the right under it.
     private func show(_ position: Position, move: TimelineTrackView.Move) {
         self.position = position
+        showSky()
         let seconds = position.secondsBack
         let second = seconds == 0 ? 0 : max(1, Int(seconds))
         if shownSecond != second {

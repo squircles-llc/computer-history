@@ -321,7 +321,8 @@ struct LocalizationTests {
     /// Simplified Chinese keyboard.
     private static let keptInEnglish: [String: Set<String>] = [
         "de": ["Fitness", "Dock"],
-        "zh-Hans": ["Control", "Option", "Command"],
+        "he": ["Shift"],
+        "zh-Hans": ["Control", "Option", "Shift", "Command"],
     ]
 
     /// A Focus is named by the system's name for its kind, and one whose name macOS does not
