@@ -31,6 +31,10 @@ class Walkthrough: XCTestCase {
         application.launchEnvironment["MTL_DISABLE_UPGRADER_DAEMON"] = "1"
         // A Debug build runs only for a process that owns its launch, and ends with it.
         application.launchArguments = ["-launchOwner", String(ProcessInfo.processInfo.processIdentifier)]
+        // The tests find controls by their English titles, the app's own and AppKit's ("Search",
+        // "Settings…"), so the app runs in English on a Mac in any language: the argument
+        // domain's languages stand in for the user's, as for the appearance below.
+        application.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         if let permissions { application.launchArguments += ["-stagePermissions", permissions] }
         if includesMarkedFrame { application.launchEnvironment["WALKTHROUGH_MARKED_FRAME"] = "1" }
         return application
