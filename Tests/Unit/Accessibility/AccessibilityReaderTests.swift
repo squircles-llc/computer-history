@@ -78,10 +78,13 @@ import Testing
             case .windowContent(_, let asksForTree): .windowContent(content, tree: asksForTree ? .taken : nil)
             case .windowDocument: .windowDocument(url: "https://example.com/", document: nil)
             case .notifications: .notifications([.init(identifier: nil, frame: CGRect(x: 1, y: 2, width: 3, height: 4), area: .zero)])
+            case .press(_, let button): .pressed(button == "Full Disk Access")
             }
         }
         let reader = AccessibilityReader(launch: service.launch) { true }
         #expect(await reader.isPermitted())
+        #expect(await reader.press(button: "Full Disk Access", of: 10))
+        #expect(await reader.press(button: "Files & Folders", of: 10) == false)
         #expect(await reader.element(at: CGPoint(x: 4, y: 5)) == .answered(.value(Self.element)))
         #expect(await reader.focus(readsSelection: true) == .answered(.value(AccessibilityFocus(process: 10, selection: "chosen"))))
         #expect(await reader.focusedWindow(of: 41) == .answered(42))

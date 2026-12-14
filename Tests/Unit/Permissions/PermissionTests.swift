@@ -216,7 +216,6 @@ import UserNotifications
             #expect(Permission.microphone.settingsName == "Microphone")
             #expect(Permission.systemAudio.settingsName == "System Audio Recording Only")
             #expect(SystemSettingsNames.privacyAndSecurity == "Privacy & Security")
-            #expect(SystemSettingsNames.filesAndFolders == "Files & Folders")
             #expect(Permission.notifications.settingsName == "Notifications")
             #expect(SystemSettingsNames.systemSettings == "System Settings")
             #expect(SystemSettingsNames.storage == "Storage")
@@ -322,16 +321,15 @@ import UserNotifications
         #expect(Permission.fullDiskAccess.steps(in: .notDecided) == [.openSettings])
     }
 
-    /// Full Disk Access is given in the list of apps that says what each may read, which
-    /// its link opens, and its row says the steps of that list.
-    @Test func fullDiskAccessIsAllowedInTheListOfFilesAndFolders() throws {
-        #expect(Permission.fullDiskAccess.settingsURL.absoluteString == "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders")
+    /// Full Disk Access is given in a list of its own, which its link names, and the alert
+    /// says the steps from the page the link opens to the app's switch in that list.
+    @Test func fullDiskAccessIsAllowedInItsOwnList() throws {
+        #expect(Permission.fullDiskAccess.settingsURL.absoluteString == "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")
         // Every other permission opens a list of its own.
         #expect(Set(Permission.allCases.map(\.settingsURL)).count == Permission.allCases.count)
-        let list = try #require(SystemSettingsNames.filesAndFolders)
-        #expect(list != SystemSettingsNames.filesAndFoldersSource.key)
+        let pane = try #require(SystemSettingsNames.privacyAndSecurity)
         let name = try #require(Permission.fullDiskAccess.settingsName)
-        #expect(Permission.fullDiskAccessSteps == "In \(list), click the Add button (+) below the list, choose \(LocalizedText.appName), then turn on \(name).")
+        #expect(Permission.fullDiskAccessSteps == "In \(pane), click \(name), then turn on \(LocalizedText.appName). If it isn’t in the list, click the Add button (+) below the list to add it.")
         // The steps are the alert's, not the row's: no permission's row says how to give it.
         #expect(Permission.allCases.allSatisfy { $0.advice(in: .refused) == nil && $0.advice(in: .notDecided) == nil })
     }

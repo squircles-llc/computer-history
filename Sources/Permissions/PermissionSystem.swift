@@ -13,10 +13,20 @@ struct PermissionSystem {
     /// Whether System Settings runs, where the user gives and takes away permissions.
     var isSettingsOpen: () -> Bool
 
-    static var real: PermissionSystem { PermissionSystem(
+    /// - Parameter reader: Presses the row of System Settings that leads to a list no link
+    ///   opens (`SystemSettingsRow`).
+    static func real(reader: AccessibilityReader) -> PermissionSystem { PermissionSystem(
         state: { permission in await permission.readState() },
         ask: { await $0.ask() },
-        openSettings: { NSWorkspace.shared.open($0.settingsURL) },
-        isSettingsOpen: { !NSRunningApplication.runningApplications(withBundleIdentifier: PermissionMonitor.settingsBundleID).isEmpty }
+        openSettings: { permission in
+            guard permission == .fullDiskAccess else { return _ = NSWorkspace.shared.open(permission.settingsURL) }
+            SystemSettingsRow.open(permission.settingsURL, pressing: permission.settingsName, through: reader)
+        },
+        isSettingsOpen: isSystemSettingsOpen
     ) }
+
+    /// Whether System Settings runs now, as the system's list of running apps says.
+    static let isSystemSettingsOpen: () -> Bool = {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: PermissionMonitor.settingsBundleID).isEmpty
+    }
 }

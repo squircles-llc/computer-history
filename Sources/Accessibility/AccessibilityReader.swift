@@ -250,6 +250,12 @@ nonisolated final class AccessibilityReader: Sendable {
         return banners
     }
 
+    /// Presses the button of a process's windows whose name is `button` or begins with it;
+    /// `false` when it was not pressed, for any reason.
+    func press(button: String, of process: pid_t) async -> Bool {
+        await answer(to: .press(process: process, button: button), within: Self.limit) == .pressed(true)
+    }
+
     /// Whether the accessibility process runs and may use the Accessibility API.
     func isPermitted() async -> Bool {
         await answer(to: .permission, within: Self.limit) == .permitted

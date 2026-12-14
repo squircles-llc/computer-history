@@ -156,6 +156,8 @@ enum AccessibilityService {
             return .windowDocument(url: content.url, document: content.document)
         case .notifications(let process):
             return .notifications(notifications(of: process))
+        case .press(let process, let button):
+            return .pressed(press(button, of: process))
         }
     }
 

@@ -44,7 +44,7 @@ struct SystemSources {
         // One accessibility process answers every question the app has about other apps.
         let reader = AccessibilityReader.real
         return SystemSources(
-            permissions: .real, announcements: .real, screen: .real(biomeStore: biomeStore, reader: reader), sound: .real,
+            permissions: .real(reader: reader), announcements: .real, screen: .real(biomeStore: biomeStore, reader: reader), sound: .real,
             activity: { .real(reader: reader) }, siteIcons: { SiteIcons(library: $0, networkStates: NetworkState.monitored, fetch: SiteIcons.askSite(_:allowed:)) },
             agentSocketPath: AgentServer.socketPath(), biomeStore: biomeStore, contacts: .real,
             applications: .real, modelDownloads: .real, clock: ContinuousClock(), textReader: TextRecognizer(),

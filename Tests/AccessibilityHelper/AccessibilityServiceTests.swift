@@ -232,3 +232,13 @@ private final class Gate: Sendable {
         while write(ends.write, &byte, 1) < 0, errno == EINTR {}
     }
 }
+
+/// The button that a press is for is the one whose name is asked for: a row that leads
+/// to a list says its name, then what it shows beside it.
+@Test func aButtonIsFoundByTheNameItBeginsWith() {
+    #expect(AccessibilityService.isButton(saying: ["Full Disk Access"], named: "Full Disk Access"))
+    #expect(AccessibilityService.isButton(saying: ["", "Full Disk Access, 10"], named: "Full Disk Access"))
+    #expect(!AccessibilityService.isButton(saying: ["Files & Folders", "Disk"], named: "Full Disk Access"))
+    #expect(!AccessibilityService.isButton(saying: ["Full Disk Access"], named: ""))
+    #expect(!AccessibilityService.isButton(saying: [], named: "Full Disk Access"))
+}

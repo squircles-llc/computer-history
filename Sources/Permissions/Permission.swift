@@ -176,22 +176,21 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         return String(localized: "Notifications aren’t shown on the desktop.", comment: "In Settings: after the sentence that says what the app’s notifications are for, when they are allowed but not shown on the desktop as they arrive.")
     }
 
-    /// How the user gives Full Disk Access: the system has no request for it, so the app is
-    /// not in a list until the user adds it. The steps are those of the page `settingsURL`
-    /// opens: a list of apps that says of each what it may read, with an Add button under it.
-    /// Said by the alert that Allow… shows before it opens the page.
+    /// How the user gives Full Disk Access: the system has no request for it. The steps are
+    /// those from the page a link opens, Privacy & Security with the Full Disk Access row in
+    /// view, to the switch of the app in the list of that row. Said by the alert that Allow…
+    /// shows before it opens the page.
     static var fullDiskAccessSteps: String {
-        let place = Permission.fullDiskAccess.settingsPlace
-        guard let list = SystemSettingsNames.filesAndFolders else {
-            return String(localized: "Click the Add button (+) below the list, choose \(LocalizedText.appName), then turn on \(place).", comment: "The text of the alert shown before System Settings opens where Full Disk Access is given: how to give it. The first placeholder is the app’s name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder. The second is the permission’s name in System Settings, such as Full Disk Access.")
+        guard let pane = SystemSettingsNames.privacyAndSecurity, let list = Permission.fullDiskAccess.settingsName else {
+            return String(localized: "Turn on \(LocalizedText.appName) in the list. If it isn’t in the list, click the Add button (+) below the list to add it.", comment: "The text of the alert shown before System Settings opens where Full Disk Access is given: how to give it. The placeholder is the app’s name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
         }
-        return String(localized: "In \(list), click the Add button (+) below the list, choose \(LocalizedText.appName), then turn on \(place).", comment: "The text of the alert shown before System Settings opens where Full Disk Access is given: how to give it. The first placeholder is the name of the list in System Settings, such as Files & Folders. The second is the app’s name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder. The third is the permission’s name there, such as Full Disk Access.")
+        return String(localized: "In \(pane), click \(list), then turn on \(LocalizedText.appName). If it isn’t in the list, click the Add button (+) below the list to add it.", comment: "The text of the alert shown before System Settings opens where Full Disk Access is given: how to give it. The first placeholder is the name of the pane in System Settings, such as Privacy & Security. The second is the name of the list in that pane, such as Full Disk Access. The third is the app’s name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
     }
 
     /// The list in System Settings where the permission is given, by the anchor System
-    /// Settings' own shortcuts open it with. On macOS 27.3 each opens its list. Full Disk
-    /// Access is given in Files & Folders, the list of apps with what each may read: its own
-    /// anchor (`Privacy_AllFiles`) only scrolls Privacy & Security to a row. The System
+    /// Settings' own shortcuts open it with. On macOS 27.3 each opens its list but Full Disk
+    /// Access's: System Settings shows a link to that list only as Privacy & Security with
+    /// the list's row in view (`SystemSettingsRow` opens the list from there). The System
     /// Audio Recording permission is a part of the Screen & System Audio Recording list.
     /// Notifications are allowed on the app's own page in Notifications, which opens by the
     /// app's bundle identifier.
@@ -202,7 +201,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         case .accessibility: list("Privacy_Accessibility")
         case .microphone: list("Privacy_Microphone")
         case .systemAudio: list("Privacy_AudioCapture")
-        case .fullDiskAccess: list("Privacy_FilesAndFolders")
+        case .fullDiskAccess: list("Privacy_AllFiles")
         case .contacts: list("Privacy_Contacts")
         case .notifications: "com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")"
         }
@@ -221,7 +220,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     /// something. While the user has not decided, the system shows its request, which also
     /// puts the app in the list; once the user decided, the system asks no more, and the
     /// list is opened, where the app already is. Full Disk Access has no request: the user
-    /// adds the app to the list in Files & Folders. Accessibility's request is not shown on macOS 27.3 (the
+    /// turns the app on in its list. Accessibility's request is not shown on macOS 27.3 (the
     /// system logs that it chose not to show it, and puts the app in no list), so the list
     /// is opened as well.
     func steps(in state: PermissionState) -> [Step] {

@@ -26,6 +26,10 @@ nonisolated enum AccessibilityQuestion: Codable, Sendable, Equatable {
     case windowDocument(process: pid_t, observation: Int)
     /// The notifications a process shows.
     case notifications(process: pid_t)
+    /// Presses the button of a process's windows whose name is `button` or begins with it,
+    /// as a click on it does. The only question that acts on another app: it opens a list
+    /// of System Settings that no link opens (`SystemSettingsRow`).
+    case press(process: pid_t, button: String)
 
     /// The processes named by a question about who has the keyboard and nothing more: one
     /// for every key the user presses. `nil` for every other question. The accessibility
@@ -42,7 +46,7 @@ nonisolated enum AccessibilityQuestion: Codable, Sendable, Equatable {
         switch self {
         case .windowContent, .windowDocument: true
         // The notifications have a short time of their own, and an image waits for them.
-        case .permission, .element, .focus, .focusedWindow, .notifications: false
+        case .permission, .element, .focus, .focusedWindow, .notifications, .press: false
         }
     }
 }

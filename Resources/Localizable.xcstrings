@@ -21164,6 +21164,275 @@
         }
       }
     },
+    "In %@, click %@, then turn on %@. If it isn’t in the list, click the Add button (+) below the list to add it." : {
+      "comment" : "The text of the alert shown before System Settings opens where Full Disk Access is given: how to give it. The first placeholder is the name of the pane in System Settings, such as Privacy & Security. The second is the name of the list in that pane, such as Full Disk Access. The third is the app’s name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "في %1$@، يرجى النقر على %2$@، ثم تشغيل %3$@. إذا لم يكن في القائمة، يرجى النقر على زر الإضافة (+) أسفل القائمة لإضافته."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A “%1$@”, fes clic a “%2$@” i activa l’app %3$@. Si no és a la llista, fes clic al botó Afegeix (+) a sota de la llista per afegir-la."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "V části %1$@ klikněte na %2$@ a pak zapněte aplikaci %3$@. Pokud v seznamu není, přidejte ji kliknutím na tlačítko Přidat (+) pod seznamem."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Klik på %2$@ i %1$@, og slå derefter %3$@ til. Hvis appen ikke er på listen, skal du klikke på knappen Tilføj (+) under listen for at tilføje den."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Klicke in %1$@ auf „%2$@“ und schalte dann %3$@ ein. Wenn die App nicht in der Liste ist, klicke auf die Taste „Hinzufügen“ (+) unter der Liste, um sie hinzuzufügen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Στο «%1$@», κάντε κλικ στο «%2$@» και, στη συνέχεια, ενεργοποιήστε το %3$@. Αν δεν βρίσκεται στη λίστα, κάντε κλικ στο κουμπί «Προσθήκη» (+) κάτω από τη λίστα για να το προσθέσετε."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "In %1$@, click %2$@, then turn on %3$@. If it isn’t in the list, click the Add button (+) below the list to add it."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "In %1$@, click %2$@, then turn on %3$@. If it isn’t in the list, click the Add button (+) below the list to add it."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "In %1$@, click %2$@, then turn on %3$@. If it isn’t in the list, click the Add button (+) below the list to add it."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "In %1$@, click %2$@, then turn on %3$@. If it isn’t in the list, click the Add button (+) below the list to add it."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "In %1$@, click %2$@, then turn on %3$@. If it isn’t in the list, click the Add button (+) below the list to add it."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "In %1$@, click %2$@, then turn on %3$@. If it isn’t in the list, click the Add button (+) below the list to add it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "En %1$@, haz clic en %2$@ y activa %3$@. Si no está en la lista, haz clic en el botón Añadir (+) debajo de la lista para añadirla."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "En %1$@, haz clic en %2$@ y activa %3$@. Si no está en la lista, haz clic en el botón Agregar (+) debajo de la lista para agregarla."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "En %1$@, haz clic en %2$@ y activa %3$@. Si no está en la lista, haz clic en el botón Agregar (+) debajo de la lista para agregarla."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Klikkaa kohdassa %1$@ kohtaa %2$@ ja laita sitten %3$@ päälle. Jos appi ei ole luettelossa, lisää se klikkaamalla luettelon alla olevaa Lisää-painiketta (+)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dans %1$@, cliquez sur %2$@, puis activez %3$@. Si l’app ne figure pas dans la liste, cliquez sur le bouton Ajouter (+) sous la liste pour l’ajouter."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dans %1$@, cliquez sur %2$@, puis activez %3$@. Si l’app ne figure pas dans la liste, cliquez sur le bouton Ajouter (+) sous la liste pour l’ajouter."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ב״%1$@״, יש ללחוץ על ״%2$@״ ולאחר מכן להפעיל את ״%3$@״. אם היישום אינו ברשימה, יש ללחוץ על כפתור ההוספה (+) מתחת לרשימה כדי להוסיף אותו."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ में %2$@ पर क्लिक करें, फिर %3$@ चालू करें। यदि यह सूची में नहीं है, तो इसे जोड़ने के लिए सूची के नीचे जोड़ें बटन (+) पर क्लिक करें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "U odjeljku %1$@ kliknite %2$@, a zatim uključite %3$@. Ako aplikacija nije na popisu, kliknite tipku Dodaj (+) ispod popisa kako biste je dodali."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A(z) %1$@ részben kattintson erre: %2$@, majd kapcsolja be a %3$@ appot. Ha nincs a listán, a hozzáadásához kattintson a lista alatti Hozzáadás gombra (+)."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Di %1$@, klik %2$@, lalu nyalakan %3$@. Jika tidak ada di daftar, klik tombol Tambah (+) di bawah daftar untuk menambahkannya."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "In %1$@, fai clic su %2$@, quindi attiva %3$@. Se non è nell’elenco, fai clic sul pulsante Aggiungi (+) sotto l’elenco per aggiungerla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%1$@”で“%2$@”をクリックしてから、“%3$@”をオンにしてください。リストにない場合は、リストの下にある追加ボタン（+）をクリックして追加してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@에서 %2$@을(를) 클릭한 다음 %3$@을(를) 켜십시오. 목록에 없는 경우 목록 아래의 추가 버튼(+)을 클릭하여 추가하십시오."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dalam %1$@, klik %2$@, kemudian aktifkan %3$@. Jika app tiada dalam senarai, klik butang Tambah (+) di bawah senarai untuk menambahnya."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Klikk på %2$@ i %1$@, og slå deretter på %3$@. Hvis appen ikke er i listen, klikker du på Legg til-knappen (+) under listen for å legge den til."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Klik in %1$@ op '%2$@' en schakel %3$@ in. Als de app niet in de lijst staat, klik je op de knop 'Voeg toe' (+) onder de lijst om de app toe te voegen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "W sekcji %1$@ kliknij %2$@, a następnie włącz aplikację %3$@. Jeśli nie ma jej na liście, kliknij przycisk Dodaj (+) pod listą, aby ją dodać."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Em %1$@, clique em %2$@ e ative %3$@. Se o app não estiver na lista, clique no botão Adicionar (+) abaixo da lista para adicioná-lo."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Em %1$@, clique em %2$@ e, depois, ative %3$@. Se a aplicação não estiver na lista, clique no botão Adicionar (+) por baixo da lista para a adicionar."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "În %1$@, faceți clic pe %2$@, apoi activați %3$@. Dacă aplicația nu este în listă, faceți clic pe butonul Adăugați (+) de sub listă pentru a o adăuga."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "В разделе «%1$@» нажмите «%2$@», затем включите Историю компьютера. Если приложения нет в списке, нажмите кнопку «Добавить» (+) под списком, чтобы добавить его."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "V sekcii %1$@ kliknite na %2$@ a potom zapnite Históriu počítača. Ak aplikácia nie je v zozname, pridajte ju kliknutím na tlačidlo Pridať (+) pod zoznamom."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "V razdelku %1$@ kliknite %2$@ in nato vklopite aplikacijo %3$@. Če je ni na seznamu, kliknite gumb Dodaj (+) pod seznamom, da jo dodate."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Klicka på %2$@ i %1$@ och aktivera sedan %3$@. Om appen inte finns i listan klickar du på knappen Lägg till (+) under listan för att lägga till den."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ใน%1$@ ให้คลิก%2$@ แล้วเปิด %3$@ ถ้าแอปไม่อยู่ในรายการ ให้คลิกปุ่มเพิ่ม (+) ใต้รายการเพื่อเพิ่มแอป"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ bölümünde %2$@ seçeneğini tıklayın, sonra Bilgisayar Geçmişi’ni açın. Uygulama listede yoksa eklemek için listenin altındaki Ekle düğmesini (+) tıklayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "У розділі «%1$@» натисніть «%2$@», а потім увімкніть програму «%3$@». Якщо її немає у списку, натисніть кнопку «Додати» (+) під списком, щоб додати її."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Trong %1$@, bấm vào %2$@, sau đó bật %3$@. Nếu ứng dụng không có trong danh sách, hãy bấm vào nút Thêm (+) bên dưới danh sách để thêm."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在“%1$@”中，点按“%2$@”，然后打开“%3$@”。如果它不在列表中，请点按列表下方的添加按钮（+）来添加。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在「%1$@」中，按一下「%2$@」，然後開啟「%3$@」。如果它不在列表中，請按一下列表下方的「加入」按鈕（+）來加入。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在「%1$@」中，按一下「%2$@」，然後開啟「%3$@」。如果它不在列表中，請按一下列表下方的「加入」按鈕（+）來加入。"
+          }
+        }
+      }
+    },
     "Pictures of the screen taken while one of the apps was in front will be deleted, with their text and markers, and so will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them. Pictures that show them behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action." : {
       "comment" : "In Settings, General: the text of the alert that offers to delete what was recorded of several apps just added to Excluded Apps: what goes, what stays, and that it can’t be undone.",
       "localizations" : {
@@ -38262,275 +38531,6 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "清除過濾條件"
-          }
-        }
-      }
-    },
-    "Click the Add button (+) below the list, choose %@, then turn on %@." : {
-      "comment" : "The text of the alert shown before System Settings opens where Full Disk Access is given: how to give it. The first placeholder is the app’s name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder. The second is the permission’s name in System Settings, such as Full Disk Access.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "يرجى النقر على زر الإضافة (+) أسفل القائمة، واختيار %1$@، ثم تشغيل %2$@."
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fes clic al botó Afegeix (+) a sota de la llista, tria l’app %1$@ i activa “%2$@”."
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klikněte na tlačítko Přidat (+) pod seznamem, vyberte aplikaci %1$@ a pak zapněte %2$@."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klik på knappen Tilføj (+) under listen, vælg %1$@, og slå derefter %2$@ til."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klicke auf die Taste „Hinzufügen“ (+) unter der Liste, wähle %1$@ und schalte dann %2$@ ein."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Κάντε κλικ στο κουμπί «Προσθήκη» (+) κάτω από τη λίστα, επιλέξτε το %1$@ και, στη συνέχεια, ενεργοποιήστε την επιλογή «%2$@»."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Click the Add button (+) below the list, choose %1$@, then turn on %2$@."
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Click the Add button (+) below the list, choose %1$@, then turn on %2$@."
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Click the Add button (+) below the list, choose %1$@, then turn on %2$@."
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Click the Add button (+) below the list, choose %1$@, then turn on %2$@."
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Click the Add button (+) below the list, choose %1$@, then turn on %2$@."
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Click the Add button (+) below the list, choose %1$@, then turn on %2$@."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Haz clic en el botón Añadir (+) debajo de la lista, elige %1$@ y activa %2$@."
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Haz clic en el botón Agregar (+) debajo de la lista, elige %1$@ y activa %2$@."
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Haz clic en el botón Agregar (+) debajo de la lista, elige %1$@ y activa %2$@."
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klikkaa luettelon alla olevaa Lisää-painiketta (+), valitse %1$@ ja laita sitten %2$@ päälle."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Cliquez sur le bouton Ajouter (+) sous la liste, choisissez %1$@, puis activez %2$@."
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Cliquez sur le bouton Ajouter (+) sous la liste, choisissez %1$@, puis activez %2$@."
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "יש ללחוץ על כפתור ההוספה (+) מתחת לרשימה, לבחור ב״%1$@״ ולאחר מכן להפעיל את ״%2$@״."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "सूची के नीचे जोड़ें बटन (+) पर क्लिक करें, %1$@ चुनें, फिर %2$@ चालू करें।"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kliknite tipku Dodaj (+) ispod popisa, odaberite %1$@, a zatim uključite %2$@."
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kattintson a lista alatti Hozzáadás gombra (+), válassza ki a %1$@ appot, majd kapcsolja be ezt: %2$@."
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klik tombol Tambah (+) di bawah daftar, pilih %1$@, lalu nyalakan %2$@."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fai clic sul pulsante Aggiungi (+) sotto l’elenco, scegli %1$@, quindi attiva %2$@."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "リストの下にある追加ボタン（+）をクリックし、“%1$@”を選択してから、“%2$@”をオンにしてください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "목록 아래의 추가 버튼(+)을 클릭하고 %1$@을 선택한 다음 %2$@을 켜십시오."
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klik butang Tambah (+) di bawah senarai, pilih %1$@, kemudian aktifkan %2$@."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klikk på Legg til-knappen (+) under listen, velg %1$@ og slå deretter på %2$@."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klik op de knop 'Voeg toe' (+) onder de lijst, kies %1$@ en schakel %2$@ in."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kliknij przycisk Dodaj (+) pod listą, wybierz aplikację %1$@, a następnie włącz %2$@."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Clique no botão Adicionar (+) abaixo da lista, escolha %1$@ e ative %2$@."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Clique no botão Adicionar (+) por baixo da lista, escolha %1$@ e, depois, ative %2$@."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Faceți clic pe butonul Adăugați (+) de sub listă, alegeți %1$@, apoi activați %2$@."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Нажмите кнопку «Добавить» (+) под списком, выберите Историю компьютера, затем включите «%2$@»."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kliknite na tlačidlo Pridať (+) pod zoznamom, vyberte Históriu počítača a potom zapnite %2$@."
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kliknite gumb Dodaj (+) pod seznamom, izberite aplikacijo %1$@ in nato vklopite %2$@."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klicka på knappen Lägg till (+) under listan, välj %1$@ och aktivera sedan %2$@."
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "คลิกปุ่มเพิ่ม (+) ใต้รายการ เลือก %1$@ แล้วเปิด %2$@"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Listenin altındaki Ekle düğmesini (+) tıklayın, Bilgisayar Geçmişi’ni seçin, sonra %2$@ seçeneğini açın."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Натисніть кнопку «Додати» (+) під списком, оберіть програму «%1$@», а потім увімкніть «%2$@»."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Bấm vào nút Thêm (+) bên dưới danh sách, chọn %1$@, sau đó bật %2$@."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "点按列表下方的添加按钮（+），选择“%1$@”，然后打开“%2$@”。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "按一下列表下方的「加入」按鈕（+），選擇「%1$@」，然後開啟「%2$@」。"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "按一下列表下方的「加入」按鈕（+），選擇「%1$@」，然後開啟「%2$@」。"
           }
         }
       }
@@ -68071,275 +68071,6 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "輸入，匯入，iPhone，iPad，Biome，同步"
-          }
-        }
-      }
-    },
-    "In %@, click the Add button (+) below the list, choose %@, then turn on %@." : {
-      "comment" : "The text of the alert shown before System Settings opens where Full Disk Access is given: how to give it. The first placeholder is the name of the list in System Settings, such as Files & Folders. The second is the app’s name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder. The third is the permission’s name there, such as Full Disk Access.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "يرجى النقر على زر الإضافة (+) أسفل القائمة في %1$@، واختيار %2$@، ثم تشغيل %3$@."
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "A “%1$@”, fes clic al botó Afegeix (+) a sota de la llista, tria l’app %2$@ i activa “%3$@”."
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "V části %1$@ klikněte na tlačítko Přidat (+) pod seznamem, vyberte aplikaci %2$@ a pak zapněte %3$@."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klik på knappen Tilføj (+) under listen i %1$@, vælg %2$@, og slå derefter %3$@ til."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klicke in %1$@ auf die Taste „Hinzufügen“ (+) unter der Liste, wähle %2$@ und schalte dann %3$@ ein."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Στη λίστα «%1$@», κάντε κλικ στο κουμπί «Προσθήκη» (+) κάτω από τη λίστα, επιλέξτε το %2$@ και, στη συνέχεια, ενεργοποιήστε την επιλογή «%3$@»."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "In %1$@, click the Add button (+) below the list, choose %2$@, then turn on %3$@."
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "In %1$@, click the Add button (+) below the list, choose %2$@, then turn on %3$@."
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "In %1$@, click the Add button (+) below the list, choose %2$@, then turn on %3$@."
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "In %1$@, click the Add button (+) below the list, choose %2$@, then turn on %3$@."
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "In %1$@, click the Add button (+) below the list, choose %2$@, then turn on %3$@."
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "In %1$@, click the Add button (+) below the list, choose %2$@, then turn on %3$@."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "En %1$@, haz clic en el botón Añadir (+) debajo de la lista, elige %2$@ y activa %3$@."
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "En %1$@, haz clic en el botón Agregar (+) debajo de la lista, elige %2$@ y activa %3$@."
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "En %1$@, haz clic en el botón Agregar (+) debajo de la lista, elige %2$@ y activa %3$@."
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klikkaa kohdan %1$@ luettelon alla olevaa Lisää-painiketta (+), valitse %2$@ ja laita sitten %3$@ päälle."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Dans %1$@, cliquez sur le bouton Ajouter (+) sous la liste, choisissez %2$@, puis activez %3$@."
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Dans %1$@, cliquez sur le bouton Ajouter (+) sous la liste, choisissez %2$@, puis activez %3$@."
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "יש ללחוץ על כפתור ההוספה (+) מתחת לרשימה ב״%1$@״, לבחור ב״%2$@״ ולאחר מכן להפעיל את ״%3$@״."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%1$@ में सूची के नीचे जोड़ें बटन (+) पर क्लिक करें, %2$@ चुनें, फिर %3$@ चालू करें।"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "U odjeljku %1$@ kliknite tipku Dodaj (+) ispod popisa, odaberite %2$@, a zatim uključite %3$@."
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kattintson a Hozzáadás gombra (+) a(z) %1$@ lista alatt, válassza ki a %2$@ appot, majd kapcsolja be ezt: %3$@."
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Di %1$@, klik tombol Tambah (+) di bawah daftar, pilih %2$@, lalu nyalakan %3$@."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "In %1$@, fai clic sul pulsante Aggiungi (+) sotto l’elenco, scegli %2$@, quindi attiva %3$@."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "“%1$@”で、リストの下にある追加ボタン（+）をクリックし、“%2$@”を選択してから、“%3$@”をオンにしてください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%1$@에서 목록 아래의 추가 버튼(+)을 클릭하고 %2$@을 선택한 다음 %3$@을 켜십시오."
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Dalam %1$@, klik butang Tambah (+) di bawah senarai, pilih %2$@, kemudian aktifkan %3$@."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klikk på Legg til-knappen (+) under listen i %1$@, velg %2$@ og slå deretter på %3$@."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klik in %1$@ op de knop 'Voeg toe' (+) onder de lijst, kies %2$@ en schakel %3$@ in."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "W sekcji %1$@ kliknij przycisk Dodaj (+) pod listą, wybierz aplikację %2$@, a następnie włącz %3$@."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Em %1$@, clique no botão Adicionar (+) abaixo da lista, escolha %2$@ e ative %3$@."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Em %1$@, clique no botão Adicionar (+) por baixo da lista, escolha %2$@ e, depois, ative %3$@."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "În %1$@, faceți clic pe butonul Adăugați (+) de sub listă, alegeți %2$@, apoi activați %3$@."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "В разделе «%1$@» нажмите кнопку «Добавить» (+) под списком, выберите Историю компьютера, затем включите «%3$@»."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "V sekcii %1$@ kliknite na tlačidlo Pridať (+) pod zoznamom, vyberte Históriu počítača a potom zapnite %3$@."
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "V razdelku %1$@ kliknite gumb Dodaj (+) pod seznamom, izberite aplikacijo %2$@ in nato vklopite %3$@."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klicka på knappen Lägg till (+) under listan i %1$@, välj %2$@ och aktivera sedan %3$@."
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ใน%1$@ ให้คลิกปุ่มเพิ่ม (+) ใต้รายการ เลือก %2$@ แล้วเปิด %3$@"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%1$@ bölümünde listenin altındaki Ekle düğmesini (+) tıklayın, Bilgisayar Geçmişi’ni seçin, sonra %3$@ seçeneğini açın."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "У розділі «%1$@» натисніть кнопку «Додати» (+) під списком, оберіть програму «%2$@», а потім увімкніть «%3$@»."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Trong %1$@, bấm vào nút Thêm (+) bên dưới danh sách, chọn %2$@, sau đó bật %3$@."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "在“%1$@”中，点按列表下方的添加按钮（+），选择“%2$@”，然后打开“%3$@”。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "在「%1$@」中，按一下列表下方的「加入」按鈕（+），選擇「%2$@」，然後開啟「%3$@」。"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "在「%1$@」中，按一下列表下方的「加入」按鈕（+），選擇「%2$@」，然後開啟「%3$@」。"
           }
         }
       }
@@ -136448,6 +136179,275 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "沒有足夠的儲存空間儲存錄製的內容。釋放空間後便會繼續錄製。"
+          }
+        }
+      }
+    },
+    "Turn on %@ in the list. If it isn’t in the list, click the Add button (+) below the list to add it." : {
+      "comment" : "The text of the alert shown before System Settings opens where Full Disk Access is given: how to give it. The placeholder is the app’s name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "يرجى تشغيل %@ في القائمة. إذا لم يكن في القائمة، يرجى النقر على زر الإضافة (+) أسفل القائمة لإضافته."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Activa l’app %@ a la llista. Si no és a la llista, fes clic al botó Afegeix (+) a sota de la llista per afegir-la."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zapněte v seznamu aplikaci %@. Pokud v seznamu není, přidejte ji kliknutím na tlačítko Přidat (+) pod seznamem."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Slå %@ til på listen. Hvis appen ikke er på listen, skal du klikke på knappen Tilføj (+) under listen for at tilføje den."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Schalte %@ in der Liste ein. Wenn die App nicht in der Liste ist, klicke auf die Taste „Hinzufügen“ (+) unter der Liste, um sie hinzuzufügen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ενεργοποιήστε το %@ στη λίστα. Αν δεν βρίσκεται στη λίστα, κάντε κλικ στο κουμπί «Προσθήκη» (+) κάτω από τη λίστα για να το προσθέσετε."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Turn on %@ in the list. If it isn’t in the list, click the Add button (+) below the list to add it."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Turn on %@ in the list. If it isn’t in the list, click the Add button (+) below the list to add it."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Turn on %@ in the list. If it isn’t in the list, click the Add button (+) below the list to add it."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Turn on %@ in the list. If it isn’t in the list, click the Add button (+) below the list to add it."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Turn on %@ in the list. If it isn’t in the list, click the Add button (+) below the list to add it."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Turn on %@ in the list. If it isn’t in the list, click the Add button (+) below the list to add it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Activa %@ en la lista. Si no está en la lista, haz clic en el botón Añadir (+) debajo de la lista para añadirla."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Activa %@ en la lista. Si no está en la lista, haz clic en el botón Agregar (+) debajo de la lista para agregarla."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Activa %@ en la lista. Si no está en la lista, haz clic en el botón Agregar (+) debajo de la lista para agregarla."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Laita %@ päälle luettelossa. Jos appi ei ole luettelossa, lisää se klikkaamalla luettelon alla olevaa Lisää-painiketta (+)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Activez %@ dans la liste. Si l’app ne figure pas dans la liste, cliquez sur le bouton Ajouter (+) sous la liste pour l’ajouter."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Activez %@ dans la liste. Si l’app ne figure pas dans la liste, cliquez sur le bouton Ajouter (+) sous la liste pour l’ajouter."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "יש להפעיל את ״%@״ ברשימה. אם היישום אינו ברשימה, יש ללחוץ על כפתור ההוספה (+) מתחת לרשימה כדי להוסיף אותו."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "सूची में %@ चालू करें। यदि यह सूची में नहीं है, तो इसे जोड़ने के लिए सूची के नीचे जोड़ें बटन (+) पर क्लिक करें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Uključite %@ na popisu. Ako aplikacija nije na popisu, kliknite tipku Dodaj (+) ispod popisa kako biste je dodali."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kapcsolja be a listán a %@ appot. Ha nincs a listán, a hozzáadásához kattintson a lista alatti Hozzáadás gombra (+)."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nyalakan %@ di daftar. Jika tidak ada di daftar, klik tombol Tambah (+) di bawah daftar untuk menambahkannya."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Attiva %@ nell’elenco. Se non è nell’elenco, fai clic sul pulsante Aggiungi (+) sotto l’elenco per aggiungerla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "リストで“%@”をオンにしてください。リストにない場合は、リストの下にある追加ボタン（+）をクリックして追加してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "목록에서 %@을(를) 켜십시오. 목록에 없는 경우 목록 아래의 추가 버튼(+)을 클릭하여 추가하십시오."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aktifkan %@ dalam senarai. Jika app tiada dalam senarai, klik butang Tambah (+) di bawah senarai untuk menambahnya."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Slå på %@ i listen. Hvis appen ikke er i listen, klikker du på Legg til-knappen (+) under listen for å legge den til."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Schakel %@ in de lijst in. Als de app niet in de lijst staat, klik je op de knop 'Voeg toe' (+) onder de lijst om de app toe te voegen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Włącz aplikację %@ na liście. Jeśli nie ma jej na liście, kliknij przycisk Dodaj (+) pod listą, aby ją dodać."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ative %@ na lista. Se o app não estiver na lista, clique no botão Adicionar (+) abaixo da lista para adicioná-lo."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ative %@ na lista. Se a aplicação não estiver na lista, clique no botão Adicionar (+) por baixo da lista para a adicionar."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Activați %@ în listă. Dacă aplicația nu este în listă, faceți clic pe butonul Adăugați (+) de sub listă pentru a o adăuga."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Включите Историю компьютера в списке. Если приложения нет в списке, нажмите кнопку «Добавить» (+) под списком, чтобы добавить его."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zapnite v zozname Históriu počítača. Ak aplikácia nie je v zozname, pridajte ju kliknutím na tlačidlo Pridať (+) pod zoznamom."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Na seznamu vklopite aplikacijo %@. Če je ni na seznamu, kliknite gumb Dodaj (+) pod seznamom, da jo dodate."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aktivera %@ i listan. Om appen inte finns i listan klickar du på knappen Lägg till (+) under listan för att lägga till den."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "เปิด %@ ในรายการ ถ้าแอปไม่อยู่ในรายการ ให้คลิกปุ่มเพิ่ม (+) ใต้รายการเพื่อเพิ่มแอป"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Listede Bilgisayar Geçmişi’ni açın. Uygulama listede yoksa eklemek için listenin altındaki Ekle düğmesini (+) tıklayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Увімкніть програму «%@» у списку. Якщо її немає у списку, натисніть кнопку «Додати» (+) під списком, щоб додати її."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bật %@ trong danh sách. Nếu ứng dụng không có trong danh sách, hãy bấm vào nút Thêm (+) bên dưới danh sách để thêm."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在列表中打开“%@”。如果它不在列表中，请点按列表下方的添加按钮（+）来添加。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在列表中開啟「%@」。如果它不在列表中，請按一下列表下方的「加入」按鈕（+）來加入。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在列表中開啟「%@」。如果它不在列表中，請按一下列表下方的「加入」按鈕（+）來加入。"
           }
         }
       }

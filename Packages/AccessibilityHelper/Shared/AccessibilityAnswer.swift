@@ -21,4 +21,6 @@ nonisolated enum AccessibilityAnswer: Codable, Sendable, Equatable {
     case windowDocument(url: String?, document: String?)
     /// `nil` when the tree could not be read in full.
     case notifications([NotificationBanner]?)
+    /// Whether a button of that name was found and took the press.
+    case pressed(Bool)
 }

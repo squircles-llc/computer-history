@@ -307,18 +307,19 @@ final class Stage {
     /// requests and System Settings open on the user's screen; the stage shows neither, and
     /// each is logged instead.
     var permissionSystem: PermissionSystem {
-        var system = PermissionSystem.real
-        system.state = { [self] in
-            if let state = permissionStates[$0] { return state }
-            return await $0.readState()
-        }
-        system.ask = { [logger] permission in
-            logger.error("The stage does not show the system's request for \(permission.rawValue, privacy: .public)")
-        }
-        system.openSettings = { [logger] permission in
-            logger.error("The stage does not open System Settings for \(permission.rawValue, privacy: .public)")
-        }
-        return system
+        PermissionSystem(
+            state: { [self] in
+                if let state = permissionStates[$0] { return state }
+                return await $0.readState()
+            },
+            ask: { [logger] permission in
+                logger.error("The stage does not show the system's request for \(permission.rawValue, privacy: .public)")
+            },
+            openSettings: { [logger] permission in
+                logger.error("The stage does not open System Settings for \(permission.rawValue, privacy: .public)")
+            },
+            isSettingsOpen: PermissionSystem.isSystemSettingsOpen
+        )
     }
 
     private func setPermission(_ arguments: String) -> String {
