@@ -67,7 +67,7 @@ import Testing
         var shown = answers.shown.makeAsyncIterator()
         let offer = try #require(await shown.next())
         #expect(offer.messageText == "Delete earlier recordings of “Notes”?")
-        #expect(offer.informativeText.hasPrefix("Pictures of the screen taken while the app was in front") && offer.informativeText.hasSuffix("You can’t undo this action."))
+        #expect(offer.informativeText == "Pictures of the screen that show the app will be deleted, with their text and markers. So will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in the app.\n\nYou can’t undo this action.")
         // Keeping is the default button, the one Return presses; deleting is marked destructive.
         #expect(offer.buttons.map(\.title) == ["Keep", "Delete"] && offer.buttons[0].keyEquivalent == "\r" && offer.buttons[1].hasDestructiveAction)
         try await services.library.commit()

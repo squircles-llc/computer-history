@@ -7110,8 +7110,9 @@ actor Library {
         }
     }
 
-    /// Deletes what was recorded of apps: the frames taken while one of them was in front on
-    /// the frame's display, with their pixels, text and pictures; their windows, the text of
+    /// Deletes what was recorded of apps: the frames that show one of them (taken while a
+    /// window of one was on the frame's display, in front or behind), with their pixels, text
+    /// and pictures; their windows, the text of
     /// their windows, what they played and their other states; what was typed and clicked in
     /// them and their other events; and the text that only those showed. Frames of other
     /// displays taken while one of them was in front stay, no longer of its window, with their
@@ -7146,10 +7147,7 @@ actor Library {
     private func deleteRecordings(matching apps: String) async throws -> RecordingsDeletion {
         let chunkIDs = try database.query(
             """
-            SELECT DISTINCT frame.chunkID FROM span AS window
-            JOIN frame ON frame.windowSpanID = window.id JOIN chunk ON chunk.id = frame.chunkID
-            WHERE \(Self.isWindow(ofApps: "?1", span: "window")) AND json_extract(window.value, '$.displayID') = chunk.displayID
-            ORDER BY frame.chunkID
+            SELECT DISTINCT chunkID FROM (\(Self.frames(showingApps: "?1"))) ORDER BY chunkID
             """,
             [apps]
         ) { $0.integer(0) }
@@ -7236,18 +7234,15 @@ actor Library {
     private func countRecordings(ofApps apps: String) throws -> RecordingsDeletion.Counts {
         try database.query(
             """
-            WITH removedFrames AS (
-                SELECT frame.id, frame.chunkID FROM span AS window JOIN frame ON frame.windowSpanID = window.id JOIN chunk ON chunk.id = frame.chunkID
-                    WHERE \(Self.isWindow(ofApps: "?1", span: "window")) AND json_extract(window.value, '$.displayID') = chunk.displayID),
+            WITH removedFrames AS (\(Self.frames(showingApps: "?1"))),
             removedSpans AS (
                 SELECT id FROM span WHERE \(Self.isSpan(ofApps: "?1")) AND NOT (kind = '\(SpanRecord.windowKind)' AND EXISTS (
                     SELECT 1 FROM frame JOIN chunk ON chunk.id = frame.chunkID
                     WHERE chunk.displayID = json_extract(span.value, '$.displayID') AND frame.date >= span.startDate
                         AND frame.date < COALESCE(span.endDate, 1e300)
                         -- A window stays while a frame that stays was taken on its display in
-                        -- its time: the deletion takes the frames of the apps' windows first.
-                        AND NOT EXISTS (SELECT 1 FROM span AS front WHERE front.id = frame.windowSpanID
-                            AND \(Self.isWindow(ofApps: "?1", span: "front")) AND json_extract(front.value, '$.displayID') = chunk.displayID)))),
+                        -- its time: the deletion takes the frames that show the apps first.
+                        AND frame.id NOT IN (SELECT id FROM removedFrames)))),
             removedEvents AS (SELECT id FROM event WHERE \(Self.isEvent(ofApps: "?1"))),
             keptApps AS (
                 SELECT lower(json_extract(value, '$.bundleID')) AS app FROM span WHERE endDate IS NULL OR id NOT IN removedSpans
@@ -7257,7 +7252,7 @@ actor Library {
                 (SELECT COUNT(*) FROM removedFrames), (SELECT COUNT(*) FROM removedSpans), (SELECT COUNT(*) FROM removedEvents),
                 (SELECT COUNT(*) FROM chunk WHERE id IN (SELECT chunkID FROM removedFrames)
                     AND NOT EXISTS (SELECT 1 FROM frame WHERE chunkID = chunk.id AND id NOT IN (SELECT id FROM removedFrames))),
-                (SELECT COUNT(*) FROM marker WHERE \(Self.isInFront(ofApps: "?1", at: "marker.date"))),
+                (SELECT COUNT(*) FROM marker WHERE \(Self.isOnScreen(ofApps: "?1", at: "marker.date"))),
                 (SELECT COUNT(*) FROM application WHERE NOT EXISTS (SELECT 1 FROM keptApps WHERE app = lower(application.bundleID))) +
                 (SELECT COUNT(*) FROM storeApplication WHERE NOT EXISTS (SELECT 1 FROM keptApps WHERE app = lower(storeApplication.bundleID))),
                 (SELECT COUNT(*) FROM sound WHERE \(Self.isSoundOfApps("?1")) OR \(Self.isMicrophone(heardByApps: "?1")))
@@ -7481,6 +7476,35 @@ actor Library {
         "\(span).kind = '\(SpanRecord.windowKind)' AND lower(json_extract(\(span).value, '$.bundleID')) IN (SELECT value FROM json_each(\(apps)))"
     }
 
+    /// The SQL that selects the frames (`id`, `chunkID`) that show one of the apps in the JSON
+    /// array `apps`: those taken on a display while a window of one of them was on it, in front
+    /// or behind, and those of a window of theirs. The windows on screen are read every few
+    /// seconds, so a window's stretch reaches as far before its start and after its end as
+    /// either is uncertain (`resolution`). A window fully covered by another counts too: the
+    /// library does not know which pixels of a frame are whose.
+    private static func frames(showingApps apps: String, inChunk chunk: String? = nil) -> String {
+        let chunk = chunk.map { " AND frame.chunkID = \($0)" } ?? ""
+        let shown = "\(isWindow(ofApps: apps, span: "window")) AND json_extract(window.value, '$.displayID') = chunk.displayID\(chunk)"
+        return """
+            SELECT frame.id, frame.chunkID FROM span AS window
+                JOIN frame ON frame.windowSpanID = window.id JOIN chunk ON chunk.id = frame.chunkID WHERE \(shown)
+            UNION
+            SELECT frame.id, frame.chunkID FROM span AS window
+                JOIN frame ON frame.date >= window.startDate - window.resolution AND frame.date < COALESCE(window.endDate + window.resolution, 1e300)
+                JOIN chunk ON chunk.id = frame.chunkID WHERE \(shown)
+            """
+    }
+
+    /// The SQL that holds when the date `date` falls in a stretch when a window of one of the
+    /// apps in the JSON array `apps` was on screen, in front or behind, as far as its start and
+    /// end are uncertain.
+    private static func isOnScreen(ofApps apps: String, at date: String) -> String {
+        """
+        EXISTS (SELECT 1 FROM span AS shown WHERE \(isWindow(ofApps: apps, span: "shown"))
+            AND shown.startDate - shown.resolution <= \(date) AND \(date) < COALESCE(shown.endDate + shown.resolution, 1e300))
+        """
+    }
+
     /// The SQL that holds when the date `date` falls in a stretch when a window of one of the
     /// apps in the JSON array `apps` was in front: from its start up to, not including, its end.
     private static func isInFront(ofApps apps: String, at date: String) -> String {
@@ -7526,7 +7550,7 @@ actor Library {
         let height: Int
         /// Every frame of the chunk, in the order it holds them.
         let frames: [(id: Int64, index: Int)]
-        /// The frames taken while one of the apps was in front on the chunk's display.
+        /// The frames that show one of the apps (`frames(showingApps:inChunk:)`).
         let deleted: Set<Int64>
 
         static func == (lhs: Self, rhs: Self) -> Bool {
@@ -7568,10 +7592,8 @@ actor Library {
         var deleted = Set<Int64>()
         for (frame, index, isOfApps) in try database.query(
             """
-            SELECT frame.id, frame.chunkIndex,
-                COALESCE(\(Self.isWindow(ofApps: "?2", span: "window")) AND json_extract(window.value, '$.displayID') = chunk.displayID, 0)
-            FROM frame JOIN chunk ON chunk.id = frame.chunkID LEFT JOIN span AS window ON window.id = frame.windowSpanID
-            WHERE frame.chunkID = ?1 ORDER BY frame.chunkIndex
+            SELECT frame.id, frame.chunkIndex, frame.id IN (SELECT id FROM (\(Self.frames(showingApps: "?2", inChunk: "?1"))))
+            FROM frame WHERE frame.chunkID = ?1 ORDER BY frame.chunkIndex
             """,
             [id, apps],
             map: { ($0.integer(0), Int($0.integer(1)), $0.integer(2) != 0) }
@@ -7694,7 +7716,7 @@ actor Library {
                 "DELETE FROM event WHERE \(Self.isEvent(ofApps: "?1")) RETURNING id", [apps], map: { $0.integer(0) }
             ).count
             // A marker goes with the moments it marked.
-            try database.run("DELETE FROM marker WHERE \(Self.isInFront(ofApps: "?1", at: "marker.date"))", apps)
+            try database.run("DELETE FROM marker WHERE \(Self.isOnScreen(ofApps: "?1", at: "marker.date"))", apps)
             let markers = database.changedRowCount
             var spans = try database.query(
                 """

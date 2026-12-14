@@ -87,6 +87,7 @@ extension SettingsCatalog {
     /// What a list of apps says while it is empty.
     static let noApps = LocalizedStringResource("No Apps", comment: "In Settings, what a list of apps the user chose shows when it is empty.")
 
+    private static let cannotUndo = LocalizedStringResource("You can’t undo this action.", comment: "In Settings, General: the warning in an alert before recordings are deleted, alone or as the alert’s last sentence.")
     private static let deleteAllRecordingsTitle = LocalizedStringResource("Delete All Recordings", comment: "In Settings, General: the button of the alert that deletes all recordings, and the name search shows for the row whose button asks first.")
 
     /// The group of General that lists the excluded apps.
@@ -124,22 +125,26 @@ extension SettingsCatalog {
         let names = bundleIDs.map { LocalizedText.quoted(apps.name(for: $0)) }.formatted(.list(type: .and))
         let offer = NSAlert()
         offer.messageText = s(.init("Delete earlier recordings of \(names)?", comment: "In Settings, General: the title of the alert shown after apps were added to Excluded Apps, which offers to delete what was recorded of them. The placeholder is the apps’ names, each in quotation marks, as a list: “Safari” and “Mail”."))
-        var text = bundleIDs.count == 1
+        let deleted = bundleIDs.count == 1
             ? s(.init(
-                "Pictures of the screen taken while the app was in front will be deleted, with their text and markers, and so will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in it. Pictures that show it behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action.",
-                comment: "In Settings, General: the text of the alert that offers to delete what was recorded of one app just added to Excluded Apps: what goes, what stays, and that it can’t be undone."
+                "Pictures of the screen that show the app will be deleted, with their text and markers. So will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in the app.",
+                comment: "In Settings, General: the first paragraph of the alert that offers to delete what was recorded of one app just added to Excluded Apps: what is deleted."
             ))
             : s(.init(
-                "Pictures of the screen taken while one of the apps was in front will be deleted, with their text and markers, and so will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them. Pictures that show them behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action.",
-                comment: "In Settings, General: the text of the alert that offers to delete what was recorded of several apps just added to Excluded Apps: what goes, what stays, and that it can’t be undone."
+                "Pictures of the screen that show one of the apps will be deleted, with their text and markers. So will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them.",
+                comment: "In Settings, General: the first paragraph of the alert that offers to delete what was recorded of several apps just added to Excluded Apps: what is deleted."
             ))
+        var last: [String] = []
         // Sound recorded before each app had a track of its own holds every app together.
         if let mixed = try? await services.library.mixedSoundCount(ofApps: Set(bundleIDs)), mixed > 0 {
-            text = LocalizedText.sentences([text, s(.init(
+            last.append(s(.init(
                 "Sound recorded with an earlier version of \(LocalizedText.appName) holds every app together, so it can’t be deleted; it stays silent where the apps played or used your microphone.",
                 comment: "In Settings, General: a sentence added to the alert that offers to delete the earlier recordings of apps just excluded, when some of their sound was recorded before each app had a sound track of its own. The placeholder is the name of this app."
-            ))])
+            )))
         }
+        last.append(s(Self.cannotUndo))
+        // What goes is one paragraph and the warning the next, as in the system's longer alerts.
+        let text = [deleted, LocalizedText.sentences(last)].joined(separator: "\n\n")
         offer.informativeText = text
         offer.addButton(withTitle: s(.init("settings.excludedApps.keep", defaultValue: "Keep", comment: "In Settings, General: the default button of the alert that offers to delete the earlier recordings of apps just excluded; it keeps them.")))
         offer.addButton(withTitle: s(.delete))
@@ -278,7 +283,7 @@ extension SettingsCatalog {
             "Recordings from before \(date) will be deleted.",
             comment: "In Settings, General: confirmation when recordings will be kept for less time. The placeholder is the cutoff date."
         ))
-        alert.informativeText = s(.init("You can’t undo this action.", comment: "In Settings, General: the warning that deleting older recordings can’t be undone."))
+        alert.informativeText = s(Self.cannotUndo)
         alert.addButton(withTitle: s(.delete))
         alert.addButton(withTitle: s(.cancel))
         alert.buttons.first?.hasDestructiveAction = true

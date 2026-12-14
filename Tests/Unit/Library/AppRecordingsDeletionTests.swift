@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import App
 
-/// Deleting what was recorded of apps: the frames in front go with their pixels, the frames
+/// Deleting what was recorded of apps: the frames that show them go with their pixels, the frames
 /// of other displays stay without the app's window, the activity records go, and what is left
 /// is said with its reason.
 @Suite(.temporaryFolder)
@@ -187,16 +187,22 @@ struct AppRecordingsDeletionTests {
         try await library.close()
     }
 
-    /// A window that a frame which stays shows is kept, though a frame of its own goes.
-    @Test(.timeLimit(.minutes(1))) func theCountKeepsAWindowThatAFrameWhichStaysShows() async throws {
+    /// A frame taken while a window of the app was on its display goes, whichever window was
+    /// in front or none known; a frame of another display stays.
+    @Test(.timeLimit(.minutes(1))) func aFrameThatShowsTheAppBehindAnotherWindowGoes() async throws {
         let location = makeLocation()
         let library = try Library(location: location)
-        try await window(1, app: "first", display: 1, minutes: 0, in: library)
-        try await chunk(1, display: 1, frames: [(1, 20, 1, "first in front"), (2, 60, nil, "no window known")], in: library, location: location)
+        try await window(1, app: "other", display: 1, minutes: 0, in: library)
+        try await window(2, app: "first", display: 1, minutes: 0, in: library)
+        try await chunk(1, display: 1, frames: [(1, 20, 1, "omega behind"), (2, 60, nil, "no window known")], in: library, location: location)
+        try await chunk(2, display: 2, frames: [(3, 100, 1, "second display")], in: library, location: location)
         let count = try await library.recordingsCount(ofApps: ["first"])
-        #expect(count == RecordingsDeletion.Counts(frames: 1, spans: 0, events: 0))
+        #expect(count == RecordingsDeletion.Counts(frames: 2, spans: 1, events: 0, chunks: 1))
         let deletion = await library.deleteRecordings(ofApps: ["first"])
-        #expect(deletion.deleted == count)
+        #expect(deletion.isComplete && deletion.deleted == count)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        #expect(try database.query("SELECT id FROM frame") { $0.integer(0) } == [3])
+        #expect(try await found("omega", in: library).isEmpty)
         try await library.close()
     }
 

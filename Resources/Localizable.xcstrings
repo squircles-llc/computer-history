@@ -21433,532 +21433,6 @@
         }
       }
     },
-    "Pictures of the screen taken while one of the apps was in front will be deleted, with their text and markers, and so will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them. Pictures that show them behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action." : {
-      "comment" : "In Settings, General: the text of the alert that offers to delete what was recorded of several apps just added to Excluded Apps: what goes, what stays, and that it can’t be undone.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "سيتم حذف لقطات الشاشة التي التُقطت عندما كان أحد التطبيقات في المقدمة، مع ما فيها من نصوص وعلامات، وكذلك ما شغّلته التطبيقات وأصواتها وما سجّله الميكروفون أثناء استخدامها له، وما كتبته ونقرت عليه ونسخته فيها. سيتم الاحتفاظ بلقطات الشاشة التي تظهر فيها هذه التطبيقات خلف تطبيق آخر أو على شاشة عرض أخرى، وبتسجيلات التطبيقات الأخرى. لا يمكن التراجع عن هذا الإجراء."
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "S’eliminaran les captures de pantalla fetes mentre una de les apps era en primer pla, amb el text i els marcadors corresponents, així com el que reproduïen les apps, el so d’aquestes apps, el que el micròfon va gravar mentre el feien servir i el que hi has escrit, clicat i copiat. Es conservaran les captures en què aquestes apps apareixen darrere d’una altra app o en una altra pantalla i les gravacions de les altres apps. Aquesta acció no es pot desfer."
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snímky obrazovky pořízené v době, kdy byla některá z aplikací v popředí, budou smazány spolu s textem a značkami. Smaže se také vše, co aplikace přehrávaly, zvuk těchto aplikací, co mikrofon nahrál, když ho aplikace používaly, a co jste v nich napsali, na co jste klikli a co jste zkopírovali. Snímky, na kterých jsou tyto aplikace vidět za jinou aplikací nebo na jiném monitoru, a záznamy ostatních aplikací zůstanou zachovány. Tuto akci nelze odvolat."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Skærmbilleder, der blev taget, mens en af appsene var i forgrunden, slettes sammen med deres tekst og mærker. Det, som appsene afspillede, lyden fra appsene, det, din mikrofon optog, mens de brugte den, og det, du skrev, klikkede på og kopierede i dem, slettes også. Skærmbilleder, hvor appsene vises bag en anden app eller på en anden skærm, og optagelser af andre apps bevares. Du kan ikke fortryde denne handling."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Bildschirmfotos, die aufgenommen wurden, während eine der Apps im Vordergrund war, werden zusammen mit dem zugehörigen Text und den Markierungen gelöscht. Außerdem wird gelöscht, was die Apps wiedergegeben haben, der Ton dieser Apps, was dein Mikrofon aufgenommen hat, während sie es verwendet haben, und was du in den Apps eingegeben, angeklickt und kopiert hast. Bildschirmfotos, auf denen diese Apps hinter einer anderen App oder auf einem anderen Display zu sehen sind, und die Aufnahmen anderer Apps bleiben erhalten. Diese Aktion kann nicht widerrufen werden."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Θα διαγραφούν τα στιγμιότυπα οθόνης που τραβήχτηκαν ενώ μία από τις εφαρμογές βρισκόταν στο προσκήνιο, μαζί με το κείμενο και τους δείκτες τους. Θα διαγραφούν επίσης όσα αναπαρήγαγαν οι εφαρμογές, ο ήχος τους, όσα κατέγραψε το μικρόφωνό σας ενώ το χρησιμοποιούσαν, όσα πληκτρολογήσατε και αντιγράψατε σε αυτές, καθώς και τα στοιχεία στα οποία κάνατε κλικ. Θα διατηρηθούν τα στιγμιότυπα στα οποία οι εφαρμογές εμφανίζονται πίσω από μια άλλη εφαρμογή ή σε άλλη οθόνη, καθώς και οι εγγραφές άλλων εφαρμογών. Δεν είναι δυνατή η αναίρεση αυτής της ενέργειας."
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Pictures of the screen taken while one of the apps was in front will be deleted, with their text and markers, and so will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them. Pictures that show them behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action."
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Pictures of the screen taken while one of the apps was in front will be deleted, with their text and markers, and so will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them. Pictures that show them behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action."
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Pictures of the screen taken while one of the apps was in front will be deleted, with their text and markers, and so will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them. Pictures that show them behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action."
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Pictures of the screen taken while one of the apps was in front will be deleted, with their text and markers, and so will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them. Pictures that show them behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action."
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Pictures of the screen taken while one of the apps was in front will be deleted, with their text and markers, and so will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them. Pictures that show them behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Se eliminarán las capturas de pantalla realizadas mientras una de las apps estaba en primer plano, junto con su texto y sus marcadores. También se eliminará lo que reprodujeron las apps, el sonido de estas apps, lo que grabó tu micrófono mientras lo usaban y lo que escribiste, en lo que hiciste clic y lo que copiaste en ellas. Se conservarán las capturas en las que estas apps aparecen detrás de otra app o en otra pantalla y las grabaciones de las demás apps. Esta acción no se puede deshacer."
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Se eliminarán las capturas de pantalla tomadas mientras una de las apps estaba en primer plano, junto con su texto y sus marcadores. También se eliminará lo que reprodujeron las apps, el sonido de estas apps, lo que grabó tu micrófono mientras lo usaban y lo que escribiste, en lo que hiciste clic y lo que copiaste en ellas. Se conservarán las capturas en las que estas apps aparecen detrás de otra app o en otra pantalla y las grabaciones de las demás apps. Esta acción no se puede deshacer."
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Se eliminarán las capturas de pantalla tomadas mientras una de las apps estaba en primer plano, junto con su texto y sus marcadores. También se eliminará lo que reprodujeron las apps, el sonido de estas apps, lo que grabó tu micrófono mientras lo usaban y lo que escribiste, en lo que hiciste clic y lo que copiaste en ellas. Se conservarán las capturas en las que estas apps aparecen detrás de otra app o en otra pantalla y las grabaciones de las demás apps. Esta acción no se puede deshacer."
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kun jokin apeista oli etualalla, otetut näyttökuvat poistetaan teksteineen ja merkkeineen. Myös appien toistama sisältö, näiden appien äänet, se, mitä mikrofonisi tallensi niiden käyttäessä sitä, sekä kaikki, mitä kirjoitit, klikkasit ja kopioit niissä, poistetaan. Näyttökuvat, joissa nämä apit näkyvät toisen apin takana tai toisella näytöllä, sekä muiden appien tallenteet säilytetään. Toimintoa ei voida perua."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Les captures d’écran prises lorsque l’une des apps était au premier plan seront supprimées, ainsi que le texte et les marqueurs associés. Le contenu lu par les apps, le son de ces apps, ce que votre micro a enregistré pendant qu’elles l’utilisaient, ce que vous y avez saisi et copié, ainsi que les éléments sur lesquels vous avez cliqué seront également supprimés. Les captures sur lesquelles ces apps apparaissent derrière une autre app ou sur un autre écran et les enregistrements des autres apps seront conservés. Impossible d’annuler cette opération."
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Les captures d’écran prises lorsque l’une des apps était au premier plan seront supprimées, ainsi que le texte et les marqueurs associés. Le contenu lu par les apps, le son de ces apps, ce que votre micro a enregistré pendant qu’elles l’utilisaient, ce que vous y avez tapé et copié, ainsi que les éléments sur lesquels vous avez cliqué seront également supprimés. Les captures sur lesquelles ces apps apparaissent derrière une autre app ou sur un autre écran et les enregistrements des autres apps seront conservés. Impossible d’annuler cette opération."
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "צילומי המסך שצולמו כשאחד היישומים היה בחזית יימחקו יחד עם הטקסט והסמנים שלהם. יימחקו גם התוכן שהיישומים ניגנו, הצלילים שלהם, מה שהמיקרופון שלך הקליט בזמן שהם השתמשו בו, מה שהקלדת והעתקת בהם והפריטים שלחצת עליהם בהם. צילומי מסך שבהם היישומים האלה מופיעים מאחורי יישום אחר או בצג אחר וההקלטות של יישומים אחרים יישמרו. לא ניתן לבטל פעולה זו."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "किसी एक ऐप के सबसे आगे होने के दौरान लिए गए स्क्रीनशॉट उनके टेक्स्ट और मार्कर के साथ डिलीट कर दिए जाएँगे। इन ऐप्स में जो कुछ चलाया गया, इन ऐप्स की आवाज़, इन ऐप्स के माइक्रोफ़ोन का उपयोग करने के दौरान आपके माइक्रोफ़ोन ने जो रिकॉर्ड किया, और आपने उनमें जो कुछ टाइप किया, जिस पर क्लिक किया और जो कुछ कॉपी किया, वह भी डिलीट कर दिया जाएगा। जिन स्क्रीनशॉट में ये ऐप्स किसी दूसरे ऐप के पीछे या किसी दूसरे डिस्प्ले पर दिखाई देते हैं, वे स्क्रीनशॉट और दूसरे ऐप्स की रिकॉर्डिंग रखी जाएँगी। आप इस क्रिया को पहले जैसा नहीं कर सकते हैं।"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snimke zaslona snimljene dok je jedna od aplikacija bila u prvom planu obrisat će se zajedno s pripadajućim tekstom i oznakama. Obrisat će se i sadržaj koji su aplikacije reproducirale, zvuk tih aplikacija, ono što je vaš mikrofon snimio dok su ga upotrebljavale te sve što ste u njima tipkali, kliknuli i kopirali. Zadržat će se snimke zaslona na kojima su te aplikacije vidljive iza druge aplikacije ili na drugom zaslonu te snimke drugih aplikacija. Ovaj postupak ne može se poništiti."
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Az akkor készült képernyőfotók, amikor az egyik app az előtérben volt, a hozzájuk tartozó szöveggel és jelölőkkel együtt törölve lesznek. Az appok által lejátszott tartalmak, az appok hangja, az, amit a mikrofon rögzített, amíg az appok használták, valamint mindaz, amit az appokban begépelt és másolt, illetve amire rákattintott, szintén törölve lesznek. Azok a képernyőfotók, amelyeken ezek az appok egy másik app mögött vagy egy másik kijelzőn láthatók, továbbá a többi appról készült felvételek megmaradnak. Ez a művelet nem vonható vissza."
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Jepretan layar yang diambil saat salah satu app berada di latar depan akan dihapus beserta teks dan penandanya. Konten yang diputar oleh app tersebut, bunyi app tersebut, apa yang direkam mikrofon Anda saat app tersebut menggunakannya, serta apa pun yang Anda ketik, klik, dan salin di dalamnya juga akan dihapus. Jepretan layar yang menampilkan app tersebut di belakang app lain atau di layar lain dan rekaman app lain akan disimpan. Anda tidak dapat mengurungkan tindakan ini."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Le istantanee dello schermo scattate mentre una delle app era in primo piano verranno eliminate insieme al testo e ai marcatori associati. Verranno eliminati anche i contenuti riprodotti dalle app, l’audio di queste app, ciò che il microfono ha registrato mentre lo usavano, ciò che hai digitato e copiato al loro interno e gli elementi su cui hai fatto clic. Le istantanee in cui queste app sono visibili dietro un’altra app o su un altro schermo e le registrazioni delle altre app verranno conservate. L’azione è irreversibile."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "これらのアプリのいずれかが最前面にあるときに撮影されたスクリーンショットが、テキストやマーカーとともに削除されます。これらのアプリで再生された内容、これらのアプリの音声、アプリがマイクを使用している間にマイクで録音された内容、およびアプリ内で入力、クリック、コピーした内容も削除されます。ほかのアプリの背後や別のディスプレイにこれらのアプリが表示されているスクリーンショット、およびほかのアプリの記録は保持されます。この操作は取り消せません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "해당 앱 중 하나가 맨 앞에 있을 때 찍은 스크린샷이 해당 텍스트 및 마커와 함께 삭제됩니다. 해당 앱에서 재생한 콘텐츠, 해당 앱의 사운드, 해당 앱이 마이크를 사용하는 동안 마이크로 녹음된 내용, 사용자가 해당 앱에서 입력하거나 클릭하거나 복사한 내용도 삭제됩니다. 해당 앱이 다른 앱 뒤에 있거나 다른 디스플레이에 표시된 스크린샷 및 다른 앱의 기록은 유지됩니다. 이 동작은 취소할 수 없습니다."
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tangkapan skrin yang diambil semasa salah satu app berada di latar depan akan dipadamkan bersama-sama teks dan penandanya. Kandungan yang dimainkan oleh app tersebut, bunyi app tersebut, perkara yang dirakam oleh mikrofon anda semasa app tersebut menggunakannya serta perkara yang anda taip, klik dan salin dalam app tersebut juga akan dipadamkan. Tangkapan skrin yang menunjukkan app tersebut di belakang app lain atau pada paparan lain dan rakaman app lain akan disimpan. Anda tidak boleh membuat asal tindakan ini."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Skjermbilder som ble tatt mens en av appene var i forgrunnen, slettes sammen med tilhørende tekst og markører. Det appene spilte av, lyden fra disse appene, det mikrofonen din tok opp mens de brukte den, og det du skrev, klikket på og kopierte i dem, slettes også. Skjermbilder der disse appene vises bak en annen app eller på en annen skjerm, og opptak av andre apper beholdes. Denne handlingen kan ikke angres."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Schermafbeeldingen die zijn gemaakt toen een van de apps op de voorgrond stond, worden samen met de bijbehorende tekst en markeringen verwijderd. Ook wat de apps hebben afgespeeld, het geluid van deze apps, wat je microfoon heeft opgenomen terwijl ze die gebruikten, en wat je in de apps hebt getypt, aangeklikt en gekopieerd, wordt verwijderd. Schermafbeeldingen waarop deze apps achter een andere app of op een ander beeldscherm te zien zijn en de opnamen van andere apps blijven bewaard. Je kunt deze bewerking niet ongedaan maken."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zrzuty ekranu wykonane, gdy jedna z aplikacji była na pierwszym planie, zostaną usunięte wraz z powiązanym tekstem i znacznikami. Usunięte zostaną także treści odtwarzane przez te aplikacje, dźwięk tych aplikacji, to, co nagrał mikrofon, gdy go używały, oraz wszystko, co w nich wpisano, kliknięto i skopiowano. Zachowane zostaną zrzuty ekranu, na których te aplikacje są widoczne za inną aplikacją lub na innym wyświetlaczu, oraz nagrania z innych aplikacji. Tej czynności nie można cofnąć."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "As capturas de tela feitas enquanto um dos apps estava em primeiro plano serão apagadas junto com o texto e os marcadores associados. Também serão apagados o conteúdo reproduzido pelos apps, o som desses apps, o que o seu microfone gravou enquanto eles o usavam, o que você digitou e copiou neles e os itens em que clicou. As capturas de tela que mostram esses apps atrás de outro app ou em outra tela e as gravações de outros apps serão mantidas. Esta ação não pode ser desfeita."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "As capturas de ecrã efetuadas enquanto uma das aplicações estava em primeiro plano serão apagadas juntamente com o texto e os marcadores associados. Também serão apagados os conteúdos reproduzidos pelas aplicações, o som destas aplicações, o que o microfone gravou enquanto o usavam, o que digitou e copiou nas aplicações e os elementos em que clicou. Serão mantidas as capturas de ecrã em que estas aplicações aparecem atrás de outra aplicação ou noutro monitor e as gravações das outras aplicações. Esta ação é irreversível."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Capturile de ecran realizate în timp ce una dintre aplicații era în prim-plan vor fi șterse împreună cu textul și marcajele asociate. De asemenea, se vor șterge conținutul redat de aplicații, sunetul acestora, ceea ce a înregistrat microfonul cât timp aplicațiile îl utilizau, ceea ce ați tastat și copiat în acestea și articolele pe care ați făcut clic. Se vor păstra capturile în care aceste aplicații apar în spatele altei aplicații sau pe alt afișaj și înregistrările altor aplicații. Această acțiune este ireversibilă."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Снимки экрана, сделанные, когда одно из приложений было на переднем плане, будут удалены вместе с текстом и маркерами. Также будут удалены сведения о том, что воспроизводилось в этих приложениях, звук этих приложений, то, что записал микрофон, пока они его использовали, а также то, что Вы в них вводили и копировали и на что нажимали. Снимки экрана, на которых эти приложения видны за другим приложением или на другом дисплее, и записи других приложений сохранятся. Это действие нельзя отменить."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snímky obrazovky zhotovené v čase, keď bola niektorá z apiek v popredí, sa vymažú spolu s príslušným textom a značkami. Vymaže sa aj obsah, ktorý apky prehrávali, zvuk týchto apiek, to, čo mikrofón nahral, keď ho používali, a všetko, čo ste v nich napísali, na čo ste klikli a čo ste skopírovali. Snímky, na ktorých sú tieto apky viditeľné za inou apkou alebo na inom displeji, a záznamy ostatných apiek sa zachovajú. Táto operácia je nevratná."
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Posnetki zaslona, ustvarjeni, ko je bila ena od aplikacij v ospredju, bodo izbrisani skupaj s pripadajočim besedilom in oznakami. Izbrisani bodo tudi vsebina, ki so jo aplikacije predvajale, zvok teh aplikacij, kar je mikrofon posnel, ko so ga uporabljale, in vse, kar ste v njih vnesli, kliknili in kopirali. Posnetki zaslona, na katerih so te aplikacije vidne za drugo aplikacijo ali na drugem zaslonu, in posnetki drugih aplikacij bodo ohranjeni. Tega dejanja ni mogoče razveljaviti."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Skärmavbilder som togs när någon av apparna var i förgrunden raderas tillsammans med tillhörande text och markörer. Det som apparna spelade upp, ljudet från de här apparna, det som mikrofonen spelade in medan de använde den och det du skrev, klickade på och kopierade i dem raderas också. Skärmavbilder där de här apparna visas bakom en annan app eller på en annan bildskärm och inspelningar av andra appar behålls. Åtgärden går inte att ångra."
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ภาพถ่ายหน้าจอที่ถ่ายในขณะที่แอปใดแอปหนึ่งอยู่ด้านหน้าสุดจะถูกลบพร้อมกับข้อความและเครื่องหมายที่เกี่ยวข้อง สิ่งที่แอปเหล่านี้เล่น เสียงของแอปเหล่านี้ สิ่งที่ไมโครโฟนของคุณบันทึกไว้ขณะที่แอปเหล่านี้ใช้งานไมโครโฟน และสิ่งที่คุณพิมพ์ คลิก และคัดลอกในแอปเหล่านี้จะถูกลบด้วย ภาพถ่ายหน้าจอที่แสดงแอปเหล่านี้อยู่ด้านหลังแอปอื่นหรือบนจอภาพอื่น และรายการบันทึกของแอปอื่นจะถูกเก็บไว้ คุณไม่สามารถเรียกการทำงานนี้กลับคืนได้"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Uygulamalardan biri ön plandayken çekilen ekran resimleri, metinleri ve işaretçileriyle birlikte silinecek. Uygulamaların oynattığı içerikler, bu uygulamaların sesleri, bu uygulamalar mikrofonu kullanırken mikrofonunuzun kaydettikleri ve bu uygulamalarda yazdıklarınız, tıkladıklarınız ve kopyaladıklarınız da silinecek. Bu uygulamaların başka bir uygulamanın arkasında veya başka bir ekranda göründüğü ekran resimleri ve diğer uygulamaların kayıtları saklanacak. Bu eylemi geri alamazsınız."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Знімки екрана, зроблені, коли одна з програм була на передньому плані, буде видалено разом із текстом і маркерами. Також буде видалено те, що відтворювали ці програми, звук цих програм, те, що записав мікрофон, поки вони його використовували, а також те, що ви в них вводили й копіювали та на що клацали. Знімки екрана, на яких ці програми видно позаду іншої програми або на іншому дисплеї, і записи інших програм буде збережено. Цю дію не можна відмінити."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Các ảnh chụp màn hình được chụp khi một trong các ứng dụng ở phía trước sẽ bị xóa cùng với văn bản và các dấu mốc liên quan. Nội dung mà các ứng dụng đã phát, âm thanh của những ứng dụng này, những gì micrô của bạn đã ghi khi chúng sử dụng micrô cũng như những gì bạn đã nhập, bấm và sao chép trong các ứng dụng đó cũng sẽ bị xóa. Các ảnh chụp màn hình hiển thị những ứng dụng này ở phía sau một ứng dụng khác hoặc trên một màn hình khác và các bản ghi của những ứng dụng khác sẽ được giữ lại. Bạn không thể hoàn tác hành động này."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "其中一个 App 位于最前方时拍摄的截屏将连同相关文本和标记一起删除。这些 App 播放的内容、这些 App 的声音、这些 App 使用麦克风时麦克风录制的内容以及你在其中键入、点按和拷贝的内容也将删除。显示这些 App 位于其他 App 后方或其他显示器上的截屏以及其他 App 的记录将保留。此操作无法撤销。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "其中一個 App 位於最前方時拍攝的螢幕快照將連同相關文字和標記一起刪除。這些 App 播放的內容、這些 App 的聲音、這些 App 使用麥克風時麥克風錄下的內容，以及你在其中輸入、按一下和拷貝的內容也會刪除。顯示這些 App 位於其他 App 後方或其他顯示器上的螢幕快照，以及其他 App 的記錄將會保留。無法還原此動作。"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "當其中一個 App 位於最前方時拍攝的螢幕截圖將會連同相關文字和標記一併刪除。這些 App 播放的內容、這些 App 的聲音、這些 App 使用咪高風時咪高風錄下的內容，以及你在其中輸入、按一下和複製的內容亦會刪除。顯示這些 App 位於另一個 App 後方或其他顯示器上的螢幕截圖，以及其他 App 的記錄將會保留。無法還原此動作。"
-          }
-        }
-      }
-    },
-    "Pictures of the screen taken while the app was in front will be deleted, with their text and markers, and so will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in it. Pictures that show it behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action." : {
-      "comment" : "In Settings, General: the text of the alert that offers to delete what was recorded of one app just added to Excluded Apps: what goes, what stays, and that it can’t be undone.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "سيتم حذف لقطات الشاشة التي التُقطت عندما كان التطبيق في المقدمة، مع ما فيها من نصوص وعلامات، وكذلك ما شغّله التطبيق وصوته وما سجّله الميكروفون أثناء استخدام التطبيق له، وما كتبته ونقرت عليه ونسخته فيه. سيتم الاحتفاظ بلقطات الشاشة التي يظهر فيها التطبيق خلف تطبيق آخر أو على شاشة عرض أخرى، وبتسجيلات التطبيقات الأخرى. لا يمكن التراجع عن هذا الإجراء."
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "S’eliminaran les captures de pantalla fetes mentre l’app era en primer pla, amb el text i els marcadors corresponents, així com el que reproduïa l’app, el so de l’app, el que el micròfon va gravar mentre l’app el feia servir i el que hi has escrit, clicat i copiat. Es conservaran les captures en què l’app apareix darrere d’una altra app o en una altra pantalla i les gravacions de les altres apps. Aquesta acció no es pot desfer."
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snímky obrazovky pořízené v době, kdy byla aplikace v popředí, budou smazány spolu s textem a značkami. Smaže se také vše, co aplikace přehrávala, zvuk aplikace, co mikrofon nahrál, když ho aplikace používala, a co jste v ní napsali, na co jste klikli a co jste zkopírovali. Snímky, na kterých je aplikace vidět za jinou aplikací nebo na jiném monitoru, a záznamy ostatních aplikací zůstanou zachovány. Tuto akci nelze odvolat."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Skærmbilleder, der blev taget, mens appen var i forgrunden, slettes sammen med deres tekst og mærker. Det, som appen afspillede, appens lyd, det, din mikrofon optog, mens appen brugte den, og det, du skrev, klikkede på og kopierede i den, slettes også. Skærmbilleder, hvor appen vises bag en anden app eller på en anden skærm, og optagelser af andre apps bevares. Du kan ikke fortryde denne handling."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Bildschirmfotos, die aufgenommen wurden, während die App im Vordergrund war, werden zusammen mit dem zugehörigen Text und den Markierungen gelöscht. Außerdem wird gelöscht, was die App wiedergegeben hat, der Ton der App, was dein Mikrofon aufgenommen hat, während die App es verwendet hat, und was du in der App eingegeben, angeklickt und kopiert hast. Bildschirmfotos, auf denen die App hinter einer anderen App oder auf einem anderen Display zu sehen ist, und die Aufnahmen anderer Apps bleiben erhalten. Diese Aktion kann nicht widerrufen werden."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Θα διαγραφούν τα στιγμιότυπα οθόνης που τραβήχτηκαν ενώ η εφαρμογή βρισκόταν στο προσκήνιο, μαζί με το κείμενο και τους δείκτες τους. Θα διαγραφούν επίσης όσα αναπαρήγαγε η εφαρμογή, ο ήχος της εφαρμογής, όσα κατέγραψε το μικρόφωνό σας ενώ το χρησιμοποιούσε η εφαρμογή, όσα πληκτρολογήσατε και αντιγράψατε σε αυτήν, καθώς και τα στοιχεία στα οποία κάνατε κλικ. Θα διατηρηθούν τα στιγμιότυπα στα οποία η εφαρμογή εμφανίζεται πίσω από μια άλλη εφαρμογή ή σε άλλη οθόνη, καθώς και οι εγγραφές άλλων εφαρμογών. Δεν είναι δυνατή η αναίρεση αυτής της ενέργειας."
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Pictures of the screen taken while the app was in front will be deleted, with their text and markers, and so will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in it. Pictures that show it behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action."
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Pictures of the screen taken while the app was in front will be deleted, with their text and markers, and so will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in it. Pictures that show it behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action."
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Pictures of the screen taken while the app was in front will be deleted, with their text and markers, and so will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in it. Pictures that show it behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action."
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Pictures of the screen taken while the app was in front will be deleted, with their text and markers, and so will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in it. Pictures that show it behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action."
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Pictures of the screen taken while the app was in front will be deleted, with their text and markers, and so will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in it. Pictures that show it behind another app or on another display, and the recordings of other apps, are kept. You can’t undo this action."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Se eliminarán las capturas de pantalla realizadas mientras la app estaba en primer plano, junto con su texto y sus marcadores. También se eliminará lo que reprodujo la app, el sonido de la app, lo que grabó tu micrófono mientras la app lo usaba y lo que escribiste, en lo que hiciste clic y lo que copiaste en ella. Se conservarán las capturas en las que la app aparece detrás de otra app o en otra pantalla y las grabaciones de las demás apps. Esta acción no se puede deshacer."
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Se eliminarán las capturas de pantalla tomadas mientras la app estaba en primer plano, junto con su texto y sus marcadores. También se eliminará lo que reprodujo la app, el sonido de la app, lo que grabó tu micrófono mientras la app lo usaba y lo que escribiste, en lo que hiciste clic y lo que copiaste en ella. Se conservarán las capturas en las que la app aparece detrás de otra app o en otra pantalla y las grabaciones de las demás apps. Esta acción no se puede deshacer."
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Se eliminarán las capturas de pantalla tomadas mientras la app estaba en primer plano, junto con su texto y sus marcadores. También se eliminará lo que reprodujo la app, el sonido de la app, lo que grabó tu micrófono mientras la app lo usaba y lo que escribiste, en lo que hiciste clic y lo que copiaste en ella. Se conservarán las capturas en las que la app aparece detrás de otra app o en otra pantalla y las grabaciones de las demás apps. Esta acción no se puede deshacer."
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kun appi oli etualalla, otetut näyttökuvat poistetaan teksteineen ja merkkeineen. Myös apin toistama sisältö, apin ääni, se, mitä mikrofonisi tallensi apin käyttäessä sitä, sekä kaikki, mitä kirjoitit, klikkasit ja kopioit apissa, poistetaan. Näyttökuvat, joissa appi näkyy toisen apin takana tai toisella näytöllä, sekä muiden appien tallenteet säilytetään. Toimintoa ei voida perua."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Les captures d’écran prises lorsque l’app était au premier plan seront supprimées, ainsi que le texte et les marqueurs associés. Le contenu lu par l’app, le son de l’app, ce que votre micro a enregistré pendant que l’app l’utilisait, ce que vous y avez saisi et copié, ainsi que les éléments sur lesquels vous avez cliqué seront également supprimés. Les captures sur lesquelles l’app apparaît derrière une autre app ou sur un autre écran et les enregistrements des autres apps seront conservés. Impossible d’annuler cette opération."
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Les captures d’écran prises lorsque l’app était au premier plan seront supprimées, ainsi que le texte et les marqueurs associés. Le contenu lu par l’app, le son de l’app, ce que votre micro a enregistré pendant que l’app l’utilisait, ce que vous y avez tapé et copié, ainsi que les éléments sur lesquels vous avez cliqué seront également supprimés. Les captures sur lesquelles l’app apparaît derrière une autre app ou sur un autre écran et les enregistrements des autres apps seront conservés. Impossible d’annuler cette opération."
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "צילומי המסך שצולמו כשהיישום היה בחזית יימחקו יחד עם הטקסט והסמנים שלהם. יימחקו גם התוכן שהיישום ניגן, הצליל של היישום, מה שהמיקרופון שלך הקליט בזמן שהיישום השתמש בו, מה שהקלדת והעתקת בו והפריטים שלחצת עליהם בו. צילומי מסך שבהם היישום מופיע מאחורי יישום אחר או בצג אחר וההקלטות של יישומים אחרים יישמרו. לא ניתן לבטל פעולה זו."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ऐप के सबसे आगे होने के दौरान लिए गए स्क्रीनशॉट उनके टेक्स्ट और मार्कर के साथ डिलीट कर दिए जाएँगे। ऐप में जो कुछ चलाया गया, ऐप की आवाज़, ऐप के माइक्रोफ़ोन का उपयोग करने के दौरान आपके माइक्रोफ़ोन ने जो रिकॉर्ड किया, और आपने उसमें जो कुछ टाइप किया, जिस पर क्लिक किया और जो कुछ कॉपी किया, वह भी डिलीट कर दिया जाएगा। जिन स्क्रीनशॉट में ऐप किसी दूसरे ऐप के पीछे या किसी दूसरे डिस्प्ले पर दिखाई देता है, वे स्क्रीनशॉट और दूसरे ऐप्स की रिकॉर्डिंग रखी जाएँगी। आप इस क्रिया को पहले जैसा नहीं कर सकते हैं।"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snimke zaslona snimljene dok je aplikacija bila u prvom planu obrisat će se zajedno s pripadajućim tekstom i oznakama. Obrisat će se i sadržaj koji je aplikacija reproducirala, zvuk aplikacije, ono što je vaš mikrofon snimio dok ga je aplikacija upotrebljavala te sve što ste u njoj tipkali, kliknuli i kopirali. Zadržat će se snimke zaslona na kojima je aplikacija vidljiva iza druge aplikacije ili na drugom zaslonu te snimke drugih aplikacija. Ovaj postupak ne može se poništiti."
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Az app előtérben léte közben készült képernyőfotók a hozzájuk tartozó szöveggel és jelölőkkel együtt törölve lesznek. Az app által lejátszott tartalmak, az app hangja, az, amit a mikrofon rögzített, amíg az app használta, valamint mindaz, amit az appban begépelt és másolt, illetve amire rákattintott, szintén törölve lesznek. Azok a képernyőfotók, amelyeken az app egy másik app mögött vagy egy másik kijelzőn látható, továbbá a többi appról készült felvételek megmaradnak. Ez a művelet nem vonható vissza."
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Jepretan layar yang diambil saat app berada di latar depan akan dihapus beserta teks dan penandanya. Konten yang diputar app, bunyi app, apa yang direkam mikrofon Anda saat app menggunakannya, serta apa pun yang Anda ketik, klik, dan salin di app juga akan dihapus. Jepretan layar yang menampilkan app di belakang app lain atau di layar lain dan rekaman app lain akan disimpan. Anda tidak dapat mengurungkan tindakan ini."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Le istantanee dello schermo scattate mentre l’app era in primo piano verranno eliminate insieme al testo e ai marcatori associati. Verranno eliminati anche i contenuti riprodotti dall’app, l’audio dell’app, ciò che il microfono ha registrato mentre l’app lo usava, ciò che hai digitato e copiato al suo interno e gli elementi su cui hai fatto clic. Le istantanee in cui l’app è visibile dietro un’altra app o su un altro schermo e le registrazioni delle altre app verranno conservate. L’azione è irreversibile."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "このアプリが最前面にあるときに撮影されたスクリーンショットが、テキストやマーカーとともに削除されます。アプリで再生された内容、このアプリの音声、アプリがマイクを使用している間にマイクで録音された内容、およびアプリ内で入力、クリック、コピーした内容も削除されます。ほかのアプリの背後や別のディスプレイにこのアプリが表示されているスクリーンショット、およびほかのアプリの記録は保持されます。この操作は取り消せません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "앱이 맨 앞에 있을 때 찍은 스크린샷이 해당 텍스트 및 마커와 함께 삭제됩니다. 앱에서 재생한 콘텐츠, 해당 앱의 사운드, 앱이 마이크를 사용하는 동안 마이크로 녹음된 내용, 사용자가 앱에서 입력하거나 클릭하거나 복사한 내용도 삭제됩니다. 앱이 다른 앱 뒤에 있거나 다른 디스플레이에 표시된 스크린샷 및 다른 앱의 기록은 유지됩니다. 이 동작은 취소할 수 없습니다."
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tangkapan skrin yang diambil semasa app berada di latar depan akan dipadamkan bersama-sama teks dan penandanya. Kandungan yang dimainkan oleh app, bunyi app, perkara yang dirakam oleh mikrofon anda semasa app menggunakannya serta perkara yang anda taip, klik dan salin dalam app juga akan dipadamkan. Tangkapan skrin yang menunjukkan app di belakang app lain atau pada paparan lain dan rakaman app lain akan disimpan. Anda tidak boleh membuat asal tindakan ini."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Skjermbilder som ble tatt mens appen var i forgrunnen, slettes sammen med tilhørende tekst og markører. Det appen spilte av, lyden fra appen, det mikrofonen din tok opp mens appen brukte den, og det du skrev, klikket på og kopierte i appen, slettes også. Skjermbilder der appen vises bak en annen app eller på en annen skjerm, og opptak av andre apper beholdes. Denne handlingen kan ikke angres."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Schermafbeeldingen die zijn gemaakt toen de app op de voorgrond stond, worden samen met de bijbehorende tekst en markeringen verwijderd. Ook wat de app heeft afgespeeld, het geluid van de app, wat je microfoon heeft opgenomen terwijl de app die gebruikte, en wat je in de app hebt getypt, aangeklikt en gekopieerd, wordt verwijderd. Schermafbeeldingen waarop de app achter een andere app of op een ander beeldscherm te zien is en de opnamen van andere apps blijven bewaard. Je kunt deze bewerking niet ongedaan maken."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zrzuty ekranu wykonane, gdy aplikacja była na pierwszym planie, zostaną usunięte wraz z powiązanym tekstem i znacznikami. Usunięte zostaną także treści odtwarzane przez aplikację, dźwięk aplikacji, to, co nagrał mikrofon, gdy aplikacja go używała, oraz wszystko, co w niej wpisano, kliknięto i skopiowano. Zachowane zostaną zrzuty ekranu, na których aplikacja jest widoczna za inną aplikacją lub na innym wyświetlaczu, oraz nagrania z innych aplikacji. Tej czynności nie można cofnąć."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "As capturas de tela feitas enquanto o app estava em primeiro plano serão apagadas junto com o texto e os marcadores associados. Também serão apagados o conteúdo reproduzido pelo app, o som do app, o que o seu microfone gravou enquanto o app o usava, o que você digitou e copiou nele e os itens em que clicou. As capturas de tela que mostram o app atrás de outro app ou em outra tela e as gravações de outros apps serão mantidas. Esta ação não pode ser desfeita."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "As capturas de ecrã efetuadas enquanto a aplicação estava em primeiro plano serão apagadas juntamente com o texto e os marcadores associados. Também serão apagados os conteúdos reproduzidos pela aplicação, o som da aplicação, o que o microfone gravou enquanto a aplicação o usava, o que digitou e copiou na aplicação e os elementos em que clicou. Serão mantidas as capturas de ecrã em que a aplicação aparece atrás de outra aplicação ou noutro monitor e as gravações das outras aplicações. Esta ação é irreversível."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Capturile de ecran realizate în timp ce aplicația era în prim-plan vor fi șterse împreună cu textul și marcajele asociate. De asemenea, se vor șterge conținutul redat de aplicație, sunetul aplicației, ceea ce a înregistrat microfonul cât timp aplicația îl utiliza, ceea ce ați tastat și copiat în aceasta și articolele pe care ați făcut clic. Se vor păstra capturile în care aplicația apare în spatele altei aplicații sau pe alt afișaj și înregistrările altor aplicații. Această acțiune este ireversibilă."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Снимки экрана, сделанные, когда приложение было на переднем плане, будут удалены вместе с текстом и маркерами. Также будут удалены сведения о том, что воспроизводилось в приложении, звук приложения, то, что записал микрофон, пока приложение его использовало, а также то, что Вы в нем вводили и копировали и на что нажимали. Снимки экрана, на которых приложение видно за другим приложением или на другом дисплее, и записи других приложений сохранятся. Это действие нельзя отменить."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snímky obrazovky zhotovené v čase, keď bola apka v popredí, sa vymažú spolu s príslušným textom a značkami. Vymaže sa aj obsah, ktorý apka prehrávala, zvuk apky, to, čo mikrofón nahral, keď ho apka používala, a všetko, čo ste v nej napísali, na čo ste klikli a čo ste skopírovali. Snímky, na ktorých je apka viditeľná za inou apkou alebo na inom displeji, a záznamy ostatných apiek sa zachovajú. Táto operácia je nevratná."
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Posnetki zaslona, ustvarjeni, ko je bila aplikacija v ospredju, bodo izbrisani skupaj s pripadajočim besedilom in oznakami. Izbrisani bodo tudi vsebina, ki jo je aplikacija predvajala, zvok aplikacije, kar je mikrofon posnel, ko ga je aplikacija uporabljala, in vse, kar ste v njej vnesli, kliknili in kopirali. Posnetki zaslona, na katerih je aplikacija vidna za drugo aplikacijo ali na drugem zaslonu, in posnetki drugih aplikacij bodo ohranjeni. Tega dejanja ni mogoče razveljaviti."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Skärmavbilder som togs när appen var i förgrunden raderas tillsammans med tillhörande text och markörer. Det som appen spelade upp, ljudet från appen, det som mikrofonen spelade in medan appen använde den och det du skrev, klickade på och kopierade i den raderas också. Skärmavbilder där appen visas bakom en annan app eller på en annan bildskärm och inspelningar av andra appar behålls. Åtgärden går inte att ångra."
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ภาพถ่ายหน้าจอที่ถ่ายในขณะที่แอปอยู่ด้านหน้าสุดจะถูกลบพร้อมกับข้อความและเครื่องหมายที่เกี่ยวข้อง สิ่งที่แอปเล่น เสียงของแอป สิ่งที่ไมโครโฟนของคุณบันทึกไว้ขณะที่แอปใช้งานไมโครโฟน และสิ่งที่คุณพิมพ์ คลิก และคัดลอกในแอปจะถูกลบด้วย ภาพถ่ายหน้าจอที่แสดงแอปอยู่ด้านหลังแอปอื่นหรือบนจอภาพอื่น และรายการบันทึกของแอปอื่นจะถูกเก็บไว้ คุณไม่สามารถเรียกการทำงานนี้กลับคืนได้"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Uygulama ön plandayken çekilen ekran resimleri, metinleri ve işaretçileriyle birlikte silinecek. Uygulamanın oynattığı içerikler, uygulamanın sesi, uygulama mikrofonu kullanırken mikrofonunuzun kaydettikleri ve uygulamada yazdıklarınız, tıkladıklarınız ve kopyaladıklarınız da silinecek. Uygulamanın başka bir uygulamanın arkasında veya başka bir ekranda göründüğü ekran resimleri ve diğer uygulamaların kayıtları saklanacak. Bu eylemi geri alamazsınız."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Знімки екрана, зроблені, коли програма була на передньому плані, буде видалено разом із текстом і маркерами. Також буде видалено те, що відтворювала програма, звук програми, те, що записав мікрофон, поки програма його використовувала, а також те, що ви в ній вводили й копіювали та на що клацали. Знімки екрана, на яких програму видно позаду іншої програми або на іншому дисплеї, і записи інших програм буде збережено. Цю дію не можна відмінити."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Các ảnh chụp màn hình được chụp khi ứng dụng ở phía trước sẽ bị xóa cùng với văn bản và các dấu mốc liên quan. Nội dung mà ứng dụng đã phát, âm thanh của ứng dụng, những gì micrô của bạn đã ghi khi ứng dụng sử dụng micrô cũng như những gì bạn đã nhập, bấm và sao chép trong ứng dụng cũng sẽ bị xóa. Các ảnh chụp màn hình hiển thị ứng dụng ở phía sau một ứng dụng khác hoặc trên một màn hình khác và các bản ghi của những ứng dụng khác sẽ được giữ lại. Bạn không thể hoàn tác hành động này."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "此 App 位于最前方时拍摄的截屏将连同相关文本和标记一起删除。此 App 播放的内容、此 App 的声音、此 App 使用麦克风时麦克风录制的内容以及你在其中键入、点按和拷贝的内容也将删除。显示此 App 位于其他 App 后方或其他显示器上的截屏以及其他 App 的记录将保留。此操作无法撤销。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "此 App 位於最前方時拍攝的螢幕快照將連同相關文字和標記一起刪除。此 App 播放的內容、此 App 的聲音、此 App 使用麥克風時麥克風錄下的內容，以及你在其中輸入、按一下和拷貝的內容也會刪除。顯示此 App 位於其他 App 後方或其他顯示器上的螢幕快照，以及其他 App 的記錄將會保留。無法還原此動作。"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "當此 App 位於最前方時拍攝的螢幕截圖將會連同相關文字和標記一併刪除。此 App 播放的內容、此 App 的聲音、此 App 使用咪高風時咪高風錄下的內容，以及你在其中輸入、按一下和複製的內容亦會刪除。顯示此 App 位於另一個 App 後方或其他顯示器上的螢幕截圖，以及其他 App 的記錄將會保留。無法還原此動作。"
-          }
-        }
-      }
-    },
     "Played by %@" : {
       "comment" : "Where something said in a moment's info came from: the sound one app played. The placeholder is the app's name.",
       "localizations" : {
@@ -170192,7 +169666,7 @@
       }
     },
     "You can’t undo this action." : {
-      "comment" : "In Settings, General: the warning that deleting older recordings can’t be undone.",
+      "comment" : "In Settings, General: the warning in an alert before recordings are deleted, alone or as the alert’s last sentence.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -188309,6 +187783,532 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "咪高風，僅限今次"
+          }
+        }
+      }
+    },
+    "Pictures of the screen that show the app will be deleted, with their text and markers. So will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in the app." : {
+      "comment" : "In Settings, General: the first paragraph of the alert that offers to delete what was recorded of one app just added to Excluded Apps: what is deleted.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سيتم حذف لقطات الشاشة التي يظهر فيها التطبيق، مع ما فيها من نصوص وعلامات. وسيتم أيضًا حذف ما شغّله التطبيق وصوته وما سجّله الميكروفون أثناء استخدام التطبيق له، وما كتبته ونقرت عليه ونسخته فيه."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S’eliminaran les captures de pantalla en què apareix l’app, amb el text i els marcadors corresponents. També s’eliminarà el que reproduïa l’app, el so de l’app, el que el micròfon va gravar mentre l’app el feia servir i el que hi has escrit, clicat i copiat."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Snímky obrazovky, na kterých je aplikace vidět, budou smazány spolu s textem a značkami. Smaže se také vše, co aplikace přehrávala, zvuk aplikace, co mikrofon nahrál, když ho aplikace používala, a co jste v aplikaci napsali, na co jste klikli a co jste zkopírovali."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skærmbilleder, der viser appen, slettes sammen med deres tekst og mærker. Det, som appen afspillede, appens lyd, det, din mikrofon optog, mens appen brugte den, og det, du skrev, klikkede på og kopierede i appen, slettes også."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bildschirmfotos, auf denen die App zu sehen ist, werden zusammen mit dem zugehörigen Text und den Markierungen gelöscht. Außerdem wird gelöscht, was die App wiedergegeben hat, der Ton der App, was dein Mikrofon aufgenommen hat, während die App es verwendet hat, und was du in der App eingegeben, angeklickt und kopiert hast."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Θα διαγραφούν τα στιγμιότυπα οθόνης στα οποία εμφανίζεται η εφαρμογή, μαζί με το κείμενο και τους δείκτες τους. Θα διαγραφούν επίσης όσα αναπαρήγαγε η εφαρμογή, ο ήχος της εφαρμογής, όσα κατέγραψε το μικρόφωνό σας ενώ το χρησιμοποιούσε η εφαρμογή, όσα πληκτρολογήσατε και αντιγράψατε σε αυτήν, καθώς και τα στοιχεία στα οποία κάνατε κλικ."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pictures of the screen that show the app will be deleted, with their text and markers. So will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in the app."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pictures of the screen that show the app will be deleted, with their text and markers. So will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in the app."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pictures of the screen that show the app will be deleted, with their text and markers. So will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in the app."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pictures of the screen that show the app will be deleted, with their text and markers. So will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in the app."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pictures of the screen that show the app will be deleted, with their text and markers. So will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in the app."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se eliminarán las capturas de pantalla en las que aparece la app, junto con su texto y sus marcadores. También se eliminará lo que reprodujo la app, el sonido de la app, lo que grabó tu micrófono mientras la app lo usaba y lo que escribiste, en lo que hiciste clic y lo que copiaste en ella."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se eliminarán las capturas de pantalla en las que aparece la app, junto con su texto y sus marcadores. También se eliminará lo que reprodujo la app, el sonido de la app, lo que grabó tu micrófono mientras la app lo usaba y lo que escribiste, en lo que hiciste clic y lo que copiaste en ella."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se eliminarán las capturas de pantalla en las que aparece la app, junto con su texto y sus marcadores. También se eliminará lo que reprodujo la app, el sonido de la app, lo que grabó tu micrófono mientras la app lo usaba y lo que escribiste, en lo que hiciste clic y lo que copiaste en ella."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Näyttökuvat, joissa appi näkyy, poistetaan teksteineen ja merkkeineen. Myös apin toistama sisältö, apin ääni, se, mitä mikrofonisi tallensi apin käyttäessä sitä, sekä kaikki, mitä kirjoitit, klikkasit ja kopioit apissa, poistetaan."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les captures d’écran sur lesquelles l’app apparaît seront supprimées, ainsi que le texte et les marqueurs associés. Le contenu lu par l’app, le son de l’app, ce que votre micro a enregistré pendant que l’app l’utilisait, ce que vous y avez saisi et copié, ainsi que les éléments sur lesquels vous avez cliqué seront également supprimés."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les captures d’écran sur lesquelles l’app apparaît seront supprimées, ainsi que le texte et les marqueurs associés. Le contenu lu par l’app, le son de l’app, ce que votre micro a enregistré pendant que l’app l’utilisait, ce que vous y avez tapé et copié, ainsi que les éléments sur lesquels vous avez cliqué seront également supprimés."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "צילומי המסך שבהם מופיע היישום יימחקו יחד עם הטקסט והסמנים שלהם. יימחקו גם התוכן שהיישום ניגן, הצליל של היישום, מה שהמיקרופון שלך הקליט בזמן שהיישום השתמש בו, מה שהקלדת והעתקת ביישום והפריטים שלחצת עליהם בו."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "जिन स्क्रीनशॉट में ऐप दिखाई देता है, वे उनके टेक्स्ट और मार्कर के साथ डिलीट कर दिए जाएँगे। ऐप में जो कुछ चलाया गया, ऐप की आवाज़, ऐप के माइक्रोफ़ोन का उपयोग करने के दौरान आपके माइक्रोफ़ोन ने जो रिकॉर्ड किया, और आपने ऐप में जो कुछ टाइप किया, जिस पर क्लिक किया और जो कुछ कॉपी किया, वह भी डिलीट कर दिया जाएगा।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Snimke zaslona na kojima se vidi aplikacija obrisat će se zajedno s pripadajućim tekstom i oznakama. Obrisat će se i sadržaj koji je aplikacija reproducirala, zvuk aplikacije, ono što je vaš mikrofon snimio dok ga je aplikacija upotrebljavala te sve što ste u aplikaciji tipkali, kliknuli i kopirali."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Az appot mutató képernyőfotók a hozzájuk tartozó szöveggel és jelölőkkel együtt törölve lesznek. Az app által lejátszott tartalmak, az app hangja, az, amit a mikrofon rögzített, amíg az app használta, valamint mindaz, amit az appban begépelt és másolt, illetve amire rákattintott, szintén törölve lesznek."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jepretan layar yang menampilkan app akan dihapus beserta teks dan penandanya. Konten yang diputar app, bunyi app, apa yang direkam mikrofon Anda saat app menggunakannya, serta apa pun yang Anda ketik, klik, dan salin di app juga akan dihapus."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le istantanee dello schermo in cui è visibile l’app verranno eliminate insieme al testo e ai marcatori associati. Verranno eliminati anche i contenuti riprodotti dall’app, l’audio dell’app, ciò che il microfono ha registrato mentre l’app lo usava, ciò che hai digitato e copiato al suo interno e gli elementi su cui hai fatto clic."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアプリが表示されているスクリーンショットが、テキストやマーカーとともに削除されます。アプリで再生された内容、このアプリの音声、アプリがマイクを使用している間にマイクで録音された内容、およびアプリ内で入力、クリック、コピーした内容も削除されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱이 표시된 스크린샷이 해당 텍스트 및 마커와 함께 삭제됩니다. 앱에서 재생한 콘텐츠, 해당 앱의 사운드, 앱이 마이크를 사용하는 동안 마이크로 녹음된 내용, 사용자가 앱에서 입력하거나 클릭하거나 복사한 내용도 삭제됩니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tangkapan skrin yang menunjukkan app akan dipadamkan bersama-sama teks dan penandanya. Kandungan yang dimainkan oleh app, bunyi app, perkara yang dirakam oleh mikrofon anda semasa app menggunakannya serta perkara yang anda taip, klik dan salin dalam app juga akan dipadamkan."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skjermbilder som viser appen, slettes sammen med tilhørende tekst og markører. Det appen spilte av, lyden fra appen, det mikrofonen din tok opp mens appen brukte den, og det du skrev, klikket på og kopierte i appen, slettes også."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schermafbeeldingen waarop de app te zien is, worden samen met de bijbehorende tekst en markeringen verwijderd. Ook wat de app heeft afgespeeld, het geluid van de app, wat je microfoon heeft opgenomen terwijl de app die gebruikte, en wat je in de app hebt getypt, aangeklikt en gekopieerd, wordt verwijderd."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zrzuty ekranu, na których widoczna jest aplikacja, zostaną usunięte wraz z powiązanym tekstem i znacznikami. Usunięte zostaną także treści odtwarzane przez aplikację, dźwięk aplikacji, to, co nagrał mikrofon, gdy aplikacja go używała, oraz wszystko, co w niej wpisano, kliknięto i skopiowano."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As capturas de tela que mostram o app serão apagadas junto com o texto e os marcadores associados. Também serão apagados o conteúdo reproduzido pelo app, o som do app, o que o seu microfone gravou enquanto o app o usava, o que você digitou e copiou nele e os itens em que clicou."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As capturas de ecrã que mostram a aplicação serão apagadas juntamente com o texto e os marcadores associados. Também serão apagados os conteúdos reproduzidos pela aplicação, o som da aplicação, o que o microfone gravou enquanto a aplicação o usava, o que digitou e copiou na aplicação e os elementos em que clicou."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capturile de ecran în care apare aplicația vor fi șterse împreună cu textul și marcajele asociate. De asemenea, se vor șterge conținutul redat de aplicație, sunetul aplicației, ceea ce a înregistrat microfonul cât timp aplicația îl utiliza, ceea ce ați tastat și copiat în aceasta și articolele pe care ați făcut clic."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Снимки экрана, на которых видно приложение, будут удалены вместе с текстом и маркерами. Также будут удалены сведения о том, что воспроизводилось в приложении, звук приложения, то, что записал микрофон, пока приложение его использовало, а также то, что Вы в нем вводили и копировали и на что нажимали."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Snímky obrazovky, na ktorých je apka viditeľná, sa vymažú spolu s príslušným textom a značkami. Vymaže sa aj obsah, ktorý apka prehrávala, zvuk apky, to, čo mikrofón nahral, keď ho apka používala, a všetko, čo ste v nej napísali, na čo ste klikli a čo ste skopírovali."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Posnetki zaslona, na katerih je vidna aplikacija, bodo izbrisani skupaj s pripadajočim besedilom in oznakami. Izbrisani bodo tudi vsebina, ki jo je aplikacija predvajala, zvok aplikacije, kar je mikrofon posnel, ko ga je aplikacija uporabljala, in vse, kar ste v njej vnesli, kliknili in kopirali."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skärmavbilder som visar appen raderas tillsammans med tillhörande text och markörer. Det som appen spelade upp, ljudet från appen, det som mikrofonen spelade in medan appen använde den och det du skrev, klickade på och kopierade i den raderas också."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ภาพถ่ายหน้าจอที่แสดงแอปจะถูกลบพร้อมกับข้อความและเครื่องหมายที่เกี่ยวข้อง สิ่งที่แอปเล่น เสียงของแอป สิ่งที่ไมโครโฟนของคุณบันทึกไว้ขณะที่แอปใช้งานไมโครโฟน และสิ่งที่คุณพิมพ์ คลิก และคัดลอกในแอปจะถูกลบด้วย"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uygulamanın göründüğü ekran resimleri, metinleri ve işaretçileriyle birlikte silinecek. Uygulamanın oynattığı içerikler, uygulamanın sesi, uygulama mikrofonu kullanırken mikrofonunuzun kaydettikleri ve uygulamada yazdıklarınız, tıkladıklarınız ve kopyaladıklarınız da silinecek."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Знімки екрана, на яких видно програму, буде видалено разом із текстом і маркерами. Також буде видалено те, що відтворювала програма, звук програми, те, що записав мікрофон, поки програма його використовувала, а також те, що ви в ній вводили й копіювали та на що клацали."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các ảnh chụp màn hình hiển thị ứng dụng sẽ bị xóa cùng với văn bản và các dấu mốc liên quan. Nội dung mà ứng dụng đã phát, âm thanh của ứng dụng, những gì micrô của bạn đã ghi khi ứng dụng sử dụng micrô cũng như những gì bạn đã nhập, bấm và sao chép trong ứng dụng cũng sẽ bị xóa."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示此 App 的螢幕截圖將會連同相關文字和標記一併刪除。此 App 播放的內容、此 App 的聲音、此 App 使用咪高風時咪高風錄下的內容，以及你在其中輸入、按一下和複製的內容亦會刪除。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示此 App 的截屏将连同相关文本和标记一起删除。此 App 播放的内容、此 App 的声音、此 App 使用麦克风时麦克风录制的内容以及你在其中键入、点按和拷贝的内容也将删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示此 App 的螢幕快照將連同相關文字和標記一起刪除。此 App 播放的內容、此 App 的聲音、此 App 使用麥克風時麥克風錄下的內容，以及你在其中輸入、按一下和拷貝的內容也會刪除。"
+          }
+        }
+      }
+    },
+    "Pictures of the screen that show one of the apps will be deleted, with their text and markers. So will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them." : {
+      "comment" : "In Settings, General: the first paragraph of the alert that offers to delete what was recorded of several apps just added to Excluded Apps: what is deleted.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سيتم حذف لقطات الشاشة التي يظهر فيها أحد التطبيقات، مع ما فيها من نصوص وعلامات. وسيتم أيضًا حذف ما شغّلته التطبيقات وأصواتها وما سجّله الميكروفون أثناء استخدامها له، وما كتبته ونقرت عليه ونسخته فيها."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S’eliminaran les captures de pantalla en què apareix alguna de les apps, amb el text i els marcadors corresponents. També s’eliminarà el que reproduïen les apps, el so d’aquestes apps, el que el micròfon va gravar mentre el feien servir i el que hi has escrit, clicat i copiat."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Snímky obrazovky, na kterých je vidět některá z aplikací, budou smazány spolu s textem a značkami. Smaže se také vše, co aplikace přehrávaly, zvuk těchto aplikací, co mikrofon nahrál, když ho aplikace používaly, a co jste v nich napsali, na co jste klikli a co jste zkopírovali."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skærmbilleder, der viser en af appsene, slettes sammen med deres tekst og mærker. Det, som appsene afspillede, lyden fra appsene, det, din mikrofon optog, mens de brugte den, og det, du skrev, klikkede på og kopierede i dem, slettes også."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bildschirmfotos, auf denen eine der Apps zu sehen ist, werden zusammen mit dem zugehörigen Text und den Markierungen gelöscht. Außerdem wird gelöscht, was die Apps wiedergegeben haben, der Ton dieser Apps, was dein Mikrofon aufgenommen hat, während sie es verwendet haben, und was du in den Apps eingegeben, angeklickt und kopiert hast."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Θα διαγραφούν τα στιγμιότυπα οθόνης στα οποία εμφανίζεται μία από τις εφαρμογές, μαζί με το κείμενο και τους δείκτες τους. Θα διαγραφούν επίσης όσα αναπαρήγαγαν οι εφαρμογές, ο ήχος τους, όσα κατέγραψε το μικρόφωνό σας ενώ το χρησιμοποιούσαν, όσα πληκτρολογήσατε και αντιγράψατε σε αυτές, καθώς και τα στοιχεία στα οποία κάνατε κλικ."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pictures of the screen that show one of the apps will be deleted, with their text and markers. So will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pictures of the screen that show one of the apps will be deleted, with their text and markers. So will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pictures of the screen that show one of the apps will be deleted, with their text and markers. So will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pictures of the screen that show one of the apps will be deleted, with their text and markers. So will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pictures of the screen that show one of the apps will be deleted, with their text and markers. So will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se eliminarán las capturas de pantalla en las que aparece alguna de las apps, junto con su texto y sus marcadores. También se eliminará lo que reprodujeron las apps, el sonido de estas apps, lo que grabó tu micrófono mientras lo usaban y lo que escribiste, en lo que hiciste clic y lo que copiaste en ellas."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se eliminarán las capturas de pantalla en las que aparece alguna de las apps, junto con su texto y sus marcadores. También se eliminará lo que reprodujeron las apps, el sonido de estas apps, lo que grabó tu micrófono mientras lo usaban y lo que escribiste, en lo que hiciste clic y lo que copiaste en ellas."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se eliminarán las capturas de pantalla en las que aparece alguna de las apps, junto con su texto y sus marcadores. También se eliminará lo que reprodujeron las apps, el sonido de estas apps, lo que grabó tu micrófono mientras lo usaban y lo que escribiste, en lo que hiciste clic y lo que copiaste en ellas."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Näyttökuvat, joissa jokin apeista näkyy, poistetaan teksteineen ja merkkeineen. Myös appien toistama sisältö, näiden appien äänet, se, mitä mikrofonisi tallensi niiden käyttäessä sitä, sekä kaikki, mitä kirjoitit, klikkasit ja kopioit niissä, poistetaan."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les captures d’écran sur lesquelles l’une des apps apparaît seront supprimées, ainsi que le texte et les marqueurs associés. Le contenu lu par les apps, le son de ces apps, ce que votre micro a enregistré pendant qu’elles l’utilisaient, ce que vous y avez saisi et copié, ainsi que les éléments sur lesquels vous avez cliqué seront également supprimés."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les captures d’écran sur lesquelles l’une des apps apparaît seront supprimées, ainsi que le texte et les marqueurs associés. Le contenu lu par les apps, le son de ces apps, ce que votre micro a enregistré pendant qu’elles l’utilisaient, ce que vous y avez tapé et copié, ainsi que les éléments sur lesquels vous avez cliqué seront également supprimés."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "צילומי המסך שבהם מופיע אחד היישומים יימחקו יחד עם הטקסט והסמנים שלהם. יימחקו גם התוכן שהיישומים ניגנו, הצלילים שלהם, מה שהמיקרופון שלך הקליט בזמן שהם השתמשו בו, מה שהקלדת והעתקת בהם והפריטים שלחצת עליהם בהם."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "जिन स्क्रीनशॉट में इनमें से कोई एक ऐप दिखाई देता है, वे उनके टेक्स्ट और मार्कर के साथ डिलीट कर दिए जाएँगे। इन ऐप्स में जो कुछ चलाया गया, इन ऐप्स की आवाज़, इन ऐप्स के माइक्रोफ़ोन का उपयोग करने के दौरान आपके माइक्रोफ़ोन ने जो रिकॉर्ड किया, और आपने उनमें जो कुछ टाइप किया, जिस पर क्लिक किया और जो कुछ कॉपी किया, वह भी डिलीट कर दिया जाएगा।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Snimke zaslona na kojima se vidi jedna od aplikacija obrisat će se zajedno s pripadajućim tekstom i oznakama. Obrisat će se i sadržaj koji su aplikacije reproducirale, zvuk tih aplikacija, ono što je vaš mikrofon snimio dok su ga upotrebljavale te sve što ste u njima tipkali, kliknuli i kopirali."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Azok a képernyőfotók, amelyeken az appok egyike látható, a hozzájuk tartozó szöveggel és jelölőkkel együtt törölve lesznek. Az appok által lejátszott tartalmak, az appok hangja, az, amit a mikrofon rögzített, amíg az appok használták, valamint mindaz, amit az appokban begépelt és másolt, illetve amire rákattintott, szintén törölve lesznek."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jepretan layar yang menampilkan salah satu app tersebut akan dihapus beserta teks dan penandanya. Konten yang diputar oleh app tersebut, bunyi app tersebut, apa yang direkam mikrofon Anda saat app tersebut menggunakannya, serta apa pun yang Anda ketik, klik, dan salin di dalamnya juga akan dihapus."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le istantanee dello schermo in cui è visibile una delle app verranno eliminate insieme al testo e ai marcatori associati. Verranno eliminati anche i contenuti riprodotti dalle app, l’audio di queste app, ciò che il microfono ha registrato mentre lo usavano, ciò che hai digitato e copiato al loro interno e gli elementi su cui hai fatto clic."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これらのアプリのいずれかが表示されているスクリーンショットが、テキストやマーカーとともに削除されます。これらのアプリで再生された内容、これらのアプリの音声、アプリがマイクを使用している間にマイクで録音された内容、およびアプリ内で入力、クリック、コピーした内容も削除されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "해당 앱 중 하나가 표시된 스크린샷이 해당 텍스트 및 마커와 함께 삭제됩니다. 해당 앱에서 재생한 콘텐츠, 해당 앱의 사운드, 해당 앱이 마이크를 사용하는 동안 마이크로 녹음된 내용, 사용자가 해당 앱에서 입력하거나 클릭하거나 복사한 내용도 삭제됩니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tangkapan skrin yang menunjukkan salah satu app tersebut akan dipadamkan bersama-sama teks dan penandanya. Kandungan yang dimainkan oleh app tersebut, bunyi app tersebut, perkara yang dirakam oleh mikrofon anda semasa app tersebut menggunakannya serta perkara yang anda taip, klik dan salin dalam app tersebut juga akan dipadamkan."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skjermbilder som viser en av appene, slettes sammen med tilhørende tekst og markører. Det appene spilte av, lyden fra disse appene, det mikrofonen din tok opp mens de brukte den, og det du skrev, klikket på og kopierte i dem, slettes også."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schermafbeeldingen waarop een van de apps te zien is, worden samen met de bijbehorende tekst en markeringen verwijderd. Ook wat de apps hebben afgespeeld, het geluid van deze apps, wat je microfoon heeft opgenomen terwijl ze die gebruikten, en wat je in de apps hebt getypt, aangeklikt en gekopieerd, wordt verwijderd."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zrzuty ekranu, na których widoczna jest jedna z aplikacji, zostaną usunięte wraz z powiązanym tekstem i znacznikami. Usunięte zostaną także treści odtwarzane przez te aplikacje, dźwięk tych aplikacji, to, co nagrał mikrofon, gdy go używały, oraz wszystko, co w nich wpisano, kliknięto i skopiowano."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As capturas de tela que mostram um dos apps serão apagadas junto com o texto e os marcadores associados. Também serão apagados o conteúdo reproduzido pelos apps, o som desses apps, o que o seu microfone gravou enquanto eles o usavam, o que você digitou e copiou neles e os itens em que clicou."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As capturas de ecrã que mostram uma das aplicações serão apagadas juntamente com o texto e os marcadores associados. Também serão apagados os conteúdos reproduzidos pelas aplicações, o som destas aplicações, o que o microfone gravou enquanto o usavam, o que digitou e copiou nas aplicações e os elementos em que clicou."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capturile de ecran în care apare una dintre aplicații vor fi șterse împreună cu textul și marcajele asociate. De asemenea, se vor șterge conținutul redat de aplicații, sunetul acestora, ceea ce a înregistrat microfonul cât timp aplicațiile îl utilizau, ceea ce ați tastat și copiat în acestea și articolele pe care ați făcut clic."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Снимки экрана, на которых видно одно из приложений, будут удалены вместе с текстом и маркерами. Также будут удалены сведения о том, что воспроизводилось в этих приложениях, звук этих приложений, то, что записал микрофон, пока они его использовали, а также то, что Вы в них вводили и копировали и на что нажимали."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Snímky obrazovky, na ktorých je viditeľná niektorá z apiek, sa vymažú spolu s príslušným textom a značkami. Vymaže sa aj obsah, ktorý apky prehrávali, zvuk týchto apiek, to, čo mikrofón nahral, keď ho používali, a všetko, čo ste v nich napísali, na čo ste klikli a čo ste skopírovali."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Posnetki zaslona, na katerih je vidna ena od aplikacij, bodo izbrisani skupaj s pripadajočim besedilom in oznakami. Izbrisani bodo tudi vsebina, ki so jo aplikacije predvajale, zvok teh aplikacij, kar je mikrofon posnel, ko so ga uporabljale, in vse, kar ste v njih vnesli, kliknili in kopirali."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skärmavbilder som visar någon av apparna raderas tillsammans med tillhörande text och markörer. Det som apparna spelade upp, ljudet från de här apparna, det som mikrofonen spelade in medan de använde den och det du skrev, klickade på och kopierade i dem raderas också."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ภาพถ่ายหน้าจอที่แสดงแอปใดแอปหนึ่งในแอปเหล่านี้จะถูกลบพร้อมกับข้อความและเครื่องหมายที่เกี่ยวข้อง สิ่งที่แอปเหล่านี้เล่น เสียงของแอปเหล่านี้ สิ่งที่ไมโครโฟนของคุณบันทึกไว้ขณะที่แอปเหล่านี้ใช้งานไมโครโฟน และสิ่งที่คุณพิมพ์ คลิก และคัดลอกในแอปเหล่านี้จะถูกลบด้วย"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uygulamalardan birinin göründüğü ekran resimleri, metinleri ve işaretçileriyle birlikte silinecek. Uygulamaların oynattığı içerikler, bu uygulamaların sesleri, bu uygulamalar mikrofonu kullanırken mikrofonunuzun kaydettikleri ve bu uygulamalarda yazdıklarınız, tıkladıklarınız ve kopyaladıklarınız da silinecek."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Знімки екрана, на яких видно одну з програм, буде видалено разом із текстом і маркерами. Також буде видалено те, що відтворювали ці програми, звук цих програм, те, що записав мікрофон, поки вони його використовували, а також те, що ви в них вводили й копіювали та на що клацали."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các ảnh chụp màn hình hiển thị một trong các ứng dụng sẽ bị xóa cùng với văn bản và các dấu mốc liên quan. Nội dung mà các ứng dụng đã phát, âm thanh của những ứng dụng này, những gì micrô của bạn đã ghi khi chúng sử dụng micrô cũng như những gì bạn đã nhập, bấm và sao chép trong các ứng dụng đó cũng sẽ bị xóa."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示其中一個 App 的螢幕截圖將會連同相關文字和標記一併刪除。這些 App 播放的內容、這些 App 的聲音、這些 App 使用咪高風時咪高風錄下的內容，以及你在其中輸入、按一下和複製的內容亦會刪除。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示其中一个 App 的截屏将连同相关文本和标记一起删除。这些 App 播放的内容、这些 App 的声音、这些 App 使用麦克风时麦克风录制的内容以及你在其中键入、点按和拷贝的内容也将删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示其中一個 App 的螢幕快照將連同相關文字和標記一起刪除。這些 App 播放的內容、這些 App 的聲音、這些 App 使用麥克風時麥克風錄下的內容，以及你在其中輸入、按一下和拷貝的內容也會刪除。"
           }
         }
       }
