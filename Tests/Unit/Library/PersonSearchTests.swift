@@ -151,7 +151,19 @@ import Testing
         #expect(handles.map(\.contacts) == [["A1:ABPerson"], [], ["A1:ABPerson"], []])
         #expect(handles.map(\.bundleID) == ["com.apple.MobileSMS", "com.apple.MobileSMS", "com.apple.MobileSMS", "com.tinyspeck.chatlyio"])
         #expect(try await library.hasPersonHandles())
-        #expect(try await library.personHandleApps()[slack] == ["com.tinyspeck.chatlyio"])
+        // A handle known only from an excluded app is not given.
+        let chat = ExcludedApps([" com.tinyspeck.ChatlyIO"], counterparts: { _ in [] })
+        #expect(try await library.personHandles(excluding: chat).map(\.handle) == [Self.ana, Self.ben, Self.anaMail])
+        // One that another app used too keeps only what the other app gave with it.
+        let vault = InteractionValue(
+            type: "INSendMessageIntent", bundleID: "com.example.vault", direction: "received",
+            entities: [InteractionValue.Entity(role: "senderHandle", type: "PersonHandle", identifier: Self.ben.identifier, name: "Benedict Secret")]
+        )
+        try await store(vault, at: 300, in: library, device: device)
+        let shown = try await library.personHandles(excluding: ExcludedApps(["com.example.vault"], counterparts: { _ in [] }))
+        let ben = try #require(shown.first { $0.handle == Self.ben })
+        #expect(ben.name == "Ana" && ben.lastDate == date(250) && ben.bundleID == "com.apple.MobileSMS")
+        #expect(try await library.personHandles().first?.name == "Benedict Secret")
         // A message that a group received is with each member the record lists.
         let withBen = try await library.interactions(with: [Self.ben])
         #expect(withBen.map(\.date) == [date(250), date(150)])

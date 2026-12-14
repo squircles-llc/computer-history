@@ -3271,7 +3271,10 @@ actor Library {
     /// none of them: which handles are one person's is for the user's contacts to say
     /// (`PeopleDirectory`), read when people are shown, and never a name, which two people
     /// can share.
-    func personHandles() throws -> [PersonHandleRecord] {
+    /// - Parameter excluded: Apps whose interactions are left out: a handle known only from
+    ///   them is not given, and one that another app used too takes its name, contacts, date
+    ///   and app from the others alone.
+    func personHandles(excluding excluded: ExcludedApps = .none) throws -> [PersonHandleRecord] {
         // One row for each name and contact a handle was given with, at its latest use; the
         // app is read only from the value of the handle's latest interaction.
         let uses = try database.query(
@@ -3280,6 +3283,7 @@ actor Library {
                 SELECT used.handle, used.app, used.contact, used.name, MAX(COALESCE(span.startDate, event.date)) AS date,
                     used.spanID, used.eventID
                 FROM interactionParticipant AS used LEFT JOIN span ON span.id = used.spanID LEFT JOIN event ON event.id = used.eventID
+                WHERE COALESCE(reportedIdentifier(json_extract(COALESCE(span.value, event.value), '$.bundleID')), '') NOT IN (SELECT value FROM json_each(?1))
                 GROUP BY used.handle, used.app, used.contact, used.name
             )
             SELECT handle, app, contact, name, date,
@@ -3287,7 +3291,8 @@ actor Library {
                     (SELECT value FROM span WHERE id = uses.spanID), (SELECT value FROM event WHERE id = uses.eventID)
                 ), '$.bundleID') END
             FROM uses ORDER BY date DESC, handle, app
-            """
+            """,
+            [String(decoding: try JSONEncoder().encode(excluded.identifiers.sorted()), as: UTF8.self)]
         ) { row in
             (handle: PersonHandle(identifier: row.text(0), app: row.optionalText(1)), contact: row.optionalText(2),
              name: row.optionalText(3), date: row.date(4), bundleID: row.optionalText(5))
@@ -3314,21 +3319,6 @@ actor Library {
     /// Whether the library holds anyone the user had interactions with.
     func hasPersonHandles() throws -> Bool {
         try database.query("SELECT EXISTS (SELECT 1 FROM interactionParticipant WHERE role != 'recipient' OR direction IS NOT 'received')") { $0.bool(0) }.first ?? false
-    }
-
-    /// The apps of the interactions with each handle, by bundle identifier in lower case.
-    func personHandleApps() throws -> [PersonHandle: Set<String>] {
-        var apps: [PersonHandle: Set<String>] = [:]
-        try database.query(
-            """
-            SELECT DISTINCT used.handle, used.app, lower(json_extract(COALESCE(span.value, event.value), '$.bundleID'))
-            FROM interactionParticipant AS used LEFT JOIN span ON span.id = used.spanID LEFT JOIN event ON event.id = used.eventID
-            """
-        ) { row in (PersonHandle(identifier: row.text(0), app: row.optionalText(1)), row.optionalText(2)) }
-        .forEach { handle, app in
-            if let app { apps[handle, default: []].insert(app) }
-        }
-        return apps
     }
 
     /// The interactions that list any of the handles, as the sender, a recipient or the other

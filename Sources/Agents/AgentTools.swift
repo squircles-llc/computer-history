@@ -380,7 +380,7 @@ nonisolated struct AgentTools: Sendable {
     /// The people given by handle: each person who has one of the handles, with every handle
     /// of theirs (`PeopleDirectory`). A handle is compared as the system gave it, without case.
     private func searchPeople(of names: [String]) async throws -> [SearchPerson] {
-        let people = try await shownPeople()
+        let people = try await people.people(excluding: exclusions.apps)
         var found: [SearchPerson] = []
         for name in names {
             let matches = people.filter { $0.handles.contains { $0.handle.identifier.caseInsensitiveCompare(name) == .orderedSame } }
@@ -390,18 +390,6 @@ nonisolated struct AgentTools: Sendable {
             }
         }
         return found
-    }
-
-    /// The people, without the handles known only from apps the user excluded.
-    private func shownPeople() async throws -> [Person] {
-        let excluded = exclusions.apps.identifiers
-        let people = try await people.people()
-        guard !excluded.isEmpty else { return people }
-        let apps = try await library.personHandleApps()
-        return people.compactMap { person in
-            let handles = person.handles.filter { record in apps[record.handle].map { !$0.isSubset(of: excluded) } ?? true }
-            return handles.isEmpty ? nil : Person(handles: handles, card: person.card)
-        }
     }
 
     /// The bundle identifiers of apps given by name or by identifier.
@@ -616,7 +604,7 @@ nonisolated struct AgentTools: Sendable {
     // MARK: people
 
     func listPeople() async throws -> JSONValue {
-        ["people": .array(try await shownPeople().map { person in
+        ["people": .array(try await people.people(excluding: exclusions.apps).map { person in
             var item: [String: JSONValue] = [
                 "name": JSONValue(person.name), "last": .string(Self.format(person.lastDate)),
                 "handles": .array(person.handles.map { record in
