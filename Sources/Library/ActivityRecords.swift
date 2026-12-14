@@ -101,7 +101,11 @@ nonisolated struct WindowValue: Sendable, Codable, Equatable {
     var url: String?
     /// The file the window shows, as the app names it, for a window in front.
     var document: String?
+    /// The display that holds the middle of the window.
     var displayID: UInt32
+    /// The other displays that part of the window is on, in rising order; `nil` when it is
+    /// on one display only.
+    var otherDisplayIDs: [UInt32]?
     /// The window's frame in global display coordinates: x, y, width, height.
     var frame: [Double]?
     /// Whether this is the window the user works in: the frontmost window of the
@@ -129,6 +133,7 @@ nonisolated extension WindowValue {
         url = try values.decodeIfPresent(String.self, forKey: .url)
         document = try values.decodeIfPresent(String.self, forKey: .document)
         displayID = try values.decode(UInt32.self, forKey: .displayID)
+        otherDisplayIDs = try values.decodeIfPresent([UInt32].self, forKey: .otherDisplayIDs)
         frame = try values.decodeIfPresent([Double].self, forKey: .frame)
         isFront = try values.decode(Bool.self, forKey: .isFront)
         reading = try values.decodeIfPresent(Int64.self, forKey: .reading)

@@ -206,6 +206,30 @@ struct AppRecordingsDeletionTests {
         try await library.close()
     }
 
+    /// A window that lies across two displays is in the frames of both.
+    @Test(.timeLimit(.minutes(1))) func aFrameOfEachDisplayAWindowLiesAcrossGoes() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location)
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        try await window(1, app: "other", display: 2, minutes: 0, in: library)
+        let across = WindowValue(bundleID: "first", applicationName: "First", displayID: 1, otherDisplayIDs: [2], isFront: false)
+        try await library.insert(SpanRecord(
+            id: 2, kind: SpanRecord.windowKind, deviceID: device, startDate: start, endDate: start + 60, resolution: 0,
+            identifier: "17", value: StateReading.encoded(across), source: "test"
+        ))
+        try await chunk(1, display: 2, frames: [(1, 20, 1, "omega beside")], in: library, location: location)
+        try await chunk(2, display: 3, frames: [(2, 100, nil, "third display")], in: library, location: location)
+        let count = try await library.recordingsCount(ofApps: ["first"])
+        #expect(count == RecordingsDeletion.Counts(frames: 1, spans: 1, events: 0, chunks: 1))
+        let deletion = await library.deleteRecordings(ofApps: ["first"])
+        #expect(deletion.isComplete && deletion.deleted == count)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        #expect(try database.query("SELECT id FROM frame") { $0.integer(0) } == [2])
+        #expect(try database.query("SELECT id FROM span WHERE kind = 'window'") { $0.integer(0) } == [1])
+        #expect(try await found("omega", in: library).isEmpty)
+        try await library.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func aMomentBelongsOnlyToTheWindowAndSoundBeginningThere() async throws {
         let library = try Library(location: makeLocation())
         try await window(1, app: "Before", display: 1, minutes: 0, in: library)

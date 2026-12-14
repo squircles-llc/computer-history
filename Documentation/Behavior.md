@@ -176,7 +176,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 - While recording is paused, nothing is added to the log, and the pause is itself recorded. The same holds for the time the app was not running, which is recorded as a pause when recording was paused when the app quit and when it opened again.
 - Excluded apps do not appear in the log.
 - Deleting recordings deletes the log for the same time, and the markers that marked it.
-- Every window on screen is recorded, not only the one in front: its app, title, display and frame.
+- Every window on screen is recorded, not only the one in front: its app, title, display and frame. A window that lies across displays is recorded with each display it is on.
 - While every display sleeps the screen shows nothing, and nothing on it is read: no windows, no window text, no selection. What was on screen ends when the displays sleep and is read again when they wake.
 - No source needs another source. A source that cannot work leaves the others working.
 - A permission that is missing is recorded as a stretch in which its source was not available.

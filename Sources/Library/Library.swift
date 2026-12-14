@@ -7438,7 +7438,7 @@ actor Library {
             removedSpans AS (
                 SELECT id FROM span WHERE \(Self.isSpan(ofApps: "?1")) AND NOT (kind = '\(SpanRecord.windowKind)' AND EXISTS (
                     SELECT 1 FROM frame JOIN chunk ON chunk.id = frame.chunkID
-                    WHERE chunk.displayID = json_extract(span.value, '$.displayID') AND frame.date >= span.startDate
+                    WHERE \(Self.isOnDisplay("chunk.displayID", window: "span")) AND frame.date >= span.startDate
                         AND frame.date < COALESCE(span.endDate, 1e300)
                         -- A window stays while a frame that stays was taken on its display in
                         -- its time: the deletion takes the frames that show the apps first.
@@ -7676,6 +7676,15 @@ actor Library {
         "\(span).kind = '\(SpanRecord.windowKind)' AND lower(json_extract(\(span).value, '$.bundleID')) IN (SELECT value FROM json_each(\(apps)))"
     }
 
+    /// The SQL that holds when the window span `window` is on the display `display`, with its
+    /// middle or with any other part of it.
+    private static func isOnDisplay(_ display: String, window: String) -> String {
+        """
+        (json_extract(\(window).value, '$.displayID') = \(display)
+            OR EXISTS (SELECT 1 FROM json_each(\(window).value, '$.otherDisplayIDs') AS other WHERE other.value = \(display)))
+        """
+    }
+
     /// The SQL that selects the frames (`id`, `chunkID`) that show one of the apps in the JSON
     /// array `apps`: those taken on a display while a window of one of them was on it, in front
     /// or behind, and those of a window of theirs. The windows on screen are read every few
@@ -7684,7 +7693,7 @@ actor Library {
     /// library does not know which pixels of a frame are whose.
     private static func frames(showingApps apps: String, inChunk chunk: String? = nil) -> String {
         let chunk = chunk.map { " AND frame.chunkID = \($0)" } ?? ""
-        let shown = "\(isWindow(ofApps: apps, span: "window")) AND json_extract(window.value, '$.displayID') = chunk.displayID\(chunk)"
+        let shown = "\(isWindow(ofApps: apps, span: "window")) AND \(isOnDisplay("chunk.displayID", window: "window"))\(chunk)"
         return """
             SELECT frame.id, frame.chunkID FROM span AS window
                 JOIN frame ON frame.windowSpanID = window.id JOIN chunk ON chunk.id = frame.chunkID WHERE \(shown)
@@ -7892,7 +7901,7 @@ actor Library {
                 """
                 SELECT frame.id, frame.readingID FROM span AS window
                 JOIN frame ON frame.windowSpanID = window.id JOIN chunk ON chunk.id = frame.chunkID
-                WHERE \(Self.isWindow(ofApps: "?1", span: "window")) AND json_extract(window.value, '$.displayID') != chunk.displayID
+                WHERE \(Self.isWindow(ofApps: "?1", span: "window")) AND NOT \(Self.isOnDisplay("chunk.displayID", window: "window"))
                 """,
                 [apps]
             ) { ($0.integer(0), $0.optionalInteger(1)) }
@@ -7933,7 +7942,7 @@ actor Library {
                     AND NOT EXISTS (SELECT 1 FROM frame WHERE frame.windowSpanID = span.id)
                     AND NOT EXISTS (
                         SELECT 1 FROM frame JOIN chunk ON chunk.id = frame.chunkID
-                        WHERE chunk.displayID = json_extract(span.value, '$.displayID') AND frame.date >= span.startDate AND frame.date < span.endDate
+                        WHERE \(Self.isOnDisplay("chunk.displayID", window: "span")) AND frame.date >= span.startDate AND frame.date < span.endDate
                     )
                 RETURNING id
                 """,

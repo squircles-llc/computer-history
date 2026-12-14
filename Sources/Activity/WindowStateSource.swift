@@ -69,9 +69,11 @@ nonisolated final class WindowStateSource: StateSource {
             let application = application(of: pid, fallbackName: window[kCGWindowOwnerName] as? String)
             let title = (window[kCGWindowName] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let isFront = id == frontID
+            let display = Self.display(of: frame)
             var value = WindowValue(
                 bundleID: application.bundleID, applicationName: application.name, title: title,
-                displayID: Self.display(of: frame), frame: [frame.minX, frame.minY, frame.width, frame.height].map { Double($0) },
+                displayID: display, otherDisplayIDs: Self.displays(of: frame, besides: display),
+                frame: [frame.minX, frame.minY, frame.width, frame.height].map { Double($0) },
                 isFront: isFront
             )
             if isFront {
@@ -116,5 +118,17 @@ nonisolated final class WindowStateSource: StateSource {
         var count: UInt32 = 0
         let found = CGGetDisplaysWithPoint(CGPoint(x: frame.midX, y: frame.midY), 1, &display, &count) == .success && count > 0
         return found ? display : CGMainDisplayID()
+    }
+
+    /// The displays that part of `frame` is on besides `display`, in rising order; `nil` when
+    /// there is none. A window lies across displays when they share one Space, and while it
+    /// is dragged from one to the next.
+    private static func displays(of frame: CGRect, besides display: CGDirectDisplayID) -> [CGDirectDisplayID]? {
+        var count: UInt32 = 0
+        guard CGGetDisplaysWithRect(frame, 0, nil, &count) == .success, count > 1 else { return nil }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetDisplaysWithRect(frame, count, &displays, &count) == .success else { return nil }
+        let others = Set(displays.prefix(Int(count))).subtracting([display]).sorted()
+        return others.isEmpty ? nil : others
     }
 }
