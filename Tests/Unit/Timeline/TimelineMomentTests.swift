@@ -568,6 +568,9 @@ import Testing
         await overlay.controller.prepare(on: nil, opening: .present)
         let start = Date(timeIntervalSince1970: overlay.recordedAt.timeIntervalSince1970.rounded() + 5)
         let device = try await overlay.library.deviceID(identifier: "test-device", model: "Test")
+        // A pause ends every state the log holds open, the window in front among them, and
+        // resuming begins them again. A window on record through the pause would fill it.
+        try await overlay.library.endSpan(id: 2, at: start, resolution: 0)
         let pause = try await overlay.library.insert(SpanRecord(
             kind: SpanRecord.unavailableKind, deviceID: device, startDate: start, endDate: nil, resolution: 0,
             identifier: ActivityRecorder.logIdentifier, value: #"{"reason":"paused"}"#, source: "test"
@@ -581,6 +584,10 @@ import Testing
         await overlay.controller.refreshPresent(at: end)
         #expect(strip.layout.gaps.last?.upperBound == strip.layout.offset(for: end))
         try await overlay.library.endSpan(id: pause, at: end, resolution: 0)
+        try await overlay.library.insert(frontWindow(
+            id: pause + 1, bundleID: "com.example.later", appName: "Later", windowTitle: nil, url: nil,
+            displayID: 1, startDate: end, endDate: nil
+        ))
         await overlay.controller.refreshPresent(at: end + 10)
         #expect(strip.layout.spans.last?.start == end)
         #expect(strip.layout.spans.last?.end == end + 10)
