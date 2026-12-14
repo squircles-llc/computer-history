@@ -51,6 +51,26 @@ struct FramesAwaitingTextTests {
         #expect(try database.query("PRAGMA integrity_check") { $0.text(0) } == ["ok"])
     }
 
+    @Test func theDateIndexGainsEachFramesNumberAndWindow() throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try Library.migrate(database, at: location, through: "missingReadingsFirst", device: device)
+        try database.execute("""
+            INSERT INTO chunk (id, relativePath, displayID, width, height, startDate, frameCount, isSealed)
+                VALUES (1, '1.mov', 1, 10, 10, 0, 3, 1);
+            INSERT INTO frame (id, date, chunkID, chunkIndex) VALUES (1, 2, 1, 0), (2, 1, 1, 1), (3, 2, 1, 2);
+            """)
+        try Library.migrate(database, at: location, through: "windowsInTheDateIndex", device: device)
+        #expect(try database.query("PRAGMA index_info(frame_date)") { $0.text(2) } == ["date", "id", "windowSpanID"])
+        let newestFirst = "SELECT id, windowSpanID FROM frame INDEXED BY frame_date WHERE date <= 2 ORDER BY date DESC, id DESC"
+        #expect(try database.query(newestFirst) { $0.integer(0) } == [3, 1, 2])
+        let plan = try database.query("EXPLAIN QUERY PLAN " + newestFirst) { $0.text(3) }
+        #expect(plan.contains { $0.contains("COVERING INDEX frame_date") })
+        #expect(!plan.contains { $0.contains("TEMP B-TREE") })
+        #expect(try database.query("PRAGMA integrity_check") { $0.text(0) } == ["ok"])
+    }
+
     @Test func backgroundWorkUsesIndexOrderAndSearchOnlyExaminesRecentFrames() async throws {
         let library = try await library(chunks: [[1], [2], [3]], withText: [3])
         let database = try SQLiteDatabase.beside(library)

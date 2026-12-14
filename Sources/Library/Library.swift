@@ -1264,6 +1264,12 @@ actor Library {
         CREATE INDEX frame_awaitingText ON frame((readingID IS NULL AND textTries <= 1) DESC, textState, textTries, id DESC)
         WHERE textState IN (0, 3);
         """),
+        // A walk of the date index reads each frame's window without visiting the frame's row,
+        // and takes frames of one date in the order of their numbers.
+        Migration("windowsInTheDateIndex", sql: """
+        DROP INDEX frame_date;
+        CREATE INDEX frame_date ON frame(date, id, windowSpanID);
+        """),
     ]
 
     /// Where the R*Tree of spans by time (`spanTime`) ends a span that is still open: far
