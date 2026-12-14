@@ -9,10 +9,14 @@ brew tap squircles-llc/computer-history https://github.com/squircles-llc/compute
 ```
 
 ```bash
+brew trust squircles-llc/computer-history
+```
+
+```bash
 brew install --cask squircles-llc/computer-history/computer-history
 ```
 
-If Homebrew refuses to load the cask from an untrusted tap, run `brew trust squircles-llc/computer-history` and install again. This installs the latest signed and notarized release. It needs an Apple silicon Mac running macOS 27.2 or later. Releases are also on the [releases page](https://github.com/squircles-llc/computer-history/releases).
+Homebrew loads a cask only from a tap it trusts, so the second command is needed before the app can be installed or upgraded. This installs the latest signed and notarized release. It needs an Apple silicon Mac running macOS 27.2 or later. Releases are also on the [releases page](https://github.com/squircles-llc/computer-history/releases).
 
 ## Building and running
 
