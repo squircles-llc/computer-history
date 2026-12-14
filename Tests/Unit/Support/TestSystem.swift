@@ -35,7 +35,7 @@ extension SystemSources {
                     inputContext: InputContext(frontBundleID: { nil }, bundleID: { _ in nil }, isSecureEntry: { false }, element: { _ in nil })
                 )
             },
-            siteIcons: { SiteIcons(library: $0, networkStates: { AsyncStream { $0.yield(.none) } }) { _ in nil } },
+            siteIcons: { SiteIcons(library: $0, networkStates: { AsyncStream { $0.yield(.none) } }) { _, _ in nil } },
             // A socket's path holds about 100 characters, so it is kept short.
             agentSocketPath: NSTemporaryDirectory() + "agents-\(UUID().uuidString.prefix(8))",
             biomeStore: BiomeStore(directory: nil),

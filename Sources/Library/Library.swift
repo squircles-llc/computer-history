@@ -3684,8 +3684,12 @@ actor Library {
     }
 
     /// Keeps what a site gave when it was asked for its icon, in place of what was kept before.
-    func save(_ site: SiteRecord) throws {
+    /// - Parameter allowed: Read where the answer is written, after any wait for the library.
+    /// - Returns: Whether `allowed` let the answer be kept.
+    @discardableResult
+    func save(_ site: SiteRecord, if allowed: @Sendable () -> Bool = { true }) throws -> Bool {
         try change {
+            guard allowed() else { return false }
             try database.run(
                 """
                 INSERT INTO site (host, icon, checkedDate)
@@ -3696,6 +3700,7 @@ actor Library {
                 """,
                 site.host, site.icon, site.checkedDate
             )
+            return true
         }
     }
 

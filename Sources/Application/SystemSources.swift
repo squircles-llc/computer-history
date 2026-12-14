@@ -43,7 +43,7 @@ struct SystemSources {
         let biomeStore = BiomeStore.real
         return SystemSources(
             permissions: .real, announcements: .real, screen: .real(biomeStore: biomeStore), sound: .real,
-            activity: { .real }, siteIcons: { SiteIcons(library: $0, networkStates: NetworkState.monitored, fetch: SiteIcons.askSite) },
+            activity: { .real }, siteIcons: { SiteIcons(library: $0, networkStates: NetworkState.monitored, fetch: SiteIcons.askSite(_:allowed:)) },
             agentSocketPath: AgentServer.socketPath(), biomeStore: biomeStore, contacts: .real,
             applications: .real, modelDownloads: .real, clock: ContinuousClock(), textReader: TextRecognizer(),
             readPictureText: FrameView.systemReader(), motion: .real, settings: .real,

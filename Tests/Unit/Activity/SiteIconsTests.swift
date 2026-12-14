@@ -40,17 +40,17 @@ import Testing
             ))
         }
         let calls = Calls()
-        let icons = SiteIcons(library: library, networkStates: Self.network(.unlimited)) { host in
+        let icons = SiteIcons(library: library, networkStates: Self.network(.unlimited)) { host, _ in
             calls.hosts.withLock { $0.append(host) }
             if calls.fails.withLock({ $0 }) { throw URLError(.cannotConnectToHost) }
             return host == "example.com" ? SiteIcons.png(from: Self.icon, side: SiteIcons.side) : nil
         }
-        let first = await icons.icon(for: "example.com")
+        let first = await icons.icon(for: "example.com", allowed: { true })
         #expect(first != nil)
-        #expect(await icons.icon(for: "example.com") == first)
+        #expect(await icons.icon(for: "example.com", allowed: { true }) == first)
         // A site without an icon is kept as having none, and not asked again.
-        #expect(await icons.icon(for: "plain.example") == nil)
-        #expect(await icons.icon(for: "plain.example") == nil)
+        #expect(await icons.icon(for: "plain.example", allowed: { true }) == nil)
+        #expect(await icons.icon(for: "plain.example", allowed: { true }) == nil)
         #expect(calls.hosts.withLock { $0 } == ["example.com", "plain.example"])
         #expect(try await library.site(host: "example.com")?.icon == first)
         let kept = try #require(try await library.site(host: "plain.example"))
@@ -58,8 +58,8 @@ import Testing
 
         // A site that cannot be reached is not kept, and not asked again at once.
         calls.fails.withLock { $0 = true }
-        #expect(await icons.icon(for: "down.example") == nil)
-        #expect(await icons.icon(for: "down.example") == nil)
+        #expect(await icons.icon(for: "down.example", allowed: { true }) == nil)
+        #expect(await icons.icon(for: "down.example", allowed: { true }) == nil)
         #expect(calls.hosts.withLock { $0 }.filter { $0 == "down.example" }.count == 1)
         #expect(try await library.site(host: "down.example") == nil)
         try await library.deleteAll().requireComplete()
@@ -73,13 +73,101 @@ import Testing
     func nothingIsAskedOverANetworkThatIsOfflineOrLimited(network: NetworkState) async throws {
         let library = try makeLibrary()
         let calls = Calls()
-        let icons = SiteIcons(library: library, networkStates: Self.network(network)) { host in
+        let icons = SiteIcons(library: library, networkStates: Self.network(network)) { host, _ in
             calls.hosts.withLock { $0.append(host) }
             return nil
         }
-        #expect(await icons.icon(for: "example.com") == nil)
+        #expect(await icons.icon(for: "example.com", allowed: { true }) == nil)
         #expect(calls.hosts.withLock { $0 }.isEmpty)
         #expect(try await library.site(host: "example.com") == nil)
+    }
+
+    private func makeLibrary(showing hosts: [String]) async throws -> Library {
+        let library = try makeLibrary()
+        for (index, host) in hosts.enumerated() {
+            try await library.insert(frontWindow(
+                id: Int64(index + 1), bundleID: "browser", appName: "Browser", windowTitle: nil, url: "https://\(host)/", displayID: 1,
+                startDate: Date(timeIntervalSince1970: 10), endDate: Date(timeIntervalSince1970: 20)
+            ))
+        }
+        return library
+    }
+
+    /// An app excluded while the request waits for the network's state is not asked for.
+    @Test(.timeLimit(.minutes(1))) func noSiteIsAskedForAnAppExcludedWhileTheRequestWaits() async throws {
+        let library = try await makeLibrary(showing: ["example.com"])
+        let calls = Calls()
+        let allowed = Mutex(true)
+        let (states, network) = AsyncStream.makeStream(of: NetworkState.self)
+        let icons = SiteIcons(library: library, networkStates: { states }) { host, _ in
+            calls.hosts.withLock { $0.append(host) }
+            return SiteIcons.png(from: Self.icon, side: SiteIcons.side)
+        }
+        async let waiting = icons.icon(for: "example.com", allowed: { allowed.withLock { $0 } })
+        // The request reads `allowed` only after the network's state arrives.
+        allowed.withLock { $0 = false }
+        network.yield(.unlimited)
+        #expect(await waiting == nil)
+        #expect(calls.hosts.withLock { $0 }.isEmpty)
+        #expect(try await library.site(host: "example.com") == nil)
+        // Another app that shows the same site is asked for at once.
+        #expect(await icons.icon(for: "example.com", allowed: { true }) != nil)
+        #expect(calls.hosts.withLock { $0 } == ["example.com"])
+    }
+
+    /// What a site gives after its app was excluded is not kept, not returned, and does not
+    /// put off a request for another app, whether the site answered or failed.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func anAnswerForAnAppExcludedMeanwhileIsDropped(fails: Bool) async throws {
+        let library = try await makeLibrary(showing: ["example.com"])
+        let calls = Calls()
+        let allowed = Mutex(true)
+        let icons = SiteIcons(library: library, networkStates: Self.network(.unlimited)) { host, _ in
+            let first = calls.hosts.withLock { $0.append(host); return $0.count == 1 }
+            if first {
+                allowed.withLock { $0 = false }
+                if fails { throw URLError(.cannotConnectToHost) }
+            }
+            return SiteIcons.png(from: Self.icon, side: SiteIcons.side)
+        }
+        #expect(await icons.icon(for: "example.com", allowed: { allowed.withLock { $0 } }) == nil)
+        #expect(try await library.site(host: "example.com") == nil)
+        let other = await icons.icon(for: "example.com", allowed: { true })
+        #expect(other != nil)
+        #expect(calls.hosts.withLock { $0 }.count == 2)
+        #expect(try await library.site(host: "example.com")?.icon == other)
+    }
+
+    /// A request withdrawn before its page is asked for is not a failure of the site.
+    @Test(.timeLimit(.minutes(1))) func aWithdrawnRequestDoesNotPutOffTheNext() async throws {
+        let library = try await makeLibrary(showing: ["example.com"])
+        let calls = Calls()
+        let icons = SiteIcons(library: library, networkStates: Self.network(.unlimited)) { host, allowed in
+            calls.hosts.withLock { $0.append(host) }
+            guard allowed() else { throw SiteIcons.Withdrawn() }
+            return SiteIcons.png(from: Self.icon, side: SiteIcons.side)
+        }
+        let first = Mutex(true)
+        // Allowed when the request is taken up, excluded when the page would be asked for.
+        #expect(await icons.icon(for: "example.com", allowed: { first.withLock { defer { $0 = false }; return $0 } }) == nil)
+        #expect(await icons.icon(for: "example.com", allowed: { true }) != nil)
+        #expect(calls.hosts.withLock { $0 }.count == 2)
+    }
+
+    /// The page is not asked for when the app is excluded as the load would start.
+    @Test func noPageIsLoadedForAnExcludedApp() async throws {
+        await #expect(throws: SiteIcons.Withdrawn.self) {
+            try await SiteIcons.askPage(at: URL(string: "https://example.invalid/")!, allowed: { false })
+        }
+    }
+
+    @Test func theLibraryKeepsNoAnswerForAnExcludedApp() async throws {
+        let library = try await makeLibrary(showing: ["example.com"])
+        let site = SiteRecord(host: "example.com", icon: nil, checkedDate: Date(timeIntervalSince1970: 30))
+        #expect(try await library.save(site, if: { false }) == false)
+        #expect(try await library.site(host: "example.com") == nil)
+        #expect(try await library.save(site, if: { true }))
+        #expect(try await library.site(host: "example.com") != nil)
     }
 
     @Test func theHostOfAnAddress() {
@@ -102,7 +190,7 @@ import Testing
         let server = try PageServer()
         defer { server.stop() }
         let port = try await server.start()
-        let data = try await SiteIcons.askPage(at: URL(string: "http://localhost:\(port)/")!)
+        let data = try await SiteIcons.askPage(at: URL(string: "http://localhost:\(port)/")!, allowed: { true })
         let requests = server.requests.withLock { $0 }
         for request in requests { print("Request:\n\(request)") }
         #expect(requests.contains { $0.hasPrefix("GET / ") })

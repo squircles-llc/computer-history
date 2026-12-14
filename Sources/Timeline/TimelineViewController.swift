@@ -1998,7 +1998,9 @@ final class TimelineViewController: NSViewController {
         guard infoPopover.isShown, infoReadings.latest != nil,
               let controller = infoPopover.contentViewController as? MomentInfoViewController,
               controller.details.header.acceptsIcon(from: host, app: app, excluding: services.preferences.excludedBundleIDs),
-              let icon = await services.siteIcons.icon(for: host),
+              let icon = await services.siteIcons.icon(for: host, allowed: { [exclusions = services.preferences.agentExclusions] in
+                  !exclusions.current.contains(app)
+              }),
               infoPopover.isShown, infoPopover.contentViewController === controller, !infoIcons.hasWaiting, infoReadings.latest != nil,
               controller.details.header.acceptsIcon(from: host, app: app, excluding: services.preferences.excludedBundleIDs) else { return }
         controller.setSiteIcon(icon)
