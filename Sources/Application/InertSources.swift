@@ -75,7 +75,10 @@ extension SystemSources {
             ActivitySources(
                 session: SessionStateSource(isScreenLocked: { false }, areDisplaysAsleep: { false }),
                 windows: NoStates(kinds: [SpanRecord.windowKind]), others: [], nowPlaying: .none, input: NoInput(),
-                inputContext: InputContext(frontBundleID: { nil }, isSecureInputOn: { false }, keyboard: { _ in .answered(.value(KeyboardTarget())) }, element: { _, _ in .value(nil) })
+                inputContext: InputContext(
+                    frontBundleID: { nil }, isSecureInputOn: { false }, excludedProcesses: { _ in [] },
+                    keyboard: { _ in Pending(.answered(.value(KeyboardTarget()))) }, element: { _, _ in Pending(.answered(.value(nil))) }
+                )
             )
         }
         system.biomeStore = BiomeStore(directory: nil)

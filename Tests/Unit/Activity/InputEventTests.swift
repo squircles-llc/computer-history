@@ -30,7 +30,7 @@ import Testing
         let recorder = ActivityRecorder(library: library, sources: [], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1"), clock: TestClock()) { false }
         recorder.start()
         await recorder.drain()
-        let context = InputContext(
+        let context = InputContext.answering(
             frontBundleID: { frontBundleID }, isSecureInputOn: isSecureInputOn,
             keyboard: { _ in keyboard?() ?? .answered(.value(KeyboardTarget(isSecret: isSecureEntry))) }, element: { point, _ in .value(element(point)) }
         )
@@ -58,12 +58,31 @@ import Testing
 
     private static func element(of app: String?) -> Keyboard { .answered(.value(KeyboardTarget(hasElement: true, bundleID: app))) }
 
-    /// What is answered to "which element has the keyboard", from now on.
+    /// What is answered to "which element has the keyboard", from now on. A key has the
+    /// answer of the moment it is received: the recorder is told that much by what it
+    /// asks, and the accessibility process is held to it by its own tests, which keep a
+    /// reading waiting while the keyboard goes to another process.
     private final class Answer: Sendable {
         private let answer = Mutex(InputEventTests.element(of: "com.example.editor"))
 
         func withLock(_ change: (inout Keyboard) -> Void) { answer.withLock { change(&$0) } }
         var current: Keyboard { answer.withLock { $0 } }
+    }
+
+    /// Answers that are taken when they are asked for and given when the test says, in
+    /// the order the test says: as the accessibility process's are, which answers a
+    /// question some time after it was put.
+    private final class Held<Value: Sendable>: Sendable {
+        private let waiting = Mutex<[@Sendable () -> Void]>([])
+
+        func pending(_ value: Value) -> Pending<Value> {
+            Pending { give in waiting.withLock { $0.append { give(value) } } }
+        }
+
+        var count: Int { waiting.withLock { $0.count } }
+
+        /// Gives the answer that was asked for as the `index`th.
+        func give(_ index: Int) { waiting.withLock { $0[index] }() }
     }
 
     /// A recorder of input whose answers a test sets while it runs.
@@ -72,8 +91,12 @@ import Testing
         let recorder: ActivityRecorder
         let input: InputEventRecorder
         let keyboard: Answer
-        /// Told each time that question is put.
-        let asked: AsyncStream<Void>
+        /// The app in front, from now on.
+        let front: Front
+        let clock: TestClock
+        /// The answers about keys and about presses that wait for the test, when it holds them.
+        let keys: Held<Keyboard>
+        let presses: Held<Asked<Excludable<InputElement?>>>
 
         func values() async throws -> [[String: Any]] {
             await input.endTyping().value
@@ -84,10 +107,20 @@ import Testing
         }
     }
 
-    /// - Parameter element: Answers what is under a press.
+    private final class Front: Sendable {
+        private let app: Mutex<String?>
+
+        init(_ app: String?) { self.app = Mutex(app) }
+        var current: String? {
+            get { app.withLock { $0 } }
+            set { app.withLock { $0 = newValue } }
+        }
+    }
+
+    /// - Parameter holds: Whether the answers wait for the test to give them.
     private func makeRouted(
-        front: String? = "com.example.editor", excluding excluded: Set<String> = ["com.example.vault"],
-        element: @escaping @Sendable () async -> Excludable<InputElement?> = { .value(nil) }
+        front: String? = "com.example.editor", excluding excluded: Set<String> = ["com.example.vault"], holds: Bool = false,
+        maximumRunLength: Int = InputEventRecorder.maximumRunLength
     ) async throws -> Routed {
         let directory = TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
@@ -95,19 +128,25 @@ import Testing
         recorder.start()
         recorder.configure(isPaused: false, excludedBundleIDs: excluded)
         await recorder.drain()
-        let keyboard = Answer()
-        let (asked, told) = AsyncStream.makeStream(of: Void.self)
+        let (keyboard, keys, presses) = (Answer(), Held<Keyboard>(), Held<Asked<Excludable<InputElement?>>>())
+        let (front, clock) = (Front(front), TestClock())
+        let processes: [pid_t] = excluded.isEmpty ? [] : [InputContext.testExcludedProcess]
         let context = InputContext(
-            frontBundleID: { front }, isSecureInputOn: { false },
-            keyboard: { apps in
-                // Each question names the apps that were excluded when the key was received.
-                #expect(excluded.allSatisfy { apps.isExcluded($0) })
-                defer { told.yield() }
-                return keyboard.current
+            frontBundleID: { front.current }, isSecureInputOn: { false }, excludedProcesses: { $0 == .none ? [] : [InputContext.testExcludedProcess] },
+            keyboard: { given in
+                // Each question names the processes of the apps excluded when its key was received.
+                #expect(given == processes)
+                return holds ? keys.pending(keyboard.current) : Pending(keyboard.current)
             },
-            element: { _, _ in await element() }
+            element: { _, given in
+                #expect(given == processes)
+                return holds ? presses.pending(.answered(.value(nil))) : Pending(.answered(.value(nil)))
+            }
         )
-        return Routed(library: library, recorder: recorder, input: InputEventRecorder(log: recorder, context: context, clock: TestClock()), keyboard: keyboard, asked: asked)
+        return Routed(
+            library: library, recorder: recorder, input: InputEventRecorder(log: recorder, context: context, clock: clock, maximumRunLength: maximumRunLength), keyboard: keyboard,
+            front: front, clock: clock, keys: keys, presses: presses
+        )
     }
 
     private static let shortcut = InputEvent.keyDown(characters: "c", name: "c", keyCode: UInt16(kVK_ANSI_C), modifiers: [.command], isRepeat: false)
@@ -115,87 +154,377 @@ import Testing
     /// Every typed key belongs to the app of the element that has the keyboard when it is
     /// typed, also when that app is not in front: a panel that takes keys without coming
     /// forward. Nothing ends the typing here but the keys' own answers: the text is cut
-    /// where the app changes, and what is kept ends at a key of an excluded app and at a
-    /// key without an answer.
+    /// where the app changes.
     @Test(.timeLimit(.minutes(1))) func typedTextIsCutWhereTheKeyboardGoesToAnotherApp() async throws {
         let routed = try await makeRouted()
         let answers: [(String, Keyboard)] = [
             ("a", Self.element(of: "com.example.editor")), ("b", Self.element(of: "com.example.editor")),
             // A panel of another app takes the keyboard while the editor stays in front.
             ("l", Self.element(of: "com.example.launcher")), ("m", Self.element(of: "com.example.launcher")),
-            // The excluded app's panel: the accessibility process says so and reads nothing.
-            ("s", .answered(.excluded)),
-            ("n", Self.element(of: "com.example.launcher")),
-            // The app is also left out when only its name tells that it is excluded.
-            ("t", Self.element(of: "com.example.vault")),
             // An element whose process names no app: the keys are kept, under no app.
             ("u", Self.element(of: nil)), ("v", Self.element(of: nil)),
             // No element is known to have the keyboard: the keys are of the app in front.
-            ("f", .answered(.value(KeyboardTarget()))),
-            // A password field takes the keyboard without a click or a key that ends typing.
-            ("p", .answered(.value(KeyboardTarget(isSecret: true, hasElement: true, bundleID: "com.example.editor")))),
-            ("g", Self.element(of: "com.example.editor")),
-            // No answer: the key may be a secret or an excluded app's. What is kept ends.
-            ("x", .unanswered),
-            ("h", Self.element(of: "com.example.editor")),
+            ("f", .answered(.value(KeyboardTarget()))), ("g", Self.element(of: "com.example.editor")),
+            ("n", Self.element(of: "com.example.launcher")),
         ]
         for (index, (character, answer)) in answers.enumerated() {
             routed.keyboard.withLock { $0 = answer }
             await routed.input.receive(key(character), at: start.addingTimeInterval(Double(index) * 0.1))?.value
         }
         let values = try await routed.values()
-        #expect(values.map { $0["text"] as? String } == ["ab", "lm", "n", "uv", "f", "g", "h"])
-        #expect(values.map { $0["bundleID"] as? String } == [
-            "com.example.editor", "com.example.launcher", "com.example.launcher", nil, "com.example.editor", "com.example.editor", "com.example.editor",
-        ])
+        #expect(values.map { $0["text"] as? String } == ["ab", "lm", "uv", "fg", "n"])
+        #expect(values.map { $0["bundleID"] as? String } == ["com.example.editor", "com.example.launcher", nil, "com.example.editor", "com.example.launcher"])
     }
 
-    /// A key that does something is recorded under the app of the element that has the
-    /// keyboard. Without an answer it is recorded with no app, never under this app and
-    /// not under the app in front, which a panel's key is not.
-    @Test(.timeLimit(.minutes(1))) func aKeyPressBelongsToTheAppThatHasTheKeyboard() async throws {
-        let routed = try await makeRouted()
-        let answers: [Keyboard] = [
-            Self.element(of: "com.example.editor"), Self.element(of: "com.example.launcher"), .answered(.excluded), Self.element(of: "com.example.vault"),
-            Self.element(of: nil), .answered(.value(KeyboardTarget())),
+    private static let sentence = "the quick brown fox jumps over the lazy dog and runs far away over the hills to the sea "
+
+    /// What can be typed around a key that is not kept: the two halves of a card number
+    /// whose separator is the key, and a private key whose first line ends with it.
+    private static let secrets = [
+        ("card 4111 1111", "1111 1111 paid "),
+        ("-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7 -----END PRIVATE KEY----- "),
+    ]
+
+    /// A run of typing is what is typed from one end of typing to the next. When a typed
+    /// key of a run is not kept, nothing of the run is stored, neither what was typed
+    /// before the key nor what is typed after it: a key of an excluded app, a key typed
+    /// into a password field, and a key without an answer, which may be either. So no
+    /// part of a secret typed around such a key is stored, whatever the secret looks
+    /// like. The run after it is stored whole.
+    @Test(.timeLimit(.minutes(1)), arguments: 0..<4, 0..<2) func nothingOfARunOfTypingIsStoredWhenAKeyOfItIsNotKept(_ reason: Int, _ secret: Int) async throws {
+        let notKept: Keyboard = [
+            .answered(.excluded), Self.element(of: "com.example.vault"),
             .answered(.value(KeyboardTarget(isSecret: true, hasElement: true, bundleID: "com.example.editor"))), .unanswered,
-        ]
-        for (index, answer) in answers.enumerated() {
-            routed.keyboard.withLock { $0 = answer }
-            await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(Double(index)))?.value
-        }
+        ][reason]
+        let routed = try await makeRouted()
+        let (before, after) = (Self.sentence + Self.secrets[secret].0, Self.secrets[secret].1 + Self.sentence)
+        // Whole, the same text is found as a secret and replaced.
+        #expect(SecretRedactor.redact(before + " " + after).contains(SecretRedactor.marker))
+        // Nothing ends the typing: each key follows the one before within the pause.
+        let middle = Double(before.count) * 0.1
+        await type(before, into: routed.input)
+        routed.keyboard.withLock { $0 = notKept }
+        await routed.input.receive(key(" "), at: start.addingTimeInterval(middle))?.value
+        routed.keyboard.withLock { $0 = Self.element(of: "com.example.editor") }
+        await type(after, into: routed.input, from: middle + 0.1)
+        // A key press ends the run.
+        let end = middle + 0.1 + Double(after.count) * 0.1
+        await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(end))?.value
+        await type(Self.sentence, into: routed.input, from: end + 0.1)
+        #expect(try await routed.values().compactMap { $0["text"] as? String } == [Self.sentence])
+    }
+
+    /// Nothing of a run is stored before its end. When the keyboard goes to another app,
+    /// what was typed in the first is held until the run ends, so a key that is not kept
+    /// right after the change takes with it what was typed before the change too: the
+    /// first half of a card number is not stored where its second half follows a key
+    /// without an answer. Nor is it stored when every key has its answer: the two halves
+    /// would be two events, each checked for secrets alone, and the card number is in the
+    /// run they make together.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func nothingOfARunIsStoredBeforeItsEnd(isWhole: Bool) async throws {
+        let routed = try await makeRouted()
+        await type("card 4111 1111", into: routed.input)
+        routed.front.current = "com.example.launcher"
+        routed.keyboard.withLock { $0 = isWhole ? Self.element(of: "com.example.launcher") : .unanswered }
+        await routed.input.receive(key(" "), at: start.addingTimeInterval(2))?.value
+        // The typing in the first app is not stored yet, whatever the answer was.
+        await routed.recorder.drain()
+        #expect(try await routed.library.events(from: .distantPast, to: .distantFuture).isEmpty)
+        routed.keyboard.withLock { $0 = Self.element(of: "com.example.launcher") }
+        await type("1111 1111", into: routed.input, from: 2.1)
         let values = try await routed.values()
-        #expect(values.allSatisfy { $0["keys"] as? String == "⌘C" })
-        #expect(values.map { $0["bundleID"] as? String } == ["com.example.editor", "com.example.launcher", nil, "com.example.editor", "com.example.editor", nil])
-        #expect(!values.contains { $0["bundleID"] as? String == Bundle.main.bundleIdentifier })
+        #expect(values.isEmpty)
+    }
+
+    /// A secret divided between the events of one run is in none of them: a card number
+    /// whose middle space went to an element of no known app is three events. The text of
+    /// the run, joined as it was typed, holds the secret, so nothing of the run is stored.
+    /// A run of several events without a secret is stored, each event under its app.
+    @Test(.timeLimit(.minutes(1))) func aSecretDividedBetweenTheEventsOfARunIsNotStored() async throws {
+        let routed = try await makeRouted()
+        func type(_ parts: [String], from offset: TimeInterval) async {
+            for (index, part) in parts.enumerated() {
+                routed.keyboard.withLock { $0 = Self.element(of: index == 1 ? nil : "com.example.editor") }
+                await self.type(part, into: routed.input, from: offset + Double(index))
+            }
+            await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(offset + 2.9))?.value
+        }
+        await type(["4111 1111", " ", "1111 1111"], from: 0)
+        await type(["ab", " ", "cd"], from: 10)
+        let values = try await routed.values().filter { $0["keys"] == nil }
+        #expect(values.map { $0["text"] as? String } == ["ab", " ", "cd"])
+        #expect(values.map { $0["bundleID"] as? String } == ["com.example.editor", nil, "com.example.editor"])
+    }
+
+    /// The events of a run are stored together or not at all: when the library cannot
+    /// store one of them, none of the others is stored.
+    @Test(.timeLimit(.minutes(1))) func theEventsOfARunAreStoredTogether() async throws {
+        let routed = try await makeRouted()
+        let database = try SQLiteDatabase.beside(routed.library)
+        try database.execute("CREATE TRIGGER stop BEFORE INSERT ON event WHEN NEW.value LIKE '%launcher%' BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+        await type("ab", into: routed.input)
+        routed.keyboard.withLock { $0 = Self.element(of: "com.example.launcher") }
+        await type("lm", into: routed.input, from: 1)
+        await routed.input.endTyping().value
+        await routed.recorder.drain()
+        #expect(try await routed.library.events(from: .distantPast, to: .distantFuture).isEmpty)
+    }
+
+    /// A pause of recording ends the run in which events were left out. What is typed
+    /// after recording is on again, also at once, is another run and is stored.
+    @Test(.timeLimit(.minutes(1))) func whatIsTypedAfterAPauseDoesNotGoOnFromEventsLeftOut() async throws {
+        let routed = try await makeRouted(holds: true)
+        var taken: [Task<Void, Never>] = []
+        for index in 0..<(InputEventRecorder.maximumWaitingCount + 4) {
+            if let task = await routed.input.receive(key("w"), at: start.addingTimeInterval(Double(index) * 0.001)) { taken.append(task) }
+        }
+        #expect(taken.count == InputEventRecorder.maximumWaitingCount)
+        for isPaused in [true, false] {
+            routed.recorder.configure(isPaused: isPaused, excludedBundleIDs: ["com.example.vault"])
+            routed.input.configure(routed.recorder.configuration)
+        }
+        for task in taken { await task.value }
+        let typed = await routed.input.receive(key("n"), at: start.addingTimeInterval(0.5))
+        routed.keys.give(routed.keys.count - 1)
+        await typed?.value
+        #expect(try await routed.values().compactMap { $0["text"] as? String } == ["n"])
+    }
+
+    /// A run ends at a key press and at a pause in typing, also a run of which nothing is
+    /// stored: what is typed after either is another run and is stored. A run that
+    /// nothing follows is written when the pause is over.
+    @Test(.timeLimit(.minutes(1))) func aRunOfTypingEndsAtAKeyPressAndAtAPause() async throws {
+        let routed = try await makeRouted()
+        func loseAKey(at offset: TimeInterval) async {
+            routed.keyboard.withLock { $0 = .unanswered }
+            await routed.input.receive(key("x"), at: start.addingTimeInterval(offset))?.value
+            routed.keyboard.withLock { $0 = Self.element(of: "com.example.editor") }
+        }
+        // In the run of the key that is not kept: not stored.
+        await loseAKey(at: 0)
+        await type("soon", into: routed.input, from: 0.1)
+        await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(1))?.value
+        await type("after a key press", into: routed.input, from: 1.1)
+        await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(3))?.value
+        // Less than the pause after a key that is not kept: the same run. The pause
+        // after it: another run.
+        await loseAKey(at: 4)
+        await type("too soon", into: routed.input, from: 6.5)
+        await type("after a pause", into: routed.input, from: 10.5)
+        // Nothing follows. The pause itself writes the run.
+        await routed.clock.advance(by: .seconds(3))
+        var stored: [String] = []
+        for _ in 0..<2000 where stored.count < 2 {
+            try await Task.sleep(for: .milliseconds(5))
+            await routed.recorder.drain()
+            stored = try await routed.library.events(from: .distantPast, to: .distantFuture).compactMap(text(of:))
+        }
+        #expect(stored == ["after a key press", "after a pause"])
+    }
+
+    /// A pause is counted between the times the keys were received, not the times their
+    /// answers came. The answer of a key that is not kept comes late, after a key typed
+    /// ten seconds later was received: the later key is of another run and is stored.
+    @Test(.timeLimit(.minutes(1))) func aPauseIsCountedBetweenTheTimesTheKeysWereReceived() async throws {
+        let routed = try await makeRouted(holds: true)
+        routed.keyboard.withLock { $0 = .unanswered }
+        let first = await routed.input.receive(key("a"), at: start)
+        routed.keyboard.withLock { $0 = Self.element(of: "com.example.editor") }
+        let second = await routed.input.receive(key("b"), at: start.addingTimeInterval(10))
+        routed.keys.give(1)
+        routed.keys.give(0)
+        await first?.value
+        await second?.value
+        #expect(try await routed.values().compactMap { $0["text"] as? String } == ["b"])
+    }
+
+    /// A run holds a limited number of typed keys, characters and deletions. A run with
+    /// more is not stored, no part of it: a run is written whole at its end or not at
+    /// all. The run after it is stored.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aRunOfMoreKeysThanItMayHoldIsNotStored(deletes: Bool) async throws {
+        let routed = try await makeRouted(maximumRunLength: 20)
+        func type(_ count: Int, from offset: TimeInterval) async {
+            for index in 0..<count {
+                // Deletions with nothing typed before them are held one by one too,
+                // under each app in turn.
+                if deletes { routed.keyboard.withLock { $0 = Self.element(of: index.isMultiple(of: 2) ? "com.example.editor" : "com.example.launcher") } }
+                await routed.input.receive(deletes ? key("\u{7F}", code: kVK_Delete) : key("a"), at: start.addingTimeInterval(offset + Double(index) * 0.01))?.value
+            }
+        }
+        // As many as a run may hold: stored.
+        await type(20, from: 0)
+        await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(1))?.value
+        // One more: nothing of the run is stored, before its end or at it.
+        await type(21, from: 2)
+        await routed.recorder.drain()
+        let stored = try await routed.library.events(from: .distantPast, to: .distantFuture).filter { $0.kind == InputEventRecorder.typedTextKind }.count
+        await type(5, from: 3)
+        await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(4))?.value
+        routed.keyboard.withLock { $0 = Self.element(of: "com.example.editor") }
+        await routed.input.receive(key("b"), at: start.addingTimeInterval(5))?.value
+        let values = try await routed.values().filter { $0["keys"] == nil }
+        #expect(values.count == stored + 1 && values.last?["text"] as? String == "b")
+        if deletes {
+            #expect(stored == 20 && values.dropLast().allSatisfy { $0["deletedBefore"] as? Int == 1 })
+        } else {
+            #expect(stored == 1 && values.first?["text"] as? String == String(repeating: "a", count: 20))
+        }
+    }
+
+    /// A key received just before a pause in typing is over can come to the queue after
+    /// the item that ends the run at the pause. The item carries the number of the key
+    /// whose turn set the timer, and each key has its number before anything else is done
+    /// for it; so the item leaves the run to a key received after its own. Here the first
+    /// thing asked for the second key, the app in front, takes long. Meanwhile the answer
+    /// of the first key comes, the first key is handled and its timer set, and the pause
+    /// is over. The second key has no answer, so nothing of the run is stored, not the
+    /// first key either.
+    @Test(.timeLimit(.minutes(1))) func aKeyReceivedBeforeAPauseIsOverBelongsToTheRun() async throws {
+        let directory = TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let recorder = ActivityRecorder(library: library, sources: [], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1"), clock: TestClock()) { false }
+        recorder.start()
+        await recorder.drain()
+        let clock = TestClock()
+        let isSecond = Mutex(false)
+        let first = Held<Keyboard>()
+        let context = InputContext(
+            frontBundleID: {
+                if isSecond.withLock({ $0 }) {
+                    // The first key's answer comes; its turn sets the timer of the pause.
+                    first.give(0)
+                    Thread.sleep(forTimeInterval: 0.3)
+                    // The pause ends, and its item has the time to be handled.
+                    clock.advance(to: clock.now.advanced(by: .seconds(3)))
+                    Thread.sleep(forTimeInterval: 0.3)
+                }
+                return "com.example.editor"
+            },
+            isSecureInputOn: { false }, excludedProcesses: { _ in [] },
+            keyboard: { _ in isSecond.withLock { $0 } ? Pending(.unanswered) : first.pending(Self.element(of: "com.example.editor")) },
+            element: { _, _ in Pending(.answered(.value(nil))) }
+        )
+        let input = InputEventRecorder(log: recorder, context: context, clock: clock)
+        let one = await input.receive(key("a"), at: start)
+        isSecond.withLock { $0 = true }
+        let two = await input.receive(key("b"), at: start.addingTimeInterval(2.99))
+        await one?.value
+        await two?.value
+        await recorder.drain()
+        #expect(try await library.events(from: .distantPast, to: .distantFuture).isEmpty)
+        await input.endTyping().value
+        await recorder.drain()
+        #expect(try await library.events(from: .distantPast, to: .distantFuture).isEmpty)
+    }
+
+    /// An answer that comes later than the limit after its event is none: it would tell
+    /// who has the keyboard, or what is at the place, some time after the event. A press
+    /// is then of no known app, and a typed key is not kept. An answer within the limit counts.
+    @Test(.timeLimit(.minutes(1))) func anAnswerThatComesLateIsNone() async throws {
+        let routed = try await makeRouted(holds: true)
+        let press = await routed.input.receive(.mouseDown(button: .left, location: .zero, clickCount: 1, modifiers: []), at: start)
+        await routed.clock.advance(by: InputEventRecorder.answerLimit)
+        // The limit's own task gives "no answer" in a turn of its own: the handler ends by it.
+        await press?.value
+        routed.presses.give(0)
+        let late = await routed.input.receive(key("a"), at: start.addingTimeInterval(1))
+        await routed.clock.advance(by: InputEventRecorder.answerLimit)
+        await late?.value
+        routed.keys.give(0)
+        let shortcut = await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(2))
+        routed.keys.give(1)
+        await shortcut?.value
+        let soon = await routed.input.receive(key("b"), at: start.addingTimeInterval(3))
+        routed.keys.give(2)
+        await soon?.value
+        let values = try await routed.values()
+        #expect(values.map { ($0["text"] ?? $0["keys"] ?? $0["button"]) as? String } == ["left", "⌘C", "b"])
+        #expect(values.map { $0["bundleID"] as? String } == [nil, "com.example.editor", "com.example.editor"])
+    }
+
+    /// A press without an answer, here one whose question is given up at a pause of
+    /// recording, follows the rule of a key press without an answer: it is recorded with
+    /// no app and without what was under it, never as the press of the app in front; and
+    /// not at all when the app in front was an excluded one.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aPressWithoutAnAnswerIsOfNoApp(isFrontExcluded: Bool) async throws {
+        let routed = try await makeRouted(front: isFrontExcluded ? "com.example.vault" : "com.example.editor", holds: true)
+        let press = await routed.input.receive(.mouseDown(button: .left, location: .zero, clickCount: 1, modifiers: []), at: start)
+        for isPaused in [true, false] {
+            routed.recorder.configure(isPaused: isPaused, excludedBundleIDs: ["com.example.vault"])
+            routed.input.configure(routed.recorder.configuration)
+        }
+        await press?.value
+        // The answer that comes after says an excluded app's element was there.
+        routed.presses.give(0)
+        let values = try await routed.values()
+        #expect(values.count == (isFrontExcluded ? 0 : 1))
+        #expect(values.allSatisfy { $0["button"] as? String == "left" && $0["bundleID"] == nil && $0["target"] == nil })
+    }
+
+    /// Events left out because too many waited take nothing from the typing when no
+    /// typed key is among them: presses and releases left out do not make a run not whole.
+    @Test(.timeLimit(.minutes(1))) func eventsLeftOutThatAreNoTypedKeysLeaveTheTypingWhole() async throws {
+        let routed = try await makeRouted(holds: true)
+        var taken = [try #require(await routed.input.receive(key("a"), at: start))]
+        for index in 1..<(InputEventRecorder.maximumWaitingCount + 5) {
+            if let task = await routed.input.receive(.mouseUp(button: .left, location: .zero), at: start.addingTimeInterval(Double(index) * 0.001)) { taken.append(task) }
+        }
+        #expect(taken.count == InputEventRecorder.maximumWaitingCount)
+        routed.keys.give(0)
+        for task in taken { await task.value }
+        let second = await routed.input.receive(key("b"), at: start.addingTimeInterval(1))
+        routed.keys.give(1)
+        await second?.value
+        #expect(try await routed.values().compactMap { $0["text"] as? String } == ["ab"])
+    }
+
+    /// A handler that waits for an answer when recording is paused stops waiting, and the
+    /// events behind it are not held up until the answer comes or its time is over. Its
+    /// event is handled as one without an answer: a typed key is not kept, and a press,
+    /// which was made while recording was on, is recorded without what was under it.
+    @Test(.timeLimit(.minutes(1))) func aKeyThatIsNoLongerRecordedDoesNotWaitForItsAnswer() async throws {
+        let routed = try await makeRouted(holds: true)
+        let typed = try #require(await routed.input.receive(key("a"), at: start))
+        let pressed = try #require(await routed.input.receive(.mouseDown(button: .left, location: .zero, clickCount: 1, modifiers: []), at: start.addingTimeInterval(1)))
+        #expect(routed.keys.count == 1 && routed.presses.count == 1)
+        routed.recorder.configure(isPaused: true, excludedBundleIDs: ["com.example.vault"])
+        routed.input.configure(routed.recorder.configuration)
+        // No answer is given: the handlers end all the same.
+        await typed.value
+        await pressed.value
+        routed.recorder.configure(isPaused: false, excludedBundleIDs: ["com.example.vault"])
+        routed.input.configure(routed.recorder.configuration)
+        // An answer that comes late changes nothing.
+        routed.keys.give(0)
+        routed.presses.give(0)
+        let later = await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(2))
+        routed.keys.give(1)
+        await later?.value
+        #expect(try await routed.values().map { ($0["text"] ?? $0["keys"] ?? $0["button"]) as? String } == ["left", "⌘C"])
     }
 
     /// The question about the keyboard is put when a key is received, not when its turn
-    /// comes. A press before it whose answer is slow holds the key back; meanwhile the
-    /// panel that was typed in goes away and the app under it has the keyboard. The keys
-    /// are the panel's all the same, and the records keep the order of the events.
+    /// comes, and each answer is joined to its own key, in whatever order the answers
+    /// come. A press whose answer is slow holds the keys behind it; meanwhile an excluded
+    /// app's panel and then a launcher's have the keyboard, and at last the editor under
+    /// them. The answers come last first. The keys are the panels' all the same, and the
+    /// records keep the order of the events.
     @Test(.timeLimit(.minutes(1))) func aKeyIsAskedAboutWhenItIsReceived() async throws {
-        let held = TestSuspension()
-        let routed = try await makeRouted(element: {
-            await held.suspendOnce()
-            return .value(nil)
-        })
-        let press = try #require(await routed.input.receive(.mouseDown(button: .left, location: .zero, clickCount: 1, modifiers: []), at: start))
-        try await held.waitForArrival(during: press)
+        let routed = try await makeRouted(holds: true)
+        var tasks = [await routed.input.receive(.mouseDown(button: .left, location: .zero, clickCount: 1, modifiers: []), at: start)]
         routed.keyboard.withLock { $0 = Self.element(of: "com.example.vault") }
-        let secret = await routed.input.receive(key("s"), at: start.addingTimeInterval(1))
-        let hidden = await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(2))
+        tasks.append(await routed.input.receive(key("s"), at: start.addingTimeInterval(1)))
+        tasks.append(await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(2)))
         routed.keyboard.withLock { $0 = Self.element(of: "com.example.launcher") }
-        // The questions of the keys so far were put, though the press still waits.
-        var questions = routed.asked.makeAsyncIterator()
-        for _ in 0..<2 { await questions.next() }
-        let typed = await routed.input.receive(key("l"), at: start.addingTimeInterval(3))
-        let pressed = await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(4))
-        for _ in 0..<2 { await questions.next() }
-        // The panel is gone; the editor under it has the keyboard when the keys are handled.
+        tasks.append(await routed.input.receive(key("l"), at: start.addingTimeInterval(3)))
+        tasks.append(await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(4)))
+        // Every question was put in the turn that received its event, while the press waits.
+        #expect(routed.presses.count == 1 && routed.keys.count == 4)
+        // The panels are gone; the editor under them has the keyboard when the keys are handled.
         routed.keyboard.withLock { $0 = Self.element(of: "com.example.editor") }
-        held.release()
-        for task in [press, secret, hidden, typed, pressed] { await task?.value }
+        for index in (0..<4).reversed() { routed.keys.give(index) }
+        routed.presses.give(0)
+        for task in tasks { await task?.value }
         let values = try await routed.values()
         #expect(values.map { ($0["text"] ?? $0["keys"] ?? $0["button"]) as? String } == ["left", "l", "⌘C"])
         #expect(values.map { $0["bundleID"] as? String } == ["com.example.editor", "com.example.launcher", "com.example.launcher"])
@@ -224,8 +553,8 @@ import Testing
     }
 
     /// The system's secure input is looked at for each key. When it comes on in the
-    /// middle of typing, what was typed before is written and what follows is not kept;
-    /// no question is put about a key typed while it is on.
+    /// middle of typing, nothing of that run of typing is stored, and no question is put
+    /// about a key typed while it is on. The run after it is stored.
     @Test(.timeLimit(.minutes(1))) func nothingTypedIsKeptOnceSecureInputComesOn() async throws {
         let isOn = Mutex(false)
         let asked = Mutex(0)
@@ -233,44 +562,66 @@ import Testing
             asked.withLock { $0 += 1 }
             return .answered(.value(KeyboardTarget()))
         })
-        await type("user", into: log.input)
+        let before = Self.sentence + "user"
+        let middle = Double(before.count) * 0.1
+        await type(before, into: log.input)
         isOn.withLock { $0 = true }
-        await type("hunter2", into: log.input, from: 1)
+        await type("hunter2", into: log.input, from: middle)
         isOn.withLock { $0 = false }
-        await type("after", into: log.input, from: 2)
+        await type("after", into: log.input, from: middle + 1)
+        await log.input.receive(Self.shortcut, at: start.addingTimeInterval(middle + 2))?.value
+        await type("later", into: log.input, from: middle + 3)
         await log.input.endTyping().value
-        #expect(try await log.events().compactMap(text(of:)) == ["user", "after"])
+        #expect(try await log.events().compactMap(text(of:)) == ["later"])
         // Each key that may be kept is asked about; a key typed while secure input is on is not.
-        #expect(asked.withLock { $0 } == 9)
+        #expect(asked.withLock { $0 } == before.count + 5 + 1 + 5)
     }
 
     /// The events that wait behind a question without an answer are limited: those over
-    /// the limit are left out, and events are taken again once fewer wait. The typing ends
-    /// at the gap, though nothing else ends it, and so does the press: a release after the
-    /// gap is not joined to a press before it.
+    /// the limit are left out, and events are taken again once fewer wait. Typed keys may
+    /// be among those left out, so nothing of the run of typing is stored, neither what
+    /// was typed before them nor what is typed after them until the run ends. The press
+    /// ends there too: a release after it is not joined to a press before it.
     @Test(.timeLimit(.minutes(1))) func theEventsThatWaitAreLimited() async throws {
-        let held = TestSuspension()
-        let routed = try await makeRouted(element: {
-            await held.suspendOnce()
-            return .value(nil)
-        })
+        let routed = try await makeRouted(holds: true)
         // The first press waits for its answer, and what comes behind it waits for the press.
-        let first = try #require(await routed.input.receive(.mouseDown(button: .right, location: .zero, clickCount: 1, modifiers: []), at: start))
-        try await held.waitForArrival(during: first)
-        var taken = [first]
+        var taken = [try #require(await routed.input.receive(.mouseDown(button: .right, location: .zero, clickCount: 1, modifiers: []), at: start))]
         // A press of the other button stays held: nothing releases it before the gap.
         taken.append(try #require(await routed.input.receive(.mouseDown(button: .left, location: .zero, clickCount: 1, modifiers: []), at: start)))
-        for index in 2..<(InputEventRecorder.maximumWaitingCount + 50) {
-            if let task = await routed.input.receive(key("b"), at: start.addingTimeInterval(Double(index) * 0.001)) { taken.append(task) }
+        let typed = String(repeating: "word ", count: 80)
+        // The keys left out go on for a second after the first of them.
+        for (index, character) in typed.enumerated() {
+            let offset = index < 300 ? Double(index) * 0.001 : 0.3 + Double(index - 300) * 0.007
+            if let task = await routed.input.receive(key(String(character)), at: start.addingTimeInterval(offset)) { taken.append(task) }
         }
         #expect(taken.count == InputEventRecorder.maximumWaitingCount)
-        held.release()
+        // A key over the limit is asked nothing about.
+        #expect(routed.keys.count == InputEventRecorder.maximumWaitingCount - 2)
+        for index in 0..<2 { routed.presses.give(index) }
+        for index in 0..<routed.keys.count { routed.keys.give(index) }
         for task in taken { await task.value }
-        // Nothing ends the typing between the keys before the gap and those after it.
-        await type("after", into: routed.input, from: 10)
+        // Nothing ends the typing between the keys before those left out and the keys
+        // after them: they are one run. The pause is counted from the last key left
+        // out: the keys after them come more than 3 s after the first one left out and
+        // less than 3 s after the last.
+        let after = Self.sentence + "after"
+        for (index, character) in after.enumerated() {
+            let task = await routed.input.receive(key(String(character)), at: start.addingTimeInterval(3.4 + Double(index) * 0.001))
+            routed.keys.give(routed.keys.count - 1)
+            await task?.value
+        }
         await routed.input.receive(.mouseUp(button: .left, location: CGPoint(x: 500, y: 500)), at: start.addingTimeInterval(20))?.value
+        // A key press ends the run, and what is typed after it is stored.
+        let press = await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(21))
+        routed.keys.give(routed.keys.count - 1)
+        await press?.value
+        for (index, character) in "later".enumerated() {
+            let task = await routed.input.receive(key(String(character)), at: start.addingTimeInterval(22 + Double(index) * 0.001))
+            routed.keys.give(routed.keys.count - 1)
+            await task?.value
+        }
         let values = try await routed.values()
-        #expect(values.compactMap { $0["text"] as? String } == [String(repeating: "b", count: InputEventRecorder.maximumWaitingCount - 2), "after"])
+        #expect(values.compactMap { $0["text"] as? String } == ["later"])
         #expect(!values.contains { $0["toX"] != nil })
     }
 
@@ -283,9 +634,7 @@ import Testing
         recorder.start()
         await recorder.drain()
         let front = Mutex("com.example.first")
-        let context = InputContext(
-            frontBundleID: { front.withLock { $0 } }, isSecureInputOn: { false }, keyboard: { _ in .answered(.value(KeyboardTarget())) }, element: { _, _ in .value(nil) }
-        )
+        let context = InputContext.answering(frontBundleID: { front.withLock { $0 } })
         let input = InputEventRecorder(log: recorder, context: context, clock: TestClock())
         let press = try #require(input.receive(.mouseDown(button: .left, location: .zero, clickCount: 1, modifiers: []), at: start))
         let copy = try #require(input.receive(.clipboard(types: ["public.utf8-plain-text"], text: "copied", files: []), at: start.addingTimeInterval(1)))
@@ -308,9 +657,9 @@ import Testing
         recorder.start()
         await recorder.drain()
         recorder.configure(isPaused: false, excludedBundleIDs: ["com.example.vault"])
-        let given = Mutex<[ExcludedApps]>([])
-        let context = InputContext(
-            frontBundleID: { "com.example.editor" }, isSecureInputOn: { false }, keyboard: { _ in .answered(.value(KeyboardTarget())) },
+        let given = Mutex<[[pid_t]]>([])
+        let context = InputContext.answering(
+            frontBundleID: { "com.example.editor" },
             element: { point, excluded in
                 given.withLock { $0.append(excluded) }
                 return point == .zero ? .excluded : .value(nil)
@@ -324,7 +673,19 @@ import Testing
         await input.receive(.mouseDown(button: .left, location: CGPoint(x: 5, y: 5), clickCount: 1, modifiers: []), at: start.addingTimeInterval(1))?.value
         await recorder.drain()
         #expect(try await library.events(from: .distantPast, to: .distantFuture).count == 1)
-        #expect(given.withLock { $0 }.allSatisfy { $0.isExcluded("com.example.vault") } && given.withLock { $0.count } == 2)
+        #expect(given.withLock { $0 } == [[InputContext.testExcludedProcess], [InputContext.testExcludedProcess]])
+    }
+
+    /// A press on an element that was found, and whose process names no app, is stored
+    /// with no app, as a key is: the app in front is not written as its app. Only when
+    /// nothing was found at the place is the press of the app in front.
+    @Test(.timeLimit(.minutes(1))) func aPressOnAnElementOfNoKnownAppIsStoredWithNoApp() async throws {
+        let log = try await makeLog(element: { $0 == .zero ? InputElement(role: "AXButton", subrole: nil, title: "Allow", identifier: nil, bundleID: nil, applicationName: nil, window: nil) : nil })
+        await log.input.receive(.mouseDown(button: .left, location: .zero, clickCount: 1, modifiers: []), at: start)?.value
+        await log.input.receive(.mouseDown(button: .left, location: CGPoint(x: 9, y: 9), clickCount: 1, modifiers: []), at: start.addingTimeInterval(1))?.value
+        let values = try await log.events().map { try #require(JSONSerialization.jsonObject(with: Data($0.value.utf8)) as? [String: Any]) }
+        #expect(values.map { $0["bundleID"] as? String } == [nil, "com.example.editor"])
+        #expect((values.first?["target"] as? [String: Any])?["title"] as? String == "Allow")
     }
 
     @Test(.timeLimit(.minutes(1))) func typingIsOneEventWithDeletionsApplied() async throws {

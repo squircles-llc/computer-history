@@ -26,24 +26,9 @@ struct AccessibilityInspector<Elements: AccessibilityElements>: Sendable {
 
     /// - Parameter excluded: The processes of which nothing is read.
     func focus(readsSelection: Bool, excluding excluded: Set<pid_t> = []) -> AccessibilityAnswer {
-        let found: Elements.Element
-        switch elements.focusedElement() {
-        case .value(let element): found = element
-        case .none: return .focus(nil)
-        case .unknown: return .focusUnknown
-        }
-        let process = elements.process(of: found)
-        if let process, process == owner || excluded.contains(process) { return .excluded }
-        // The subrole tells a password field. A request for it that failed tells nothing.
-        let subrole: String?
-        switch elements.read(kAXSubroleAttribute, of: found) {
-        case .value(let text): subrole = text.isEmpty ? nil : String(text.prefix(Self.maximumLength))
-        case .none: subrole = nil
-        case .unknown: return .focusUnknown
-        }
-        var focus = AccessibilityFocus(process: process, subrole: subrole)
+        let (found, answers) = keyboard(excluding: [excluded])
         // What is selected in a password field is not read.
-        guard readsSelection, !focus.isPasswordField else { return .focus(focus) }
+        guard readsSelection, let found, case .focus(var focus?) = answers[0], !focus.isPasswordField else { return answers[0] }
         focus.role = elements.text(kAXRoleAttribute, of: found)
         if let selection = elements.text(kAXSelectedTextAttribute, of: found) {
             let start = TextCut.start(
@@ -53,6 +38,34 @@ struct AccessibilityInspector<Elements: AccessibilityElements>: Sendable {
             focus.isSelectionCut = start.isCut
         }
         return .focus(focus)
+    }
+
+    /// Who has the keyboard, read once and answered for each of the askers, which differ
+    /// in the processes of which nothing is read.
+    func keyboard(excluding askers: [Set<pid_t>]) -> [AccessibilityAnswer] {
+        keyboard(excluding: askers).answers
+    }
+
+    private func keyboard(excluding askers: [Set<pid_t>]) -> (element: Elements.Element?, answers: [AccessibilityAnswer]) {
+        func all(_ answer: AccessibilityAnswer) -> [AccessibilityAnswer] { Array(repeating: answer, count: askers.count) }
+        let found: Elements.Element
+        switch elements.focusedElement() {
+        case .value(let element): found = element
+        case .none: return (nil, all(.focus(nil)))
+        case .unknown: return (nil, all(.focusUnknown))
+        }
+        let process = elements.process(of: found)
+        let isExcluded = askers.map { excluded in process.map { $0 == owner || excluded.contains($0) } ?? false }
+        // Nothing more is read of an element that every asker leaves out.
+        guard isExcluded.contains(false) else { return (found, all(.excluded)) }
+        // The subrole tells a password field. A request for it that failed tells nothing.
+        let known: AccessibilityAnswer
+        switch elements.read(kAXSubroleAttribute, of: found) {
+        case .value(let text): known = .focus(AccessibilityFocus(process: process, subrole: text.isEmpty ? nil : String(text.prefix(Self.maximumLength))))
+        case .none: known = .focus(AccessibilityFocus(process: process, subrole: nil))
+        case .unknown: known = .focusUnknown
+        }
+        return (found, isExcluded.map { $0 ? .excluded : known })
     }
 
     private func text(_ attribute: String, of element: Elements.Element) -> String? {

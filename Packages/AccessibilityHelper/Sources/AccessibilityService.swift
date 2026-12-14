@@ -22,6 +22,15 @@ enum AccessibilityService {
     /// How many questions the process works on at a time: of those that read many elements
     /// (`AccessibilityQuestion.isLong`), and of the others. A question beyond that is
     /// answered at once as not taken, so that nothing waits unseen.
+    ///
+    /// The questions about who has the keyboard are not among them
+    /// (`AccessibilityQuestion.keyboardExclusion`). There is one for every key, and one
+    /// that is not taken is a key that is not recorded, so none is refused. A reading is
+    /// begun for a question as soon as it comes, whatever other readings are being made
+    /// and whatever answers are being written: an answer tells who had the keyboard when
+    /// its question came, not after an app was slow to answer the one before. Only the
+    /// questions that come before a reading that was begun for the first of them has
+    /// started share that reading. The app that asks limits how many wait.
     struct Limits: Sendable {
         var long = 2
         var short = 8
@@ -44,7 +53,10 @@ enum AccessibilityService {
         // The watch is kept for as long as questions are answered: a source that nothing
         // keeps is let go of, and never fires.
         withExtendedLifetime(watch) {
-            serve(input: STDIN_FILENO, output: STDOUT_FILENO, limits: Limits(), isAllowed: { AXIsProcessTrusted() }) { answer($0, inspector: inspector) }
+            serve(
+                input: STDIN_FILENO, output: STDOUT_FILENO, limits: Limits(), isAllowed: { AXIsProcessTrusted() },
+                keyboard: { inspector.keyboard(excluding: $0.map(Set.init)) }
+            ) { answer($0, inspector: inspector) }
         }
         exit(0)
     }
@@ -55,14 +67,19 @@ enum AccessibilityService {
     /// - Parameters:
     ///   - isAllowed: Whether the system lets the process use the Accessibility API now.
     ///     While it does not, every question is refused and nothing is asked of any app.
-    ///   - answer: Answers one question.
+    ///   - keyboard: Reads once who has the keyboard and answers each of the questions
+    ///     about it that wait together, which are given by the processes they name.
+    ///   - answer: Answers one question of any other kind.
     static func serve(
         input: Int32, output: Int32, limits: Limits, isAllowed: @escaping @Sendable () -> Bool,
+        keyboard: @escaping @Sendable ([[pid_t]]) -> [AccessibilityAnswer],
         answer: @escaping @Sendable (AccessibilityQuestion) -> AccessibilityAnswer
     ) {
         // Writing to an app that is gone ends the write, not the process by a signal.
         _ = fcntl(output, F_SETNOSIGPIPE, 1)
         let state = Mutex((isOpen: true, long: 0, short: 0))
+        // The questions about the keyboard for which a reading was begun and has not started.
+        let keys = Mutex([(number: UInt64, excluded: [pid_t])]())
         let writing = Mutex(())
         // What asks waits for the answer at this quality of service.
         let work = DispatchQueue(label: "AccessibilityService", qos: .userInitiated, attributes: .concurrent)
@@ -75,7 +92,25 @@ enum AccessibilityService {
             case .failed: state.withLock { $0.isOpen = false }
             }
         }
+        @Sendable func readKeyboard() {
+            let asked = keys.withLock { keys in
+                defer { keys = [] }
+                return keys
+            }
+            let answers = isAllowed() ? keyboard(asked.map(\.excluded)) : []
+            for (index, question) in asked.enumerated() {
+                write(AccessibilityChannel.Reply(number: question.number, outcome: index < answers.count ? .answer(answers[index]) : .refused))
+            }
+        }
         while let request = AccessibilityChannel.read(AccessibilityChannel.Request.self, from: input), state.withLock({ $0.isOpen }) {
+            if let excluded = request.question.keyboardExclusion {
+                let begins = keys.withLock { keys in
+                    keys.append((request.number, excluded))
+                    return keys.count == 1
+                }
+                if begins { work.async { readKeyboard() } }
+                continue
+            }
             let isLong = request.question.isLong
             let isTaken = state.withLock { state in
                 if isLong {

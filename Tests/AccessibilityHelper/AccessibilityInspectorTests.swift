@@ -75,6 +75,20 @@ struct AccessibilityInspectorTests {
         #expect(inspector().focus(readsSelection: true) == .focus(nil))
     }
 
+    /// One reading of who has the keyboard answers several askers, each for the processes
+    /// it reads nothing of. Nothing more is read of an element that all of them leave out.
+    @Test func oneReadingOfTheKeyboardAnswersEachAsker() {
+        let field = Element(process: 10, texts: [kAXSubroleAttribute: "AXSecureTextField"])
+        let asked = inspector(focused: field)
+        #expect(asked.keyboard(excluding: [[], [10], [11]]) == [
+            .focus(AccessibilityFocus(process: 10, subrole: "AXSecureTextField")), .excluded, .focus(AccessibilityFocus(process: 10, subrole: "AXSecureTextField")),
+        ])
+        #expect(asked.elements.reads.count.load(ordering: .relaxed) == 1)
+        #expect(asked.keyboard(excluding: [[10], [10, 11]]) == [.excluded, .excluded])
+        #expect(asked.elements.reads.count.load(ordering: .relaxed) == 1)
+        #expect(inspector().keyboard(excluding: [[], [10]]) == [.focus(nil), .focus(nil)])
+    }
+
     /// The selection of a password field and of the app itself never leaves its process.
     @Test func noSelectionIsReadOfTheAppItself() {
         let own = Element(process: Self.owner, texts: [kAXRoleAttribute: "AXTextArea", kAXSelectedTextAttribute: "chosen"])

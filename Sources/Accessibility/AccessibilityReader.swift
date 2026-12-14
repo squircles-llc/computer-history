@@ -145,10 +145,20 @@ nonisolated final class AccessibilityReader: Sendable {
     /// - Parameter excluded: The processes of the apps that are not recorded. The
     ///   accessibility process reads nothing of an element of one of them.
     func element(at point: CGPoint, excluding excluded: [pid_t] = []) async -> Asked<Excludable<AccessibilityElement?>> {
-        switch await answer(to: .element(x: point.x, y: point.y, excluded: excluded), within: Self.limit) {
-        case .element(let element): .answered(.value(element))
-        case .excluded: .answered(.excluded)
-        default: .unanswered
+        await askElement(at: point, excluding: excluded).value
+    }
+
+    /// The same, asked before this returns: the question's time counts from now, and the
+    /// answer is waited for later. It does not wait; it can be called on the main thread.
+    func askElement(at point: CGPoint, excluding excluded: [pid_t]) -> Pending<Asked<Excludable<AccessibilityElement?>>> {
+        Pending { give in
+            ask(.element(x: point.x, y: point.y, excluded: excluded), within: Self.limit) { answer in
+                switch answer {
+                case .element(let element): give(.answered(.value(element)))
+                case .excluded: give(.answered(.excluded))
+                default: give(.unanswered)
+                }
+            }
         }
     }
 
@@ -156,10 +166,19 @@ nonisolated final class AccessibilityReader: Sendable {
     /// process could not tell, because a request of its failed.
     /// - Parameter excluded: As for `element(at:excluding:)`.
     func focus(readsSelection: Bool, excluding excluded: [pid_t] = []) async -> Asked<Excludable<AccessibilityFocus?>> {
-        switch await answer(to: .focus(readsSelection: readsSelection, excluded: excluded), within: Self.limit) {
-        case .focus(let focus): .answered(.value(focus))
-        case .excluded: .answered(.excluded)
-        default: .unanswered
+        await askFocus(readsSelection: readsSelection, excluding: excluded).value
+    }
+
+    /// The same, asked before this returns, as `askElement(at:excluding:)` is.
+    func askFocus(readsSelection: Bool, excluding excluded: [pid_t]) -> Pending<Asked<Excludable<AccessibilityFocus?>>> {
+        Pending { give in
+            ask(.focus(readsSelection: readsSelection, excluded: excluded), within: Self.limit) { answer in
+                switch answer {
+                case .focus(let focus): give(.answered(.value(focus)))
+                case .excluded: give(.answered(.excluded))
+                default: give(.unanswered)
+                }
+            }
         }
     }
 

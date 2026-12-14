@@ -134,7 +134,9 @@ final class ActivityController {
         observesSystem = true
         let workspace = announcements.workspace
         let distributed = announcements.distributed
-        observe(workspace, NSWorkspace.willSleepNotification) { [session, recorder] _ in
+        observe(workspace, NSWorkspace.willSleepNotification) { [session, recorder, input] _ in
+            // What was typed is written before the Mac sleeps, not when it wakes.
+            input.endTyping()
             session.systemWillSleep(at: Date())
             recorder.refresh(announcing: [SessionStateSource.asleepKind])
         }
@@ -158,10 +160,12 @@ final class ActivityController {
         observe(announcements.application, NSApplication.didChangeScreenParametersNotification) { [recorder] _ in
             recorder.refresh(announcing: [SystemStateSource.displayKind])
         }
-        observe(workspace, NSWorkspace.didActivateApplicationNotification) { [recorder, input] _ in
+        // An app that comes to the front does not end the typing: each typed key is
+        // recorded under the app that had the keyboard at the key, and a run of typing is
+        // written only at its end, so that no part of it is stored before every key of it
+        // is known to be kept.
+        observe(workspace, NSWorkspace.didActivateApplicationNotification) { [recorder] _ in
             recorder.refresh(announcing: [SpanRecord.windowKind])
-            // What was typed belongs to the app it was typed in.
-            input.endTyping()
         }
         observe(workspace, NSWorkspace.didLaunchApplicationNotification) { [recorder] notification in
             Self.record(Self.applicationLaunchedKind, from: notification, with: recorder)
@@ -206,8 +210,8 @@ final class ActivityController {
         recorder.soundChanged(to: status)
     }
 
-    /// A handler can submit an event after awaiting its context. Finish the burst and
-    /// all earlier handlers first, then wait for the writes they submitted.
+    /// A handler can submit an event after awaiting its context. End the run of typing
+    /// behind all earlier handlers first, then wait for the writes they submitted.
     func settle() async {
         await input.endTyping().value
         await recorder.drain()

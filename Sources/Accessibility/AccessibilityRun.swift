@@ -37,8 +37,10 @@ nonisolated final class AccessibilityRun: Sendable {
 
     typealias Handler = @Sendable (AccessibilityOutcome?) -> Void
 
-    /// As many questions wait for an answer at a time; one more is answered with nothing at once.
-    static let maximumWaiting = 64
+    /// As many questions wait for an answer at a time; one more is answered with nothing at
+    /// once. Every key and press that waits to be recorded has a question of its own
+    /// (`InputEventRecorder.maximumWaitingCount`); the rest is for what else is read.
+    static let maximumWaiting = InputEventRecorder.maximumWaitingCount + 64
     /// How long the process may take to start. A question whose own time is over sooner is
     /// answered with nothing and leaves the run to its start.
     static let startLimit = DispatchTimeInterval.seconds(2)

@@ -7,10 +7,14 @@ import Synchronization
 /// was under the pointer, key presses that are commands, what was typed, and what was
 /// copied.
 ///
-/// Typed characters are gathered and written as one event when typing stops for a few
-/// seconds or the user does something else. Nothing is gathered while the system's
-/// secure input is on or a password field has the keyboard, and text that looks like a
-/// secret is replaced before it is stored.
+/// Typed characters are gathered and written when typing stops for a few seconds or the
+/// user does something else: a run of typing, one event for each app it was typed in.
+/// One function ends a run and writes it (`endRun`), and everything that ends typing
+/// comes to it in the order of the events. Nothing of a run is written when one of its
+/// keys is not kept, because the system's secure input was on, a password field or an
+/// excluded app had the keyboard, or nothing told who had it: what was typed around such
+/// a key is not whole, and a part of a secret is not known as one. A run is written whole
+/// at its end or not at all. Text that looks like a secret is replaced before it is stored.
 actor InputEventRecorder {
     static let clickKind = "click"
     static let dragKind = "drag"
@@ -20,18 +24,35 @@ actor InputEventRecorder {
 
     /// Typing that stops for this long is written.
     private let typingPause: Duration
+    /// As many typed keys, characters and deletions, are held of a run at most. A run with
+    /// more is not stored: what is held of typing that never pauses does not grow without
+    /// end, and a run is never written in parts. It is a bound on memory, not a tuned
+    /// value: at five keys a second it is over half an hour of typing with no pause of
+    /// 3 s, no Return and no click.
+    static let maximumRunLength = 10_000
+    private let maximumRunLength: Int
+    /// How often the log says how much typing was not kept.
+    private static let countInterval = Duration.seconds(3600)
     private let clock: any Clock<Duration>
     /// A timeout, app activation or change of preferences cannot interrupt a handler
     /// while it waits for the app in front.
     private let work = OrderedTasks(priority: .userInitiated)
-    /// How many events wait to be handled, and whether the last one received was left out
-    /// because too many waited.
-    private let waiting = Mutex<(count: Int, isOver: Bool)>((0, false))
+    private let waiting = Mutex(Waiting())
     /// How many events may wait. An app that answers slowly about each press holds the
     /// events behind it; what a person does in the seconds that a question may take is far
     /// less than this, so the limit is met only when the recorder cannot keep up, and
     /// what waits then, with its text, does not grow without end.
     static let maximumWaitingCount = 256
+    /// As long after an event may the answer to its question come. An answer tells what
+    /// holds when the app asked reads it, not when the event was received, and the later
+    /// it comes, the more can have changed: while the accessibility process starts or is
+    /// kept waiting, another app can come to the front, and its element would be given
+    /// as the one that had the keyboard at the key. The limit is that of one request of
+    /// the Accessibility API in the process (`AccessibilityMessaging.timeout`): an app
+    /// that answers at all answers within it. A question reaches the process in under
+    /// 0.1 ms and its answer comes back in under 0.2 ms (99th percentile, measured with a
+    /// process of the tests'), so the limit is over a thousand times the way there and back.
+    static let answerLimit = Duration.milliseconds(250)
     /// A press that moves at least this far before the release is a drag.
     private static let dragDistance: CGFloat = 8
     /// Copied text beyond this length is cut; the event says so.
@@ -94,10 +115,12 @@ actor InputEventRecorder {
         /// A key that does something: with Command or Control held, and Return, Tab and
         /// Escape. It is recorded and ends the typing before it.
         case command
-        /// What only ends the typing before it: a command key that repeats, an arrow or
-        /// function key, after which what is typed is elsewhere, and a character typed
-        /// while the system's secure input is on, which is a secret.
+        /// What only ends the typing before it: a command key that repeats, and an arrow
+        /// or function key, after which what is typed is elsewhere.
         case endsTyping
+        /// A character typed while the system's secure input is on. It is not kept, and
+        /// nothing of the run of typing it is in.
+        case secret
         /// A character, or Delete, which takes the last one away.
         case typed
         /// A key that neither types nor does something the record keeps.
@@ -112,7 +135,7 @@ actor InputEventRecorder {
         let scalar = characters.unicodeScalars.first
         if scalar.map({ (0xF700...0xF8FF).contains($0.value) }) == true { return .endsTyping }
         guard keyCode == UInt16(kVK_Delete) || scalar.map({ $0.value >= 0x20 && $0.value != 0x7F }) == true else { return .none }
-        return isSecureInputOn ? .endsTyping : .typed
+        return isSecureInputOn ? .secret : .typed
     }
 
     private struct Typing {
@@ -129,17 +152,82 @@ actor InputEventRecorder {
         let bundleID: String?
     }
 
+    /// What was typed from one end of typing to the next: a pause, a key that does
+    /// something, a press. It is written at its end, and only when every typed key of
+    /// it was kept.
+    private struct Run {
+        /// The bursts that ended inside the run, where the keyboard went to another app.
+        var bursts: [Typing] = []
+        /// Whether a typed key of the run was not kept. Nothing of the run is written then.
+        var isSpoiled = false
+        /// When the last typed key of the run was received, kept or not.
+        var last: Date?
+        /// How many typed keys of the run were kept, characters and deletions.
+        var length = 0
+    }
+
+    /// Why a typed key is not kept.
+    private enum Loss {
+        /// Nothing told who had the keyboard.
+        case unanswered
+        /// The system's secure input was on.
+        case secureInput
+        /// A password field or an excluded app had the keyboard.
+        case hidden
+    }
+
+    /// How much typing was not kept, for the log: numbers only, no text and no app.
+    private struct Counts {
+        var keys = 0, unanswered = 0, secureInput = 0, hidden = 0, tooLong = 0, divided = 0
+        var runs = 0, spoiledRuns = 0
+    }
+
+    /// A question that waits for its answer, and what gives it up.
+    private struct Question {
+        let source: RecordingSwitch?
+        let received: RecordingConfiguration
+        let abandon: @Sendable () -> Void
+    }
+
+    private struct Waiting {
+        /// How many events wait to be handled.
+        var count = 0
+        /// Whether the last event received was left out because too many waited.
+        var isOver = false
+        /// How many events were left out because too many waited, since the last count.
+        var leftOut = 0
+        /// The last typed key that was left out since an event was taken: when it was
+        /// received, and its number.
+        var lastTypedLeftOut: (date: Date, number: UInt64)?
+        /// How many typed keys were received, recorded or not: each has its number.
+        var typed: UInt64 = 0
+        var number: UInt64 = 0
+        /// The questions of the events that wait, by a number of their own.
+        var questions: [UInt64: Question] = [:]
+    }
+
     private let log: ActivityRecorder
     private let context: InputContext
     private var timeoutNumber = 0
+    /// The burst that is typed now, and the run it is in.
     private var typing: Typing?
+    private var run = Run()
+    /// The excluded apps of the choices last applied.
+    private var exclusions: Set<String>?
+    private var counts = Counts()
+    /// Waits to write the counts, from the first thing counted.
+    private var countTimer: Task<Void, Never>?
     private var typingTimeout: Task<Void, Never>?
     /// The button held, where it was pressed, and the app the press went to, which a drag
     /// belongs to.
     private var press: (button: InputEvent.MouseButton, location: CGPoint, bundleID: String?)?
 
     /// - Parameter context: What is asked about the Mac when the user does something.
-    init(log: ActivityRecorder, context: InputContext, clock: any Clock<Duration>, typingPause: Duration = .seconds(3)) {
+    init(
+        log: ActivityRecorder, context: InputContext, clock: any Clock<Duration>, typingPause: Duration = .seconds(3),
+        maximumRunLength: Int = InputEventRecorder.maximumRunLength
+    ) {
+        self.maximumRunLength = maximumRunLength
         self.clock = clock
         self.log = log
         self.context = context
@@ -153,6 +241,19 @@ actor InputEventRecorder {
     /// front is the one the event happened in.
     @discardableResult
     @MainActor func receive(_ event: InputEvent, at date: Date) -> Task<Void, Never>? {
+        // A typed key has its number before anything else is done for it, and before
+        // anything that can take long (the app in front, secure input, the questions):
+        // from here on the end of a pause knows of the key, which has not come to the
+        // queue yet (`restartPause`).
+        var typedNumber: UInt64?
+        if case .keyDown(let characters, _, let keyCode, _, let isRepeat) = event,
+           Self.role(characters: characters, keyCode: keyCode, isCommand: event.recordingSwitch == nil, isRepeat: isRepeat, isSecureInputOn: false) == .typed {
+            typedNumber = waiting.withLock { waiting in
+                waiting.typed += 1
+                return waiting.typed
+            }
+        }
+        let typed = typedNumber
         let received = log.configuration
         guard received.allows(event.recordingSwitch, since: received) else { return nil }
         // The app in front is taken now, not when the events before this one have been
@@ -167,69 +268,131 @@ actor InputEventRecorder {
         } else {
             .none
         }
-        // An event over the limit is left out. The typing and the press before it end
-        // where the gap is, so that no text is written as if nothing was typed in
-        // between, and no release is joined to a press it does not belong to.
-        let (isTaken, beginsGap) = waiting.withLock { waiting in
+        // An event over the limit is left out. Where it is left out, in the order of the
+        // events, the run of typing is one with a key that was not kept, so nothing of
+        // it is written, and the press ends, so no release is joined to a press it does
+        // not belong to.
+        let (isTaken, isFirstLeftOut, spoils, leftOutUntil) = waiting.withLock { waiting -> (Bool, Bool, Bool, (date: Date, number: UInt64)?) in
             guard waiting.count < Self.maximumWaitingCount else {
                 defer { waiting.isOver = true }
-                return (false, !waiting.isOver)
+                waiting.leftOut += 1
+                // Only a typed key that is left out makes the typing not whole.
+                let isFirstTyped = typed != nil && waiting.lastTypedLeftOut == nil
+                if let typed { waiting.lastTypedLeftOut = (date, typed) }
+                return (false, !waiting.isOver, isFirstTyped, nil)
             }
-            waiting = (waiting.count + 1, false)
-            return (true, false)
+            waiting.count += 1
+            // The first event taken after typed keys were left out carries the time of
+            // the last of them, in the order of the events.
+            defer { waiting.lastTypedLeftOut = nil }
+            waiting.isOver = false
+            return (true, false, false, waiting.lastTypedLeftOut)
         }
         guard isTaken else {
-            if beginsGap {
+            if isFirstLeftOut {
                 Self.logger.error("More than \(Self.maximumWaitingCount, privacy: .public) input events wait to be handled; events are left out until fewer wait.")
-                work.add { await self.endUnfinishedInput() }
+            }
+            if isFirstLeftOut || spoils {
+                let key = spoils ? typed.map { (date, $0) } : nil
+                work.add { await self.leaveOut(typed: key) }
             }
             return nil
         }
-        // What is asked about the event is asked now, before anything waits: the events
-        // before it can take long to handle, and by then another element has the
-        // keyboard and another window is at the place. The answer is joined to the event
-        // when its turn comes, so the records keep the order of the events. A question
-        // has its own time limit from now, so the events that wait do not add theirs up.
-        let keyboard: Task<Asked<Excludable<KeyboardTarget>>, Never>? = role.asksWhoHasTheKeyboard
-            ? Task.detached(priority: .userInitiated) { [context] in await context.keyboard(received.excludedApps) } : nil
-        let element: Task<Excludable<InputElement?>, Never>? = if case .mouseDown(_, let location, _, _) = event {
-            Task.detached(priority: .userInitiated) { [context] in await context.element(location, received.excludedApps) }
-        } else {
-            nil
+        // What is asked about the event is asked now, in this turn and before anything
+        // waits: the events before it can take long to handle, and by then another
+        // element has the keyboard and another window is at the place. The answer is
+        // joined to the event when its turn comes, so the records keep the order of the
+        // events. A question has its own time limit from now, so the events that wait
+        // do not add theirs up, and a question whose event is no longer recorded when
+        // its turn comes ends by that limit.
+        var keyboard: Pending<Asked<Excludable<KeyboardTarget>>>?
+        var element: Pending<Asked<Excludable<InputElement?>>>?
+        if role.asksWhoHasTheKeyboard {
+            keyboard = context.keyboard(context.excludedProcesses(received.excludedApps))
+        } else if case .mouseDown(_, let location, _, _) = event {
+            element = context.element(location, context.excludedProcesses(received.excludedApps))
+        }
+        let asked = (keyboard, element)
+        // An answer that comes later than `answerLimit` after the event is none: it would
+        // tell who has the keyboard, or what is at the place, some time after the event.
+        if keyboard?.isGiven == false || element?.isGiven == false {
+            Task { [clock] in
+                guard (try? await clock.sleep(for: Self.answerLimit)) != nil else { return }
+                asked.0?.give(.unanswered)
+                asked.1?.give(.unanswered)
+            }
+        }
+        // A handler that waits for an answer when its event is no longer recorded stops
+        // waiting: the question is given up (`configure`).
+        let number: UInt64? = keyboard == nil && element == nil ? nil : waiting.withLock { waiting in
+            waiting.number += 1
+            waiting.questions[waiting.number] = Question(source: event.recordingSwitch, received: received) {
+                asked.0?.give(.unanswered)
+                asked.1?.give(.unanswered)
+            }
+            return waiting.number
         }
         return work.add {
-            await self.handle(event, at: date, received: received, front: front, role: role, keyboard: keyboard, element: element)
-            self.waiting.withLock { $0.count -= 1 }
+            if let leftOutUntil { await self.leaveOut(typed: leftOutUntil) }
+            await self.handle(event, at: date, received: received, front: front, role: role, typed: typed, keyboard: asked.0, element: asked.1)
+            self.waiting.withLock { waiting in
+                waiting.count -= 1
+                if let number { waiting.questions[number] = nil }
+            }
         }
     }
 
-    /// What was begun and not finished ends where events were left out.
-    private func endUnfinishedInput() {
-        finishBurst()
+    /// Events were left out here: the release of the button held may be among them, so
+    /// the press ends. With a typed key among them, the run of typing is not whole: it is
+    /// called for the first typed key left out, and again with the last one before the
+    /// first event taken after them, so that the pause that ends the run is counted from
+    /// the last typed key left out. Other events left out take nothing from the typing.
+    private func leaveOut(typed: (date: Date, number: UInt64)?) {
         press = nil
+        guard let typed else { return }
+        beginTypedKey(at: typed.date, number: typed.number)
+        spoilRun()
+        startCountTimer()
     }
 
     private static let logger = Logger(subsystem: "Activity", category: "InputEventRecorder")
 
-    /// A change of exclusion ends a burst under its old app. A pause or a disabled
-    /// source discards unfinished input, including any pending timeout.
+    /// A pause, typed text turned off and a change of the excluded apps end the run, as an
+    /// item in the order of the events: it was typed under the choices before, so it is
+    /// written by the rule of every run, when every key of it was kept, and under those
+    /// choices. The events received before the change are handled to their end with the
+    /// answers that have come, and recorded under the choices they were received under:
+    /// none is skipped. Only the questions still without an answer, of the events that are
+    /// no longer recorded, are given up, so that their handlers do not wait for answers
+    /// through a pause; an answer that has come stays (`Pending.give`). A typed key whose
+    /// question was given up is a key without an answer, and nothing of its run is stored.
     nonisolated func configure(_ choices: RecordingConfiguration) {
+        let abandoned = waiting.withLock { waiting in
+            // A pause ends the run in which events were left out: what is typed after
+            // recording is on again does not go on from them.
+            if choices.isPaused {
+                waiting.isOver = false
+                waiting.lastTypedLeftOut = nil
+            }
+            return waiting.questions.values.filter { !choices.allows($0.source, since: $0.received) }
+        }
+        for question in abandoned { question.abandon() }
         work.add { await self.apply(choices) }
     }
 
     private func apply(_ choices: RecordingConfiguration) {
-        if choices.isPaused || choices.turnedOff.contains(.typedText) {
-            typing = nil
-            finishBurst()
-        } else if let typing, typing.received.excludedBundleIDs != choices.excludedBundleIDs {
-            finishBurst()
+        if choices.isPaused || choices.turnedOff.contains(.typedText) || choices.excludedBundleIDs != exclusions {
+            endRun()
         }
+        exclusions = choices.excludedBundleIDs
         if choices.isPaused || choices.excludedApps.isExcluded(press?.bundleID) { press = nil }
     }
 
+    /// Ends the run of typing, in the order of the events: before the Mac sleeps, before
+    /// the app quits, and before what was recorded is read or deleted as a whole.
     @discardableResult
     nonisolated func endTyping() -> Task<Void, Never> {
-        work.add { await self.finishBurst() }
+        work.add { await self.endRun() }
     }
 
     /// - Parameters:
@@ -240,22 +403,34 @@ actor InputEventRecorder {
     ///   - element: The answer to what was under a press when it was received.
     private func handle(
         _ event: InputEvent, at date: Date, received: RecordingConfiguration, front: String?, role: KeyRole,
-        keyboard: Task<Asked<Excludable<KeyboardTarget>>, Never>?, element: Task<Excludable<InputElement?>, Never>?
+        typed: UInt64?, keyboard: Pending<Asked<Excludable<KeyboardTarget>>>?, element: Pending<Asked<Excludable<InputElement?>>>?
     ) async {
-        let source = event.recordingSwitch
-        guard log.configuration.allows(source, since: received) else { return }
         switch event {
         case .mouseDown(let button, let location, let clickCount, let modifiers):
-            finishBurst()
+            endRun()
             // A press in an excluded app starts no drag either.
             press = nil
+            let bundleID: String?
+            let target: InputElement?
+            switch await element?.value ?? .unanswered {
             // Nothing is read of what an excluded app shows at the place, and its press is
             // not recorded.
-            guard case .value(let target) = await element?.value ?? .value(nil) else { return }
+            case .answered(.excluded): return
             // A click belongs to the app it lands in, which is not yet in front when the
-            // click brings it forward.
-            let bundleID = target?.bundleID ?? front
-            guard log.configuration.allows(source, since: received), !received.excludedApps.isExcluded(bundleID) else { return }
+            // click brings it forward. An element that was found and whose process names
+            // no app is of no known app, as a key is; only when nothing was found at the
+            // place is the click of the app in front.
+            case .answered(.value(let found)):
+                (bundleID, target) = (found.map(\.bundleID) ?? front, found)
+                guard !received.excludedApps.isExcluded(bundleID) else { return }
+            // Nothing tells what the press was on: no answer came in time, or the question
+            // was given up at a pause. As a key press without an answer, it is recorded
+            // with no app and without what was under it, never as the app in front's,
+            // which it may not be; and not at all when the app in front is excluded.
+            case .unanswered:
+                guard !received.excludedApps.isExcluded(front) else { return }
+                (bundleID, target) = (nil, nil)
+            }
             press = (button, location, bundleID)
             log.record(
                 event: Self.clickKind, identifier: nil,
@@ -279,11 +454,11 @@ actor InputEventRecorder {
         case .keyDown(let characters, let name, let keyCode, let modifiers, _):
             await keyDown(
                 role, characters: characters, name: name, keyCode: keyCode, modifiers: modifiers, front: front, keyboard: keyboard,
-                at: date, received: received
+                at: date, number: typed ?? 0, received: received
             )
         case .clipboard(let types, let text, let files):
             let bundleID = front
-            guard log.configuration.allows(source, since: received), !received.excludedApps.isExcluded(bundleID) else { return }
+            guard !received.excludedApps.isExcluded(bundleID) else { return }
             let redacted = text.map(SecretRedactor.redact)
             let isTruncated = (redacted?.count ?? 0) > Self.maximumClipboardLength
             log.record(
@@ -297,27 +472,132 @@ actor InputEventRecorder {
         }
     }
 
-    /// Writes what was typed so far, as when the app in front changes.
-    private func finishBurst() {
+    /// Ends the burst that is typed now; the run goes on. The burst is written with the run.
+    private func cutBurst() {
+        guard let typing else { return }
+        self.typing = nil
+        if !typing.text.isEmpty || typing.deletedBefore > 0 { run.bursts.append(typing) }
+    }
+
+    /// A typed key comes to its turn, kept or not. A pause in typing is counted between
+    /// the times the keys were received, not the times their answers came: a key received
+    /// after a pause begins another run, however late the answer of the key before it.
+    private func beginTypedKey(at date: Date, number: UInt64) {
+        if let last = run.last, Duration.seconds(date.timeIntervalSince(last)) >= typingPause { endRun() }
+        run.last = max(run.last ?? date, date)
+        restartPause(afterTyped: number)
+    }
+
+    /// A typed key of the run is not kept, and so nothing of the run.
+    private func lose(_ loss: Loss, at date: Date, number: UInt64) {
+        beginTypedKey(at: date, number: number)
+        counts.keys += 1
+        switch loss {
+        case .unanswered: counts.unanswered += 1
+        case .secureInput: counts.secureInput += 1
+        case .hidden: counts.hidden += 1
+        }
+        startCountTimer()
+        spoilRun()
+    }
+
+    /// Nothing of the run is written, neither what was typed before nor what is typed
+    /// after, until the run ends. What was typed around a key that is missing is not
+    /// whole, so a secret in it would not be known as one.
+    private func spoilRun() {
+        typing = nil
+        run.bursts = []
+        run.length = 0
+        run.isSpoiled = true
+    }
+
+    /// The one end of a run of typing, and the one place that writes typed text: one
+    /// event for each of the run's bursts, unless a typed key of it was not kept. It runs
+    /// in the order of the events, so every key before it has its answer.
+    private func endRun() {
         timeoutNumber += 1
         typingTimeout?.cancel()
         typingTimeout = nil
-        guard let typing else { return }
-        self.typing = nil
-        guard !typing.text.isEmpty || typing.deletedBefore > 0 else { return }
+        cutBurst()
+        let ended = run
+        run = Run()
+        guard ended.isSpoiled || !ended.bursts.isEmpty else { return }
+        counts.runs += 1
+        startCountTimer()
+        guard !ended.isSpoiled else {
+            counts.spoiledRuns += 1
+            return
+        }
+        let texts = ended.bursts.map { SecretRedactor.redact($0.text) }
+        // Each event is checked for secrets alone. A run of several events can hold a
+        // secret that none of them holds: one typed across a key that went to another
+        // app or to none. Then the text of the run, joined in the order it was typed,
+        // is not what the events give joined, and nothing of the run is stored.
+        guard texts.count == 1 || SecretRedactor.redact(ended.bursts.map(\.text).joined()) == texts.joined() else {
+            counts.spoiledRuns += 1
+            counts.divided += 1
+            return
+        }
+        // The run is given to the log as one change: all of its events are stored, or none.
         log.record(
-            event: Self.typedTextKind, identifier: nil,
-            value: TypedTextValue(
-                bundleID: typing.bundleID, text: SecretRedactor.redact(typing.text), deletedBefore: typing.deletedBefore > 0 ? typing.deletedBefore : nil,
-                duration: typing.last.timeIntervalSince(typing.start)
-            ),
-            bundleID: typing.bundleID, at: typing.start, under: typing.received
+            events: Self.typedTextKind,
+            zip(ended.bursts, texts).map { typing, text in
+                (
+                    TypedTextValue(
+                        bundleID: typing.bundleID, text: text, deletedBefore: typing.deletedBefore > 0 ? typing.deletedBefore : nil,
+                        duration: typing.last.timeIntervalSince(typing.start)
+                    ),
+                    typing.bundleID, typing.start, typing.received
+                )
+            }
         )
+    }
+
+    /// The run ends when nothing is typed for `typingPause` from now. The time of a key
+    /// that follows decides first (`beginTypedKey`); this writes a run that nothing
+    /// follows. It carries the number of the typed key whose turn set it, and ends the
+    /// run only when no typed key was received after that one: a key received meanwhile,
+    /// also one that is not in the queue yet when the pause's item is added, has its
+    /// number already, and its own turn decides by the times of the keys.
+    private func restartPause(afterTyped typed: UInt64) {
+        typingTimeout?.cancel()
+        timeoutNumber += 1
+        typingTimeout = Task { [weak self, clock, typingPause, timeoutNumber, work] in
+            do { try await clock.sleep(for: typingPause) } catch { return }
+            work.add { [weak self] in await self?.timeout(timeoutNumber, afterTyped: typed) }
+        }
+    }
+
+    /// Has the counts written `countInterval` after the first thing counted.
+    private func startCountTimer() {
+        guard countTimer == nil else { return }
+        countTimer = Task { [weak self, clock, work] in
+            do { try await clock.sleep(for: Self.countInterval) } catch { return }
+            work.add { [weak self] in await self?.writeCounts() }
+        }
+    }
+
+    /// Says in the log how much typing was not kept since the last line, and why: how
+    /// often the rule of the run costs typing on this Mac. No text and no app.
+    private func writeCounts() {
+        countTimer = nil
+        let leftOut = waiting.withLock { waiting in
+            defer { waiting.leftOut = 0 }
+            return waiting.leftOut
+        }
+        let counted = counts
+        counts = Counts()
+        Self.logger.notice("Typed keys handled in the last hour: \(counted.keys, privacy: .public). Not kept: \(counted.unanswered, privacy: .public) without an answer about who had the keyboard, \(counted.secureInput, privacy: .public) with secure input on, \(counted.hidden, privacy: .public) in a password field or an excluded app. Runs of typing: \(counted.runs, privacy: .public), not stored: \(counted.spoiledRuns, privacy: .public), of them \(counted.tooLong, privacy: .public) for more than \(self.maximumRunLength, privacy: .public) keys and \(counted.divided, privacy: .public) for a secret typed across two apps. Events left out because too many waited: \(leftOut, privacy: .public).")
     }
 
     /// Whose a key is, from the answer to which element had the keyboard when it was received.
     private enum KeyOwner {
         /// The app the key is recorded under; `nil` when the element's process names none.
+        /// Such a key is recorded, with no app, also when an excluded app is in front:
+        /// the element that has the keyboard was found and is of a process that is none
+        /// of the excluded apps' (the tool answers `excluded` for those), so the key is
+        /// not known to be an excluded app's, and only what is known to be one's is left
+        /// out. This is decided; see the notes of the reviews.
         case app(String?)
         /// An excluded app's, or this app's: nothing of the key is recorded.
         case excluded
@@ -344,22 +624,23 @@ actor InputEventRecorder {
 
     private func keyDown(
         _ role: KeyRole, characters: String, name: String, keyCode: UInt16, modifiers: [InputEvent.Modifier], front: String?,
-        keyboard: Task<Asked<Excludable<KeyboardTarget>>, Never>?, at date: Date, received: RecordingConfiguration
+        keyboard: Pending<Asked<Excludable<KeyboardTarget>>>?, at date: Date, number: UInt64, received: RecordingConfiguration
     ) async {
-        // Keys received with another app in front end the typing before them: what
-        // follows is typed there.
-        if let typing, typing.front != front { finishBurst() }
+        // Keys received with another app in front end the burst before them: what
+        // follows is typed there. The run goes on, and nothing of it is written before
+        // its end, when every key of it is known to be kept.
+        if let typing, typing.front != front { cutBurst() }
         switch role {
         case .none: return
         case .endsTyping:
-            finishBurst()
+            endRun()
+            return
+        case .secret:
+            lose(.secureInput, at: date, number: number)
             return
         case .command:
-            finishBurst()
+            endRun()
             let owner = Self.owner(of: await keyboard?.value ?? .unanswered, front: front, excluded: received.excludedApps)
-            // The answer can be long in coming. A key does not wait through a pause for
-            // recording to be on again.
-            guard log.configuration.allows(nil, since: received) else { return }
             let bundleID: String?
             switch owner {
             // A key that does something in a password field is not what is typed there.
@@ -386,18 +667,25 @@ actor InputEventRecorder {
         case .typed: break
         }
         let owner = Self.owner(of: await keyboard?.value ?? .unanswered, front: front, excluded: received.excludedApps)
-        // The answer can be long in coming. A key does not wait through a pause or
-        // through typed text being off for recording to be on again.
-        guard log.configuration.allows(.typedText, since: received) else { return }
-        // Every key has its own answer. What is kept ends at a key of an excluded app, at
-        // a key typed into a password field, and at a key without an answer, which may be
-        // either; the key itself is not kept.
+        // Every key has its own answer. A key of an excluded app, a key typed into a
+        // password field, and a key without an answer, which may be either, are not kept,
+        // and nothing of the run they are in.
         guard case .app(let bundleID) = owner else {
-            finishBurst()
-            return
+            if case .unknown = owner { return lose(.unanswered, at: date, number: number) }
+            return lose(.hidden, at: date, number: number)
+        }
+        beginTypedKey(at: date, number: number)
+        counts.keys += 1
+        startCountTimer()
+        guard !run.isSpoiled else { return }
+        // More than a run may hold: the run is not stored.
+        run.length += 1
+        guard run.length <= maximumRunLength else {
+            counts.tooLong += 1
+            return spoilRun()
         }
         // The keyboard went to another app without anything that ends typing.
-        if let typing, typing.bundleID != bundleID { finishBurst() }
+        if let typing, typing.bundleID != bundleID { cutBurst() }
         if typing == nil { typing = Typing(received: received, start: date, last: date, front: front, bundleID: bundleID) }
         if keyCode == UInt16(kVK_Delete) {
             if typing?.text.isEmpty == true { typing?.deletedBefore += 1 } else { typing?.text.removeLast() }
@@ -405,15 +693,9 @@ actor InputEventRecorder {
             typing?.text += characters
         }
         if let last = typing?.last { typing?.last = max(last, date) }
-        typingTimeout?.cancel()
-        timeoutNumber += 1
-        typingTimeout = Task { [weak self, clock, typingPause, timeoutNumber, work] in
-            do { try await clock.sleep(for: typingPause) } catch { return }
-            work.add { [weak self] in await self?.timeout(timeoutNumber) }
-        }
     }
 
-    private func timeout(_ number: Int) {
-        if number == timeoutNumber { finishBurst() }
+    private func timeout(_ number: Int, afterTyped typed: UInt64) {
+        if number == timeoutNumber, waiting.withLock({ $0.typed }) == typed { endRun() }
     }
 }

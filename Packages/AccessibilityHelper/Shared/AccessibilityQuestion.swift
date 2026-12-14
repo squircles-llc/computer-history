@@ -27,6 +27,14 @@ nonisolated enum AccessibilityQuestion: Codable, Sendable, Equatable {
     /// The notifications a process shows.
     case notifications(process: pid_t)
 
+    /// The processes named by a question about who has the keyboard and nothing more: one
+    /// for every key the user presses. `nil` for every other question. The accessibility
+    /// process answers the questions of this kind that wait together from one reading
+    /// (`AccessibilityService`), and refuses none of them for being busy.
+    var keyboardExclusion: [pid_t]? {
+        if case .focus(false, let excluded) = self { excluded } else { nil }
+    }
+
     /// Whether the answer takes the reading of many elements. The accessibility process
     /// works on few such questions at a time, and on them apart from the others, so that
     /// a question about the keyboard never waits for the reading of a window.

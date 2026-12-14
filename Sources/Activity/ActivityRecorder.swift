@@ -50,6 +50,8 @@ actor ActivityRecorder {
         /// according to the system; the others are found by asking.
         case refresh(announcedKinds: Set<String>, date: Date)
         case event(kind: String, identifier: String?, value: String, date: Date)
+        /// Events of one kind that are stored together or not at all.
+        case events(kind: String, [(value: String, date: Date)])
         case configure(RecordingConfiguration, date: Date)
         case sound(SoundCaptureStatus, date: Date)
         case stop(Date)
@@ -226,6 +228,20 @@ actor ActivityRecorder {
         send(.event(kind: kind, identifier: identifier, value: StateReading.encoded(value), date: date))
     }
 
+    /// Records events of one kind that belong together, as the parts of one run of
+    /// typing do: all of them are stored, in one change of the library, or none.
+    /// - Parameter events: Each with the app it is about, its moment, and the choices it
+    ///   was received under. When one of them is not to be stored, none is.
+    nonisolated func record<Value: Encodable>(
+        events kind: String, _ events: [(value: Value, bundleID: String?, date: Date, received: RecordingConfiguration)]
+    ) {
+        guard !events.isEmpty, events.allSatisfy({ event in
+            !event.received.isPaused && !(event.bundleID.map(event.received.excludedApps.isExcluded) ?? false)
+                && !event.received.turnedOff.contains(where: { $0.eventKind == kind })
+        }) else { return }
+        send(.events(kind: kind, events.map { (StateReading.encoded($0.value), $0.date) }))
+    }
+
     nonisolated var configuration: RecordingConfiguration { requested.withLock { $0 } }
 
     /// Applies the user's choices: while paused nothing is read and the stretch is marked
@@ -383,6 +399,14 @@ actor ActivityRecorder {
                 try await library.insert(EventRecord(
                     kind: kind, deviceID: deviceID, date: moment, identifier: identifier, value: value, source: Self.sourceName
                 ))
+                lastWritten[.kind(kind)] = moment
+            case .events(let kind, let events):
+                guard isRunning, let deviceID else { return }
+                var moment = lastWritten[.kind(kind)] ?? .distantPast
+                try await library.insert(events.map { event in
+                    moment = max(event.date, moment)
+                    return EventRecord(kind: kind, deviceID: deviceID, date: moment, identifier: nil, value: event.value, source: Self.sourceName)
+                })
                 lastWritten[.kind(kind)] = moment
             case .configure(let choices, let date):
                 if let startingAt {

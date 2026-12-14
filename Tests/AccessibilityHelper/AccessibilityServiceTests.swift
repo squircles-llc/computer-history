@@ -14,7 +14,11 @@ struct AccessibilityServiceTests {
         let output: Int32
         let returned = DispatchSemaphore(value: 0)
 
-        init(keepsOutput: Bool = false, limits: AccessibilityService.Limits = .init(), isAllowed: @escaping @Sendable () -> Bool = { true }, answer: @escaping @Sendable (AccessibilityQuestion) -> AccessibilityAnswer) {
+        init(
+            keepsOutput: Bool = false, limits: AccessibilityService.Limits = .init(), isAllowed: @escaping @Sendable () -> Bool = { true },
+            keyboard: @escaping @Sendable ([[pid_t]]) -> [AccessibilityAnswer] = { $0.map { _ in .focus(nil) } },
+            answer: @escaping @Sendable (AccessibilityQuestion) -> AccessibilityAnswer
+        ) {
             var toService: [Int32] = [0, 0], fromService: [Int32] = [0, 0]
             precondition(pipe(&toService) == 0 && pipe(&fromService) == 0)
             questions = toService[1]
@@ -22,7 +26,7 @@ struct AccessibilityServiceTests {
             output = fromService[1]
             let (input, output, done) = (toService[0], fromService[1], returned)
             startThread {
-                AccessibilityService.serve(input: input, output: output, limits: limits, isAllowed: isAllowed, answer: answer)
+                AccessibilityService.serve(input: input, output: output, limits: limits, isAllowed: isAllowed, keyboard: keyboard, answer: answer)
                 close(input)
                 if !keepsOutput { close(output) }
                 done.signal()
@@ -31,6 +35,13 @@ struct AccessibilityServiceTests {
 
         func ask(_ number: UInt64, _ question: AccessibilityQuestion) {
             #expect(AccessibilityChannel.write(AccessibilityChannel.Request(number: number, question: question), to: questions) == .sent)
+        }
+
+        /// The next answer, or `nil` when none comes within as many seconds.
+        func reply(within seconds: Int32) -> AccessibilityChannel.Reply? {
+            var waited = pollfd(fd: answers, events: Int16(POLLIN), revents: 0)
+            guard poll(&waited, 1, seconds * 1000) > 0 else { return nil }
+            return reply()
         }
 
         func reply() -> AccessibilityChannel.Reply? {
@@ -96,6 +107,56 @@ struct AccessibilityServiceTests {
         close(service.answers)
     }
 
+    /// A question about who has the keyboard is never refused for the work at hand: there
+    /// is one for every key, and one refused is a key that is not recorded. And a reading
+    /// is begun for it when it comes, also while an app keeps an earlier reading waiting:
+    /// its answer tells who had the keyboard then, not who has it once the earlier
+    /// reading has returned. Each question is answered for the processes it names.
+    @Test(.timeLimit(.minutes(1))) func aReadingOfTheKeyboardIsBegunWhenItsQuestionComes() {
+        let release = Gate()
+        let began = DispatchSemaphore(value: 0)
+        let readings = Atomic(0)
+        let focused = Atomic<pid_t>(10)
+        let service = Service(limits: .init(long: 1, short: 1), keyboard: { askers in
+            let process = focused.load(ordering: .relaxed)
+            // The first reading is of an app that is slow to answer.
+            if readings.add(1, ordering: .relaxed).newValue == 1 {
+                began.signal()
+                release.wait()
+            }
+            return askers.map { $0.contains(process) ? .excluded : .focus(AccessibilityFocus(process: process)) }
+        }) { _ in .permitted }
+        service.ask(1, .focus(readsSelection: false))
+        guard began.wait(timeout: .now() + 10) == .success else {
+            Issue.record("The question about the keyboard was not given to the reading of the keyboard.")
+            return
+        }
+        // A key typed in a panel while the first reading still waits: it is answered now,
+        // with the panel's process.
+        service.ask(2, .focus(readsSelection: false))
+        let second = service.reply(within: 10)
+        #expect(second?.number == 2 && second?.outcome == .answer(.focus(AccessibilityFocus(process: 10))))
+        // The panel goes away, and the keys of a paste follow: far more than the process
+        // works on at a time. Every other one names the process that has the keyboard
+        // now as one it reads nothing of.
+        focused.store(11, ordering: .relaxed)
+        for number in UInt64(3)...40 { service.ask(number, .focus(readsSelection: false, excluded: number.isMultiple(of: 2) ? [11] : [])) }
+        var answers: [UInt64: AccessibilityOutcome] = [:]
+        for _ in 3...40 {
+            guard let reply = service.reply(within: 10) else { break }
+            answers[reply.number] = reply.outcome
+        }
+        for number in UInt64(3)...40 {
+            #expect(answers[number] == .answer(number.isMultiple(of: 2) ? .excluded : .focus(AccessibilityFocus(process: 11))))
+        }
+        // The first reading returns at last, with what it read.
+        release.open()
+        let first = service.reply(within: 10)
+        #expect(first?.number == 1 && first?.outcome == .answer(.focus(AccessibilityFocus(process: 10))))
+        close(service.questions)
+        close(service.answers)
+    }
+
     /// The end of the questions ends the service at once, also while an app keeps one of
     /// its answers waiting: the app that asked is gone, and nobody reads the answer.
     @Test(.timeLimit(.minutes(1))) func theServiceEndsWithTheQuestionsWhileAnAnswerWaits() {
@@ -106,7 +167,7 @@ struct AccessibilityServiceTests {
             release.wait()
             return .permitted
         }
-        service.ask(1, .focus(readsSelection: false))
+        service.ask(1, .focus(readsSelection: true))
         began.wait()
         close(service.questions)
         #expect(service.returned.wait(timeout: .now() + 10) == .success)

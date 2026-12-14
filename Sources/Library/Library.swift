@@ -5586,6 +5586,19 @@ actor Library {
         }
     }
 
+    /// Stores events that belong together: all of them, or none.
+    func insert(_ events: [EventRecord]) throws {
+        try change(scope: .none) {
+            for event in events {
+                recordingChanged(from: event.date)
+                try database.run(
+                    "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES (?, ?, ?, ?, ?, ?)",
+                    event.kind, event.deviceID, event.date, event.identifier, event.value, event.source
+                )
+            }
+        }
+    }
+
     func insert(_ event: EventRecord) throws {
         try change(scope: .none) {
             recordingChanged(from: event.date)
