@@ -43,6 +43,10 @@ nonisolated final class WindowImages: Sendable {
 
     /// One queue for the calls, which wait for the window server.
     private static let queue = DispatchQueue(label: "Capture.WindowImages", qos: .utility)
+    /// The live picture's images are composed on one queue and their pixels made readable
+    /// on another, so that the next is composed while the last is prepared.
+    private static let liveQueue = DispatchQueue(label: "Capture.WindowImages.live", qos: .userInteractive)
+    private static let livePreparation = DispatchQueue(label: "Capture.WindowImages.livePreparation", qos: .userInteractive)
 
     /// The window server has no app identifier, and any app can choose the menu level or
     /// the same title, so the executable of the process tells which window is the system's
@@ -125,6 +129,41 @@ nonisolated final class WindowImages: Sendable {
         try await withCheckedThrowingContinuation { continuation in
             Self.queue.async {
                 continuation.resume(with: Result { try self.composedImage(of: bounds, while: isCurrent) })
+            }
+        }
+    }
+
+    /// An image for the live picture at "Now": the screen as it is, with every app's windows
+    /// and notifications, and only this app's own windows and the pointer's layer left out.
+    /// It is shown and never recorded, so nothing is identified, read or left out for it.
+    /// It waits for no recording image, and its pixels are readable when it returns, so that
+    /// showing it does not hold the main thread.
+    func liveImage(of bounds: CGRect, while isCurrent: @escaping @Sendable () -> Bool) async throws -> ScreenImage {
+        let ownProcessID = ownProcessID
+        return try await withCheckedThrowingContinuation { continuation in
+            Self.liveQueue.async {
+                let composed = Result { () throws -> CGImage in
+                    guard isCurrent() else { throw CancellationError() }
+                    guard let createImage = Self.createImage,
+                          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[CFString: Any]]
+                    else { throw ScreenContent.NoImage() }
+                    let pointerLayer = Int(CGWindowLevelForKey(.cursorWindow))
+                    let numbers = windows.compactMap { info -> CGWindowID? in
+                        guard let processID = info[kCGWindowOwnerPID] as? pid_t, let number = info[kCGWindowNumber] as? CGWindowID,
+                              processID != ownProcessID, (info[kCGWindowLayer] as? Int ?? 0) < pointerLayer
+                        else { return nil }
+                        return number
+                    }
+                    var list = numbers.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+                    let array = list.withUnsafeMutableBufferPointer { CFArrayCreate(nil, $0.baseAddress, $0.count, nil) }
+                    guard let array, let image = createImage(bounds, array, CGWindowImageOption.bestResolution.rawValue)?.takeRetainedValue() else {
+                        throw ScreenContent.NoImage()
+                    }
+                    return image
+                }
+                Self.livePreparation.async {
+                    continuation.resume(with: composed.flatMap { image in Result { try ScreenImage(image) } })
+                }
             }
         }
     }

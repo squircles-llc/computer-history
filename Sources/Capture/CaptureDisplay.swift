@@ -9,4 +9,8 @@ nonisolated struct CaptureDisplay: Sendable {
     let menuBarHeight: Int
     /// Takes one image of the display as it is now, in the display's own colors.
     let takeImage: @Sendable () async throws -> ScreenImage
+    /// Takes one image for the live picture at "Now": the screen as it is, excluded apps
+    /// included, apart from the queue of the recording's images. It is never recorded.
+    /// `nil` where the display has no live picture.
+    var takeLiveImage: (@Sendable () async throws -> ScreenImage)?
 }

@@ -31,7 +31,8 @@ nonisolated final class ScreenImage: ScreenPixels, Sendable {
     let bytesPerRow: Int
     /// The colors the pixel values are in: those of the display.
     var colorSpace: CGColorSpace? { image.colorSpace }
-    private let image: CGImage
+    /// The system's image. Its pixels are readable for as long as this object lives.
+    let image: CGImage
     /// Only read, to give the bytes back.
     private nonisolated(unsafe) let provider: CGDataProvider
     private nonisolated(unsafe) let bytes: UnsafeRawPointer

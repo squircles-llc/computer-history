@@ -225,6 +225,14 @@ final class CaptureController {
         await recorder.withNewestImage(of: displayID, body)
     }
 
+    /// The way to take images of a display for the live picture at "Now": only while the
+    /// screen is being recorded. The picture is the screen as it is, excluded apps included,
+    /// and is never recorded. A restart of capture ends it: each image it is asked for then fails.
+    func liveSource(of displayID: CGDirectDisplayID) async -> (@Sendable () async throws -> ScreenImage)? {
+        guard state == .capturing else { return nil }
+        return await recorder.liveSource(of: displayID)
+    }
+
     /// Makes the captured frames needed for a moment readable from disk. A scroll
     /// through older recordings does not wait on capture or cut short a newer movie.
     func sealForViewing(through date: Date = .distantFuture) async {

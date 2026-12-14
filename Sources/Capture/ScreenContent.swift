@@ -15,9 +15,11 @@ nonisolated enum ScreenContent {
             excludedApps: configuration.excludedApps, notifications: notifications, senders: senders
         )
         return await screens().map { screen in
-            CaptureDisplay(id: screen.id, scale: screen.scale, menuBarHeight: screen.menuBarHeight) {
+            CaptureDisplay(id: screen.id, scale: screen.scale, menuBarHeight: screen.menuBarHeight, takeImage: {
                 try await windowImages.image(of: CGDisplayBounds(screen.id), while: configuration.isCurrent)
-            }
+            }, takeLiveImage: {
+                try await windowImages.liveImage(of: CGDisplayBounds(screen.id), while: configuration.isCurrent)
+            })
         }
     }
 

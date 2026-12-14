@@ -78,6 +78,26 @@ final class TimelineViewController: NSViewController {
     private var isAdaptedToPresent = false
     /// The display the overlay covers.
     private var displayID: CGDirectDisplayID?
+    /// Drives the live picture at "Now" in Cinema Mode, while it runs.
+    private var liveLink: CADisplayLink?
+    /// Takes the live picture's images; capture gives it while the screen is recorded.
+    private var liveSource: (@Sendable () async throws -> ScreenImage)?
+    /// Counts the runs of the live picture, so that an image of an earlier run is not shown.
+    private var liveRun = 0
+    /// The images asked for and not yet answered: one being composed, one being prepared.
+    private var liveRequestsInFlight = 0
+    private var liveRequestNumber = 0
+    private var liveShownNumber = 0
+    /// Images in a row that could not be taken.
+    private var liveFailures = 0
+    private var isLiveShown = false
+    /// Whether Cinema Mode was switched off at "Now" and the live picture is on its way
+    /// back to the size of the desktop.
+    private var isLiveExiting = false
+    /// While the picture moves into the room or back out of it, it stays as it is, like a
+    /// recorded frame: a new picture of the whole display in every frame of the move
+    /// makes the move uneven.
+    private var liveHeldUntil = ContinuousClock.now
     /// The latest matching of the edge and controls to the present.
     private var presentAdaptation: Task<Void, Never>?
     private var edgeTone = BackdropTone()
@@ -344,7 +364,10 @@ final class TimelineViewController: NSViewController {
         // The notice at "Now" follows the recording switch and the state of capture.
         for (name, object) in [(Notification.Name.preferencesDidChange, services.preferences as AnyObject), (.captureStateDidChange, services.capture)] {
             recordingObservers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.updateRecordingNotice() }
+                MainActor.assumeIsolated {
+                    self?.updateRecordingNotice()
+                    self?.updateLive()
+                }
             })
         }
         recordingNotice.onAction = { [weak self] in self?.act(on: $0) }
@@ -517,6 +540,8 @@ final class TimelineViewController: NSViewController {
     func prepare(on displayID: CGDirectDisplayID?, opening: Opening, takeScrolls: () -> [NSEvent] = { [] }) async {
         self.displayID = displayID
         searchPanel.shownDisplayID = displayID
+        // The live picture the overlay closed with is of a moment past.
+        stopLive(keepingPicture: false)
         let isResuming = opening == .resumed
         // The controls' tone is measured where they and the search panel stand.
         searchPanel.anchor = services.preferences.searchPanelOrigin ?? SearchPanelView.defaultAnchor(in: view.bounds)
@@ -558,6 +583,7 @@ final class TimelineViewController: NSViewController {
                 setPlayheadOffset(layout.duration)
             }
         }
+        await prepareLive()
         stripView.applyOpeningScrolls(takeScrolls())
         await settle()
         // The overlay appears with its bars, whose glass is made from a template once the
@@ -606,6 +632,11 @@ final class TimelineViewController: NSViewController {
     func didOpen(isVisible: Bool) {
         isOpen = true
         visibilityChanged(isVisible)
+        updateLive()
+        holdLive()
+        // The picture taken while the overlay was prepared stands where the desktop is. It
+        // moves back into the room as the overlay appears.
+        frameView.releaseLive(animated: !services.motion.reducesMotion())
     }
 
     func visibilityChanged(_ visible: Bool) {
@@ -857,12 +888,16 @@ final class TimelineViewController: NSViewController {
             dismissInfo()
             momentDate = nil
             momentRequests.dropWaiting()
-            if !isAdaptedToPresent { adaptToPresent() }
+            updateLive()
+            // The controls are matched to the desktop only where the desktop shows.
+            if !isAdaptedToPresent, liveLink == nil, !isLiveShown { adaptToPresent() }
             currentFrame = nil
             unreadableFrame = nil
             updateNotice()
             openedResult = nil
-            setFrameVisible(false)
+            // While the live picture runs, the frame view shows it; until its first image
+            // arrives the frame view stays as it is, the last recorded frame or the desktop.
+            if liveLink == nil, !isLiveShown { setFrameVisible(false) }
             pauseView.alphaValue = 0
             clearRecordingJumps()
             isAdaptedToPause = false
@@ -877,6 +912,8 @@ final class TimelineViewController: NSViewController {
         let date = layout.date(at: playheadOffset)
         let pictureDate = layout.clockDate(at: playheadOffset)
         let pause = layout.pictureGap(containing: playheadOffset)
+        // The last live picture stays until the recorded frame replaces it.
+        stopLive(keepingPicture: pause == nil)
         if playheadOffset < 600, !hasLoadedEverything {
             Task { await loadEarlier() }
         }
@@ -1309,6 +1346,137 @@ final class TimelineViewController: NSViewController {
             guard let brightness, isAdaptedToPresent, !isAdaptedToPause else { return }
             adaptToBackdrop(brightness: brightness)
         }
+    }
+
+    // MARK: Live picture at "Now"
+
+    /// At "Now" in Cinema Mode the screen in the room shows the desktop as it is, while the
+    /// screen is being recorded. The picture is the screen as it is, excluded apps included,
+    /// and it is never recorded. In every other case (recording paused, the screen turned
+    /// off, not allowed, an image that cannot be taken) the desktop itself shows through
+    /// the overlay.
+    private var canShowLive: Bool {
+        isAtNow && displayID != nil && (services.preferences.isCinemaModeEnabled || isLiveExiting) && services.capture.state == .capturing
+    }
+
+    private var wantsLive: Bool { isOpen && canShowLive }
+
+    /// Takes the first live picture before the overlay appears and holds it as large as
+    /// the desktop it shows, with the controls matched to the room. So the overlay appears
+    /// over the desktop with nothing left to change but the picture moving back.
+    private func prepareLive() async {
+        guard !isOpen, canShowLive, let displayID, let source = await services.capture.liveSource(of: displayID),
+              let picture = try? await source(), !isOpen, canShowLive
+        else { return }
+        isLiveShown = true
+        frameView.showLive(picture, held: !services.motion.reducesMotion())
+        frameView.alphaValue = 1
+        presentAdaptation?.cancel()
+        isAdaptedToPresent = false
+        adaptToFrame()
+    }
+
+    private func updateLive() {
+        if wantsLive { startLive() } else { stopLive(keepingPicture: false) }
+    }
+
+    private func startLive() {
+        guard liveLink == nil, let displayID else { return }
+        liveRun += 1
+        let run = liveRun
+        liveRequestsInFlight = 0
+        liveFailures = 0
+        liveShownNumber = liveRequestNumber
+        let link = view.displayLink(target: self, selector: #selector(liveTick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 30, preferred: 30)
+        link.add(to: .main, forMode: .common)
+        liveLink = link
+        Task {
+            let source = await services.capture.liveSource(of: displayID)
+            guard run == liveRun else { return }
+            if let source {
+                liveSource = source
+                Self.logger.notice("Live picture: started")
+            } else {
+                Self.logger.notice("Live picture: no source, the desktop shows")
+                stopLive(keepingPicture: false)
+            }
+        }
+    }
+
+    /// - Parameter keepingPicture: Whether the last live picture stays in the frame view,
+    ///   for what replaces it there next.
+    private func stopLive(keepingPicture: Bool) {
+        if liveSource != nil { Self.logger.notice("Live picture: stopped") }
+        let wasLive = liveLink != nil || isLiveShown
+        liveLink?.invalidate()
+        liveLink = nil
+        liveSource = nil
+        liveRun += 1
+        isLiveShown = false
+        guard !keepingPicture else { return }
+        // Nothing stands in for the desktop at "Now": not a recorded frame either. The
+        // view goes before its picture does, or it would show black where the picture was.
+        if isAtNow, wasLive {
+            frameView.layer?.removeAnimation(forKey: "opacity")
+            frameView.alphaValue = 0
+        }
+        frameView.showLive(nil)
+        if isAtNow, wasLive { adaptToPresent() }
+    }
+
+    /// Asks for the next image unless two are on their way: one being composed and one
+    /// whose pixels are being made readable. Images are never queued.
+    @objc private func liveTick() {
+        guard let liveSource, liveRequestsInFlight < 2, ContinuousClock.now >= liveHeldUntil else { return }
+        liveRequestsInFlight += 1
+        liveRequestNumber += 1
+        let run = liveRun, number = liveRequestNumber
+        Task {
+            let picture = try? await liveSource()
+            guard run == liveRun else { return }
+            liveRequestsInFlight -= 1
+            guard let picture else {
+                // The choices of the recording changed, or the window server gave no image.
+                liveFailures += 1
+                if liveFailures >= 15 {
+                    Self.logger.error("Live picture: 15 images in a row could not be taken")
+                    stopLive(keepingPicture: false)
+                }
+                return
+            }
+            liveFailures = 0
+            guard number > liveShownNumber, wantsLive, !isLiveShown || ContinuousClock.now >= liveHeldUntil else { return }
+            liveShownNumber = number
+            showLive(picture)
+        }
+    }
+
+    private func showLive(_ picture: ScreenImage) {
+        guard isLiveShown else {
+            isLiveShown = true
+            // Over the desktop the picture starts where the desktop is and moves back
+            // into the room; over a recorded frame it takes the frame's place.
+            let overDesktop = frameView.alphaValue == 0
+            frameView.showLive(picture, receding: overDesktop && !services.motion.reducesMotion())
+            if overDesktop {
+                holdLive()
+                frameView.layer?.removeAnimation(forKey: "opacity")
+                frameView.alphaValue = 1
+            } else {
+                setFrameVisible(true)
+            }
+            presentAdaptation?.cancel()
+            isAdaptedToPresent = false
+            adaptToFrame()
+            return
+        }
+        frameView.showLive(picture)
+    }
+
+    private func holdLive() {
+        guard !services.motion.reducesMotion() else { return }
+        liveHeldUntil = .now + .seconds(Theater.duration)
     }
 
     /// Fades the recorded frame in over the live desktop, or back out at "Now".
@@ -1795,7 +1963,22 @@ final class TimelineViewController: NSViewController {
     @objc private func toggleCinemaMode() {
         view.layoutSubtreeIfNeeded()
         services.preferences.isCinemaModeEnabled.toggle()
-        updateCinemaMode(animated: !services.motion.reducesMotion())
+        let animated = !services.motion.reducesMotion()
+        // Switched off at "Now", the live picture grows back to the size of the desktop it
+        // shows, and only then gives way to the desktop.
+        isLiveExiting = !services.preferences.isCinemaModeEnabled && animated && isLiveShown && liveLink != nil
+        updateCinemaMode(animated: animated)
+        if isLiveExiting {
+            holdLive()
+            adaptToPresent()
+            Task {
+                try? await Task.sleep(for: .seconds(Theater.duration))
+                guard isLiveExiting else { return }
+                isLiveExiting = false
+                updateLive()
+            }
+        }
+        updateLive()
     }
 
     @objc private func closeOverlay() {
@@ -1956,6 +2139,8 @@ final class TimelineViewController: NSViewController {
         positionChange += 1
         clearRecordingJumps()
         visibilityChanged(false)
+        // The picture stays while the overlay fades out.
+        stopLive(keepingPicture: true)
         isZooming = false
         stripView.cancelScroll()
         frameView.stopAnalysis()

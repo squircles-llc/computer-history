@@ -52,6 +52,14 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     private var wasTextPending = false
 
     private(set) var image: CGImage?
+    /// The live picture of the display at "Now", in the place of a recorded image. Its text
+    /// is not read, and Copy Image and Save Image never take it.
+    private var liveImage: ScreenImage?
+    /// What the view draws: the recorded image, or the live picture.
+    private var shownImage: CGImage? { image ?? liveImage?.image }
+    /// Whether the live picture is held as large as the view, where the desktop it shows
+    /// is, until `releaseLive(animated:)` lets it move back into the room.
+    private var isLiveHeld = false
     /// Pixels per point of the display the image was recorded on, where that is known.
     private var scale: Double?
     /// Unit rectangles (top-left origin) of the text to call out, typically search matches.
@@ -172,6 +180,8 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// Shows an image. Text selection becomes available shortly after the image settles,
     /// so that scrubbing does not analyze every frame passing by.
     func show(_ image: CGImage?, scale: Double? = nil) {
+        releaseLive(animated: false)
+        liveImage = nil
         self.image = image
         self.scale = scale
         imageLayer.contents = image
@@ -183,6 +193,56 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         needsLayout = true
         if readsText { analyzeShownImage() }
         textPendingMayHaveChanged()
+    }
+
+    /// Shows the live picture of the display, or takes it away. A recorded image shown
+    /// gives way to it. Holding the picture keeps its pixels readable while it is drawn.
+    /// - Parameters:
+    ///   - receding: Whether the picture starts as large as the view, where the desktop it
+    ///     shows was, and moves back to its place in Cinema Mode.
+    ///   - held: Whether the picture stays as large as the view until `releaseLive(animated:)`.
+    func showLive(_ picture: ScreenImage?, receding: Bool = false, held: Bool = false) {
+        guard picture != nil || liveImage != nil else { return }
+        if image != nil { show(nil) }
+        if picture == nil { releaseLive(animated: false) }
+        let resized = picture?.width != liveImage?.width || picture?.height != liveImage?.height
+        liveImage = picture
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.contents = picture?.image
+        theater.light?.show(picture?.image)
+        CATransaction.commit()
+        if resized {
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+        }
+        guard picture != nil, theater.isEnabled, let layer else { return }
+        if held {
+            layoutSubtreeIfNeeded()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.removeAnimation(forKey: "theater")
+            layer.sublayerTransform = Theater.transform(of: layer, placing: imageRect, at: bounds)
+            CATransaction.commit()
+            theater.light?.fade(visible: false, animated: false)
+            isLiveHeld = true
+        } else if receding {
+            theater.light?.fade(visible: false, animated: false)
+            theater.light?.fade(visible: true, animated: true)
+            Theater.transition(on: self, from: bounds, to: imageRect)
+        }
+    }
+
+    /// Lets a held live picture go to its place in the room.
+    func releaseLive(animated: Bool) {
+        guard isLiveHeld else { return }
+        isLiveHeld = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.sublayerTransform = CATransform3DIdentity
+        CATransaction.commit()
+        theater.light?.fade(visible: theater.isEnabled, animated: animated)
+        if animated { Theater.transition(on: self, from: bounds, to: imageRect) }
     }
 
     /// Stops reading the text of the images shown, while nobody can look at them.
@@ -289,13 +349,13 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// Switch the display without reloading the picture or dropping a selection.
     func configureTheater(enabled: Bool, controlsInset: CGFloat, animated: Bool) {
         theater.configure(on: self, enabled: enabled, controlsInset: controlsInset,
-                          animated: animated && image != nil, screen: { imageRect })
-        theater.light?.show(image)
+                          animated: animated && shownImage != nil, screen: { imageRect })
+        theater.light?.show(shownImage)
     }
 
     /// The part of the view covered by the image.
     private var imageRect: CGRect {
-        guard let image else { return bounds }
+        guard let image = shownImage else { return bounds }
         let available = theater.available(in: bounds)
         let size = Self.fittedSize(
             pixelWidth: image.width, pixelHeight: image.height,
@@ -311,7 +371,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     /// In Cinema Mode the controls lie outside the picture. Treat the floor
     /// as black so its reflection alone cannot change the controls’ appearance.
     func brightness(behind rect: CGRect) -> Double? {
-        guard let brightness = BackdropTone.brightness(behind: rect, of: image, drawnIn: imageRect, onGround: 0) else { return nil }
+        guard let brightness = BackdropTone.brightness(behind: rect, of: shownImage, drawnIn: imageRect, onGround: 0) else { return nil }
         return highlights.isEmpty ? brightness : brightness * (1 - Self.dimmingOpacity)
     }
 

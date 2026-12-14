@@ -68,10 +68,8 @@ final class Theater {
     static let duration = 0.75
     static let easing = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.6, 1)
 
-    /// One transform carries the image, outlines and VisionKit's own layers together.
-    /// Its destination is identity, so neither coordinates nor type stay transformed.
-    static func transition(on view: NSView, from old: CGRect, to new: CGRect) {
-        guard let layer = view.layer, !new.isEmpty, !old.isEmpty, old != new else { return }
+    /// The sublayer transform that shows what lies at `new` at `old`.
+    static func transform(of layer: CALayer, placing new: CGRect, at old: CGRect) -> CATransform3D {
         let sx = old.width / new.width, sy = old.height / new.height
         var start = CATransform3DMakeScale(sx, sy, 1)
         // The sublayer transform acts around the backing layer’s anchor. AppKit
@@ -80,6 +78,14 @@ final class Theater {
         let y = layer.bounds.minY + layer.bounds.height * layer.anchorPoint.y
         start.m41 = old.midX - x - (new.midX - x) * sx
         start.m42 = old.midY - y - (new.midY - y) * sy
+        return start
+    }
+
+    /// One transform carries the image, outlines and VisionKit's own layers together.
+    /// Its destination is identity, so neither coordinates nor type stay transformed.
+    static func transition(on view: NSView, from old: CGRect, to new: CGRect) {
+        guard let layer = view.layer, !new.isEmpty, !old.isEmpty, old != new else { return }
+        var start = transform(of: layer, placing: new, at: old)
         if layer.animation(forKey: "theater") != nil, let visible = layer.presentation() {
             start = CATransform3DConcat(start, visible.sublayerTransform)
         }

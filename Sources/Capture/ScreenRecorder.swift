@@ -189,6 +189,14 @@ actor ScreenRecorder {
         return targets[displayID]?.changeFilter.lastKept?.withImage(body) ?? nil
     }
 
+    /// The way to take one image of a display for the live picture at "Now", while capture
+    /// runs: the screen as it is. `nil` while nothing is recorded of the display. The image
+    /// is not recorded.
+    func liveSource(of displayID: CGDirectDisplayID) -> (@Sendable () async throws -> ScreenImage)? {
+        guard isCurrent(round) else { return nil }
+        return targets[displayID]?.display.takeLiveImage
+    }
+
     /// Passes the image on when the display's change filter keeps it.
     private func keep(_ image: ScreenImage, of displayID: CGDirectDisplayID) throws {
         guard var target = targets[displayID], let converter else { return }
