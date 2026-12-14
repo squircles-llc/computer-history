@@ -16,7 +16,10 @@ nonisolated final class WindowContentSource: StateSource {
         /// The window read, by what the accessibility process tells its element by: a reading
         /// stands only for its own window.
         var window: UInt?
-        var date: Date
+        /// When the read began, in the time the Mac was awake (`systemUptime`), and how
+        /// long it took in that time. A read that the Mac slept through did not make its
+        /// app work for as long as the sleep.
+        var uptime: TimeInterval
         var duration: TimeInterval
         var reading: StateReading?
     }
@@ -60,7 +63,7 @@ nonisolated final class WindowContentSource: StateSource {
         let pid = front.processIdentifier
         let bundleID = front.bundleIdentifier ?? ""
         guard !excludedApps.withLock({ $0.isExcluded(bundleID) }) else { return [] }
-        let now = Date()
+        let now = ProcessInfo.processInfo.systemUptime
         let (observation, last) = state.withLock { ($0.observation, $0.lastRead) }
         // A reading stands only for its own window, so nothing is known while no window is
         // told, and what was read before does not stand for what cannot be read now.
@@ -70,7 +73,7 @@ nonisolated final class WindowContentSource: StateSource {
         }
         if let last, last.pid == pid, last.window == window {
             let sinceInput = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-            let isDue = Self.isDue(sinceLastRead: now.timeIntervalSince(last.date), lastDuration: last.duration, sinceLastInput: sinceInput)
+            let isDue = Self.isDue(sinceLastRead: now - last.uptime, lastDuration: last.duration, sinceLastInput: sinceInput)
             if !isDue { return last.reading.map { [$0] } ?? [] }
         }
         let asksForTree = !askedProcesses.withLock { $0.contains(pid) }
@@ -87,7 +90,7 @@ nonisolated final class WindowContentSource: StateSource {
             }
         }
         let isBuildingTree = tree == .taken
-        let duration = Date().timeIntervalSince(now)
+        let duration = ProcessInfo.processInfo.systemUptime - now
         var reading: StateReading?
         if var content, !content.lines.isEmpty {
             // Secrets are replaced in whole lines. A last line that came cut is treated so
@@ -103,7 +106,7 @@ nonisolated final class WindowContentSource: StateSource {
         }
         // An app that was just asked to build its tree has not built it yet: what was read
         // stands until the next read, which is not made to wait.
-        let read = LastRead(pid: pid, window: window, date: isBuildingTree ? .distantPast : now, duration: duration, reading: reading)
+        let read = LastRead(pid: pid, window: window, uptime: isBuildingTree ? -.infinity : now, duration: duration, reading: reading)
         // What was read across an exclusion or a pause is of the observation before it.
         state.withLock { state in
             if state.observation == observation { state.lastRead = read }
