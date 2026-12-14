@@ -277,6 +277,11 @@ struct AgentAccessTests {
                 displayID: 1, startDate: start, endDate: start + 1
             ))
         }
+        // A window stays in front on the same display while the text is read, so the picture still shows then.
+        try await library.insert(frontWindow(
+            id: 2, bundleID: "viewer", appName: "Viewer", windowTitle: nil, url: nil,
+            displayID: 1, startDate: start + 1, endDate: start + 3
+        ))
         try await library.insert(FrameRecord(id: 1, date: start + 1, chunkID: 1, chunkIndex: 0, windowSpanID: attached ? 1 : nil))
         try await library.insert(SpanRecord(
             kind: WindowContentSource.kind, deviceID: device, startDate: start + 2, endDate: start + 4, resolution: 0,
@@ -362,19 +367,21 @@ struct AgentAccessTests {
             try await library.insert(FrameRecord(id: 3, date: start + 3, chunkID: 1, chunkIndex: 1, windowSpanID: nil))
         }
         // The reading lasts from 2 up to 4. Display 2 takes focus at 3.
-        let second = (3.0..<4.0).contains(picture)
+        // A picture stamped at the instant of the reading is the one that instant opens on.
+        let second = picture == 2 || (3.0..<4.0).contains(picture)
         let expectedTime = start + (second ? picture : 2)
         let expectedFrame: Int64 = second ? 2 : 1
         let result = try #require(try await library.search(SearchQuery(text: "hawfinch")).first)
         #expect(result.frame?.id == expectedFrame)
         #expect(result.date == expectedTime)
-        let reopened = try await library.frame(at: result.date)
+        let reopened = try await library.moment(at: result.date).frame?.reference
         #expect(reopened?.id == result.frame?.id)
 
         try await library.addMarker(at: expectedTime)
         let marked = try await library.search(SearchQuery(text: "hawfinch", isLimitedToMarked: true))
         #expect(marked.map(\.date) == [expectedTime])
-        #expect(marked.compactMap(\.frame?.id) == [expectedFrame])
+        // A marker shows the active display, as the timeline does at its time.
+        #expect(marked.compactMap(\.frame?.id) == [picture == 2 ? 1 : expectedFrame])
 
         let agent = tools(library, location)
         let query: [String: JSONValue] = ["query": "hawfinch"]

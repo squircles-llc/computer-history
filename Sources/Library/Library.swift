@@ -2727,10 +2727,10 @@ actor Library {
         """
     /// The display that was active at a moment: the one holding the window that was in
     /// front then, or last before then. `NULL` when no window is on record up to then.
-    private static func activeDisplay(at date: String, includingStart: Bool = true) -> String {
+    private static func activeDisplay(at date: String) -> String {
         """
         (SELECT json_extract(value, '$.displayID') FROM span
-         WHERE \(isFrontWindow) AND startDate \(includingStart ? "<=" : "<") \(date)
+         WHERE \(isFrontWindow) AND startDate <= \(date)
          ORDER BY startDate DESC, id DESC LIMIT 1)
         """
     }
@@ -4738,9 +4738,6 @@ actor Library {
             }
             guard let span = spans.first else { break }
             cursor = (span.start, span.id)
-            func candidate(_ frame: FrameReference) -> Candidate {
-                (frame, max(frame.date, span.start))
-            }
             for period in periods.reversed() where period.end >= span.start && period.start <= span.end {
                 var through = min(period.end, span.end)
                 if let description = span.description {
@@ -4763,46 +4760,31 @@ actor Library {
                         ORDER BY frame.id DESC LIMIT 1
                         """, values + document.bindings, map: Self.frameReference
                     )
-                    if let frame = pictures.first { return candidate(frame) }
+                    if let frame = pictures.first { return (frame, max(frame.date, span.start)) }
                     continue
                 }
                 let first = max(period.start, span.start)
                 while through >= first {
                     try Task.checkCancellation()
-                    // Skip switches between pictures. Keep the newest picture
-                    // if the timeline would show it at its own time.
+                    // A picture taken while the text was held is shown at its own time
+                    // when its display was the active one, or when the active display
+                    // has no pictures. Before the first such picture, the moment of the
+                    // observation may still show an earlier one.
+                    let active = Self.activeDisplay(at: "frame.date")
                     let newest = try database.query(
                         """
-                        SELECT \(Self.frameColumns),
-                            chunk.displayID = COALESCE(\(Self.activeDisplay(at: "frame.date")), chunk.displayID)
-                        FROM frame \(Self.frameJoins)
-                        WHERE frame.date BETWEEN ?1 AND ?2 ORDER BY frame.date DESC, frame.id DESC LIMIT 1
-                        """,
-                        [first, through]
-                    ) { row in
-                        (date: row.date(1), visible: row.bool(Self.frameColumnCount) ? Self.frameReference(row) : nil)
-                    }.first
-                    let date = newest?.date ?? span.start
-                    guard date >= first, let frame = try newest?.visible ?? self.frame(at: date) else { break }
-                    let match = candidate(frame)
-                    // The active display may have an older picture or only a
-                    // future one. Check intervening displays before accepting a
-                    // still or skipping a blocked time. A change of window on
-                    // the same display needs no further picture lookup.
-                    let since = frame.date > date ? first : max(first, match.date)
-                    if since < date, let change = try database.query(
-                        """
-                        SELECT startDate FROM span AS visit
-                        WHERE \(Self.isFrontWindow) AND startDate > ?1 AND startDate <= ?2
-                            AND json_extract(value, '$.displayID') IS NOT \(Self.activeDisplay(at: "visit.startDate", includingStart: false))
-                        ORDER BY startDate DESC LIMIT 1
-                        """,
-                        [since, date], map: { $0.date(0) }
-                    ).first {
-                        through = Self.lastMoment(before: change)
-                        continue
-                    }
-                    guard match.date >= first, match.date <= date else { break }
+                        SELECT frame.date FROM frame JOIN chunk ON chunk.id = frame.chunkID
+                        WHERE frame.date BETWEEN ?1 AND ?2 AND (
+                            chunk.displayID = COALESCE(\(active), chunk.displayID)
+                            OR NOT EXISTS (SELECT 1 FROM chunk AS other WHERE other.displayID = \(active))
+                        )
+                        ORDER BY frame.date DESC LIMIT 1
+                        """, [first, through]
+                    ) { $0.date(0) }.first
+                    let date = newest ?? span.start
+                    // Ask for the picture as a moment does, so that the match opens on it.
+                    // Where a moment shows none, the text still leads to the nearest picture.
+                    guard date >= first, let frame = try recordedPicture(at: date) ?? self.frame(at: date) else { break }
                     if let blocked = try excludedWindow(from: frame.date, to: frame.date, excluding: excluded) {
                         through = Self.lastMoment(before: blocked)
                         continue
@@ -4811,7 +4793,7 @@ actor Library {
                         through = Self.lastMoment(before: frame.date)
                         continue
                     }
-                    return match
+                    return (frame, date)
                 }
             }
         }
