@@ -31,6 +31,10 @@ struct AccessibilityAPI: AccessibilityElements {
         return AXUIElementGetPid(element, &process) == .success ? process : nil
     }
 
+    func application(of process: pid_t) -> (bundleID: String?, name: String?) {
+        ProcessApplication.of(process)
+    }
+
     func read(_ attribute: String, of element: AXUIElement) -> AccessibilityRead<String> {
         var value: AnyObject?
         switch Self.noted(AXUIElementCopyAttributeValue(element, attribute as CFString, &value)) {

@@ -58,7 +58,7 @@ import Testing
                 return Pending { give in
                     Task {
                         await held.suspendOnce()
-                        give { .answered(.value(KeyboardTarget())) }
+                        give(.answered(.value(KeyboardTarget())))
                     }
                 }
             }
@@ -66,7 +66,7 @@ import Testing
                 Pending { give in
                     Task {
                         await held.suspendOnce()
-                        give { .answered(.excluded) }
+                        give(.answered(.excluded))
                     }
                 }
             }

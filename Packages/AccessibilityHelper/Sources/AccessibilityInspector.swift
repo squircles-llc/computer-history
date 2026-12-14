@@ -2,6 +2,10 @@ import ApplicationServices
 
 /// Answers the questions about single elements: what is at a point, and what has the
 /// keyboard. It tells what it finds; what is recorded of it is decided by the app.
+///
+/// It names the app of the process an element belongs to, in the same reading. So the
+/// time that takes is part of the time of the question it is read for, the answer
+/// arrives complete, and the process is the one the element was read of.
 struct AccessibilityInspector<Elements: AccessibilityElements>: Sendable {
     /// What an element says about itself is cut at this length.
     static var maximumLength: Int { 200 }
@@ -15,8 +19,9 @@ struct AccessibilityInspector<Elements: AccessibilityElements>: Sendable {
         guard let found = elements.element(at: point) else { return .elementUnknown }
         let process = elements.process(of: found)
         if let process, process == owner || excluded.contains(process) { return .excluded }
+        let application = process.map(elements.application)
         return .element(AccessibilityElement(
-            process: process, role: text(kAXRoleAttribute, of: found), subrole: text(kAXSubroleAttribute, of: found),
+            process: process, bundleID: application?.bundleID, applicationName: application?.name, role: text(kAXRoleAttribute, of: found), subrole: text(kAXSubroleAttribute, of: found),
             // What a password field shows is its dots; its name is enough.
             title: text(kAXTitleAttribute, of: found) ?? text(kAXDescriptionAttribute, of: found),
             identifier: text(kAXIdentifierAttribute, of: found),
@@ -61,11 +66,15 @@ struct AccessibilityInspector<Elements: AccessibilityElements>: Sendable {
         // The subrole tells a password field. A request for it that failed tells nothing.
         let known: AccessibilityAnswer
         switch elements.read(kAXSubroleAttribute, of: found) {
-        case .value(let text): known = .focus(AccessibilityFocus(process: process, subrole: text.isEmpty ? nil : String(text.prefix(Self.maximumLength))))
-        case .none: known = .focus(AccessibilityFocus(process: process, subrole: nil))
+        case .value(let text): known = .focus(focus(of: process, subrole: text.isEmpty ? nil : String(text.prefix(Self.maximumLength))))
+        case .none: known = .focus(focus(of: process, subrole: nil))
         case .unknown: known = .focusUnknown
         }
         return (found, isExcluded.map { $0 ? .excluded : known })
+    }
+
+    private func focus(of process: pid_t?, subrole: String?) -> AccessibilityFocus {
+        AccessibilityFocus(process: process, bundleID: process.flatMap { elements.application(of: $0).bundleID }, subrole: subrole)
     }
 
     private func text(_ attribute: String, of element: Elements.Element) -> String? {

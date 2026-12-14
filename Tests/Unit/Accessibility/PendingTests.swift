@@ -7,13 +7,13 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct PendingTests {
     /// The arrival of the answer to a question that a test asks.
     private final class Arrival<Answer: Sendable>: Sendable {
-        private let arrive = Mutex<(@Sendable (@Sendable () -> Asked<Answer>) -> Void)?>(nil)
+        private let give = Mutex<(@Sendable (Asked<Answer>) -> Void)?>(nil)
 
         func pending(refusing isLate: (@Sendable () -> Bool)? = nil) -> Pending<Answer> {
-            Pending(refusing: isLate) { arrived in arrive.withLock { $0 = arrived } }
+            Pending(refusing: isLate) { give in self.give.withLock { $0 = give } }
         }
 
-        func callAsFunction(_ make: @escaping @Sendable () -> Asked<Answer>) { arrive.withLock { $0 }?(make) }
+        func callAsFunction(_ value: Asked<Answer>) { give.withLock { $0 }?(value) }
     }
 
     /// An answer that has arrived is the answer: giving the wait up after it changes
@@ -22,61 +22,46 @@ import Testing
         let first = Arrival<Int>()
         let answered = first.pending()
         #expect(!answered.isGiven)
-        first { .answered(1) }
-        answered.giveUp()
+        first(.answered(1))
         #expect(answered.isGiven)
+        answered.giveUp()
         #expect(await answered.value == .answered(1))
         let second = Arrival<Int>()
         let givenUp = second.pending()
         givenUp.giveUp()
-        second { .answered(1) }
+        second(.answered(1))
         #expect(await givenUp.value == .unanswered)
-    }
-
-    /// Nothing comes between the arrival of an answer and what its taker is given: here
-    /// the wait is given up in the very step that makes the answer of what arrived. The
-    /// answer arrived first and stays.
-    @Test func nothingComesBetweenAnArrivalAndItsAnswer() async {
-        let arrival = Arrival<Int>()
-        let pending = arrival.pending()
-        arrival {
-            pending.giveUp()
-            return .answered(2)
-        }
-        #expect(await pending.value == .answered(2))
     }
 
     /// An answer is judged by the moment it arrives at, and by nothing after: one that
     /// arrived in time stays when it is late afterwards and is taken then, and one that
-    /// arrives late is none, and nothing is made of it.
+    /// arrives late is none.
     @Test func anAnswerIsJudgedByTheMomentItArrives() async {
         let isLate = Mutex(false)
         let (early, late) = (Arrival<Int>(), Arrival<Int>())
         let inTime = early.pending { isLate.withLock { $0 } }
         let tooLate = late.pending { isLate.withLock { $0 } }
-        early { .answered(1) }
+        early(.answered(1))
         isLate.withLock { $0 = true }
-        let made = Mutex(false)
-        late {
-            made.withLock { $0 = true }
-            return .answered(1)
-        }
+        late(.answered(1))
         #expect(await inTime.value == .answered(1))
         #expect(await tooLate.value == .unanswered)
-        #expect(made.withLock { $0 } == false)
     }
 
-    /// What is made of an answer is made when it arrives, once, and not when it is taken.
-    @Test func theAnswerIsMadeWhenItArrives() async {
+    /// Whoever waits for the answer is released at once by the first of the two: by the
+    /// answer, and by the giving up of a wait whose answer never arrives. There is no
+    /// moment at which giving up does not release.
+    @Test func theTakerIsReleasedByTheAnswerAndByGivingUp() async {
         let arrival = Arrival<Int>()
-        let pending = arrival.pending()
-        let count = Mutex(0)
-        arrival {
-            count.withLock { $0 += 1 }
-            return .answered(1)
-        }
-        #expect(count.withLock { $0 } == 1 && pending.isGiven)
-        #expect(await pending.value == .answered(1))
-        #expect(count.withLock { $0 } == 1)
+        let answered = arrival.pending()
+        let silent = Arrival<Int>().pending()
+        async let first = answered.value
+        async let second = silent.value
+        // Both takers wait before anything ends their wait, in the usual course.
+        await Task.yield()
+        arrival(.answered(3))
+        silent.giveUp()
+        #expect(await first == .answered(3))
+        #expect(await second == .unanswered)
     }
 }

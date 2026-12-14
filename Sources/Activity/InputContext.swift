@@ -29,7 +29,9 @@ nonisolated struct InputContext: Sendable {
     /// receives the key, and it does not wait there; the answer is waited for when the
     /// key's turn has come. The second value tells whether an answer that arrives now
     /// arrives too late: the question has it before it is put, and an answer is judged
-    /// by it at the moment it arrives. The app of a process is read at that moment too.
+    /// by it at the moment it arrives. The answer arrives complete: the accessibility
+    /// process names the app of the element in the reading of the element, and nothing
+    /// is looked up here.
     var keyboard: @MainActor @Sendable ([pid_t], @escaping @Sendable () -> Bool) -> Pending<Excludable<KeyboardTarget>>
     /// What is under a point of the screen, in global display coordinates. `excluded` when
     /// it is known to be of one of the processes given, which are not recorded: nothing
@@ -65,13 +67,15 @@ nonisolated struct InputContext: Sendable {
             keyboard: { excluded, isLate in
                 // Without the permission no app can be asked, and nothing is known of a field.
                 guard isAccessibilityAllowed() else { return Pending(.unanswered) }
-                return reader.askFocus(readsSelection: false, excluding: excluded, refusing: isLate) { answer in
-                    switch answer {
-                    case .excluded: return .excluded
-                    case .value(nil): return .value(KeyboardTarget())
-                    case .value(let focus?):
-                        let bundleID = focus.process.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
-                        return .value(KeyboardTarget(isSecret: focus.isPasswordField, hasElement: true, bundleID: bundleID))
+                return Pending(refusing: isLate) { give in
+                    reader.askFocus(readsSelection: false, excluding: excluded) { answer in
+                        switch answer {
+                        case .unanswered: give(.unanswered)
+                        case .answered(.excluded): give(.answered(.excluded))
+                        case .answered(.value(nil)): give(.answered(.value(KeyboardTarget())))
+                        case .answered(.value(let focus?)):
+                            give(.answered(.value(KeyboardTarget(isSecret: focus.isPasswordField, hasElement: true, bundleID: focus.bundleID))))
+                        }
                     }
                 }
             },
@@ -79,15 +83,17 @@ nonisolated struct InputContext: Sendable {
                 guard isAccessibilityAllowed() else { return Pending(.unanswered) }
                 // The accessibility process is told which processes it reads nothing of,
                 // so no name of an excluded app's element is read or sent.
-                return reader.askElement(at: location, excluding: excluded, refusing: isLate) { answer in
-                    switch answer {
-                    case .excluded: return .excluded
-                    case .value(let element):
-                        let application = element.process.flatMap { NSRunningApplication(processIdentifier: $0) }
-                        return .value(InputElement(
-                            role: element.role, subrole: element.subrole, title: element.title, identifier: element.identifier,
-                            bundleID: application?.bundleIdentifier, applicationName: application?.localizedName, window: element.window
-                        ))
+                return Pending(refusing: isLate) { give in
+                    reader.askElement(at: location, excluding: excluded) { answer in
+                        switch answer {
+                        case .unanswered: give(.unanswered)
+                        case .answered(.excluded): give(.answered(.excluded))
+                        case .answered(.value(let element)):
+                            give(.answered(.value(InputElement(
+                                role: element.role, subrole: element.subrole, title: element.title, identifier: element.identifier,
+                                bundleID: element.bundleID, applicationName: element.applicationName, window: element.window
+                            ))))
+                        }
                     }
                 }
             }

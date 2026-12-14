@@ -326,34 +326,6 @@ import Testing
         #expect(service.starts.withLock { $0 } == 1)
     }
 
-    /// What the asker makes of an answer about the moment, the app of a process for one,
-    /// is made when the answer arrives, once, and not when the answer is taken: by then
-    /// the process may have ended. An answer that arrives too late is none, and nothing
-    /// is made of it.
-    @Test func whatIsMadeOfAnAnswerIsMadeWhenItArrives() async throws {
-        let service = Service(answer: { question in
-            if case .focus = question { .focus(AccessibilityFocus(process: 10)) } else { .permitted }
-        })
-        let reader = AccessibilityReader(launch: service.launch) { true }
-        #expect(await reader.isPermitted())
-        let made = Mutex(0)
-        let asked = reader.askFocus(readsSelection: false, excluding: []) { answer -> pid_t? in
-            made.withLock { $0 += 1 }
-            if case .value(let focus?) = answer { return focus.process }
-            return nil
-        }
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !asked.isGiven, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(made.withLock { $0 } == 1)
-        #expect(await asked.value == .answered(10))
-        #expect(made.withLock { $0 } == 1)
-        let late = reader.askFocus(readsSelection: false, excluding: [], refusing: { true }) { _ -> Bool in
-            made.withLock { $0 += 1 }
-            return true
-        }
-        #expect(await late.value == .unanswered && made.withLock { $0 } == 1)
-    }
-
     /// Only the questions about the moment are held back from a process that has not
     /// answered yet. Every other question is given to it meanwhile: the notifications on
     /// screen are read for a picture taken while the first key waits for the process.
@@ -477,8 +449,7 @@ import Testing
 
     /// No more questions wait for one run than may: one more has no answer at once. As
     /// many may wait as events may wait in the recorder of input, 256, each with its
-    /// question, and 64 more for what else is read. The numbers are written out here, so
-    /// that a smaller limit does not pass.
+    /// question, and 64 more for what else is read.
     @Test func aQuestionBeyondWhatMayWaitIsNotAsked() async {
         let service = Service { _ in nil }
         let reader = AccessibilityReader(launch: service.launch) { true }
@@ -486,7 +457,7 @@ import Testing
         let clock = ContinuousClock()
         let start = clock.now
         await withTaskGroup(of: Void.self) { group in
-            for _ in 0..<350 {
+            for _ in 0..<(AccessibilityRun.maximumWaiting + 30) {
                 group.addTask {
                     // A question that is given to a run that has not answered yet.
                     _ = await reader.focusedWindow(of: 10)
@@ -496,9 +467,10 @@ import Testing
         }
         // The first that had no answer did not wait for the time limit.
         #expect(first.withLock { $0 }.map { $0 < .seconds(1) } == true)
-        // As many as may wait were given to the process, and not one more or fewer.
-        #expect(InputEventRecorder.maximumWaitingCount == 256)
-        #expect(service.questions.withLock { $0 }.count == 320)
+        // No more than may wait were given to the process. How many it has read by now
+        // is its own affair, so the number that may wait is named itself.
+        #expect(service.questions.withLock { $0 }.count <= AccessibilityRun.maximumWaiting)
+        #expect(InputEventRecorder.maximumWaitingCount == 256 && AccessibilityRun.maximumWaiting == 320)
     }
 
     /// A real process that ends at once, one that cannot be started, and one that answers

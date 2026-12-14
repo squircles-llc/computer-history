@@ -212,22 +212,28 @@ import Testing
         let asked = Questions()
         let subrole = Mutex<String?>(AccessibilityFocus.secureTextFieldSubrole)
         let launch = Self.launch(noting: asked) { question in
-            if case .element = question { return .element(AccessibilityElement(process: nil, role: "AXButton", title: "Send", window: "Message")) }
-            return .focus(AccessibilityFocus(process: 4242, subrole: subrole.withLock { $0 }))
+            if case .element = question {
+                return .element(AccessibilityElement(
+                    process: 4242, bundleID: "com.example.editor", applicationName: "Editor", role: "AXButton", title: "Send", window: "Message"
+                ))
+            }
+            return .focus(AccessibilityFocus(process: 4242, bundleID: "com.example.editor", subrole: subrole.withLock { $0 }))
         }
         let reader = AccessibilityReader(launch: launch) { true }
         let context = InputContext.real(reader: reader, isAccessibilityAllowed: { true }, isSecureInputOn: { false })
         // The process has answered once: a question about the moment is given to it.
         _ = await reader.isPermitted()
-        // A process that names no app that runs: the element is known, its app is not.
-        #expect(await context.keyboard([]) { false }.value == .answered(.value(KeyboardTarget(isSecret: true, hasElement: true))))
+        // The app is the one the process names in its answer. Nothing is looked up here:
+        // the answer's process is none that runs.
+        #expect(await context.keyboard([]) { false }.value == .answered(.value(KeyboardTarget(isSecret: true, hasElement: true, bundleID: "com.example.editor"))))
         subrole.withLock { $0 = nil }
-        #expect(await context.keyboard([]) { false }.value == .answered(.value(KeyboardTarget(hasElement: true))))
+        #expect(await context.keyboard([]) { false }.value == .answered(.value(KeyboardTarget(hasElement: true, bundleID: "com.example.editor"))))
         guard case .answered(.value(let found)) = await context.element(CGPoint(x: 3, y: 4), [], { false }).value else {
             Issue.record("The element was told as excluded.")
             return
         }
-        #expect(found.role == "AXButton" && found.title == "Send" && found.window == "Message" && found.bundleID == nil)
+        #expect(found.role == "AXButton" && found.title == "Send" && found.window == "Message")
+        #expect(found.bundleID == "com.example.editor" && found.applicationName == "Editor")
         #expect(asked.all == [.permission, .focus(readsSelection: false), .focus(readsSelection: false), .element(x: 3, y: 4)])
     }
 

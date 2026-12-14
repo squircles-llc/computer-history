@@ -77,7 +77,7 @@ import Testing
 
         /// - Parameter isLate: Whether the answer arrives too late, when the test gives it.
         func pending(_ value: Asked<Answer>, refusing isLate: (@Sendable () -> Bool)? = nil) -> Pending<Answer> {
-            Pending(refusing: isLate) { arrived in waiting.withLock { $0.append { arrived { value } } } }
+            Pending(refusing: isLate) { give in waiting.withLock { $0.append { give(value) } } }
         }
 
         var count: Int { waiting.withLock { $0.count } }
@@ -471,6 +471,8 @@ import Testing
         let values = try await routed.values()
         #expect(values.count == 1 && values.first?["button"] as? String == "left")
         #expect(values.allSatisfy { $0["bundleID"] == nil && $0["target"] == nil })
+        // The tasks that end the waits are let go.
+        await routed.clock.advance(by: InputEventRecorder.answerLimit)
     }
 
     /// An answer that arrived in time is the answer, however late it is taken: here the
@@ -487,6 +489,8 @@ import Testing
         await second?.value
         let values = try await routed.values()
         #expect(values.count == 1 && values.first?["button"] as? String == "left")
+        // The tasks that end the waits are let go.
+        await routed.clock.advance(by: InputEventRecorder.answerLimit)
     }
 
     /// A typed key left out because too many events waited belongs to the run it was

@@ -12,6 +12,9 @@ protocol AccessibilityElements: Sendable {
     func focusedElement() -> AccessibilityRead<Element>
     /// The process an element belongs to; `nil` when the system does not tell.
     func process(of element: Element) -> pid_t?
+    /// The app of a process, as the system's list of running apps names it; nothing when
+    /// the process is no running app.
+    func application(of process: pid_t) -> (bundleID: String?, name: String?)
     /// What an element answers about an attribute that is text. It has none when it says
     /// so, does not know the attribute, or answers with something else.
     func read(_ attribute: String, of element: Element) -> AccessibilityRead<String>
