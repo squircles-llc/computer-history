@@ -60,7 +60,8 @@ struct AccessibilityInspectorTests {
         // Of an element of the app itself nothing is read: no record names the recorder.
         let own = inspector(atPoint: Element(process: Self.owner, texts: [kAXRoleAttribute: "AXMenuBarItem"]))
         #expect(own.element(at: .zero) == .excluded && own.elements.reads.count.load(ordering: .relaxed) == 0)
-        #expect(inspector().element(at: .zero) == .element(nil))
+        // Where nothing is found, or the request fails, nothing is known of the place.
+        #expect(inspector().element(at: .zero) == .elementUnknown)
     }
 
     @Test func whatHasTheKeyboardIsToldWithItsSubrole() {

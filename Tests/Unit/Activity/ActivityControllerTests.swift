@@ -36,7 +36,7 @@ import Testing
     ///   - keyboard: The answer about a typed character, in place of one that waits for `held`.
     private func start(
         _ input: Input, holdingFrontWindow held: TestSuspension, workspace: NotificationCenter? = nil,
-        keyboard: (@Sendable (String) -> Pending<Asked<Excludable<KeyboardTarget>>>)? = nil
+        keyboard: (@Sendable (String) -> Pending<Excludable<KeyboardTarget>>)? = nil
     ) async throws -> AppServices {
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ActivityControllerTests-\(UUID().uuidString)")))
         preferences.setRecords(.screen, false)
@@ -142,7 +142,7 @@ import Testing
         await services.capture.shutDown()
     }
 
-    private nonisolated static let answered = Pending<Asked<Excludable<KeyboardTarget>>>(.answered(.value(KeyboardTarget())))
+    private nonisolated static let answered = Pending<Excludable<KeyboardTarget>>(.answered(.value(KeyboardTarget())))
 
     /// An app that comes to the front does not end a run of typing. So what was typed
     /// before it came forward is not stored ahead of a key that follows and is not kept:

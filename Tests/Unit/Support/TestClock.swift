@@ -81,6 +81,12 @@ nonisolated final class TestClock: Clock, Sendable {
         advance(to: until)
     }
 
+    /// Moves the time on and wakes nothing that sleeps: for a test that shows that a
+    /// deadline which is read holds without the task that sleeps until it.
+    func pass(_ duration: Duration) {
+        state.withLock { $0.now = $0.now.advanced(by: duration) }
+    }
+
     /// Move the clock without waiting for a sleeper, for a deadline checked by a caller
     /// that takes its own turns.
     func advance(to until: Instant) {

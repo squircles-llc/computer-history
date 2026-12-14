@@ -28,14 +28,14 @@ nonisolated struct InputContext: Sendable {
     /// The question is put before this returns, in the turn of the main thread that
     /// receives the key, and it does not wait there; the answer is waited for when the
     /// key's turn has come.
-    var keyboard: @MainActor @Sendable ([pid_t]) -> Pending<Asked<Excludable<KeyboardTarget>>>
-    /// What is under a point of the screen, in global display coordinates; `nil` when
-    /// nothing is there to tell of, and the press is of the app in front. `excluded` when
+    var keyboard: @MainActor @Sendable ([pid_t]) -> Pending<Excludable<KeyboardTarget>>
+    /// What is under a point of the screen, in global display coordinates. `excluded` when
     /// it is known to be of one of the processes given, which are not recorded: nothing
-    /// is read of it then. `unanswered` when it cannot be told, because the accessibility
-    /// process did not answer or the app may not use the Accessibility API: the press is
-    /// then of no known app. Asked as `keyboard` is.
-    var element: @MainActor @Sendable (CGPoint, [pid_t]) -> Pending<Asked<Excludable<InputElement?>>>
+    /// is read of it then. `unanswered` when it cannot be told, because nothing was found
+    /// there, the request for it failed, the accessibility process did not answer or the
+    /// app may not use the Accessibility API: the press is then of no known app. Asked as
+    /// `keyboard` is.
+    var element: @MainActor @Sendable (CGPoint, [pid_t]) -> Pending<Excludable<InputElement>>
 
     /// The processes that run now of the apps that are not recorded.
     static let excludedProcesses: @MainActor @Sendable (ExcludedApps) -> [pid_t] = { apps in
@@ -65,12 +65,11 @@ nonisolated struct InputContext: Sendable {
                 guard isAccessibilityAllowed() else { return Pending(.unanswered) }
                 return reader.askFocus(readsSelection: false, excluding: excluded).map { answer in
                     switch answer {
-                    case .unanswered: return .unanswered
-                    case .answered(.excluded): return .answered(.excluded)
-                    case .answered(.value(nil)): return .answered(.value(KeyboardTarget()))
-                    case .answered(.value(let focus?)):
+                    case .excluded: return .excluded
+                    case .value(nil): return .value(KeyboardTarget())
+                    case .value(let focus?):
                         let bundleID = focus.process.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
-                        return .answered(.value(KeyboardTarget(isSecret: focus.isPasswordField, hasElement: true, bundleID: bundleID)))
+                        return .value(KeyboardTarget(isSecret: focus.isPasswordField, hasElement: true, bundleID: bundleID))
                     }
                 }
             },
@@ -80,16 +79,13 @@ nonisolated struct InputContext: Sendable {
                 // so no name of an excluded app's element is read or sent.
                 return reader.askElement(at: location, excluding: excluded).map { answer in
                     switch answer {
-                    case .unanswered: return .unanswered
-                    case .answered(.excluded): return .answered(.excluded)
-                    case .answered(.value(let found)):
-                        return .answered(.value(found.map { element in
-                            let application = element.process.flatMap { NSRunningApplication(processIdentifier: $0) }
-                            return InputElement(
-                                role: element.role, subrole: element.subrole, title: element.title, identifier: element.identifier,
-                                bundleID: application?.bundleIdentifier, applicationName: application?.localizedName, window: element.window
-                            )
-                        }))
+                    case .excluded: return .excluded
+                    case .value(let element):
+                        let application = element.process.flatMap { NSRunningApplication(processIdentifier: $0) }
+                        return .value(InputElement(
+                            role: element.role, subrole: element.subrole, title: element.title, identifier: element.identifier,
+                            bundleID: application?.bundleIdentifier, applicationName: application?.localizedName, window: element.window
+                        ))
                     }
                 }
             }

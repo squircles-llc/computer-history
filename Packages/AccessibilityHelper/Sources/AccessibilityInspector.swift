@@ -12,7 +12,7 @@ struct AccessibilityInspector<Elements: AccessibilityElements>: Sendable {
 
     /// - Parameter excluded: The processes of which nothing is read.
     func element(at point: CGPoint, excluding excluded: Set<pid_t> = []) -> AccessibilityAnswer {
-        guard let found = elements.element(at: point) else { return .element(nil) }
+        guard let found = elements.element(at: point) else { return .elementUnknown }
         let process = elements.process(of: found)
         if let process, process == owner || excluded.contains(process) { return .excluded }
         return .element(AccessibilityElement(

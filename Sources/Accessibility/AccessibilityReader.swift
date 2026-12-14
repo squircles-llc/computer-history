@@ -112,6 +112,12 @@ nonisolated final class AccessibilityReader: Sendable {
         /// Whether the open run has still to answer the reader's own question: until it
         /// has, no other question is given to it.
         var isProving = false
+        /// Whether the open run has given an answer: its process is up and reads its
+        /// questions as they come.
+        var hasAnswered = false
+        /// Whether the open run is being asked the reader's own question because a
+        /// question about the moment came before it had answered.
+        var isProbed = false
         /// Whether a start of the process has not returned yet. No other is begun meanwhile.
         var isStarting = false
         /// Not before this is the next run started; `nil` while no run has ended.
@@ -126,6 +132,9 @@ nonisolated final class AccessibilityReader: Sendable {
         case none
         case ask(AccessibilityRun, UInt64)
         case prove(AccessibilityRun, UInt64)
+        /// The question has no answer, and the run is asked the reader's own question,
+        /// beside whatever else it is asked.
+        case probe(AccessibilityRun, UInt64)
     }
 
     /// - Parameters:
@@ -153,18 +162,22 @@ nonisolated final class AccessibilityReader: Sendable {
 
     // MARK: Questions
 
-    /// What the system finds at a point of the screen.
+    /// What the system finds at a point of the screen. There is no answer also when
+    /// nothing was found there or the request for it failed.
     /// - Parameter excluded: The processes of the apps that are not recorded. The
     ///   accessibility process reads nothing of an element of one of them.
-    func element(at point: CGPoint, excluding excluded: [pid_t] = []) async -> Asked<Excludable<AccessibilityElement?>> {
+    func element(at point: CGPoint, excluding excluded: [pid_t] = []) async -> Asked<Excludable<AccessibilityElement>> {
         await askElement(at: point, excluding: excluded).value
     }
 
     /// The same, asked before this returns: the question's time counts from now, and the
     /// answer is waited for later. It does not wait; it can be called on the main thread.
-    func askElement(at point: CGPoint, excluding excluded: [pid_t]) -> Pending<Asked<Excludable<AccessibilityElement?>>> {
+    ///
+    /// The answer tells what holds at the moment of the question, so the question is
+    /// given only to a process that is known to answer (`isOfTheMoment`).
+    func askElement(at point: CGPoint, excluding excluded: [pid_t]) -> Pending<Excludable<AccessibilityElement>> {
         Pending { give in
-            ask(.element(x: point.x, y: point.y, excluded: excluded), within: Self.limit) { answer in
+            ask(.element(x: point.x, y: point.y, excluded: excluded), within: Self.limit, isOfTheMoment: true) { answer in
                 switch answer {
                 case .element(let element): give(.answered(.value(element)))
                 case .excluded: give(.answered(.excluded))
@@ -182,9 +195,9 @@ nonisolated final class AccessibilityReader: Sendable {
     }
 
     /// The same, asked before this returns, as `askElement(at:excluding:)` is.
-    func askFocus(readsSelection: Bool, excluding excluded: [pid_t]) -> Pending<Asked<Excludable<AccessibilityFocus?>>> {
+    func askFocus(readsSelection: Bool, excluding excluded: [pid_t]) -> Pending<Excludable<AccessibilityFocus?>> {
         Pending { give in
-            ask(.focus(readsSelection: readsSelection, excluded: excluded), within: Self.limit) { answer in
+            ask(.focus(readsSelection: readsSelection, excluded: excluded), within: Self.limit, isOfTheMoment: true) { answer in
                 switch answer {
                 case .focus(let focus): give(.answered(.value(focus)))
                 case .excluded: give(.answered(.excluded))
@@ -245,29 +258,59 @@ nonisolated final class AccessibilityReader: Sendable {
     }
 
     /// Asks one question. `answer` is called once, on any thread, with `nil` when nothing is known.
-    private func ask(_ question: AccessibilityQuestion, within limit: DispatchTimeInterval, answer: @escaping @Sendable (AccessibilityAnswer?) -> Void) {
+    /// - Parameter isOfTheMoment: Whether the answer must tell what holds at the moment of
+    ///   the question: who has the keyboard, what is at a place. Such a question is not
+    ///   left to wait for a process that is still starting, which would answer it, and
+    ///   the ones that waited with it, from one reading made when it is up: another app
+    ///   may have the keyboard by then. It has no answer until the process has answered
+    ///   once, and the process is given the reader's own question in its place. Every
+    ///   other question is given to the process meanwhile, as if no such one had come.
+    private func ask(
+        _ question: AccessibilityQuestion, within limit: DispatchTimeInterval, isOfTheMoment: Bool = false,
+        answer: @escaping @Sendable (AccessibilityAnswer?) -> Void
+    ) {
         let deadline = DispatchTime.now() + limit
         guard isAllowed() else { return answer(nil) }
-        switch course() {
+        switch course(isOfTheMoment: isOfTheMoment) {
         case .none:
             answer(nil)
         case .ask(let run, let number):
-            run.ask(AccessibilityChannel.Request(number: number, question: question), before: deadline) { [weak self, logger] outcome in
-                switch outcome {
-                case .answer(let found):
-                    // The process works: the next one that fails is started again soon.
-                    if let self { state.withLock { $0.interval = self.startInterval } }
-                    return answer(found)
-                case .busy: logger.error("The accessibility process took no more questions of this kind.")
-                case .tooLong: logger.error("An answer of the accessibility process was longer than a message may be.")
-                case .refused, nil: break
+            give(question, number: number, to: run, before: deadline, answer: answer)
+        case .probe(let run, let number):
+            answer(nil)
+            give(.permission, number: number, to: run, before: deadline) { [weak self, weak run] _ in
+                self?.state.withLock { state in
+                    if let run, state.run === run { state.isProbed = false }
                 }
-                answer(nil)
             }
         case .prove(let run, let number):
             // The question that began the run does not wait for it.
             answer(nil)
             prove(run, number: number)
+        }
+    }
+
+    /// Gives a question to a run.
+    private func give(
+        _ question: AccessibilityQuestion, number: UInt64, to run: AccessibilityRun, before deadline: DispatchTime,
+        answer: @escaping @Sendable (AccessibilityAnswer?) -> Void
+    ) {
+        run.ask(AccessibilityChannel.Request(number: number, question: question), before: deadline) { [weak self, weak run, logger] outcome in
+            switch outcome {
+            case .answer(let found):
+                // The process works: the next one that fails is started again soon.
+                if let self {
+                    state.withLock { state in
+                        state.interval = self.startInterval
+                        if let run, state.run === run { state.hasAnswered = true }
+                    }
+                }
+                return answer(found)
+            case .busy: logger.error("The accessibility process took no more questions of this kind.")
+            case .tooLong: logger.error("An answer of the accessibility process was longer than a message may be.")
+            case .refused, nil: break
+            }
+            answer(nil)
         }
     }
 
@@ -281,7 +324,9 @@ nonisolated final class AccessibilityReader: Sendable {
                 return
             }
             self?.state.withLock { state in
-                if let run, state.run === run { state.isProving = false }
+                guard let run, state.run === run else { return }
+                state.isProving = false
+                state.hasAnswered = true
             }
         }
     }
@@ -300,11 +345,17 @@ nonisolated final class AccessibilityReader: Sendable {
     }
 
     /// Decides what is done with a question, and starts a run when one is due.
-    private func course() -> Course {
+    private func course(isOfTheMoment: Bool) -> Course {
         state.withLock { state in
             state.number += 1
             if let run = state.run {
-                return state.isProving ? .none : .ask(run, state.number)
+                guard !state.isProving else { return .none }
+                // A question of the moment is not given to a run that has not answered
+                // yet. Nothing else is held back for that.
+                guard isOfTheMoment, !state.hasAnswered else { return .ask(run, state.number) }
+                guard !state.isProbed else { return .none }
+                state.isProbed = true
+                return .probe(run, state.number)
             }
             guard let launch, !state.isStarting, state.nextStart.map({ $0 <= .now() }) ?? true else { return .none }
             state.isStarting = true
@@ -318,10 +369,14 @@ nonisolated final class AccessibilityReader: Sendable {
                 ended: { [weak self] in self?.runEnded($0) }
             )
             state.run = run
-            // The first run of all is given the question that began it. A run after one
-            // that ended has to answer the reader before it is given any.
+            state.hasAnswered = false
+            // The first run of all is given the question that began it, unless that is a
+            // question of the moment. A run after one that ended has to answer the reader
+            // before it is given any.
             state.isProving = state.nextStart != nil
-            return state.isProving ? .prove(run, state.number) : .ask(run, state.number)
+            state.isProbed = !state.isProving && isOfTheMoment
+            if state.isProving { return .prove(run, state.number) }
+            return state.isProbed ? .probe(run, state.number) : .ask(run, state.number)
         }
     }
 
@@ -330,6 +385,8 @@ nonisolated final class AccessibilityReader: Sendable {
             guard state.run === run else { return }
             state.run = nil
             state.isProving = false
+            state.hasAnswered = false
+            state.isProbed = false
             state.nextStart = .now() + state.interval
             state.interval = min(state.interval * 2, Self.longestStartInterval)
         }

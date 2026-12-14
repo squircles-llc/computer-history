@@ -11,11 +11,11 @@ extension InputContext {
     static func answering(
         frontBundleID: @escaping @MainActor @Sendable () -> String?, isSecureInputOn: @escaping @MainActor @Sendable () -> Bool = { false },
         keyboard: @escaping @Sendable ([pid_t]) -> Asked<Excludable<KeyboardTarget>> = { _ in .answered(.value(KeyboardTarget())) },
-        element: @escaping @Sendable (CGPoint, [pid_t]) -> Excludable<InputElement?> = { _, _ in .value(nil) }
+        element: @escaping @Sendable (CGPoint, [pid_t]) -> Asked<Excludable<InputElement>> = { _, _ in .unanswered }
     ) -> InputContext {
         InputContext(
             frontBundleID: frontBundleID, isSecureInputOn: isSecureInputOn, excludedProcesses: { $0 == .none ? [] : [testExcludedProcess] },
-            keyboard: { Pending(keyboard($0)) }, element: { Pending(.answered(element($0, $1))) }
+            keyboard: { Pending(keyboard($0)) }, element: { Pending(element($0, $1)) }
         )
     }
 }

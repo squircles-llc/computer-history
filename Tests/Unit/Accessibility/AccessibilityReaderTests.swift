@@ -110,6 +110,7 @@ import Testing
     @Test(arguments: [AccessibilityOutcome.refused, .busy, .tooLong]) func noAnswerIsToldApartFromAnAnswerOfNothing(_ outcome: AccessibilityOutcome) async {
         let service = Service { question in question == .permission ? .answer(.permitted) : outcome }
         let reader = AccessibilityReader(launch: service.launch) { true }
+        #expect(await reader.isPermitted())
         #expect(await reader.element(at: .zero) == .unanswered)
         #expect(await reader.focus(readsSelection: true) == .unanswered)
         #expect(await reader.focusedWindow(of: 10) == .unanswered)
@@ -150,13 +151,11 @@ import Testing
         // The time to the next start is long, so that a slow Mac does not reach it unseen.
         let interval: TimeInterval = 4
         let reader = AccessibilityReader(launch: service.launch, startInterval: interval) { true }
-        async let first = reader.isPermitted()
-        async let second = reader.focus(readsSelection: false)
-        #expect(await first == false)
+        #expect(await reader.isPermitted() == false)
         // The run has ended by the time its question gets no answer, so a question asked
         // at once is not given to the process that is being ended.
         #expect(service.ends.withLock { $0 } == 1)
-        #expect(await second == .unanswered)
+        #expect(await reader.focus(readsSelection: false) == .unanswered)
         // Neither is another process started for it, or waited for: twenty questions that
         // each waited for their time would take eight seconds and more.
         let asked = service.questions.withLock { $0.count }
@@ -291,6 +290,64 @@ import Testing
         #expect(service.questions.withLock { $0.first } == .permission)
     }
 
+    /// A question about the moment, who has the keyboard or what is at a place, is not
+    /// left to wait for a process that has not answered yet: the process would answer it,
+    /// and the ones that waited with it, from one reading made when it is up. It has no
+    /// answer at once, and the process is given the reader's own question in its place.
+    /// Once the process has answered, such questions are given to it.
+    @Test func aQuestionOfTheMomentIsNotGivenToAProcessThatHasNotAnswered() async throws {
+        let service = Service(answer: { question in
+            switch question {
+            case .focus: .focus(AccessibilityFocus(process: 10))
+            case .element: .element(Self.element)
+            default: .permitted
+            }
+        })
+        let release = DispatchSemaphore(value: 0)
+        let slow = AccessibilityReader.Launch {
+            release.wait()
+            return try service.launch.start()
+        }
+        let reader = AccessibilityReader(launch: slow) { true }
+        let took = await Self.time {
+            #expect(await reader.focus(readsSelection: false) == .unanswered)
+            #expect(await reader.element(at: .zero) == .unanswered)
+            #expect(await reader.focus(readsSelection: false) == .unanswered)
+        }
+        #expect(took < .milliseconds(300))
+        release.signal()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await reader.focus(readsSelection: false) == .unanswered, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(await reader.focus(readsSelection: false) == .answered(.value(AccessibilityFocus(process: 10))))
+        #expect(await reader.element(at: .zero) == .answered(.value(Self.element)))
+        // The questions asked before the process had answered were never given to it.
+        let questions = service.questions.withLock { $0 }
+        #expect(questions.first == .permission && questions.count { $0 == .element(x: 0, y: 0) } == 1)
+        #expect(service.starts.withLock { $0 } == 1)
+    }
+
+    /// Only the questions about the moment are held back from a process that has not
+    /// answered yet. Every other question is given to it meanwhile: the notifications on
+    /// screen are read for a picture taken while the first key waits for the process.
+    @Test func aQuestionOfTheMomentHoldsNoOtherQuestionBack() async throws {
+        // The process does not answer the reader's own question, so nothing shows the
+        // reader that it is up but the answer to another question.
+        let service = Service { question in
+            switch question {
+            case .permission: nil
+            case .notifications: .answer(.notifications([]))
+            default: .answer(.focus(AccessibilityFocus(process: 10)))
+            }
+        }
+        let reader = AccessibilityReader(launch: service.launch) { true }
+        #expect(await reader.focus(readsSelection: false) == .unanswered)
+        let banners = await Task.detached { reader.notifications(of: 10) }.value
+        #expect(banners == [])
+        // That answer shows that the process reads its questions as they come.
+        #expect(await reader.focus(readsSelection: false) == .answered(.value(AccessibilityFocus(process: 10))))
+        #expect(service.starts.withLock { $0 } == 1 && service.ends.withLock { $0 } == 0)
+    }
+
     /// A run that has ended is freed when its maker lets go of it: it keeps nothing that
     /// keeps it, whether its process could be started or not.
     @Test func aRunThatEndedIsFreed() async throws {
@@ -400,7 +457,8 @@ import Testing
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<(AccessibilityRun.maximumWaiting + 30) {
                 group.addTask {
-                    _ = await reader.focus(readsSelection: false)
+                    // A question that is given to a run that has not answered yet.
+                    _ = await reader.focusedWindow(of: 10)
                     first.withLock { $0 = $0 ?? clock.now - start }
                 }
             }
@@ -408,6 +466,7 @@ import Testing
         // The first that had no answer did not wait for the time limit.
         #expect(first.withLock { $0 }.map { $0 < .seconds(1) } == true)
         #expect(service.questions.withLock { $0 }.count <= AccessibilityRun.maximumWaiting)
+        #expect(service.questions.withLock { $0 }.count > AccessibilityRun.maximumWaiting / 2)
     }
 
     /// A real process that ends at once, one that cannot be started, and one that answers
@@ -436,7 +495,7 @@ import Testing
         }
         let content = WindowContent(lines: ["a"], elementCount: 1, isTruncated: true)
         let outcomes: [AccessibilityOutcome] = [
-            .refused, .busy, .tooLong, .answer(.permitted), .answer(.element(nil)), .answer(.element(Self.element)),
+            .refused, .busy, .tooLong, .answer(.permitted), .answer(.elementUnknown), .answer(.element(Self.element)),
             .answer(.focus(AccessibilityFocus(process: 3, subrole: AccessibilityFocus.secureTextFieldSubrole, isSelectionCut: true))), .answer(.focusUnknown), .answer(.focusedWindow(nil)), .answer(.windowContent(content, tree: .unanswered)),
             .answer(.windowDocument(url: nil, document: "/tmp/a.txt")), .answer(.notifications(nil)),
         ]

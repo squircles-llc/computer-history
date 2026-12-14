@@ -77,7 +77,7 @@ extension SystemSources {
                 windows: NoStates(kinds: [SpanRecord.windowKind]), others: [], nowPlaying: .none, input: NoInput(),
                 inputContext: InputContext(
                     frontBundleID: { nil }, isSecureInputOn: { false }, excludedProcesses: { _ in [] },
-                    keyboard: { _ in Pending(.answered(.value(KeyboardTarget()))) }, element: { _, _ in Pending(.answered(.value(nil))) }
+                    keyboard: { _ in Pending(.answered(.value(KeyboardTarget()))) }, element: { _, _ in Pending(.unanswered) }
                 )
             )
         }
