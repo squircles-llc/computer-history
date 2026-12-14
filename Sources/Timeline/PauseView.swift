@@ -73,6 +73,7 @@ final class PauseView: NSView {
         caption.alignment = .centerX
         caption.spacing = 4
         pictureView.addSubview(caption)
+        placeCaption()
         update()
     }
 
@@ -109,7 +110,7 @@ final class PauseView: NSView {
         durationLabel.stringValue = seconds < 60
             ? elapsed.formatted(.units(allowed: [.seconds], width: .wide))
             : elapsed.formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 2))
-        needsLayout = true
+        placeCaption()
     }
 
     /// Sets a notice about something that cannot be shown, over the blurred pictures of
@@ -119,7 +120,7 @@ final class PauseView: NSView {
         titleLabel.stringValue = title
         durationLabel.stringValue = detail
         durationLabel.isHidden = detail.isEmpty
-        needsLayout = true
+        placeCaption()
         self.before = before
         self.after = after
         deepestDimming = 0.5
@@ -144,10 +145,7 @@ final class PauseView: NSView {
     override func layout() {
         pictureView.frame = pictureRect
         pictureView.bounds = CGRect(origin: .zero, size: bounds.size)
-        let size = caption.fittingSize
-        caption.frame = backingAlignedRect(
-            CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height),
-            options: .alignAllEdgesNearest)
+        placeCaption()
         super.layout()
         theater.light?.layout(screen: pictureView.frame, bounds: bounds)
         // Not `frame`, which for a layer that is scaled means its scaled size: the
@@ -156,6 +154,18 @@ final class PauseView: NSView {
             sublayer.bounds = pictureView.bounds
             sublayer.position = CGPoint(x: pictureView.bounds.midX, y: pictureView.bounds.midY)
         }
+    }
+
+    /// Gives the caption the size of its lines, in the middle of the screen. Its frame is
+    /// what its stack is laid out in, so it is set as soon as the lines change: a frame
+    /// too low for them, as the empty one of a new stack is, cannot be satisfied.
+    private func placeCaption() {
+        // A stack takes a line shown or hidden into its constraints only when they are updated.
+        caption.updateConstraintsForSubtreeIfNeeded()
+        let size = caption.fittingSize
+        caption.frame = backingAlignedRect(
+            CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height),
+            options: .alignAllEdgesNearest)
     }
 
     private func update() {

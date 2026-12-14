@@ -73,6 +73,27 @@ import Testing
         #expect(caption.convert(caption.bounds, to: view).size == natural)
     }
 
+    /// The caption's frame always fits its lines, from the start and at each change, with
+    /// no layout pass in between: its stack is laid out in that frame, and one too low
+    /// for the lines gives constraints that cannot be satisfied.
+    @Test func theCaptionsFrameFitsItsLinesAtOnce() throws {
+        let view = PauseView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), motion: .test)
+        let caption = try #require(view.subviews.first?.subviews.compactMap { $0 as? NSStackView }.first)
+        func fits() -> Bool {
+            abs(caption.frame.width - caption.fittingSize.width) < 1 && abs(caption.frame.height - caption.fittingSize.height) < 1
+        }
+        #expect(caption.frame.height > 10 && fits())
+        view.show(title: "Cannot Show This Recording", before: nil, after: nil)
+        let oneLine = caption.frame.height
+        #expect(oneLine > 10 && fits())
+        view.show(title: "Cannot Show This Recording", detail: "The file is missing.", before: nil, after: nil)
+        #expect(caption.frame.height > oneLine + 10 && fits())
+        view.show(before: nil, after: nil, duration: 0)
+        #expect(abs(caption.frame.height - oneLine) < 1 && fits())
+        view.show(before: nil, after: nil, duration: 3600)
+        #expect(caption.frame.height > oneLine + 10 && fits())
+    }
+
     @Test func theFloorFollowsTheBlendDriftAndDimmingAcrossAPause() throws {
         let view = PauseView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), motion: .test)
         let before = try #require(PauseView.blurred(picture(.systemBlue)))
