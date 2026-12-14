@@ -158,11 +158,11 @@ import Testing
         #expect(image(recorder, recorder) == [2])
     }
 
-    private func sender(_ identifier: UUID) -> String? {
+    private func sender(_ identifier: UUID) -> Set<String> {
         switch identifier {
-        case vault: "COM.EXAMPLE.VAULT"
-        case editor: "com.example.editor"
-        default: nil
+        case vault: ["COM.EXAMPLE.VAULT"]
+        case editor: ["com.example.editor"]
+        default: []
         }
     }
 
@@ -266,22 +266,24 @@ import Testing
         var records = [BiomeFixture.notification(from: "com.example.vault", identifier: first.uuidString, at: Date())]
         try fixture.write(records, to: .notificationUsage)
         let senders = NotificationSenders(store: fixture.store)
-        #expect(senders.app(of: first) == "com.example.vault")
-        #expect(senders.app(of: second) == nil)
+        #expect(senders.apps(of: first) == ["com.example.vault"])
+        #expect(senders.apps(of: second).isEmpty)
         records.append(BiomeFixture.notification(from: "com.example.editor", identifier: second.uuidString, at: Date()))
         try fixture.write(records, to: .notificationUsage)
-        #expect(senders.app(of: second) == "com.example.editor")
+        #expect(senders.apps(of: second) == ["com.example.editor"])
         // Another device's notifications are not on this Mac's screen.
         let third = UUID()
         try fixture.write([BiomeFixture.notification(from: "com.example.phone", identifier: third.uuidString, at: Date())], to: .notificationUsage, device: "PHONE")
-        #expect(senders.app(of: third) == nil)
-        // An identifier that records give to two apps names neither.
+        #expect(senders.apps(of: third).isEmpty)
+        // An identifier that records give to two apps names both, in the spelling exclusions compare.
         let fourth = UUID()
         records += [
-            BiomeFixture.notification(from: "com.example.vault", identifier: fourth.uuidString, at: Date()),
+            BiomeFixture.notification(from: " com.example.Vault", identifier: fourth.uuidString, at: Date()),
             BiomeFixture.notification(from: "com.example.editor", identifier: fourth.uuidString, at: Date()),
         ]
         try fixture.write(records, to: .notificationUsage)
-        #expect(senders.app(of: fourth) == nil)
+        #expect(senders.apps(of: fourth) == ["com.example.vault", "com.example.editor"])
+        let banner = banner(fourth, y: 40)
+        #expect(WindowImages.plan(for: [banner], excluded: excluded, sender: senders.apps(of:)) == .leftOut)
     }
 }

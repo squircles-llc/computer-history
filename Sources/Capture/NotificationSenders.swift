@@ -1,7 +1,8 @@
 import Foundation
 import Synchronization
 
-/// The app that sent each notification on this Mac, by the notification's identifier.
+/// The apps that records name as the sender of each notification on this Mac, by the
+/// notification's identifier: one, unless records disagree.
 ///
 /// Notification Center shows a notification with its record's identifier, and the system
 /// writes every notification it delivers to Biome's stream of notifications
@@ -19,7 +20,8 @@ nonisolated final class NotificationSenders: Sendable {
     private static let keptCount = 10_000
 
     private struct State {
-        var senders: [UUID: (bundleID: String, date: Date)] = [:]
+        /// The apps as exclusions compare them (`ExcludedApps.reportedIdentifier`).
+        var senders: [UUID: (apps: Set<String>, date: Date)] = [:]
         /// How many entries of each segment were read.
         var readCounts: [String: Int] = [:]
     }
@@ -31,12 +33,14 @@ nonisolated final class NotificationSenders: Sendable {
         self.store = store
     }
 
-    /// The bundle identifier of the app that sent the notification `identifier`; `nil` when
-    /// no record names it.
-    func app(of identifier: UUID) -> String? {
+    /// The apps that records name as the sender of the notification `identifier`, in the
+    /// spelling exclusions compare; none when no record names one. Records that give one
+    /// identifier to two apps name both, so that the notification is left out when either is
+    /// excluded.
+    func apps(of identifier: UUID) -> Set<String> {
         state.withLock { state in
             if state.senders[identifier] == nil { read(into: &state) }
-            return state.senders[identifier].flatMap { $0.bundleID.isEmpty ? nil : $0.bundleID }
+            return state.senders[identifier]?.apps ?? []
         }
     }
 
@@ -53,11 +57,9 @@ nonisolated final class NotificationSenders: Sendable {
             for record in segment.records where record.state == .written && record.isIntact {
                 guard let fact = try? BiomeStream.notificationUsage.fact(of: record),
                       case .event(_, let identifier?, _) = fact.change, let uuid = UUID(uuidString: identifier),
-                      let bundleID = fact.app, !bundleID.isEmpty
+                      let app = ExcludedApps.reportedIdentifier(fact.app)
                 else { continue }
-                // An identifier that records give to two apps names neither.
-                let known = state.senders[uuid]?.bundleID
-                state.senders[uuid] = (known == nil || known == bundleID ? bundleID : "", fact.date)
+                state.senders[uuid] = ((state.senders[uuid]?.apps ?? []).union([app]), fact.date)
             }
             state.readCounts[name] = segment.readCount
         }

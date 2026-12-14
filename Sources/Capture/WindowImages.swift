@@ -14,10 +14,11 @@ import Synchronization
 /// app's is, from its edge to the side of the screen it slides in and out from. So a notification the
 /// tree does not show yet, or no longer shows, is in no image. The tree is read apart from
 /// the images, so it is read again after them, and when the notifications changed in
-/// between, the window is left out. It is left out too when the tree cannot be read, when a
-/// notification names no record, or when no record names its app. While any app is
-/// excluded, an unidentified window is left out as well. The system menu bar has no app
-/// identifier. Its layer and the executable of its process identify it.
+/// between, the window is left out. Only what is known to be of an excluded app is left out: a
+/// notification that names no record, or whose record names no app, is drawn; when the tree
+/// cannot be read the whole window is in the image; and a window whose owner cannot be
+/// identified is in it too. The system menu bar has no app identifier. Its layer and the
+/// executable of its process identify it.
 ///
 /// An image is taken with one call each time. A stream that stays open makes the system
 /// treat the display as shared, and the system silences every notification while a display
@@ -214,7 +215,7 @@ nonisolated final class WindowImages: Sendable {
         let others = included.filter { $0.source != .app(Self.notificationCenter) }
         let centers = Set(centerWindows.map(\.processID))
         let before = shownNotifications(of: centers)
-        let plan = Self.plan(for: before, excluded: excludedApps, sender: senders.app(of:))
+        let plan = Self.plan(for: before, excluded: excludedApps, sender: senders.apps(of:))
         if plan == .whole { return try ScreenImage(baseImage(included)) }
         guard case .shown(let areas, let hidden) = plan, areas.contains(where: { $0.intersects(bounds) })
         else { return try ScreenImage(baseImage(others)) }
@@ -252,12 +253,14 @@ nonisolated final class WindowImages: Sendable {
 
     /// What an image holds of Notification Center's window while it shows `banners` (`nil`
     /// when they could not be read) and the apps `excluded` are excluded. `sender` gives the
-    /// app that sent a notification. A notification whose app cannot be told is drawn.
-    static func plan(for banners: [NotificationBanners.Banner]?, excluded: ExcludedApps, sender: (UUID) -> String?) -> NotificationPlan {
+    /// apps that records name as the sender of a notification. A notification whose app cannot
+    /// be told is drawn.
+    static func plan(for banners: [NotificationBanners.Banner]?, excluded: ExcludedApps, sender: (UUID) -> Set<String>) -> NotificationPlan {
         guard let banners else { return .whole }
         var areas: [CGRect] = [], hidden: [CGRect] = []
         for banner in banners {
-            if excluded.isExcluded(banner.identifier.flatMap(sender)) { hidden.append(banner.area) } else { areas.append(banner.frame) }
+            let apps = banner.identifier.map(sender) ?? []
+            if apps.contains(where: excluded.isExcluded) { hidden.append(banner.area) } else { areas.append(banner.frame) }
         }
         return areas.isEmpty ? .leftOut : .shown(areas: areas, hidden: hidden)
     }
