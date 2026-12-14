@@ -200,7 +200,7 @@ struct LibrarySchemaTests {
             #expect(!plan.contains { $0.contains("SCAN span") })
         }
         let boundaries = try await library.importBoundaries(deviceID: id, through: date)
-        #expect(boundaries.exclusions(of: .named("com.example.Private")).first?.start == date)
+        #expect(boundaries.exclusions(of: "com.example.Private").first?.start == date)
         #expect(try await library.spans(from: date, to: date, kinds: [rule.kind]).isEmpty)
         #expect(try await library.moment(at: date).spans.isEmpty)
         #expect(try await library.span(uuid: rule.uuid) == nil)

@@ -45,14 +45,16 @@ nonisolated final class WindowImages: Sendable {
     /// One queue for the calls, which wait for the window server.
     private static let queue = DispatchQueue(label: "Capture.WindowImages", qos: .utility)
 
-    /// The window server has no app identifier. Only its menu layer can be included
-    /// while excluding unknown apps. Any app can choose that level or the same title.
+    /// The window server has no app identifier, and any app can choose the menu level or
+    /// the same title, so the executable of the process tells which window is the system's
+    /// menu bar. A window whose owner cannot be identified is no excluded app's: the user
+    /// names the apps to leave out, and only a window known to be of one of them is left out.
     enum Source: Equatable {
         case app(String)
         case windowServer
 
         static func identify(bundleID: String?, executable: () -> String?, serverPath: String) -> Source? {
-            if let bundleID, !bundleID.isEmpty { return .app(bundleID) }
+            if let bundleID, ExcludedApps.reportedIdentifier(bundleID) != nil { return .app(bundleID) }
             return executable() == serverPath ? .windowServer : nil
         }
     }
@@ -60,7 +62,7 @@ nonisolated final class WindowImages: Sendable {
     struct Window {
         var id: CGWindowID
         var processID: pid_t
-        /// `nil` if unidentified, or if no exclusion or menu check needs the source.
+        /// `nil` if its app cannot be identified, or if no exclusion or menu check needs it.
         var source: Source?
         var layer: Int
 
@@ -68,7 +70,7 @@ nonisolated final class WindowImages: Sendable {
 
         func isIncluded(excluding apps: ExcludedApps) -> Bool {
             if case .app(let bundleID) = source { return !apps.isExcluded(bundleID) }
-            return apps.identifiers.isEmpty || isMenuBar
+            return true
         }
     }
 
@@ -78,14 +80,16 @@ nonisolated final class WindowImages: Sendable {
         let bundleID: String?
     }
 
-    /// A switch to another app while the image is being taken can change which menus
-    /// it shows. In that case compose the image again without the shared layer.
+    /// The menu bar shows the menus of one app, so it is left out with that app, and with
+    /// this app's own windows. A switch to another app while the image is being taken can
+    /// change which menus it shows. In that case compose the image again without the bar.
     static func withMenuBar<Image>(
         _ windows: [Window], excluding apps: ExcludedApps, ownProcessID: pid_t,
         menuApp: () -> MenuApp?, compose: ([Window]) throws -> Image
     ) rethrows -> Image {
         guard windows.contains(where: \.isMenuBar) else { return try compose(windows) }
-        if let app = menuApp(), app.processID != ownProcessID, !apps.isExcluded(app.bundleID) {
+        let app = menuApp()
+        if app?.processID != ownProcessID, !apps.isExcluded(app?.bundleID) {
             let image = try compose(windows)
             if menuApp() == app { return image }
         }
@@ -210,8 +214,9 @@ nonisolated final class WindowImages: Sendable {
         let others = included.filter { $0.source != .app(Self.notificationCenter) }
         let centers = Set(centerWindows.map(\.processID))
         let before = shownNotifications(of: centers)
-        guard case .shown(let areas, let hidden) = Self.plan(for: before, excluded: excludedApps, sender: senders.app(of:)),
-              areas.contains(where: { $0.intersects(bounds) })
+        let plan = Self.plan(for: before, excluded: excludedApps, sender: senders.app(of:))
+        if plan == .whole { return try ScreenImage(baseImage(included)) }
+        guard case .shown(let areas, let hidden) = plan, areas.contains(where: { $0.intersects(bounds) })
         else { return try ScreenImage(baseImage(others)) }
         let base = try baseImage(others)
         guard let layer = try? compose(centerWindows), shownNotifications(of: centers) == before,
@@ -238,20 +243,21 @@ nonisolated final class WindowImages: Sendable {
     enum NotificationPlan: Equatable {
         /// Nothing.
         case leftOut
-        /// Only the notifications' frames `areas`, of apps not excluded; the excluded apps' are
-        /// at `hidden`, with the stacks they are in.
+        /// All of it: the notifications cannot be read, so none is known to be of an excluded app.
+        case whole
+        /// Only the notifications' frames `areas`, of apps not known to be excluded; the
+        /// excluded apps' are at `hidden`, with the stacks they are in.
         case shown(areas: [CGRect], hidden: [CGRect])
     }
 
     /// What an image holds of Notification Center's window while it shows `banners` (`nil`
     /// when they could not be read) and the apps `excluded` are excluded. `sender` gives the
-    /// app that sent a notification.
+    /// app that sent a notification. A notification whose app cannot be told is drawn.
     static func plan(for banners: [NotificationBanners.Banner]?, excluded: ExcludedApps, sender: (UUID) -> String?) -> NotificationPlan {
-        guard let banners else { return .leftOut }
+        guard let banners else { return .whole }
         var areas: [CGRect] = [], hidden: [CGRect] = []
         for banner in banners {
-            guard let identifier = banner.identifier, let app = sender(identifier), !app.isEmpty else { return .leftOut }
-            if excluded.isExcluded(app) { hidden.append(banner.area) } else { areas.append(banner.frame) }
+            if excluded.isExcluded(banner.identifier.flatMap(sender)) { hidden.append(banner.area) } else { areas.append(banner.frame) }
         }
         return areas.isEmpty ? .leftOut : .shown(areas: areas, hidden: hidden)
     }

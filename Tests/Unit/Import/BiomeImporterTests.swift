@@ -1041,7 +1041,8 @@ import Testing
         #expect(try await events(setup.library, EventRecord.notificationKind).isEmpty)
     }
 
-    @Test func anUnnamedAppStateIsCutByAnyExclusionButFocusIsIndependent() async throws {
+    /// A state that names no app is of no excluded app.
+    @Test func aStateThatNamesNoAppIsNotCutByAnExclusion() async throws {
         let setup = try makeSetup()
         let log = startLog(setup.library, at: at(0))
         let peer = try await setup.library.deviceID(syncIdentifier: phone, platform: nil, systemBuild: nil)
@@ -1058,16 +1059,15 @@ import Testing
         log.configure(isPaused: false, excludedBundleIDs: ["com.example.notes"], at: at(30))
         await log.stop(at: at(40))
         _ = await setup.importer.read()
-        for kind in [SpanRecord.appFocusKind, SpanRecord.nowPlayingKind] {
-            #expect(try await spans(setup.library, kind).map(\.endDate) == [at(30)])
+        for kind in [SpanRecord.appFocusKind, SpanRecord.nowPlayingKind, SpanRecord.focusKind] {
+            #expect(try await spans(setup.library, kind).map(\.endDate) == [nil])
         }
-        #expect(try await spans(setup.library, SpanRecord.focusKind).map(\.endDate) == [nil])
         try setup.fixture.write([Fixture.appInFocus("com.example.mail", starting: true, at: at(20))], to: .appInFocus, device: phone)
         _ = await setup.importer.read()
         #expect(try await spans(setup.library, SpanRecord.appFocusKind).map(\.endDate) == [at(20), nil])
     }
 
-    @Test(arguments: ["com.example.notes", " \u{a0}COM.example.notes\n", " \t "])
+    @Test(arguments: ["com.example.notes", " \u{a0}COM.example.notes\n"])
     func aLateChangeCanShortenAStateCutByItsOwnExclusion(_ app: String) async throws {
         let setup = try makeSetup()
         let log = startLog(setup.library, at: at(0))
@@ -1199,9 +1199,9 @@ import Testing
         ], to: .messageHistory, device: phone)
         try setup.fixture.write([Fixture.focus(app, starting: true, at: at(12))], to: .focusMode, device: phone)
         let reports = await setup.importer.read()
-        #expect(reports[.messageHistory]?.excludedCount == 4)
+        #expect(reports[.messageHistory]?.excludedCount == 2)
         let messages = try await events(setup.library, SpanRecord.interactionKind)
-        #expect(messages.map(\.identifier) == ["message: allowed "])
+        #expect(messages.map(\.identifier) == ["message:missing", "message:blank", "message: allowed "])
         #expect(try await spans(setup.library, SpanRecord.focusKind).map(\.identifier) == [app])
 
         log.configure(isPaused: false, excludedBundleIDs: [], at: at(20))
@@ -1214,13 +1214,12 @@ import Testing
             Fixture.notification(from: " \(app)", identifier: "end", at: at(20))
         ], to: .notificationUsage, device: tablet)
         let late = await setup.importer.read()
-        #expect(late[.notificationUsage]?.excludedCount == 3)
-        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["before", "end"])
+        #expect(late[.notificationUsage]?.excludedCount == 1)
+        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["before", "empty", "blank", "end"])
     }
 
     /// An excluded app is left out under its identifiers on every platform, in any letter
-    /// case, and a message that names no app is left out while any app is excluded: it could
-    /// be of that one.
+    /// case. A message that names no app is of no excluded app and is kept.
     @Test func anExcludedAppIsLeftOutUnderItsIdentifiersOnEveryPlatform() async throws {
         let setup = try makeSetup()
         try setup.fixture.write([Fixture.interaction(message: "UNNAMED-BEFORE", app: nil, at: at(0))], to: .messageHistory, device: phone)
@@ -1243,9 +1242,9 @@ import Testing
             Fixture.appInFocus("com.example.other", starting: true, at: at(50)),
         ], to: .appInFocus, device: tablet)
         let reports = await setup.importer.read()
-        #expect(reports[.messageHistory]?.excludedCount == 3)
+        #expect(reports[.messageHistory]?.excludedCount == 1)
         #expect(reports[.appInFocus]?.excludedCount == 1)
-        #expect(try await events(setup.library, SpanRecord.interactionKind).map(\.identifier) == ["message:UNNAMED-BEFORE", "message:KEPT"])
+        #expect(try await events(setup.library, SpanRecord.interactionKind).map(\.identifier) == ["message:UNNAMED-BEFORE", "message:UNNAMED", "message:KEPT"])
         #expect(try await spans(setup.library, SpanRecord.appFocusKind).map(\.identifier) == ["com.example.other"])
     }
 

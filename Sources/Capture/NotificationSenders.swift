@@ -53,7 +53,7 @@ nonisolated final class NotificationSenders: Sendable {
             for record in segment.records where record.state == .written && record.isIntact {
                 guard let fact = try? BiomeStream.notificationUsage.fact(of: record),
                       case .event(_, let identifier?, _) = fact.change, let uuid = UUID(uuidString: identifier),
-                      case .named(let bundleID) = fact.app, !bundleID.isEmpty
+                      let bundleID = fact.app, !bundleID.isEmpty
                 else { continue }
                 // An identifier that records give to two apps names neither.
                 let known = state.senders[uuid]?.bundleID

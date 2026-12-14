@@ -728,7 +728,7 @@ import Testing
         ])
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: ["com.example.player", " \tCOM.example.Player ", "\u{a0}"])
+    @Test(.timeLimit(.minutes(1)), arguments: ["com.example.player", " \tCOM.example.Player "])
     func anEndedTrackWritesNothingUntilItIsKeptAgain(_ app: String) async throws {
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))

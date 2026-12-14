@@ -9,13 +9,12 @@ nonisolated struct ImportBoundaries: Sendable {
     private var allDevices: [DateInterval] = []
     private var localPlays: [DateInterval] = []
     private var byApp: [String: [DateInterval]] = [:]
-    private var anyApp: [DateInterval] = []
 
     init(observedAt: Date) {
         self.observedAt = observedAt
     }
 
-    var isEmpty: Bool { allDevices.isEmpty && localPlays.isEmpty && anyApp.isEmpty }
+    var isEmpty: Bool { allDevices.isEmpty && localPlays.isEmpty && byApp.isEmpty }
 
     /// Adjacent spans across launches and overlapping switches make one stretch.
     private static func append(_ interval: DateInterval, to intervals: inout [DateInterval]) {
@@ -32,21 +31,13 @@ nonisolated struct ImportBoundaries: Sendable {
     }
 
     mutating func append(_ interval: DateInterval, excluding identifier: String) {
-        if let app = ExcludedApps.reportedIdentifier(identifier) {
-            Self.append(interval, to: &byApp[app, default: []])
-        }
-        Self.append(interval, to: &anyApp)
+        guard let app = ExcludedApps.reportedIdentifier(identifier) else { return }
+        Self.append(interval, to: &byApp[app, default: []])
     }
 
-    /// A report that omits its app could be from any excluded app.
-    func exclusions(of app: ImportedFact.App) -> [DateInterval] {
-        switch app {
-        case .none: return []
-        case .unnamed: return anyApp
-        case .named(let id):
-            guard let app = ExcludedApps.reportedIdentifier(id) else { return anyApp }
-            return byApp[app] ?? []
-        }
+    /// A report that names no app is of no excluded app.
+    func exclusions(of app: String?) -> [DateInterval] {
+        ExcludedApps.reportedIdentifier(app).flatMap { byApp[$0] } ?? []
     }
 
     /// The log holds every device's states at the start of an ongoing pause. A

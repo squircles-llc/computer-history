@@ -12,14 +12,32 @@ import Testing
         let apps = ExcludedApps([" com.example.Vault\n"]) { app in
             app == "com.example.Vault" ? [" \tcom.example.phone ", "  "] : []
         }
-        for app: String? in [nil, "", " \n\u{a0}", " com.EXAMPLE.VAULT ", "\tmaccatalyst.com.example.phone\n"] {
-            let window = WindowImages.Window(id: 1, processID: 2, source: app.map(WindowImages.Source.app), layer: 0)
-            #expect(!window.isIncluded(excluding: apps))
-            #expect(window.isIncluded(excluding: .none))
+        func window(_ source: WindowImages.Source?) -> WindowImages.Window {
+            WindowImages.Window(id: 1, processID: 2, source: source, layer: 0)
+        }
+        for app in [" com.EXAMPLE.VAULT ", "\tmaccatalyst.com.example.phone\n"] {
+            #expect(!window(.app(app)).isIncluded(excluding: apps))
+            #expect(window(.app(app)).isIncluded(excluding: .none))
         }
         #expect(!apps.isExcluded(" com.example.editor "))
         #expect(!apps.isExcluded("com.example.vault.helper"))
         #expect(!apps.isExcluded("com.example.unknown"))
+    }
+
+    /// The user names the apps to leave out. A window that names no app is not one of theirs.
+    @Test func aWindowWhoseOwnerCannotBeIdentifiedIsRecorded() {
+        func source(_ app: String?, _ executable: String? = nil) -> WindowImages.Source? {
+            WindowImages.Source.identify(bundleID: app, executable: { executable }, serverPath: "/system/WindowServer")
+        }
+        for app: String? in [nil, "", " \n\u{a0}"] {
+            #expect(source(app) == nil)
+            #expect(WindowImages.Window(id: 1, processID: 2, source: source(app), layer: 0).isIncluded(excluding: excluded))
+        }
+        #expect(WindowImages.Window(id: 1, processID: 2, source: source(nil, "/system/WindowServer"), layer: 0).isIncluded(excluding: excluded))
+        #expect(!WindowImages.Window(id: 1, processID: 2, source: source("com.example.vault"), layer: 0).isIncluded(excluding: excluded))
+        #expect(!excluded.isExcluded(nil))
+        #expect(!excluded.isExcluded(" "))
+        #expect(excluded.isExcluded(" com.example.VAULT "))
     }
 
     /// A process can quit and its number be reused between consecutive images.
@@ -37,7 +55,7 @@ import Testing
         }
         #expect(capture(1, "com.example.editor") == [1, 2])
         #expect(capture(3, "com.example.vault").isEmpty)
-        #expect(capture(5, nil).isEmpty)
+        #expect(capture(5, nil) == [5, 6])
         #expect(capture(7, "com.example.editor") == [7, 8])
         #expect(lookups == 4)
     }
@@ -60,7 +78,7 @@ import Testing
         #expect(shown(version: 1, app: editor))
         #expect(lookups == 1)
         #expect(!shown(version: 2, app: vault))
-        #expect(!shown(version: 3, app: nil))
+        #expect(shown(version: 3, app: nil))
         #expect(shown(version: 3, app: editor))
         #expect(!shown(version: nil, app: vault))
         #expect(shown(version: nil, app: editor))
@@ -96,15 +114,15 @@ import Testing
             WindowImages.Source.identify(bundleID: nil, executable: { executable }, serverPath: server)
         }
         var window = WindowImages.Window(id: 1, processID: 2, source: source(server), layer: level)
-        #expect(window.isIncluded(excluding: excluded))
+        #expect(window.isMenuBar)
         window.layer += 1
-        #expect(!window.isIncluded(excluding: excluded))
+        #expect(!window.isMenuBar)
         window.layer = level
         window.source = source(nil)
-        #expect(!window.isIncluded(excluding: excluded))
-        #expect(window.isIncluded(excluding: .none))
+        #expect(!window.isMenuBar)
         window.source = source("/tmp/WindowServer")
-        #expect(!window.isIncluded(excluding: excluded))
+        #expect(!window.isMenuBar)
+        #expect(window.isIncluded(excluding: excluded))
         window.source = .app("com.example.vault")
         #expect(!window.isIncluded(excluding: excluded))
         window.source = .app("com.example.editor")
@@ -131,8 +149,11 @@ import Testing
         #expect(image(hidden, hidden) == [2])
         #expect(image(nil, allowed) == [2])
         #expect(image(allowed, nil) == [2])
+        #expect(image(nil, hidden) == [2])
+        #expect(image(nil, nil) == [1, 2])
         let unknown = App(processID: 6, bundleID: nil)
-        #expect(image(unknown, unknown) == [2])
+        #expect(image(unknown, unknown) == [1, 2])
+        #expect(image(unknown, hidden) == [2])
         let recorder = App(processID: 5, bundleID: "com.example.recorder")
         #expect(image(recorder, recorder) == [2])
     }
@@ -158,15 +179,15 @@ import Testing
         #expect(WindowImages.plan(for: [banners[0]], excluded: excluded, sender: sender) == .shown(areas: [banners[0].frame], hidden: []))
     }
 
-    /// The window is left out whole when what it shows cannot be told: a tree not read, a
-    /// notification without a record, or a record that names no app. A window that shows no
-    /// notification of an app not excluded has nothing to draw.
-    @Test func whatCannotBeToldIsLeftOutWhole() {
-        #expect(WindowImages.plan(for: nil, excluded: excluded, sender: sender) == .leftOut)
+    /// Only a notification known to be of an excluded app is left out. One without a record,
+    /// or whose record names no app, is drawn, and so is the whole window when its tree
+    /// cannot be read. A window that shows no notification to draw has nothing to draw.
+    @Test func aNotificationWhoseAppCannotBeToldIsDrawn() {
+        #expect(WindowImages.plan(for: nil, excluded: excluded, sender: sender) == .whole)
         #expect(WindowImages.plan(for: [], excluded: excluded, sender: sender) == .leftOut)
         #expect(WindowImages.plan(for: [banner(vault, y: 40)], excluded: excluded, sender: sender) == .leftOut)
-        #expect(WindowImages.plan(for: [banner(editor, y: 40), banner(nil, y: 120)], excluded: excluded, sender: sender) == .leftOut)
-        #expect(WindowImages.plan(for: [banner(editor, y: 40), banner(unknown, y: 120)], excluded: excluded, sender: sender) == .leftOut)
+        let banners = [banner(vault, y: 40), banner(nil, y: 120), banner(unknown, y: 200)]
+        #expect(WindowImages.plan(for: banners, excluded: excluded, sender: sender) == .shown(areas: [banners[1].frame, banners[2].frame], hidden: [banners[0].area]))
     }
 
     private static func image(width: Int, height: Int, color: CGColor?) throws -> CGImage {

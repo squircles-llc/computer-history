@@ -20,8 +20,8 @@ nonisolated struct ImportedFact: Sendable, Equatable {
     var change: Change
     /// When it happened, by the clock of the device that reported it.
     var date: Date
-    /// The app it is about, for leaving out apps the user has excluded.
-    var app: App = .none
+    /// The app it names, for leaving out apps the user has excluded.
+    var app: String?
 
     /// A call with an end after a pause began must wait too. Its complete span
     /// can be stored only once the time of resumption is known.
@@ -29,13 +29,5 @@ nonisolated struct ImportedFact: Sendable, Equatable {
         if date >= boundary { return true }
         if case .shared(_, _, _, let duration?) = change { return date.addingTimeInterval(duration) > boundary }
         return false
-    }
-
-    enum App: Sendable, Equatable {
-        /// It is not about an app.
-        case none
-        /// It is about an app that the record does not name.
-        case unnamed
-        case named(String)
     }
 }

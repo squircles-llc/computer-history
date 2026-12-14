@@ -10,8 +10,8 @@ import AppKit
 /// prefix. An app whose other versions have identifiers of their own, with nothing that
 /// joins them, is excluded on each platform by choosing that version.
 ///
-/// A record that names no app could be of an excluded app, so while any app is excluded it
-/// is not taken for one that is not (`isExcluded(_:)`).
+/// The user names the apps to leave out. What names no app (a window whose owner cannot be
+/// identified, a record without an app) is of no excluded app and is recorded.
 nonisolated struct ExcludedApps: Sendable, Equatable {
     /// The identifiers of the excluded apps on every platform, in lower case.
     let identifiers: Set<String>
@@ -42,20 +42,9 @@ nonisolated struct ExcludedApps: Sendable, Equatable {
         self.identifiers = identifiers
     }
 
-    /// Whether a record of the app `bundleID` is left out: of an excluded app, or of no app
-    /// named while any is excluded.
+    /// Whether `bundleID` names an excluded app. No app named is not an excluded app.
     func isExcluded(_ bundleID: String?) -> Bool {
-        guard !identifiers.isEmpty else { return false }
-        guard let app = Self.reportedIdentifier(bundleID) else { return true }
-        return identifiers.contains(app)
-    }
-
-    /// An unnamed app (nil) can resume only when the last exclusion ends.
-    /// Delayed readings and sound buffers must respect that same boundary.
-    func newlyIncluded(since previous: Self) -> Set<String?> {
-        var included = Set(previous.identifiers.subtracting(identifiers).map(Optional.some))
-        if !previous.identifiers.isEmpty && identifiers.isEmpty { included.insert(nil) }
-        return included
+        Self.reportedIdentifier(bundleID).map(identifiers.contains) ?? false
     }
 
     /// Capture, import and retrieval compare the same spelling without changing

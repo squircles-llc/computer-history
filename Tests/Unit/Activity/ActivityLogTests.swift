@@ -86,8 +86,8 @@ import Testing
         _ = await recorder.read(source, at: at(25))
         await recorder.stop(at: at(30))
         let spans = try await library.spans(from: at(0), to: at(30), kinds: ["test"])
-        #expect(spans.map(\.identifier) == ["device", "padded", "unnamed"])
-        #expect(spans.map(\.startDate) == [at(2), at(10), at(20)])
+        // A reading that names no app is of no excluded app.
+        #expect(Dictionary(uniqueKeysWithValues: spans.map { ($0.identifier, $0.startDate) }) == ["device": at(2), "padded": at(10), "unnamed": at(2)])
     }
 
     @Test func aKnownOnsetEndsThePreviousPlayAndUnrelatedSourcesKeepTheirDates() async throws {
@@ -169,7 +169,7 @@ import Testing
         let id = try await library.deviceID(identifier: device.identifier, model: device.model)
         let intervals = try await library.importBoundaries(deviceID: id, through: .distantFuture)
         let closed = DateInterval(start: excluded, end: included)
-        #expect(intervals.exclusions(of: .named("com.example.app")) == [closed])
+        #expect(intervals.exclusions(of: "com.example.app") == [closed])
         #expect(try await library.recordingPauses(deviceID: id).ended == [closed])
         await recorder.stop()
     }
