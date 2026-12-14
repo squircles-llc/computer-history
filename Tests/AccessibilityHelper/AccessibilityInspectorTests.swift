@@ -10,20 +10,25 @@ struct AccessibilityInspectorTests {
         var process: pid_t?
         var texts: [String: String] = [:]
         var window: String?
+        /// The attributes that the element fails to answer about.
+        var failing: Set<String> = []
     }
 
     private struct Elements: AccessibilityElements {
         var atPoint: Element?
         var focused: Element?
+        /// Whether the request for the element that has the keyboard fails.
+        var failsFocus = false
         /// How many times an element was asked for a text.
         let reads = Counter()
 
         func element(at point: CGPoint) -> Element? { atPoint }
-        func focusedElement() -> Element? { focused }
+        func focusedElement() -> AccessibilityRead<Element> { failsFocus ? .unknown : focused.map { .value($0) } ?? .none }
         func process(of element: Element) -> pid_t? { element.process }
-        func text(_ attribute: String, of element: Element) -> String? {
+        func read(_ attribute: String, of element: Element) -> AccessibilityRead<String> {
             reads.count.add(1, ordering: .relaxed)
-            return element.texts[attribute]
+            if element.failing.contains(attribute) { return .unknown }
+            return element.texts[attribute].map { .value($0) } ?? .none
         }
         func window(of element: Element) -> Element? { element.window.map { Element(process: element.process, texts: [kAXTitleAttribute: $0]) } }
     }
@@ -52,9 +57,9 @@ struct AccessibilityInspectorTests {
         // system does not tell, and that names no window, is told all the same.
         let image = Element(process: nil, texts: [kAXRoleAttribute: "AXImage", kAXDescriptionAttribute: "described"])
         #expect(inspector(atPoint: image).element(at: .zero) == .element(AccessibilityElement(process: nil, role: "AXImage", title: "described")))
-        // An element of the app itself is told like any other: the app decides what it keeps.
-        #expect(inspector(atPoint: Element(process: Self.owner, texts: [kAXRoleAttribute: "AXMenuBarItem"])).element(at: .zero)
-            == .element(AccessibilityElement(process: Self.owner, role: "AXMenuBarItem")))
+        // Of an element of the app itself nothing is read: no record names the recorder.
+        let own = inspector(atPoint: Element(process: Self.owner, texts: [kAXRoleAttribute: "AXMenuBarItem"]))
+        #expect(own.element(at: .zero) == .excluded && own.elements.reads.count.load(ordering: .relaxed) == 0)
         #expect(inspector().element(at: .zero) == .element(nil))
     }
 
@@ -73,7 +78,8 @@ struct AccessibilityInspectorTests {
     /// The selection of a password field and of the app itself never leaves its process.
     @Test func noSelectionIsReadOfTheAppItself() {
         let own = Element(process: Self.owner, texts: [kAXRoleAttribute: "AXTextArea", kAXSelectedTextAttribute: "chosen"])
-        #expect(inspector(focused: own).focus(readsSelection: true) == .focus(AccessibilityFocus(process: Self.owner)))
+        #expect(inspector(focused: own).focus(readsSelection: true) == .excluded)
+        #expect(inspector(focused: own).focus(readsSelection: false) == .excluded)
         // An element whose process the system does not tell is read, as an element of no app.
         let unknown = Element(process: nil, texts: [kAXSelectedTextAttribute: "chosen"])
         #expect(inspector(focused: unknown).focus(readsSelection: true) == .focus(AccessibilityFocus(process: nil, selection: "chosen")))
@@ -93,6 +99,20 @@ struct AccessibilityInspectorTests {
         // An element whose process the system does not tell is of no excluded app.
         let unknown = Element(process: nil, texts: [kAXRoleAttribute: "AXImage"])
         #expect(inspector(atPoint: unknown).element(at: .zero, excluding: [10]) == .element(AccessibilityElement(process: nil, role: "AXImage")))
+    }
+
+    /// A request that failed tells nothing: not that no element has the keyboard, and not
+    /// that the element is no password field. The answer says that it is not known, and
+    /// no selection is read.
+    @Test func aFailedRequestIsNotAnAnswerOfNoPasswordField() {
+        var failing = inspector()
+        failing.elements.failsFocus = true
+        #expect(failing.focus(readsSelection: false) == .focusUnknown)
+        let field = Element(process: 10, texts: [kAXRoleAttribute: "AXTextField", kAXSelectedTextAttribute: "hunter2"], failing: [kAXSubroleAttribute])
+        #expect(inspector(focused: field).focus(readsSelection: false) == .focusUnknown)
+        #expect(inspector(focused: field).focus(readsSelection: true) == .focusUnknown)
+        // An element that says it has no subrole is no password field.
+        #expect(inspector(focused: Element(process: 10)).focus(readsSelection: false) == .focus(AccessibilityFocus(process: 10)))
     }
 
     @Test func aLongSelectionIsCut() throws {

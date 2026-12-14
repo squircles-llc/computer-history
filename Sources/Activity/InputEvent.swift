@@ -12,26 +12,24 @@ nonisolated enum InputEvent: Sendable {
     ///   - characters: What the key types with the modifiers held, if anything.
     ///   - name: The key without modifiers in the keyboard layout, for naming a shortcut.
     ///   - keyCode: The key's place on the keyboard, whatever the layout.
-    ///   - process: The process the window server sent the key to, when the event says: the
-    ///     app with the keyboard, also a panel that takes keys without coming to the front.
-    case keyDown(characters: String, name: String, keyCode: UInt16, modifiers: [Modifier], isRepeat: Bool, process: pid_t? = nil)
+    ///
+    /// The event does not say which app the key went to: what a listener is told as the
+    /// process of a key is the listener's own. The recorder asks which element has the
+    /// keyboard (`InputContext.keyboard`).
+    case keyDown(characters: String, name: String, keyCode: UInt16, modifiers: [Modifier], isRepeat: Bool)
     /// - Parameter files: The files copied, when what was copied is files.
     case clipboard(types: [String], text: String?, files: [URL])
 
     /// Whether the event is recorded under the app in front when nothing else names its
-    /// app: a press, a copy, and a key that names no process.
+    /// app: a press, a copy and a key. A release belongs to its press.
     var belongsToAppInFront: Bool {
-        switch self {
-        case .mouseDown, .clipboard: true
-        case .keyDown(_, _, _, _, _, let process): process == nil
-        case .mouseUp: false
-        }
+        if case .mouseUp = self { false } else { true }
     }
 
     /// Shortcuts and clicks remain events when the user turns off typed text.
     var recordingSwitch: RecordingSwitch? {
         switch self {
-        case .keyDown(_, _, let keyCode, let modifiers, _, _):
+        case .keyDown(_, _, let keyCode, let modifiers, _):
             return Self.isCommand(keyCode: keyCode, modifiers: modifiers) ? nil : .typedText
         case .clipboard: return .clipboard
         case .mouseDown, .mouseUp: return nil

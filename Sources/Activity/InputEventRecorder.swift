@@ -1,5 +1,7 @@
 import Carbon
 import Foundation
+import OSLog
+import Synchronization
 
 /// Turns the user's input into events of the activity log: clicks and drags with what
 /// was under the pointer, key presses that are commands, what was typed, and what was
@@ -22,6 +24,14 @@ actor InputEventRecorder {
     /// A timeout, app activation or change of preferences cannot interrupt a handler
     /// while it waits for the app in front.
     private let work = OrderedTasks(priority: .userInitiated)
+    /// How many events wait to be handled, and whether the last one received was left out
+    /// because too many waited.
+    private let waiting = Mutex<(count: Int, isOver: Bool)>((0, false))
+    /// How many events may wait. An app that answers slowly about each press holds the
+    /// events behind it; what a person does in the seconds that a question may take is far
+    /// less than this, so the limit is met only when the recorder cannot keep up, and
+    /// what waits then, with its text, does not grow without end.
+    static let maximumWaitingCount = 256
     /// A press that moves at least this far before the release is a drag.
     private static let dragDistance: CGFloat = 8
     /// Copied text beyond this length is cut; the event says so.
@@ -90,6 +100,11 @@ actor InputEventRecorder {
         let received: RecordingConfiguration
         let start: Date
         var last: Date
+        /// The app in front when the burst began. A key received with another app in
+        /// front begins another burst.
+        let front: String?
+        /// The app the burst is recorded under: the app of the element that had the
+        /// keyboard when it began.
         let bundleID: String?
     }
 
@@ -123,8 +138,31 @@ actor InputEventRecorder {
         // handled, and not in a later turn of the main thread: by then another app may be
         // in front.
         let front = event.belongsToAppInFront ? context.frontBundleID() : nil
-        return work.add { await self.handle(event, at: date, received: received, front: front) }
+        let isSecureInputOn = if case .keyDown = event { context.isSecureInputOn() } else { false }
+        // An event over the limit is left out. The typing before it ends where the gap
+        // is, so that no text is written as if nothing was typed in between.
+        let (isTaken, beginsGap) = waiting.withLock { waiting in
+            guard waiting.count < Self.maximumWaitingCount else {
+                defer { waiting.isOver = true }
+                return (false, !waiting.isOver)
+            }
+            waiting = (waiting.count + 1, false)
+            return (true, false)
+        }
+        guard isTaken else {
+            if beginsGap {
+                Self.logger.error("More than \(Self.maximumWaitingCount, privacy: .public) input events wait to be handled; events are left out until fewer wait.")
+                work.add { await self.finishBurst() }
+            }
+            return nil
+        }
+        return work.add {
+            await self.handle(event, at: date, received: received, front: front, isSecureInputOn: isSecureInputOn)
+            self.waiting.withLock { $0.count -= 1 }
+        }
     }
+
+    private static let logger = Logger(subsystem: "Activity", category: "InputEventRecorder")
 
     /// A change of exclusion ends a burst under its old app. A pause or a disabled
     /// source discards unfinished input, including any pending timeout.
@@ -149,7 +187,8 @@ actor InputEventRecorder {
 
     /// - Parameter front: The app that was in front when the event was received, for an
     ///   event that belongs to it.
-    private func handle(_ event: InputEvent, at date: Date, received: RecordingConfiguration, front: String?) async {
+    ///   - isSecureInputOn: Whether the system's secure input was on when a key was received.
+    private func handle(_ event: InputEvent, at date: Date, received: RecordingConfiguration, front: String?, isSecureInputOn: Bool) async {
         let source = event.recordingSwitch
         guard log.configuration.allows(source, since: received) else { return }
         switch event {
@@ -184,21 +223,10 @@ actor InputEventRecorder {
                 ),
                 bundleID: press.bundleID, at: date, under: received
             )
-        case .keyDown(let characters, let name, let keyCode, let modifiers, let isRepeat, let process):
-            // A key belongs to the app it was sent to; an app's panel that takes keys without
-            // coming to the front is not the app in front.
-            let bundleID: String?
-            if let process {
-                // A process that is gone cannot say its app, and the app in front is not it.
-                guard let app = context.bundleID(process) else { return }
-                bundleID = app
-            } else {
-                bundleID = front
-            }
-            guard log.configuration.allows(source, since: received) else { return }
+        case .keyDown(let characters, let name, let keyCode, let modifiers, let isRepeat):
             await keyDown(
                 characters: characters, name: name, keyCode: keyCode, modifiers: modifiers, isRepeat: isRepeat, isCommand: source == nil,
-                bundleID: bundleID, at: date, received: received
+                front: front, isSecureInputOn: isSecureInputOn, at: date, received: received
             )
         case .clipboard(let types, let text, let files):
             let bundleID = front
@@ -236,11 +264,12 @@ actor InputEventRecorder {
 
     private func keyDown(
         characters: String, name: String, keyCode: UInt16, modifiers: [InputEvent.Modifier], isRepeat: Bool, isCommand: Bool,
-        bundleID: String?, at date: Date, received: RecordingConfiguration
+        front: String?, isSecureInputOn: Bool, at date: Date, received: RecordingConfiguration
     ) async {
-        // Keys sent to another app end the typing before them: what follows is typed there.
-        if let typing, typing.bundleID != bundleID { finishBurst() }
-        if received.excludedApps.isExcluded(bundleID) { return }
+        // Keys received with another app in front end the typing before them: what
+        // follows is typed there.
+        if let typing, typing.front != front { finishBurst() }
+        if received.excludedApps.isExcluded(front) { return }
         let scalar = characters.unicodeScalars.first
         let isDelete = keyCode == UInt16(kVK_Delete)
         // Keys that do something rather than type: with Command or Control held, and
@@ -248,6 +277,18 @@ actor InputEventRecorder {
         if isCommand {
             finishBurst()
             guard !isRepeat else { return }
+            // A key belongs to the app of the element that has the keyboard: a panel that
+            // takes keys without coming to the front is not the app in front. When that
+            // is not known, the key is recorded under the app in front.
+            let bundleID: String?
+            switch await context.keyboard(received.excludedApps) {
+            case .answered(.excluded): return
+            case .answered(.value(let target)): bundleID = target.app(orFront: front)
+            case .unanswered: bundleID = front
+            }
+            // The answer can be long in coming. A key does not wait through a pause for
+            // recording to be on again.
+            guard log.configuration.allows(nil, since: received), !received.excludedApps.isExcluded(bundleID) else { return }
             log.record(
                 event: Self.keyPressKind, identifier: nil,
                 value: KeyPressValue(
@@ -265,15 +306,26 @@ actor InputEventRecorder {
             return
         }
         guard isDelete || scalar.map({ $0.value >= 0x20 && $0.value != 0x7F }) == true else { return }
+        // While the system's secure input is on, what is typed is a secret, also when it
+        // came on in the middle of typing: the key is not kept, and what was typed before
+        // it ends there.
+        if isSecureInputOn {
+            finishBurst()
+            return
+        }
         if typing == nil {
-            let isSecure = await context.isSecureEntry()
+            let keyboard = await context.keyboard(received.excludedApps)
             // The answer can be long in coming. A key does not wait through a pause or
             // through typed text being off for recording to be on again.
             guard log.configuration.allows(.typedText, since: received) else { return }
-            switch isSecure {
-            case .answered(true): return
-            case .answered(false): typing = Typing(received: received, start: date, last: date, bundleID: bundleID)
-            case .unanswered: typing = Typing(isKept: false, received: received, start: date, last: date, bundleID: bundleID)
+            switch keyboard {
+            case .answered(.excluded): return
+            case .answered(.value(let target)):
+                let bundleID = target.app(orFront: front)
+                guard !target.isSecret, !received.excludedApps.isExcluded(bundleID) else { return }
+                typing = Typing(received: received, start: date, last: date, front: front, bundleID: bundleID)
+            // Whether a password field has the keyboard is not known.
+            case .unanswered: typing = Typing(isKept: false, received: received, start: date, last: date, front: front, bundleID: nil)
             }
         }
         if typing?.isKept == false {

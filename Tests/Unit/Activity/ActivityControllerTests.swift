@@ -33,9 +33,9 @@ import Testing
             sources.inputContext.frontBundleID = { "editor" }
             // The handler waits where it asks about the Mac: for a key, whether a password
             // field has the keyboard; for a press, what is under it.
-            sources.inputContext.isSecureEntry = {
+            sources.inputContext.keyboard = { _ in
                 await held.suspendOnce()
-                return .answered(false)
+                return .answered(.value(KeyboardTarget()))
             }
             sources.inputContext.element = { _, _ in
                 await held.suspendOnce()

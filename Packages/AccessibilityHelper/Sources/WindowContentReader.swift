@@ -28,8 +28,8 @@ enum WindowContentReader {
         }
         func add(_ attributes: WindowContentAttributes<Tree.Element>, depth: Int) {
             let lines = lines(
-                role: attributes.role, subrole: attributes.subrole, title: attributes.title, value: attributes.value,
-                description: attributes.description, depth: depth
+                role: attributes.role, subrole: attributes.subrole, isSubroleKnown: attributes.isSubroleKnown, title: attributes.title,
+                value: attributes.value, description: attributes.description, depth: depth
             )
             // What one element says is cut where the window's text reaches its limit: a
             // read is never longer than that, whatever a single element holds. Every line
@@ -119,9 +119,11 @@ enum WindowContentReader {
 
     /// The lines that stand for one element: its role and what it says, indented by its
     /// depth. An element that says nothing gives no line. What a password field holds is
-    /// left out.
-    static func lines(role: String?, subrole: String?, title: String?, value: String?, description: String?, depth: Int) -> [String] {
-        let isSecure = subrole == AccessibilityFocus.secureTextFieldSubrole
+    /// left out, and so is what an element holds that did not tell whether it is one.
+    static func lines(
+        role: String?, subrole: String?, isSubroleKnown: Bool = true, title: String?, value: String?, description: String?, depth: Int
+    ) -> [String] {
+        let isSecure = !isSubroleKnown || subrole == AccessibilityFocus.secureTextFieldSubrole
         var texts: [String] = []
         for text in [title, isSecure ? nil : value, description] {
             guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, !texts.contains(text) else { continue }

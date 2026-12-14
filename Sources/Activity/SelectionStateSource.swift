@@ -53,10 +53,10 @@ nonisolated final class SelectionStateSource: StateSource {
     }
 
     /// Whether the selection of the element that has the keyboard is recorded: it is not
-    /// this app's, and not an excluded app's.
+    /// an excluded app's, also when its process began after the question was put. The
+    /// accessibility process itself answers nothing of this app's elements.
     private func isRead(_ focus: AccessibilityFocus) -> Bool {
-        guard focus.process != ProcessInfo.processInfo.processIdentifier else { return false }
-        return !excluded.withLock { $0.isExcluded(Self.bundleID(of: focus)) }
+        !excluded.withLock { $0.isExcluded(Self.bundleID(of: focus)) }
     }
 
     private static func bundleID(of focus: AccessibilityFocus) -> String? {

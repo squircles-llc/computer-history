@@ -9,12 +9,20 @@ protocol AccessibilityElements: Sendable {
     /// What the system finds at a point of the screen.
     func element(at point: CGPoint) -> Element?
     /// The element that has the keyboard, in whichever app has it.
-    func focusedElement() -> Element?
+    func focusedElement() -> AccessibilityRead<Element>
     /// The process an element belongs to; `nil` when the system does not tell.
     func process(of element: Element) -> pid_t?
-    /// What an element answers about an attribute that is text; `nil` when it has none,
-    /// does not answer, or answers with something else.
-    func text(_ attribute: String, of element: Element) -> String?
+    /// What an element answers about an attribute that is text. It has none when it says
+    /// so, does not know the attribute, or answers with something else.
+    func read(_ attribute: String, of element: Element) -> AccessibilityRead<String>
     /// The window an element is in, when it names one.
     func window(of element: Element) -> Element?
+}
+
+extension AccessibilityElements {
+    /// What an element answers about an attribute that is text; `nil` when it has none or
+    /// the request failed.
+    func text(_ attribute: String, of element: Element) -> String? {
+        read(attribute, of: element).value
+    }
 }

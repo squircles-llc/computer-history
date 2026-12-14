@@ -15,8 +15,15 @@ struct AccessibilityAPI: AccessibilityElements {
         return found
     }
 
-    func focusedElement() -> AXUIElement? {
-        Self.element(kAXFocusedUIElementAttribute, of: AXUIElementCreateSystemWide())
+    func focusedElement() -> AccessibilityRead<AXUIElement> {
+        var value: AnyObject?
+        switch Self.noted(AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &value)) {
+        case .success:
+            guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return .none }
+            return .value(value as! AXUIElement)
+        case .noValue, .attributeUnsupported: return .none
+        default: return .unknown
+        }
     }
 
     func process(of element: AXUIElement) -> pid_t? {
@@ -24,10 +31,13 @@ struct AccessibilityAPI: AccessibilityElements {
         return AXUIElementGetPid(element, &process) == .success ? process : nil
     }
 
-    func text(_ attribute: String, of element: AXUIElement) -> String? {
+    func read(_ attribute: String, of element: AXUIElement) -> AccessibilityRead<String> {
         var value: AnyObject?
-        guard Self.noted(AXUIElementCopyAttributeValue(element, attribute as CFString, &value)) == .success else { return nil }
-        return value as? String
+        switch Self.noted(AXUIElementCopyAttributeValue(element, attribute as CFString, &value)) {
+        case .success: return (value as? String).map { .value($0) } ?? .none
+        case .noValue, .attributeUnsupported: return .none
+        default: return .unknown
+        }
     }
 
     func window(of element: AXUIElement) -> AXUIElement? {

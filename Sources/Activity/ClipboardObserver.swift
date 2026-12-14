@@ -5,12 +5,19 @@ import Foundation
 @MainActor final class ClipboardObserver {
     private let changeCount: @MainActor () -> Int
     private let read: @MainActor () -> InputEvent?
+    private let isOwnAppInFront: @MainActor () -> Bool
     private var excludedBundleIDs: Set<String> = []
     private var lastCount: Int?
 
-    init(changeCount: @escaping @MainActor () -> Int, read: @escaping @MainActor () -> InputEvent?) {
+    /// - Parameter isOwnAppInFront: Whether this app is in front. What is copied in it is
+    ///   its own and no part of the record.
+    init(
+        changeCount: @escaping @MainActor () -> Int, read: @escaping @MainActor () -> InputEvent?,
+        isOwnAppInFront: @escaping @MainActor () -> Bool = { false }
+    ) {
         self.changeCount = changeCount
         self.read = read
+        self.isOwnAppInFront = isOwnAppInFront
     }
 
     func start(excluding excludedBundleIDs: Set<String> = []) {
@@ -28,6 +35,7 @@ import Foundation
         guard let previous = lastCount else { return nil }
         let count = changeCount()
         lastCount = count
-        return count == previous ? nil : read()
+        guard count != previous, !isOwnAppInFront() else { return nil }
+        return read()
     }
 }

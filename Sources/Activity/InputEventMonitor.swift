@@ -15,7 +15,7 @@ final class InputEventMonitor: InputEventSource {
     private var typingSince: TimeInterval?
     private var choices = RecordingConfiguration()
     private let clipboard = ClipboardObserver(
-        changeCount: { NSPasteboard.general.changeCount }, read: InputEventMonitor.readClipboard
+        changeCount: { NSPasteboard.general.changeCount }, read: InputEventMonitor.readClipboard, isOwnAppInFront: { NSApp.isActive }
     )
     /// How often the clipboard is looked at: it announces nothing, so a change is found
     /// within this time of being made.
@@ -130,11 +130,9 @@ final class InputEventMonitor: InputEventSource {
             let modifiers = Self.modifiers(of: event.modifierFlags)
             let command = InputEvent.isCommand(keyCode: event.keyCode, modifiers: modifiers)
             guard command || typingSince.map({ event.timestamp >= $0 }) == true else { return nil }
-            let process = event.cgEvent.map { pid_t(truncatingIfNeeded: $0.getIntegerValueField(.eventTargetUnixProcessID)) }
             return .keyDown(
                 characters: command ? "" : event.characters ?? "", name: command ? event.charactersIgnoringModifiers ?? "" : "",
-                keyCode: event.keyCode, modifiers: modifiers, isRepeat: event.isARepeat,
-                process: process.flatMap { $0 > 0 ? $0 : nil }
+                keyCode: event.keyCode, modifiers: modifiers, isRepeat: event.isARepeat
             )
         default:
             return nil

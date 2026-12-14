@@ -183,9 +183,10 @@ import Testing
             return .focus(AccessibilityFocus(process: 4242, subrole: subrole.withLock { $0 }))
         }
         let context = InputContext.real(reader: AccessibilityReader(launch: launch) { true }, isAccessibilityAllowed: { true }, isSecureInputOn: { false })
-        #expect(await context.isSecureEntry() == .answered(true))
+        // A process that names no app that runs: the element is known, its app is not.
+        #expect(await context.keyboard(.none) == .answered(.value(KeyboardTarget(isSecret: true, hasElement: true))))
         subrole.withLock { $0 = nil }
-        #expect(await context.isSecureEntry() == .answered(false))
+        #expect(await context.keyboard(.none) == .answered(.value(KeyboardTarget(hasElement: true))))
         guard case .value(let found) = await context.element(CGPoint(x: 3, y: 4), .none) else {
             Issue.record("The element was told as excluded.")
             return
@@ -218,20 +219,18 @@ import Testing
 
     /// When the process does not answer, the app asks nothing itself: what is typed counts
     /// as a secret and is not kept, and nothing is known of the point, whose press is
-    /// recorded without it. Without the permission nothing is asked at all, and with the
-    /// system's secure input on the keyboard is not asked about.
+    /// recorded without it. Without the permission nothing is asked at all.
     @Test(.timeLimit(.minutes(1))) func withoutAnAnswerTheAppAsksNothingItself() async throws {
         let asked = Questions()
         let silent = AccessibilityReader(launch: Self.launch(noting: asked) { _ in nil }) { true }
         let context = InputContext.real(reader: silent, isAccessibilityAllowed: { true }, isSecureInputOn: { false })
-        #expect(await context.isSecureEntry() == .unanswered)
+        #expect(await context.keyboard(.none) == .unanswered)
         #expect(await context.element(.zero, .none) == .value(nil))
         let count = asked.all.count
         let refused = InputContext.real(reader: silent, isAccessibilityAllowed: { false }, isSecureInputOn: { false })
-        #expect(await refused.isSecureEntry() == .answered(false))
+        // Without the permission nothing is known of a field: what is typed is not kept.
+        #expect(await refused.keyboard(.none) == .unanswered)
         #expect(await refused.element(.zero, .none) == .value(nil))
-        let secure = InputContext.real(reader: silent, isAccessibilityAllowed: { true }, isSecureInputOn: { true })
-        #expect(await secure.isSecureEntry() == .answered(true))
         #expect(asked.all.count == count)
     }
 

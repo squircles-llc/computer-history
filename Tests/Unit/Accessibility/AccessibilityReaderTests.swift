@@ -437,7 +437,7 @@ import Testing
         let content = WindowContent(lines: ["a"], elementCount: 1, isTruncated: true)
         let outcomes: [AccessibilityOutcome] = [
             .refused, .busy, .tooLong, .answer(.permitted), .answer(.element(nil)), .answer(.element(Self.element)),
-            .answer(.focus(AccessibilityFocus(process: 3, subrole: AccessibilityFocus.secureTextFieldSubrole, isSelectionCut: true))), .answer(.focusedWindow(nil)), .answer(.windowContent(content, tree: .unanswered)),
+            .answer(.focus(AccessibilityFocus(process: 3, subrole: AccessibilityFocus.secureTextFieldSubrole, isSelectionCut: true))), .answer(.focusUnknown), .answer(.focusedWindow(nil)), .answer(.windowContent(content, tree: .unanswered)),
             .answer(.windowDocument(url: nil, document: "/tmp/a.txt")), .answer(.notifications(nil)),
         ]
         for outcome in outcomes {

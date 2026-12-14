@@ -69,14 +69,24 @@ struct AccessibilityTree: WindowContentTree, Sendable {
         return .value(found.map(Element.init))
     }
 
+    /// Whether what stands for one attribute in an answer about several says that the
+    /// request for it failed. That the element has no such attribute is an answer.
+    static func isFailure(_ slot: AnyObject) -> Bool {
+        guard CFGetTypeID(slot) == AXValueGetTypeID() else { return false }
+        let value = slot as! AXValue
+        var error = AXError.success
+        guard AXValueGetType(value) == .axError, AXValueGetValue(value, .axError, &error) else { return false }
+        return error != .noValue && error != .attributeUnsupported
+    }
+
     private static func attributes(of element: Element, names: CFArray) -> WindowContentAnswer<WindowContentAttributes<Element>> {
         var values: CFArray?
         let result = AXUIElementCopyMultipleAttributeValues(element.element, names, [], &values)
         if result == .cannotComplete { return .notAnswering }
         guard result == .success, let values = values as? [AnyObject], values.count == 6 else { return .none }
         var attributes = WindowContentAttributes<Element>(
-            role: values[0] as? String, subrole: values[1] as? String, title: values[2] as? String,
-            value: values[3] as? String, description: values[4] as? String
+            role: values[0] as? String, subrole: values[1] as? String, isSubroleKnown: !Self.isFailure(values[1]),
+            title: values[2] as? String, value: values[3] as? String, description: values[4] as? String
         )
         if let children = values[5] as? [AXUIElement] {
             attributes.children = children.map(Element.init)

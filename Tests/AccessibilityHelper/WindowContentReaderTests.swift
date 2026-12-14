@@ -1,3 +1,4 @@
+import ApplicationServices
 import Foundation
 import Testing
 
@@ -275,7 +276,14 @@ import Testing
             == [" TextArea: first", "  second", "  third"])
     }
 
-    @Test func whatAPasswordFieldHoldsIsLeftOut() {
+    @Test func whatAPasswordFieldHoldsIsLeftOut() throws {
+        // An element that did not tell whether it is a password field: its label is read, what it holds is not.
+        #expect(WindowContentReader.lines(role: "AXTextField", subrole: nil, isSubroleKnown: false, title: "Password", value: "hunter2", description: nil, depth: 0)
+            == ["TextField: Password"])
+        var failed = AXError.cannotComplete, absent = AXError.noValue
+        #expect(AccessibilityTree.isFailure(try #require(AXValueCreate(.axError, &failed))))
+        #expect(!AccessibilityTree.isFailure(try #require(AXValueCreate(.axError, &absent))))
+        #expect(!AccessibilityTree.isFailure("AXSecureTextField" as CFString))
         #expect(WindowContentReader.lines(role: "AXTextField", subrole: "AXSecureTextField", title: "Password", value: "hunter2", description: nil, depth: 0)
             == ["TextField: Password"])
     }

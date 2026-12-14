@@ -8,6 +8,7 @@ import Testing
         var count = 0
         var looks = 0
         var reads = 0
+        var isOwnAppInFront = false
     }
 
     @Test func aCopyDuringAnExclusionIsNotReadAfterItEnds() {
@@ -26,6 +27,29 @@ import Testing
         observer.start()
         #expect(observer.poll() != nil)
         #expect(pasteboard.reads == 1)
+    }
+
+    /// What is copied while this app is in front is the app's own: it is not read, and
+    /// not later either, when another app is in front.
+    @Test func aCopyInTheAppItselfIsNotRead() {
+        let pasteboard = Pasteboard()
+        pasteboard.isOwnAppInFront = true
+        let observer = ClipboardObserver(
+            changeCount: { pasteboard.count },
+            read: {
+                pasteboard.reads += 1
+                return .clipboard(types: [], text: "Copy", files: [])
+            },
+            isOwnAppInFront: { pasteboard.isOwnAppInFront }
+        )
+        observer.start()
+        pasteboard.count += 1
+        #expect(observer.poll() == nil)
+        pasteboard.isOwnAppInFront = false
+        #expect(observer.poll() == nil)
+        #expect(pasteboard.reads == 0)
+        pasteboard.count += 1
+        #expect(observer.poll() != nil)
     }
 
     @Test func aCopyWhileOffIsNotReadEvenWhenTheNextPollIsAfterRestart() {

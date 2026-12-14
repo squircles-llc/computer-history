@@ -31,6 +31,9 @@ extension WindowContentAnswer: Sendable where Value: Sendable {}
 struct WindowContentAttributes<Element> {
     var role: String?
     var subrole: String?
+    /// Whether the element answered about its subrole, also that it has none. When the
+    /// request for it failed, the element may be a password field.
+    var isSubroleKnown = true
     var title: String?
     var value: String?
     var description: String?

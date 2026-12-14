@@ -152,7 +152,8 @@ nonisolated final class AccessibilityReader: Sendable {
         }
     }
 
-    /// The element that has the keyboard.
+    /// The element that has the keyboard. There is no answer also when the accessibility
+    /// process could not tell, because a request of its failed.
     /// - Parameter excluded: As for `element(at:excluding:)`.
     func focus(readsSelection: Bool, excluding excluded: [pid_t] = []) async -> Asked<Excludable<AccessibilityFocus?>> {
         switch await answer(to: .focus(readsSelection: readsSelection, excluded: excluded), within: Self.limit) {
