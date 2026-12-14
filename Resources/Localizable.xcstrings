@@ -1989,7 +1989,7 @@
       }
     },
     "%@ Focus on" : {
-      "comment" : "A row of a moment's Your Devices: a Focus was on, by the kind macOS gave in English, which is not translated.",
+      "comment" : "A row of a moment's Your Devices: a Focus was on. The placeholder is its name as Control Center shows it, such as Do Not Disturb, Sleep or Work.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -2138,7 +2138,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%@ 집중 모드 켜짐"
+            "value" : "집중 모드 ‘%@’ 켜짐"
           }
         },
         "ms" : {
@@ -2234,7 +2234,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%@专注模式已开启"
+            "value" : "专注模式“%@”已开启"
           }
         },
         "zh-Hant" : {
@@ -2246,7 +2246,7 @@
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%@專注模式已開啟"
+            "value" : "專注模式「%@」已開啟"
           }
         }
       }
@@ -20376,7 +20376,7 @@
       }
     },
     "A Focus on" : {
-      "comment" : "A row of a moment's Your Devices: a Focus the user made was on; macOS does not give its name.",
+      "comment" : "A row of a moment's Your Devices: a Focus was on whose name macOS does not give, such as one the user made.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -20543,7 +20543,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Een eigen focus aan"
+            "value" : "Een focus aan"
           }
         },
         "pl" : {
@@ -20591,7 +20591,7 @@
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Eget fokus på"
+            "value" : "Ett fokus på"
           }
         },
         "th" : {
@@ -54662,269 +54662,6 @@
         }
       }
     },
-    "Do Not Disturb on" : {
-      "comment" : "A row of a moment's Your Devices: the Focus Do Not Disturb was on, by its name in Control Center.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "عدم الإزعاج قيد التشغيل"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Mode No molestar activat"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zapnuto soustředění Nerušit"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Forstyr ikke slået til"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "„Nicht stören“ ein"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ενεργή Συγκέντρωση: Μην ενοχλείτε"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Do Not Disturb on"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Do Not Disturb on"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Do Not Disturb on"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Do Not Disturb on"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Do Not Disturb on"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "“No molestar” activado"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No molestar activado"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No molestar activado"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Älä häiritse päällä"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Mode « Ne pas déranger » activé"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ne pas déranger activé"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "״נא לא להפריע״ פעיל"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "डू नॉट डिस्टर्ब चालू"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Uključen fokus: Zabrana ometanja"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ne zavarjanak bekapcsolva"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Jangan Ganggu aktif"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Full immersion: Non disturbare"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "おやすみモードがオン"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "방해금지 모드 켜짐"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Jangan Ganggu aktif"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ikke forstyrr slått på"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "'Niet storen' aan"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Włączony tryb skupienia: Nie przeszkadzać"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Não Perturbe ativado"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentração ativa: Não incomodar"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nu deranjați activat"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Режим «Не беспокоить» включен"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zapnutý režim Nerušiť"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Vklopljen fokus Ne moti"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Stör ej på"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ห้ามรบกวนเปิดอยู่"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Rahatsız Etme açık"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Увімкнено зосередження «Не турбувати»"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Đã bật Không làm phiền"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "勿扰模式已开启"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "勿擾模式已開啟"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "請勿打擾已開啟"
-          }
-        }
-      }
-    },
     "Document" : {
       "comment" : "A label in a moment's details: the file of the document in front.",
       "localizations" : {
@@ -58870,269 +58607,6 @@
         }
       }
     },
-    "Driving Focus on" : {
-      "comment" : "A row of a moment's Your Devices: the Focus Driving was on, by its name in Control Center.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "تركيز القيادة قيد التشغيل"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Mode Conducció activat"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zapnuto soustředění Řízení"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus I bil slået til"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus „Fahren“ ein"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ενεργή Συγκέντρωση: Οδήγηση"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Driving Focus on"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Driving Focus on"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Driving Focus on"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Driving Focus on"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Driving Focus on"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Modo de concentración Conducción activado"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enfoque activado: Al volante"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enfoque activado: Al volante"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ajaminen päällä"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentration Conduite activée"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentration Au volant activée"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "מצב ריכוז ״נהיגה״ פעיל"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ड्राइविंग फ़ोकस चालू"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Uključen fokus: Vožnja"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Vezetés fókusz bekapcsolva"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Berkendara aktif"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Full immersion: Guida"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "集中モード“運転”がオン"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "운전 집중 모드 켜짐"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Memandu aktif"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Bilkjøring slått på"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Focus 'Autorijden' aan"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Włączony tryb skupienia: Jazda"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Foco Carro ativado"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentração ativa: Conduzir"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Modul de concentrare Șofat activat"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Фокусирование «За рулем» включено"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zapnutý režim Šoférovanie"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Vklopljen fokus Vožnja"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Kör bil på"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "โฟกัสขับขี่เปิดอยู่"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Sürüş açık"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Увімкнено зосередження «За кермом»"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Đã bật Lái xe"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "驾驶专注模式已开启"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "開車專注模式已開啟"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "駕駛專注模式已開啟"
-          }
-        }
-      }
-    },
     "Edit" : {
       "comment" : "The title of the Edit menu.",
       "localizations" : {
@@ -62026,271 +61500,8 @@
         }
       }
     },
-    "Fitness Focus on" : {
-      "comment" : "A row of a moment's Your Devices: the Focus Fitness was on, by its name in Control Center.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "تركيز اللياقة قيد التشغيل"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Mode Exercici activat"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zapnuto soustředění Kondice"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Fitness slået til"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus „Fitness“ ein"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ενεργή Συγκέντρωση: Άθληση"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fitness Focus on"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fitness Focus on"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fitness Focus on"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fitness Focus on"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fitness Focus on"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Modo de concentración Ejercicio activado"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enfoque activado: Entrenamiento"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enfoque activado: Entrenamiento"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kuntoilu päällä"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentration Sport activée"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentration Entraînement activée"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "מצב ריכוז ״כושר״ פעיל"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "फ़िटनेस फ़ोकस चालू"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Uključen fokus: Fitness"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fitnesz fókusz bekapcsolva"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Kebugaran aktif"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Full immersion: Fitness"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "集中モード“フィットネス”がオン"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "피트니스 집중 모드 켜짐"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Kecergasan aktif"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Trening slått på"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Focus 'Trainen' aan"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Włączony tryb skupienia: Fitness"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Foco Exercício ativado"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentração ativa: Exercício físico"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Modul de concentrare Fitness activat"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Фокусирование «Спорт» включено"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zapnutý režim Cvičenie"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Vklopljen fokus Gibanje"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Fitness på"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "โฟกัสเล่นฟิตเนสเปิดอยู่"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fitness açık"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Увімкнено зосередження «Фітнес»"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Đã bật Thể dục"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "健身专注模式已开启"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "健身專注模式已開啟"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "健身專注模式已開啟"
-          }
-        }
-      }
-    },
     "Focus" : {
-      "comment" : "A kind of activity macOS reports that could not be read for a stretch: the Focus that was on, by the name macOS gives it.",
+      "comment" : "The name of Focus, the feature of macOS that silences notifications, as System Settings names its pane. A kind of activity macOS reports that could not be read for a stretch. Use the name of the pane in System Settings.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -62301,7 +61512,7 @@
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mode de concentració"
+            "value" : "Modes de concentració"
           }
         },
         "cs" : {
@@ -62361,7 +61572,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Modo de concentración"
+            "value" : "Modos de concentración"
           }
         },
         "es-419" : {
@@ -101384,269 +100595,6 @@
         }
       }
     },
-    "Personal Focus on" : {
-      "comment" : "A row of a moment's Your Devices: the Focus Personal was on, by its name in Control Center.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "تركيز الوقت الشخصي قيد التشغيل"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Mode Temps lliure activat"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zapnuto soustředění Osobní"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Personlig slået til"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus „Zeit für mich“ ein"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ενεργή Συγκέντρωση: Προσωπικός χρόνος"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Personal Focus on"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Personal Focus on"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Personal Focus on"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Personal Focus on"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Personal Focus on"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Modo de concentración “Tiempo libre” activado"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enfoque activado: Personal"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enfoque activado: Personal"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Oma aika päällä"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentration « Temps pour soi » activée"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentration Personnel activée"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "מצב ריכוז ״אישי״ פעיל"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "पर्सनल फ़ोकस चालू"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Uključen fokus: Osobno"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Személyes fókusz bekapcsolva"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Pribadi aktif"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Full immersion: Personale"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "集中モード“パーソナル”がオン"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "개인 시간 집중 모드 켜짐"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Peribadi aktif"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Egentid slått på"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Focus 'Persoonlijk' aan"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Włączony tryb skupienia: Czas dla mnie"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Foco Pessoal ativado"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentração ativa: Tempo pessoal"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Modul de concentrare Personal activat"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Фокусирование «Личное» включено"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zapnutý režim Čas na seba"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Vklopljen fokus Zasebno"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Egentid på"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "โฟกัสส่วนตัวเปิดอยู่"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kişisel açık"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Увімкнено зосередження «Особистий час»"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Đã bật Cá nhân"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "个人专注模式已开启"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "個人專注模式已開啟"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "個人專注模式已開啟"
-          }
-        }
-      }
-    },
     "Picture" : {
       "comment" : "A label in a moment's details: the picture of the screen.",
       "localizations" : {
@@ -140446,269 +139394,6 @@
         }
       }
     },
-    "Sleep Focus on" : {
-      "comment" : "A row of a moment's Your Devices: the Focus Sleep was on, by its name in Control Center.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "تركيز النوم قيد التشغيل"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Mode Dormir activat"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zapnuto soustředění Spánek"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Søvn slået til"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus „Schlafen“ ein"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ενεργή Συγκέντρωση: Ύπνος"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Sleep Focus on"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Sleep Focus on"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Sleep Focus on"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Sleep Focus on"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Sleep Focus on"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Modo de concentración Descanso activado"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enfoque activado: Sueño"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enfoque activado: Sueño"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nukkuminen päällä"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentration Repos activée"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentration Sommeil activée"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "מצב ריכוז ״שינה״ פעיל"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "स्लीप फ़ोकस चालू"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Uključen fokus: Spavanje"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Alvás fókusz bekapcsolva"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Tidur aktif"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Full immersion: Sonno"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "集中モード“睡眠”がオン"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "수면 집중 모드 켜짐"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Tidur aktif"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Soving slått på"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Focus 'Slaap' aan"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Włączony tryb skupienia: Sen"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Foco Sono ativado"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentração ativa: Dormir"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Modul de concentrare Somn activat"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Фокусирование «Сон» включено"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zapnutý režim Spánok"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Vklopljen fokus Spanje"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Sover på"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "โฟกัสนอนหลับเปิดอยู่"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Uyku açık"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Увімкнено зосередження «Сон»"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Đã bật Ngủ"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "睡眠专注模式已开启"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "睡眠專注模式已開啟"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "睡眠專注模式已開啟"
-          }
-        }
-      }
-    },
     "Some disk space couldn’t be freed up." : {
       "comment" : "In Settings, General: the alert when the library couldn’t return space to the disk after deleting recordings.",
       "localizations" : {
@@ -169139,269 +167824,6 @@
         }
       }
     },
-    "Work Focus on" : {
-      "comment" : "A row of a moment's Your Devices: the Focus Work was on, by its name in Control Center.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "تركيز العمل قيد التشغيل"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Mode Feina activat"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zapnuto soustředění Práce"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Arbejde slået til"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus „Arbeiten“ ein"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ενεργή Συγκέντρωση: Εργασία"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Work Focus on"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Work Focus on"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Work Focus on"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Work Focus on"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Work Focus on"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Modo de concentración Trabajo activado"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enfoque activado: Trabajo"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enfoque activado: Trabajo"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Työskentely päällä"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentration Travail activée"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentration Travail activée"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "מצב ריכוז ״עבודה״ פעיל"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "वर्क फ़ोकस चालू"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Uključen fokus: Posao"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Munka fókusz bekapcsolva"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Bekerja aktif"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Full immersion: Lavoro"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "集中モード“仕事”がオン"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "업무 집중 모드 켜짐"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Kerja aktif"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Jobb slått på"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Focus 'Werk' aan"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Włączony tryb skupienia: Praca"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Foco Trabalho ativado"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Concentração ativa: Trabalhar"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Modul de concentrare Muncă activat"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Фокусирование «Работа» включено"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zapnutý režim Práca"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Vklopljen fokus Služba"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Fokus Arbetar på"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "โฟกัสทำงานเปิดอยู่"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "İş açık"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Увімкнено зосередження «Робота»"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Đã bật Làm việc"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "工作专注模式已开启"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "工作專注模式已開啟"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "工作專注模式已開啟"
-          }
-        }
-      }
-    },
     "You can download it again later." : {
       "comment" : "In Settings, Search: the text of the alert shown before a downloaded model is deleted.",
       "localizations" : {
@@ -188309,6 +186731,2706 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "顯示其中一個 App 的螢幕快照將連同相關文字和標記一起刪除。這些 App 播放的內容、這些 App 的聲音、這些 App 使用麥克風時麥克風錄下的內容，以及你在其中輸入、按一下和拷貝的內容也會刪除。"
+          }
+        }
+      }
+    },
+    "focus.doNotDisturb" : {
+      "comment" : "The name of the Focus Do Not Disturb, as Control Center shows it.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "عدم الإزعاج"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No molestar"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nerušit"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Forstyr ikke"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nicht stören"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Μην ενοχλείτε"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Do Not Disturb"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Do Not Disturb"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Do Not Disturb"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Do Not Disturb"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Do Not Disturb"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Do Not Disturb"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No molestar"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No molestar"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No molestar"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Älä häiritse"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ne pas déranger"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ne pas déranger"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "נא לא להפריע"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "डू नॉट डिस्टर्ब"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zabrana ometanja"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ne zavarjanak"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Jangan Ganggu"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Non disturbare"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "おやすみモード"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "방해금지 모드"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Jangan Ganggu"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ikke forstyrr"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Niet storen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nie prze­szkadzać"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não Perturbe"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não incomodar"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nu deranjați"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Не беспокоить"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nerušiť"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ne moti"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Stör ej"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ห้ามรบกวน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Rahatsız Etme"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Не турбувати"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Không làm phiền"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "勿扰模式"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "勿擾模式"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "請勿打擾"
+          }
+        }
+      }
+    },
+    "focus.personal" : {
+      "comment" : "The name of the Focus Personal, as Control Center shows it.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "الوقت الشخصي"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Temps lliure"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Osobní"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Personlig"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zeit für mich"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Προσωπικός χρόνος"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Personal"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Personal"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Personal"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Personal"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Personal"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Personal"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tiempo libre"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Personal"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Personal"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Oma aika"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Temps pour soi"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Personnel"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "אישי"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "पर्सनल"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Osobno"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Személyes"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pribadi"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Personale"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "パーソナル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "개인 시간"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Peribadi"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Egentid"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Persoonlijk"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Czas dla mnie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pessoal"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tempo pessoal"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Personal"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Личное"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Čas na seba"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zasebno"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Egentid"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ส่วนตัว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kişisel"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Особистий час"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Cá nhân"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "个人"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "個人"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "個人"
+          }
+        }
+      }
+    },
+    "focus.sleep" : {
+      "comment" : "The name of the Focus Sleep, as Control Center shows it.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "النوم"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dormir"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spánek"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Søvn"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Schlafen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ύπνος"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sleep"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sleep"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sleep"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sleep"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sleep"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sleep"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Descanso"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sueño"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sueño"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nukkuminen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Repos"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sommeil"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "שינה"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "स्लीप"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spavanje"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Alvás"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tidur"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sonno"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "睡眠"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "수면"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tidur"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Soving"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Slaap"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sen"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sono"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dormir"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Somn"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Сон"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spánok"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spanje"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sover"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "นอนหลับ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Uyku"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Сон"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ngủ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "睡眠"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "睡眠"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "睡眠"
+          }
+        }
+      }
+    },
+    "focus.work" : {
+      "comment" : "The name of the Focus Work, as Control Center shows it.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "العمل"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Feina"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Práce"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Arbejde"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Arbeiten"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Εργασία"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Work"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Work"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Work"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Work"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Work"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Work"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Trabajo"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Trabajo"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Trabajo"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Työskentely"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Travail"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Travail"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "עבודה"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "वर्क"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Posao"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Munka"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bekerja"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lavoro"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "仕事"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "업무"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kerja"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Jobb"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Werk"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Praca"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Trabalho"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Trabalhar"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Muncă"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Работа"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Práca"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Služba"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Arbetar"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ทำงาน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "İş"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Робота"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Làm việc"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "工作"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "工作"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "工作"
+          }
+        }
+      }
+    },
+    "focus.driving" : {
+      "comment" : "The name of the Focus Driving, as Control Center shows it.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "القيادة"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Conducció"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Řízení"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "I bil"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fahren"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Οδήγηση"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Driving"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Driving"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Driving"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Driving"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Driving"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Driving"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Conducción"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Al volante"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Al volante"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ajaminen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Conduite"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Au volant"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "נהיגה"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ड्राइविंग"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vožnja"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vezetés"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Berkendara"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Guida"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "運転"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "운전"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Memandu"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bilkjøring"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Autorijden"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Jazda"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Carro"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Conduzir"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Șofat"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "За рулем"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Šoférovanie"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vožnja"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kör bil"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ขับขี่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sürüş"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "За кермом"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lái xe"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "驾驶"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "開車"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "駕駛"
+          }
+        }
+      }
+    },
+    "focus.fitness" : {
+      "comment" : "The name of the Focus Fitness, as Control Center shows it.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "اللياقة"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Exercici"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kondice"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fitness"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fitness"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Άθληση"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Fitness"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fitness"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fitness"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fitness"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fitness"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fitness"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ejercicio"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Entrenamiento"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Entrenamiento"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kuntoilu"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sport"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Entraînement"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "כושר"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "फ़िटनेस"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fitness"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fitnesz"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kebugaran"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fitness"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "フィットネス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "피트니스"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kecergasan"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Trening"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Trainen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fitness"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Exercício"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Exercício físico"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fitness"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Спорт"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Cvičenie"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gibanje"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fitness"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "เล่นฟิตเนส"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Fitness"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Фітнес"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Thể dục"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "健身"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "健身"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "健身"
+          }
+        }
+      }
+    },
+    "focus.reading" : {
+      "comment" : "The name of the Focus Reading, as Control Center shows it.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "القراءة"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lectura"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Četba"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Læsning"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lesen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ανάγνωση"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reading"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reading"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reading"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reading"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reading"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reading"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lectura"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lectura"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lectura"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lukeminen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lecture"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lecture"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "קריאה"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "रीडिंग"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Čitanje"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Olvasás"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Membaca"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lettura"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "読書"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "독서"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Membaca"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lesing"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lezen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lektura"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Leitura"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ler"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Lectură"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Чтение"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Čítanie"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Branje"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Läser"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "อ่าน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Okuma"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Читання"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Đọc sách"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "阅读"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "閱讀"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "閲讀"
+          }
+        }
+      }
+    },
+    "focus.gaming" : {
+      "comment" : "The name of the Focus Gaming, as Control Center shows it.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "اللعب"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Joc"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Hraní her"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spil"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spielen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Παιχνίδια"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Gaming"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gaming"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gaming"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gaming"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gaming"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gaming"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Juego"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Juegos"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Juegos"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pelaaminen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Jeu vidéo"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Jeux vidéo"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "משחק"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "गेमिंग"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Igranje"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Játék"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bermain Game"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Videogiochi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ゲーム"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "게임"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Permainan"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spilling"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gamen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gra"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Jogos"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Jogar"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Jocuri"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Видеоигры"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Hranie hier"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Igranje iger"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spelar spel"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "เล่นเกม"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Oyun"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ігри"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Chơi trò chơi"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "游戏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "遊戲"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "遊戲"
+          }
+        }
+      }
+    },
+    "focus.mindfulness" : {
+      "comment" : "The name of the Focus Mindfulness, as Control Center shows it.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "الانتباه الذهني"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Atenció plena"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Všímavost"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mindfulness"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Achtsamkeit"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ενσυνειδητότητα"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Mindfulness"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mindfulness"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mindfulness"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mindfulness"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mindfulness"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mindfulness"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mindfulness"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Atención plena"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mindfulness"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mindfulness"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pleine conscience"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pleine conscience"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "מודעות קשובה"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "माइंडफ़ुलनेस"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Svjesnost"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tudatosság"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kesadaran"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mindfulness"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "マインドフルネス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "마음 챙기기"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sedar Minda"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Oppmerksomt nærvær"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mindfulness"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Uważność"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Atenção Plena"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Atenção plena"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Conștientizare"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Осознанность"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Meditácia"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Čuječnost"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mindfulness"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ทำสมาธิ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Farkındalık"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Усвідомленість"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Chú tâm"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "正念"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "正念"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "靜觀"
+          }
+        }
+      }
+    },
+    "focus.reduceInterruptions" : {
+      "comment" : "The name of the Focus Reduce Interruptions, as Control Center shows it.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "تقليل المقاطعات"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Menys interrupcions"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Omezit vyrušování"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reducer forstyrrelser"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Unterbrech. reduzieren"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Μείωση περισπασμών"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reduce Interruptions"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reduce Interruptions"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reduce Interruptions"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reduce Interruptions"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reduce Interruptions"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reduce Interruptions"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reducir interrupciones"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Menos interrupciones"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Menos interrupciones"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vähennä keskeytyksiä"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Réduire les interruptions"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Réduire les interruptions"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "הפחתת הפרעות"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "सूचनाएँ सीमित करें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Smanji ometanja"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zavaró tényezők csökkentése"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kurangi Gangguan"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Meno interruzioni"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "さまたげ低減"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "방해 요소 줄이기"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kurangkan Gangguan"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reduser forstyrrelser"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Beperk onderbrekingen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nie rozpraszaj się"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reduzir Interrupções"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Reduzir interrupções"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mai puține întreruperi"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Меньше уведомлений"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Obmedziť vyrušovanie"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Manj motenj"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Minska antalet avbrott"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ลดการรบกวน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kesilmeleri Azalt"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Відволікатися менше"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Giảm gián đoạn"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "减少干扰"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "降低干擾"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "減少打擾"
           }
         }
       }

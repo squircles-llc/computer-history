@@ -267,16 +267,38 @@ struct LocalizationTests {
     @Test(arguments: SystemString.allCases) func aSystemStringIsWhereItWasFound(_ string: SystemString) throws {
         let english = try #require(SystemString.lookUp(string.source, language: "en"), "\(string.source.description)")
         #expect(english == string.fallback)
-        // AppKit has German, Hebrew and Simplified Chinese.
+        #expect(SystemString.isPresent(string.source))
+        // The system has German, Hebrew and Simplified Chinese for each, and translates each
+        // but the words it keeps in English in that language.
         for language in ["de", "he", "zh-Hans"] {
             let value = try #require(SystemString.lookUp(string.source, language: language), "\(string.source.description) in \(language)")
-            // AppKit names both modifiers in English on a Simplified Chinese keyboard.
-            if language == "zh-Hans", string == .controlKey || string == .optionKey {
-                #expect(value == english)
+            // "OK" and "Space" are the same word in some languages and not in others.
+            if ["OK", "Space"].contains(english) { continue }
+            if Self.keptInEnglish[language, default: []].contains(english) {
+                #expect(value.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\u{200E}\u{200F}"))) == english)
                 continue
             }
-            #expect(value != english || ["OK", "Space"].contains(english), "\(string.source.description) in \(language) is the English")
+            #expect(value != english, "\(string.source.description) in \(language) is the English")
         }
+    }
+
+    /// The words the system keeps in English in a language, such as a key's name on a
+    /// Simplified Chinese keyboard.
+    private static let keptInEnglish: [String: Set<String>] = [
+        "de": ["Fitness"],
+        "zh-Hans": ["Control", "Option"],
+    ]
+
+    /// A Focus is named by the system's name for its kind, and one whose name macOS does not
+    /// give is not named by its kind.
+    @Test func aFocusIsNamedAsTheSystemNamesIt() {
+        for kind in BiomeStream.focusSemanticTypes where !["Unknown", "Custom"].contains(kind) {
+            #expect(SystemString.focus(ofKind: kind) != nil, "\(kind)")
+        }
+        #expect(SystemString.focus(ofKind: "Custom") == nil && SystemString.focus(ofKind: "Unknown") == nil)
+        #expect(SystemString.focus(ofKind: "Reading")?.text == "Reading")
+        #expect(SystemString.lookUp(SystemString.readingFocus.source, language: "de") == "Lesen")
+        #expect(SystemString.lookUp(SystemString.focus.source, language: "de") == "Fokus")
     }
 
     @Test func aLanguageTheSystemLacksIsNotTakenFromItsEnglish() {

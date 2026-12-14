@@ -112,17 +112,19 @@ nonisolated enum BiomeStream: String, CaseIterable, Sendable {
         )
     }
 
+    /// The kinds of Focus by the number the stream gives each.
+    static let focusSemanticTypes = [
+        "Unknown", "Custom", "Default", "Sleep", "Driving", "Exercise", "Work", "PersonalTime", "Reading", "Gaming", "Mindfulness",
+        "ReduceInterruptions",
+    ]
+
     private static func focusMode(_ message: ProtobufMessage, at date: Date) throws(BiomeFormatError) -> ImportedFact {
         let mode = try message.required(1, message.string)
         guard try message.required(2, message.bool) else {
             return ImportedFact(change: .end(kind: SpanRecord.focusKind, identifier: mode, exactly: true), date: date)
         }
-        let semanticTypes = [
-            "Unknown", "Custom", "Default", "Sleep", "Driving", "Exercise", "Work", "PersonalTime", "Reading", "Gaming", "Mindfulness",
-            "ReduceInterruptions",
-        ]
         let value = FocusValue(
-            semanticType: try name(try message.required(4, message.integer), in: semanticTypes, of: "semanticType"),
+            semanticType: try name(try message.required(4, message.integer), in: focusSemanticTypes, of: "semanticType"),
             semanticModeIdentifier: try message.string(6),
             updateSource: try name(try message.required(5, message.integer), in: ["Unknown", "Local", "Cloud", "Paired"], of: "updateSource"),
             updateReason: try name(try message.required(3, message.integer), in: ["Unknown", "UserAction", "Scheduled", "Automation"], of: "updateReason")

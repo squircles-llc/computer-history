@@ -3,14 +3,16 @@ import OSLog
 import Synchronization
 
 /// Words the app shares with macOS, taken from the system's own bundles in the language the
-/// app runs in, so that a button or a menu item reads as the system's does in every language
-/// the system has. Each has the app's own entry in the string catalog, which stands in where
-/// the system lacks the string or the language.
+/// app runs in, so that a button or a menu item reads as the system's does, and a feature of
+/// macOS is named as macOS names it, in every language the system has. Each has the app's own
+/// entry in the string catalog, which stands in where the system lacks the string or the
+/// language.
 ///
 /// Each string is named by where the system keeps it (bundle, table and key) and is taken
 /// only where the system uses it in the same sense: a button that cancels, a menu command,
-/// the name of a key. AppKit is asked first, as the framework whose words the app's controls
-/// already use; the bundle is found by a public class, not by a path.
+/// the name of a key, the name of a Focus. AppKit is asked first, as the framework whose
+/// words the app's controls already use; its bundle is found by a public class, the others'
+/// by their paths.
 nonisolated enum SystemString: CaseIterable, Sendable {
     /// A button that closes a question and does nothing (AppKit, `Common`, `Cancel`).
     case cancel
@@ -31,6 +33,12 @@ nonisolated enum SystemString: CaseIterable, Sendable {
     case spaceKey, controlKey, optionKey
     /// A button that puts a question off without answering it (AppKit, `Document`, `Not Now`).
     case notNow
+    /// Focus, which silences notifications, by the name of its pane in System Settings
+    /// (`FocusSettingsExtension.appex`, `InfoPlist`, `CFBundleDisplayName`).
+    case focus
+    /// The names of the Focus kinds macOS has, as Control Center and System Settings show them
+    /// (`DoNotDisturb.framework`, `Localizable`, `MODE_NAME_…`).
+    case doNotDisturbFocus, personalFocus, sleepFocus, workFocus, drivingFocus, fitnessFocus, readingFocus, gamingFocus, mindfulnessFocus, reduceInterruptionsFocus
 
     /// Where the system keeps a string.
     struct Source: Sendable, Equatable {
@@ -48,6 +56,12 @@ nonisolated enum SystemString: CaseIterable, Sendable {
 
         /// A string of AppKit's.
         static func appKit(_ table: String, _ key: String) -> Source { Source(location: .appKit, table: table, key: key) }
+
+        /// A string of the bundle at `path`.
+        static func path(_ path: String, _ table: String, _ key: String) -> Source { Source(location: .path(path), table: table, key: key) }
+
+        /// The name of a kind of Focus.
+        static func focusName(_ key: String) -> Source { .path("/System/Library/PrivateFrameworks/DoNotDisturb.framework", "Localizable", key) }
 
         var bundle: Bundle? {
             switch location {
@@ -90,6 +104,35 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .controlKey: .appKit("FunctionKeyNames", "Control")
         case .optionKey: .appKit("FunctionKeyNames", "Option")
         case .notNow: .appKit("Document", "Not Now")
+        case .focus: .path("/System/Library/ExtensionKit/Extensions/FocusSettingsExtension.appex", "InfoPlist", "CFBundleDisplayName")
+        case .doNotDisturbFocus: .focusName("MODE_NAME_DEFAULT")
+        case .personalFocus: .focusName("MODE_NAME_PERSONAL")
+        case .sleepFocus: .focusName("MODE_NAME_SLEEP")
+        case .workFocus: .focusName("MODE_NAME_WORK")
+        case .drivingFocus: .focusName("MODE_NAME_DRIVING")
+        case .fitnessFocus: .focusName("MODE_NAME_FITNESS")
+        case .readingFocus: .focusName("MODE_NAME_READING")
+        case .gamingFocus: .focusName("MODE_NAME_GAMING")
+        case .mindfulnessFocus: .focusName("MODE_NAME_MINDFULNESS")
+        case .reduceInterruptionsFocus: .focusName("MODE_NAME_REDUCE_INTERRUPTIONS")
+        }
+    }
+
+    /// The name of a kind of Focus, by the kind macOS reports (`semanticType`); `nil` for a
+    /// Focus the user made, whose name macOS does not report, and for a kind it has no name for.
+    static func focus(ofKind kind: String) -> SystemString? {
+        switch kind {
+        case "Default": .doNotDisturbFocus
+        case "PersonalTime": .personalFocus
+        case "Sleep": .sleepFocus
+        case "Work": .workFocus
+        case "Driving": .drivingFocus
+        case "Exercise": .fitnessFocus
+        case "Reading": .readingFocus
+        case "Gaming": .gamingFocus
+        case "Mindfulness": .mindfulnessFocus
+        case "ReduceInterruptions": .reduceInterruptionsFocus
+        default: nil
         }
     }
 
@@ -119,6 +162,17 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .controlKey: String(localized: "Control", comment: "The name of the Control key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings. Use the name in AppKit’s FunctionKeyNames table.")
         case .optionKey: String(localized: "Option", comment: "The name of the Option key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings. Use the name in AppKit’s FunctionKeyNames table.")
         case .notNow: String(localized: "Not Now", comment: "A button that puts a question off without answering it.")
+        case .focus: String(localized: "Focus", comment: "The name of Focus, the feature of macOS that silences notifications, as System Settings names its pane. A kind of activity macOS reports that could not be read for a stretch. Use the name of the pane in System Settings.")
+        case .doNotDisturbFocus: String(localized: "focus.doNotDisturb", defaultValue: "Do Not Disturb", comment: "The name of the Focus Do Not Disturb, as Control Center shows it.")
+        case .personalFocus: String(localized: "focus.personal", defaultValue: "Personal", comment: "The name of the Focus Personal, as Control Center shows it.")
+        case .sleepFocus: String(localized: "focus.sleep", defaultValue: "Sleep", comment: "The name of the Focus Sleep, as Control Center shows it.")
+        case .workFocus: String(localized: "focus.work", defaultValue: "Work", comment: "The name of the Focus Work, as Control Center shows it.")
+        case .drivingFocus: String(localized: "focus.driving", defaultValue: "Driving", comment: "The name of the Focus Driving, as Control Center shows it.")
+        case .fitnessFocus: String(localized: "focus.fitness", defaultValue: "Fitness", comment: "The name of the Focus Fitness, as Control Center shows it.")
+        case .readingFocus: String(localized: "focus.reading", defaultValue: "Reading", comment: "The name of the Focus Reading, as Control Center shows it.")
+        case .gamingFocus: String(localized: "focus.gaming", defaultValue: "Gaming", comment: "The name of the Focus Gaming, as Control Center shows it.")
+        case .mindfulnessFocus: String(localized: "focus.mindfulness", defaultValue: "Mindfulness", comment: "The name of the Focus Mindfulness, as Control Center shows it.")
+        case .reduceInterruptionsFocus: String(localized: "focus.reduceInterruptions", defaultValue: "Reduce Interruptions", comment: "The name of the Focus Reduce Interruptions, as Control Center shows it.")
         }
     }
 

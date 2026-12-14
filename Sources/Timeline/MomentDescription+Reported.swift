@@ -96,17 +96,12 @@ extension MomentDescription {
             return decode(NowPlayingValue.self, span.value).map { $0.summary(appName: appName) }
         case SpanRecord.focusKind:
             guard let value = decode(FocusValue.self, span.value) else { return nil }
-            // The system gives the kind of a Focus and not its name.
-            return switch value.semanticType {
-            case "Default": String(localized: "Do Not Disturb on", comment: "A row of a moment's Your Devices: the Focus Do Not Disturb was on, by its name in Control Center.")
-            case "Custom": String(localized: "A Focus on", comment: "A row of a moment's Your Devices: a Focus the user made was on; macOS does not give its name.")
-            case "PersonalTime": String(localized: "Personal Focus on", comment: "A row of a moment's Your Devices: the Focus Personal was on, by its name in Control Center.")
-            case "Sleep": String(localized: "Sleep Focus on", comment: "A row of a moment's Your Devices: the Focus Sleep was on, by its name in Control Center.")
-            case "Work": String(localized: "Work Focus on", comment: "A row of a moment's Your Devices: the Focus Work was on, by its name in Control Center.")
-            case "Driving": String(localized: "Driving Focus on", comment: "A row of a moment's Your Devices: the Focus Driving was on, by its name in Control Center.")
-            case "Exercise": String(localized: "Fitness Focus on", comment: "A row of a moment's Your Devices: the Focus Fitness was on, by its name in Control Center.")
-            default: String(localized: "\(value.semanticType) Focus on", comment: "A row of a moment's Your Devices: a Focus was on, by the kind macOS gave in English, which is not translated.")
+            // The system gives the kind of a Focus and not its name: the name is the system's
+            // own for that kind.
+            guard let name = SystemString.focus(ofKind: value.semanticType)?.text else {
+                return String(localized: "A Focus on", comment: "A row of a moment's Your Devices: a Focus was on whose name macOS does not give, such as one the user made.")
             }
+            return String(localized: "\(name) Focus on", comment: "A row of a moment's Your Devices: a Focus was on. The placeholder is its name as Control Center shows it, such as Do Not Disturb, Sleep or Work.")
         case SpanRecord.interactionKind:
             return decode(InteractionValue.self, span.value).map { $0.summary(appName: appName) }
         default:
@@ -130,7 +125,7 @@ extension MomentDescription {
         case RecordingSwitch.reportedActivity.logIdentifier: RecordingSwitch.reportedActivity.name
         case BiomeStream.appInFocus.source: String(localized: "Apps on Other Devices", comment: "A kind of activity macOS reports that could not be read for a stretch: the apps used on the user's other devices.")
         case BiomeStream.nowPlaying.source: RecordingSwitch.nowPlaying.name
-        case BiomeStream.focusMode.source: String(localized: "Focus", comment: "A kind of activity macOS reports that could not be read for a stretch: the Focus that was on, by the name macOS gives it.")
+        case BiomeStream.focusMode.source: SystemString.focus.text
         case BiomeStream.notificationUsage.source: String(localized: "Notifications", comment: "A kind of activity macOS reports that could not be read for a stretch: notifications.")
         case BiomeStream.messageHistory.source: String(localized: "Messages", comment: "A kind of activity macOS reports that could not be read for a stretch: messages sent and received.")
         case BiomeStream.callHistory.source: String(localized: "Calls", comment: "A kind of activity macOS reports that could not be read for a stretch: calls made and received.")
