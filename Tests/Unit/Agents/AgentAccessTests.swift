@@ -745,10 +745,26 @@ struct AgentAccessTests {
         let hidden = try answer(await excluded.call("search", arguments: ["query": "confidential"]))
         #expect(hidden["results"] == [])
         #expect(await excluded.call("moment", arguments: ["link": link])["isError"] == true)
+        // The picture of the other app's screen would give the time the excluded app spoke.
+        let picture = await excluded.call("moment_image", arguments: ["link": link])
+        #expect(picture["isError"] == true)
+        #expect(picture["content"]?.array?.first?["text"]?.string?.contains("has this link") == true)
         // A copy in another app can still be seen, at that app's time.
         try await record(3, in: library, minutes: 1, text: words.text)
         let visible = try answer(await excluded.call("moment", arguments: ["link": link]))
         #expect(visible["passage"]?["text"] == .string(words.text))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func speechThatNamesNoAppIsGivenWhileAnExcludedAppIsOnScreen() async throws {
+        let (library, location) = try await makeLibrary()
+        try await record(1, in: library, minutes: 0, app: "com.example.vault", text: "vault")
+        let sound = try await library.beginSound(.microphone, at: start)
+        try await library.endSound(id: sound.id, at: start.addingTimeInterval(2), byteCount: 1)
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        try await library.storeTestSpeech([HeardSpeech(startDate: start, endDate: start.addingTimeInterval(1), text: "said aloud")], forSound: sound.id, deviceID: device)
+        let moment = try answer(await tools(library, location, excluding: ["com.example.vault"]).call("moment", arguments: ["link": .string(LibraryLink.format(start))]))
+        #expect(moment["screen"]?["hidden"] != nil)
+        #expect(moment["speech"]?.array?.compactMap { $0["text"]?["passages"]?.array?.first?["text"]?.string } == ["said aloud"])
     }
 
     /// An agent can use a request's identifier again while the first request is answered.

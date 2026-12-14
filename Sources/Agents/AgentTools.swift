@@ -475,36 +475,19 @@ nonisolated struct AgentTools: Sendable {
         let excluded = exclusions.apps
         let devices = try await deviceRecords()
         var answer: [String: JSONValue] = [:]
-        var passageDate: Date?
         // What the link names comes first, then the moment it goes to.
-        switch link {
-        case .moment:
-            break
-        case .span(let uuid):
-            guard let span = try await library.span(uuid: uuid), !Self.names(excluded, span.identifier, span.value) else {
-                throw Refusal("Nothing in the library has this link any more.")
-            }
+        let target = try await target(of: link, excluded)
+        if let span = target.span {
             let window = span.kind == SpanRecord.windowKind ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
             answer["span"] = try await describe(span, window: window, devices: devices)
-        case .passage(let hash):
-            guard let passage = try await library.passage(hash: hash, excluding: excluded), let last = passage.lastDate else { throw Refusal("Nothing in the library has this link any more.") }
-            passageDate = last
+        }
+        if let passage = target.passage {
             answer["passage"] = [
                 "link": self.link(link), "text": Self.cut(passage.text, to: Self.textBudget),
                 "first": JSONValue(passage.firstDate.map(Self.format)), "last": JSONValue(passage.lastDate.map(Self.format)),
             ]
-        case .app(let bundleID):
-            guard !excluded.isExcluded(bundleID) else { throw Refusal("Nothing in the library has this link any more.") }
-        case .site, .page, .file:
-            break
         }
-        let date: Date
-        if let passageDate {
-            date = passageDate
-        } else {
-            guard let linked = try await library.date(of: link) else { throw Refusal("Nothing in the library has this link any more.") }
-            date = linked
-        }
+        let date = target.date
         let moment = try await library.moment(at: date)
         let showsExcluded = moment.windows.contains { excluded.isExcluded($0.value.bundleID) }
             || moment.frame.map { excluded.isExcluded($0.reference.bundleID) } == true
@@ -550,9 +533,10 @@ nonisolated struct AgentTools: Sendable {
             $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind && !Self.names(excluded, $0.identifier, $0.value)
         }
         answer["states"] = .array(try await others.asyncMap { try await describe($0, window: nil, devices: devices) })
-        // What an excluded app played is its own, whatever is on screen.
+        // What an excluded app played, and what the microphone heard while it used it, names the
+        // app. Other speech names none and is given, also while an excluded app was on screen.
         let speech = moment.speech.filter { !Self.names(excluded, $0.span.identifier, $0.span.value) }
-        answer["speech"] = .array(try await (showsExcluded ? [] : speech).asyncMap { speech in
+        answer["speech"] = .array(try await speech.asyncMap { speech in
             var item = try await describe(speech.span, window: nil, devices: devices).object ?? [:]
             item["text"] = Self.text(of: speech.text)
             return .object(item)
@@ -562,22 +546,35 @@ nonisolated struct AgentTools: Sendable {
         return .object(answer)
     }
 
+    /// The moment a link goes to, with the span or the passage it names. A link that names
+    /// something of an excluded app is refused as one that names nothing, and a passage
+    /// goes to the last moment it was there outside the excluded apps.
+    private func target(of link: LibraryLink, _ excluded: ExcludedApps) async throws -> (date: Date, span: SpanRecord?, passage: PassageRecord?) {
+        let gone = Refusal("Nothing in the library has this link any more.")
+        var span: SpanRecord?
+        switch link {
+        case .span(let uuid):
+            guard let found = try await library.span(uuid: uuid), !Self.names(excluded, found.identifier, found.value) else { throw gone }
+            span = found
+        case .passage(let hash):
+            guard let passage = try await library.passage(hash: hash, excluding: excluded), let last = passage.lastDate else { throw gone }
+            return (last, nil, passage)
+        case .app(let bundleID):
+            guard !excluded.isExcluded(bundleID) else { throw gone }
+        case .moment, .site, .page, .file:
+            break
+        }
+        guard let date = try await library.date(of: link) else { throw gone }
+        return (date, span, nil)
+    }
+
     func momentImage(_ arguments: [String: JSONValue]) async throws -> [String: JSONValue] {
         let link = try Self.link(arguments["link"], scheme: scheme)
         let excluded = exclusions.apps
-        // What the link names comes first, as in `moment`: a span of an excluded app can
-        // lie at a time when the screen showed another app.
-        switch link {
-        case .span(let uuid):
-            guard let span = try await library.span(uuid: uuid), !Self.names(excluded, span.identifier, span.value) else {
-                throw Refusal("Nothing in the library has this link any more.")
-            }
-        case .app(let bundleID):
-            guard !excluded.isExcluded(bundleID) else { throw Refusal("Nothing in the library has this link any more.") }
-        case .moment, .passage, .site, .page, .file:
-            break
-        }
-        guard let date = try await library.date(of: link), let frame = try await library.frame(at: date) else {
+        // What the link names comes first, as in `moment`: a span or a passage of an excluded
+        // app can lie at a time when the screen showed another app.
+        let date = try await target(of: link, excluded).date
+        guard let frame = try await library.frame(at: date) else {
             throw Refusal("No screen was recorded at or near this moment.")
         }
         guard !excluded.isExcluded(frame.bundleID), try await !showsExcludedApp(at: frame.date, excluded) else {
