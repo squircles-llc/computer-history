@@ -33,7 +33,7 @@ import Testing
                 self.calls.append($0 == .regular ? "regular" : "accessory")
                 if self.acceptsPolicy { self.policy = $0 }
             },
-            pointerScreen: { nil },
+            pointerDisplay: { nil }, displays: { [] },
             orderIn: { self.calls.append("order in \($0.title)") },
             orderInWithoutFocus: { self.calls.append("order in without focus \($0.title)") },
             runModal: { _ in self.calls.append("run"); return self.modalResponse },

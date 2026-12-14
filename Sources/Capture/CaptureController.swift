@@ -3,6 +3,10 @@ import OSLog
 
 extension Notification.Name {
     static let captureStateDidChange = Notification.Name("CaptureController.stateDidChange")
+    /// Capture began taking images anew, after a change of the displays or of what is
+    /// recorded, also when it was taking them before: the live sources given until then
+    /// have ended.
+    static let captureDidRestart = Notification.Name("CaptureController.didRestart")
     /// Posted after recordings were deleted: those older than the retention period, or all.
     static let libraryDidFinishCleanup = Notification.Name("Library.didFinishCleanup")
     static let libraryDidDeleteRecordings = Notification.Name("Library.didDeleteRecordings")
@@ -340,6 +344,7 @@ final class CaptureController {
             guard recorder.isCurrent(round) else { return }
             isTakingImages = true
             showTakingImages()
+            NotificationCenter.default.post(name: .captureDidRestart, object: self)
         } catch {
             guard recorder.isCurrent(round) else { return }
             logger.error("Could not start capture: \(error.localizedDescription)")

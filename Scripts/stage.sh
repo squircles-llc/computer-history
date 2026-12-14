@@ -205,6 +205,8 @@ while IFS= read -r line || [[ -n $line ]]; do
         # to distinguish an empty list from a socket that closed without a reply.
         if answer=$(send "$line" && print -n .) && [[ $answer == *$'\n.' ]]; then
             answer=${answer%$'\n.'}
+            # The display may have another size now; the pictures follow it.
+            [[ $words[1] == display && $answer == (-|)<->,(-|)<->,<->,<-> ]] && region=$answer
         else
             print -u2 -r -- "$line: no complete reply from the stage"
             failed=1
@@ -224,7 +226,7 @@ while IFS= read -r line || [[ -n $line ]]; do
     case $words[1] in
     tree|windows) continue ;;
     help) [[ -n $answer ]] && continue ;;
-    display) [[ $answer == <->,<->,<->,<-> ]] && continue ;;
+    display) [[ $answer == (-|)<->,(-|)<->,<->,<-> ]] && continue ;;
     hover) [[ $answer == "over "<->" tracking areas" ]] && continue ;;
     esac
     failed=1

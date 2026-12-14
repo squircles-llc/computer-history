@@ -53,6 +53,9 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     /// Whether the overlay that is being opened is not to come on screen: the shortcut was
     /// pressed again while it was prepared, which asks for it to be closed.
     private var isOpeningCancelled = false
+    /// The display the overlay covers, from the request to open it until it is closed.
+    private var coveredDisplay: DisplayFrame?
+    private var displayObserver: (any NSObjectProtocol)?
     private var gesture = ScrollGestureMonitor.Gesture.idle
     /// Preserve phases, direction changes and momentum while the library is opening.
     private var scrollsWhileOpening: [NSEvent]?
@@ -68,7 +71,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     init(services: AppServices, foreground: Foreground) {
         self.services = services
         self.foreground = foreground
-        let toasts = ToastPresenter(motion: services.motion, screen: { foreground.pointerScreen }, orderIn: { foreground.showConfirmation($0) })
+        let toasts = ToastPresenter(motion: services.motion, display: { foreground.pointerDisplay }, orderIn: { foreground.showConfirmation($0) })
         self.toasts = toasts
         viewController = TimelineViewController(services: services, toasts: toasts)
         // Not deferred: the window must exist from launch, because screen capture can only
@@ -99,6 +102,13 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
             return takeScroll(event, canStart: !viewController.isOverSearch(event)) || viewController.handleGesture(event)
         }
         panel.shortcutHandler = { [viewController] in viewController.performShortcut(with: $0) }
+        displayObserver = foreground.notificationCenter.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.displaysDidChange() }
+        }
+    }
+
+    isolated deinit {
+        if let displayObserver { foreground.notificationCenter.removeObserver(displayObserver) }
     }
 
     var isVisible: Bool { panel.isVisible }
@@ -148,17 +158,13 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     private func open(_ place: TimelineViewController.Opening, scrolls: [NSEvent] = []) {
         isOpeningCancelled = false
         scrollsWhileOpening = scrolls
-        let screen = foreground.pointerScreen
-        let frame = screen?.frame ?? .zero
-        // The overlay has exactly one size, its screen's, so no edge can be dragged.
-        panel.minSize = frame.size
-        panel.maxSize = frame.size
-        panel.setFrame(frame, display: false)
+        let display = foreground.pointerDisplay
+        cover(display)
         let interval = signposter.beginInterval("Open", id: signposter.makeSignpostID(), "\(place == .resumed ? "resuming" : "starting over")")
         opening = Task {
             // The overlay is ordered in only once it shows the moment it opens on: its
             // fade-in is the one change the user sees.
-            await viewController.prepare(on: screen?.displayID, opening: place) {
+            await viewController.prepare(on: display?.id, opening: place) {
                 defer { scrollsWhileOpening = nil }
                 return isOpeningCancelled ? [] : scrollsWhileOpening ?? []
             }
@@ -166,6 +172,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
                 // Prepared but never shown: closed as it is, so the next opening within the
                 // reset delay finds it as this one left it.
                 opening = nil
+                coveredDisplay = nil
                 gesture.cancel()
                 closeInstant = .now
                 viewController.willClose(animated: false)
@@ -186,6 +193,28 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Puts the panel over `display`, at exactly its size.
+    private func cover(_ display: DisplayFrame?) {
+        coveredDisplay = display
+        let frame = display?.frame ?? .zero
+        guard frame != panel.frame else { return }
+        // The overlay has exactly one size, its display's, so no edge can be dragged.
+        panel.minSize = frame.size
+        panel.maxSize = frame.size
+        panel.setFrame(frame, display: panel.isVisible)
+    }
+
+    /// The system moves no window to follow a display whose resolution or place among the
+    /// displays changed, so the overlay follows the display it covers itself, and goes to
+    /// the display the pointer is on when its own is gone.
+    private func displaysDidChange() {
+        guard let covered = coveredDisplay else { return }
+        let display = covered.id.flatMap { foreground.display($0) } ?? foreground.pointerDisplay
+        guard display != covered else { return }
+        cover(display)
+        viewController.cover(display?.id)
+    }
+
     func windowDidChangeOcclusionState(_ notification: Notification) {
         viewController.visibilityChanged(panel.occlusionState.contains(.visible))
     }
@@ -193,6 +222,7 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     /// - Parameter animated: Whether the overlay fades out; not when the app quits.
     func close(animated: Bool = true) {
         guard panel.isVisible else { return }
+        coveredDisplay = nil
         gesture.cancel()
         closeInstant = .now
         viewController.willClose(animated: animated)

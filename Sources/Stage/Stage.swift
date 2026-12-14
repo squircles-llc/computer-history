@@ -131,7 +131,7 @@ final class Stage {
         system.requestActivation = {}
         system.makeFrontmost = { true }
         system.setActivationPolicy = { _ in }
-        system.pointerScreen = { [self] in screen }
+        system.pointerDisplay = { [self] in screen.map(DisplayFrame.init) }
         system.orderIn = { [self] in bringIn($0) }
         system.orderInWithoutFocus = { [self] in bringIn($0) }
         // An alert runs as AppKit runs it, as the modal window of the app, but on the stage's
@@ -342,7 +342,7 @@ final class Stage {
     // MARK: - Commands
 
     private static let help = """
-    display               where the stage's display is among the displays, in points: x,y,width,height, for a picture taken from outside the app
+    display [<width> <height>]  where the stage's display is among the displays, in points: x,y,width,height, for a picture taken from outside the app; with a size, the display takes that size first, as at a change of its resolution
     timeline              open the overlay
     more <title>          run an enabled command from the timeline’s More menu by title
     marker                add a marker, or delete the one under the playhead, as the shortcut does
@@ -490,6 +490,11 @@ final class Stage {
             guard let text = keyWindow?.firstResponder as? NSTextView else { return "no insertion point" }
             text.insertText(rest, replacementRange: text.selectedRange())
         case "display":
+            if !numbers.isEmpty {
+                guard numbers.count == 2, display.resize(to: CGSize(width: numbers[0], height: numbers[1])) else {
+                    return "display [<width> <height>], at most \(Int(StageDisplay.size.width)) by \(Int(StageDisplay.size.height))"
+                }
+            }
             let bounds = CGDisplayBounds(display.id)
             return [bounds.minX, bounds.minY, bounds.width, bounds.height].map { String(Int($0)) }.joined(separator: ",")
         case "permission":

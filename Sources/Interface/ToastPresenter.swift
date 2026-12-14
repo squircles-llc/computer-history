@@ -10,8 +10,8 @@ import AppKit
 /// new content: a toast shown on an earlier toast's window showed the earlier toast first.
 final class ToastPresenter {
     private let motion: Motion
-    /// The screen a toast is shown on when it confirms nothing shown in a window.
-    private let screen: () -> NSScreen?
+    /// The display a toast is shown on when it confirms nothing shown in a window.
+    private let display: () -> DisplayFrame?
     /// Puts a toast's window on screen, without taking focus.
     private let orderIn: (NSWindow) -> Void
     /// The toast on screen and the task that fades it out.
@@ -39,10 +39,10 @@ final class ToastPresenter {
     }
 
     /// A presenter whose toasts fade out as `motion` shows changes.
-    /// - Parameter screen: The screen a toast that confirms nothing in a window is shown on.
-    init(motion: Motion, screen: @escaping () -> NSScreen?, orderIn: @escaping (NSWindow) -> Void) {
+    /// - Parameter display: The display a toast that confirms nothing in a window is shown on.
+    init(motion: Motion, display: @escaping () -> DisplayFrame?, orderIn: @escaping (NSWindow) -> Void) {
         self.motion = motion
-        self.screen = screen
+        self.display = display
         self.orderIn = orderIn
     }
 
@@ -56,7 +56,7 @@ final class ToastPresenter {
             current.panel.orderOut(nil)
         }
         let panel = Self.makePanel(symbol: symbol, title: title)
-        if let frame = (window?.screen ?? screen())?.frame {
+        if let frame = window?.screen?.frame ?? display()?.frame {
             let size = panel.frame.size
             panel.setFrameOrigin(NSPoint(x: (frame.midX - size.width / 2).rounded(), y: (frame.midY - size.height / 2).rounded()))
         }

@@ -75,6 +75,8 @@ final class TimelineViewController: NSViewController {
     private let edgeEffect = TimelineEdgeEffectView()
     /// The display the overlay covers.
     private var displayID: CGDirectDisplayID?
+    /// The size the overlay was last laid out at.
+    private var laidOutSize = CGSize.zero
     /// Drives the live picture at "Now" in Cinema Mode, while it runs.
     private var liveLink: CADisplayLink?
     /// Takes the live picture's images; capture gives it while the screen is recorded.
@@ -395,7 +397,11 @@ final class TimelineViewController: NSViewController {
             })
         }
         // The notice at "Now" follows the recording switch and the state of capture.
-        for (name, object) in [(Notification.Name.preferencesDidChange, services.preferences as AnyObject), (.captureStateDidChange, services.capture)] {
+        // A restart of capture ends the live picture's source while the state stays as it is.
+        for (name, object) in [
+            (Notification.Name.preferencesDidChange, services.preferences as AnyObject), (.captureStateDidChange, services.capture),
+            (.captureDidRestart, services.capture),
+        ] {
             recordingObservers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.updateRecordingNotice()
@@ -533,6 +539,14 @@ final class TimelineViewController: NSViewController {
         super.viewDidLayout()
         updateCinemaMode(animated: false)
         placeToneViews()
+        guard view.bounds.size != laidOutSize else { return }
+        laidOutSize = view.bounds.size
+        // The overlay is prepared for the size it opens at before it opens; this is its
+        // display taking another size, or another display, while it is open.
+        guard isOpen else { return }
+        searchPanel.anchor = services.preferences.searchPanelOrigin ?? SearchPanelView.defaultAnchor(in: view.bounds)
+        // The stretch the timeline shows across depends on the width of the screen.
+        zoomControl.updateValueDescription()
     }
 
     /// Keep the same space for the caption even when it disappears, so scrubbing across
@@ -618,6 +632,16 @@ final class TimelineViewController: NSViewController {
         view.layoutSubtreeIfNeeded()
         await stripView.barsMade()
         finishChanges()
+    }
+
+    /// The overlay covers another display than the one it opened on, because that one is gone.
+    func cover(_ displayID: CGDirectDisplayID?) {
+        guard displayID != self.displayID else { return }
+        self.displayID = displayID
+        searchPanel.shownDisplayID = displayID
+        // The live picture is the covered display's.
+        stopLive(keepingPicture: false)
+        updateLive()
     }
 
     /// Waits until what the timeline shows is the moment it is at: the frame decoded and

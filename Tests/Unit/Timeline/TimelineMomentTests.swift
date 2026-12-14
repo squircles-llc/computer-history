@@ -78,7 +78,7 @@ import Testing
 
         let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         let controller = TimelineViewController(
-            services: services, toasts: ToastPresenter(motion: .test, screen: { nil }, orderIn: { _ in }), wallTime: wallTime
+            services: services, toasts: ToastPresenter(motion: .test, display: { nil }, orderIn: { _ in }), wallTime: wallTime
         )
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1080), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false

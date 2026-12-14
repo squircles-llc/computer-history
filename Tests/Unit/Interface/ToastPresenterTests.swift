@@ -8,7 +8,7 @@ import Testing
     /// shows the earlier one for a frame.
     @Test func noToastIsShownOnAWindowThatShowedAnother() throws {
         var shown: [NSWindow] = []
-        let presenter = ToastPresenter(motion: .test, screen: { nil }, orderIn: { shown.append($0) })
+        let presenter = ToastPresenter(motion: .test, display: { nil }, orderIn: { shown.append($0) })
         presenter.show(symbol: MarkerSymbol.delete, title: "Deleted")
         presenter.show(symbol: MarkerSymbol.marker, title: "Added")
         try #require(shown.count == 2)
@@ -24,7 +24,7 @@ import Testing
     /// line; every word stays inside the toast. A short title keeps the square.
     @Test func theToastGrowsToHoldItsTitle() throws {
         var shown: [NSWindow] = []
-        let presenter = ToastPresenter(motion: .test, screen: { nil }, orderIn: { shown.append($0) })
+        let presenter = ToastPresenter(motion: .test, display: { nil }, orderIn: { shown.append($0) })
         let titles = ["Copied", "Markierung hinzugefügt", "Добавлена метка на временной шкале для этого момента записи"]
         for title in titles { presenter.show(symbol: MarkerSymbol.marker, title: title) }
         try #require(shown.count == titles.count)
@@ -48,7 +48,7 @@ import Testing
     /// screen, wherever the pointer is.
     @Test func aToastStandsOnTheScreenOfItsWindow() throws {
         var shown: [NSWindow] = []
-        let presenter = ToastPresenter(motion: .test, screen: { nil }, orderIn: { shown.append($0) })
+        let presenter = ToastPresenter(motion: .test, display: { nil }, orderIn: { shown.append($0) })
         let screen = try #require(NSScreen.screens.first)
         let window = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false

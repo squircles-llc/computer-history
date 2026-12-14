@@ -42,8 +42,10 @@ final class Foreground {
         /// The policy the app has now.
         var activationPolicy: () -> NSApplication.ActivationPolicy
         var setActivationPolicy: (NSApplication.ActivationPolicy) -> Void
-        /// The screen the pointer is on.
-        var pointerScreen: () -> NSScreen?
+        /// The display the pointer is on.
+        var pointerDisplay: () -> DisplayFrame?
+        /// The displays there are now.
+        var displays: () -> [DisplayFrame]
         /// Orders a window in as the key window.
         var orderIn: (NSWindow) -> Void
         /// Orders a window in front without making it key or activating the app.
@@ -73,7 +75,8 @@ final class Foreground {
                 keyWindow: { NSApp.keyWindow },
                 activationPolicy: { NSApp.activationPolicy() },
                 setActivationPolicy: { NSApp.setActivationPolicy($0) },
-                pointerScreen: { NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main },
+                pointerDisplay: { (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main).map(DisplayFrame.init) },
+                displays: { NSScreen.screens.map(DisplayFrame.init) },
                 orderIn: { $0.makeKeyAndOrderFront(nil) },
                 orderInWithoutFocus: { $0.orderFrontRegardless() },
                 runModal: { $0.runModal() },
@@ -98,7 +101,8 @@ final class Foreground {
     /// The app that was frontmost when this app was brought forward, given the keyboard back
     /// when what was brought in goes away. Forgotten when this app stops being the active one.
     private var previousApplication: NSRunningApplication?
-    private let notificationCenter: NotificationCenter
+    /// Where AppKit announces what happens to the app's windows and to the displays.
+    let notificationCenter: NotificationCenter
     private var observers: [any NSObjectProtocol] = []
 
     /// Whether the app has a Dock icon, and its menu bar when it is active, also while none
@@ -143,9 +147,15 @@ final class Foreground {
         system.orderIn(window)
     }
 
-    /// The screen the user is at, where the overlay and the confirmations open: the one the
+    /// The display the user is at, where the overlay and the confirmations open: the one the
     /// pointer is on.
-    var pointerScreen: NSScreen? { system.pointerScreen() }
+    var pointerDisplay: DisplayFrame? { system.pointerDisplay() }
+
+    /// A display as it is now, which is not as it was after its resolution or the
+    /// arrangement of the displays changed; `nil` once it is gone.
+    func display(_ id: CGDirectDisplayID) -> DisplayFrame? {
+        system.displays().first { $0.id == id }
+    }
 
     /// Brings the overlay in front. It is not one of the app's windows: the app stays as it
     /// is in the menu bar and the Dock.

@@ -163,7 +163,7 @@ import Testing
             ))
         }
         let controller = TimelineViewController(
-            services: services, toasts: ToastPresenter(motion: .test, screen: { nil }, orderIn: { _ in }), wallTime: { now }
+            services: services, toasts: ToastPresenter(motion: .test, display: { nil }, orderIn: { _ in }), wallTime: { now }
         )
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1920, height: 1080), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
