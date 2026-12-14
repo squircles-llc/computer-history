@@ -5671,11 +5671,15 @@ actor Library {
             ).isEmpty
             let ended = try database.query(
                 """
-                UPDATE span SET endDate = MAX(?, startDate), resolution = MAX(resolution, ?)
-                WHERE endDate IS NULL AND deviceID = ? AND source IN (SELECT value FROM json_each(?))
+                UPDATE span SET endDate = MAX(CASE WHEN kind = '\(SpanRecord.windowKind)' THEN ?5 ELSE ?1 END, startDate), resolution = MAX(resolution, ?2)
+                WHERE endDate IS NULL AND deviceID = ?3 AND source IN (SELECT value FROM json_each(?4))
                 RETURNING kind, id
                 """,
-                [end, resolution, deviceID, StateReading.encoded(sources)]
+                // A span ends just outside the moments it names, and the last picture can be
+                // of the very moment the run was last heard of. It shows the windows that were
+                // open then, so they end at the first moment after it: a window behind the one
+                // in front stays known as on that picture.
+                [end, resolution, deviceID, StateReading.encoded(sources), Self.firstMoment(after: end)]
             ) { ($0.text(0), $0.integer(1)) }
             let plays = ended.compactMap { $0.0 == SpanRecord.nowPlayingKind ? $0.1 : nil }
             try Self.separatePlays(of: deviceID, changed: plays, in: database)
@@ -6704,6 +6708,13 @@ actor Library {
     nonisolated static func lastMoment(before end: Date) -> Date {
         let previous = Date(timeIntervalSince1970: end.timeIntervalSince1970.nextDown)
         return previous < end ? previous : Date(timeIntervalSinceReferenceDate: end.timeIntervalSinceReferenceDate.nextDown)
+    }
+
+    /// The first moment a span that held at `date` can end at: the following representable
+    /// timestamp in the database's clock.
+    nonisolated static func firstMoment(after date: Date) -> Date {
+        let next = Date(timeIntervalSince1970: date.timeIntervalSince1970.nextUp)
+        return next > date ? next : Date(timeIntervalSinceReferenceDate: date.timeIntervalSinceReferenceDate.nextUp)
     }
 
     /// The last frame of a window span, when it was in front and recorded.

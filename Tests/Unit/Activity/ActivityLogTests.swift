@@ -304,6 +304,29 @@ import Testing
         #expect(gap.value == StateReading.encoded(ActivityRecorder.NotRunningValue(application: .current)))
     }
 
+    /// The last picture of a run that was interrupted can be of the very moment the run is
+    /// ended at. A window that was open then, also one behind the window in front, is still
+    /// known as visible at that moment, and no later.
+    @Test(.timeLimit(.minutes(1))) func aWindowOfARunThatEndedWithoutClosingIsVisibleAtItsLastMoment() async throws {
+        let (library, _) = try makeLibrary()
+        let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let behind = WindowValue(bundleID: "Private", applicationName: "Private", title: nil, url: nil, displayID: 1, frame: nil, isFront: false)
+        _ = try await library.insert(SpanRecord(
+            kind: SpanRecord.windowKind, deviceID: deviceID, startDate: start, endDate: nil, resolution: 0, identifier: nil,
+            value: StateReading.encoded(behind), source: "test"
+        ))
+        let last = start.addingTimeInterval(120)
+        try await library.setActivityCheckpoint(ActivityCheckpoint(date: last, resolution: 60))
+
+        try await library.resumeActivity(at: start.addingTimeInterval(900), deviceID: deviceID, isPaused: false, source: "test", application: .current)
+
+        let window = try #require(try await library.spans(from: .distantPast, to: .distantFuture).first { $0.kind == SpanRecord.windowKind })
+        #expect(window.endDate == Library.firstMoment(after: last))
+        #expect(try await library.excludedWindow(from: last, to: last, excluding: ["private"]) == start)
+        #expect(try await library.excludedWindow(from: last.addingTimeInterval(0.001), to: last.addingTimeInterval(1), excluding: ["private"]) == nil)
+    }
+
     /// A run that wrote after its last checkpoint ran until the last thing it wrote: the
     /// stretch it did not run begins there, not at the checkpoint, and does not cover a frame
     /// it captured. The end is as exact as what is left of the checkpoint's resolution.
