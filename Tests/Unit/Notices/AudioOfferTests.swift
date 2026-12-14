@@ -36,7 +36,7 @@ import UserNotifications
                 box.mac?.asked.append(permission)
                 box.mac?.states[permission] = .allowed
             }
-            permissions = await PermissionMonitor(system: system, workspace: NotificationCenter())
+            permissions = await PermissionMonitor(system: system, workspace: NotificationCenter(), clock: TestClock())
             box.mac = self
         }
 

@@ -275,7 +275,7 @@ import Testing
         let defaults = try #require(UserDefaults(suiteName: "TextIndexerTests-\(UUID().uuidString)"))
         let preferences = Preferences(defaults: defaults)
         preferences.captureInterval = 3600
-        let permissions = await PermissionMonitor(system: system.permissions, workspace: system.announcements.workspace)
+        let permissions = await PermissionMonitor(system: system.permissions, workspace: system.announcements.workspace, clock: clock)
         let controller = CaptureController(
             library: library, seeds: try await library.identifierSeeds(), preferences: preferences, permissions: permissions,
             screen: system.screen, announcements: system.announcements, clock: clock, textReader: Reader(failures: [Offline()]),

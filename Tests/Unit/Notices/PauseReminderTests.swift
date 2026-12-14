@@ -9,7 +9,7 @@ import UserNotifications
         var system = PermissionSystem.test { _ in true }
         system.state = { $0 == .notifications ? state() : .allowed }
         system.ask = { ask($0) }
-        return await PermissionMonitor(system: system, workspace: NotificationCenter())
+        return await PermissionMonitor(system: system, workspace: NotificationCenter(), clock: TestClock())
     }
 
     @Test func aRefusalAtLaunchWithdrawsThePendingReminder() async throws {

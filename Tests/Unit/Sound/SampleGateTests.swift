@@ -126,7 +126,7 @@ import Testing
             return .record([])
         }
         let controller = AudioCaptureController(
-            library: library, preferences: preferences, permissions: await PermissionMonitor(system: system.permissions, workspace: NotificationCenter()),
+            library: library, preferences: preferences, permissions: await PermissionMonitor(system: system.permissions, workspace: NotificationCenter(), clock: TestClock()),
             sources: system.sound, clock: clock, onSoundWritten: { _ in }, onStatusChange: { _ in }
         )
         controller.synchronize()
@@ -183,7 +183,7 @@ import Testing
             await held.suspendOnce()
         }
         let controller = AudioCaptureController(
-            library: library, preferences: preferences, permissions: await PermissionMonitor(system: system.permissions, workspace: NotificationCenter()),
+            library: library, preferences: preferences, permissions: await PermissionMonitor(system: system.permissions, workspace: NotificationCenter(), clock: TestClock()),
             sources: system.sound, clock: clock, onSoundWritten: { _ in }, onStatusChange: { _ in }
         )
         controller.synchronize()

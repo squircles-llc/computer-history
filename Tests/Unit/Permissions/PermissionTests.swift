@@ -21,7 +21,7 @@ import UserNotifications
             return .allowed
         }
         let launch = Task {
-            await PermissionMonitor(system: system, workspace: NotificationCenter(), limit: .init(duration: .seconds(1), clock: clock))
+            await PermissionMonitor(system: system, workspace: NotificationCenter(), clock: clock, limit: .seconds(1))
         }
         try await held.waitForArrival(during: launch)
         await clock.advance(by: .seconds(1))
@@ -57,7 +57,7 @@ import UserNotifications
         }
         system.ask = { _ in actions += 1 }
         system.openSettings = { _ in actions += 1 }
-        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter(), limit: .init(duration: .seconds(1), clock: clock))
+        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter(), clock: clock, limit: .seconds(1))
         let click = monitor.check(permissions: [.microphone]) { actions += 1 }
         try await held.waitForArrival(during: click)
         await clock.advance(by: .seconds(1))
@@ -87,7 +87,7 @@ import UserNotifications
             if answer == .notDecided { await held.suspendOnce() }
             return answer
         }
-        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter())
+        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter(), clock: TestClock())
         decisions[.microphone] = .notDecided
         let check = monitor.check(.microphone)
         try await held.waitForArrival(during: check)
@@ -113,7 +113,7 @@ import UserNotifications
             await held.suspendOnce()
             state = .allowed
         }
-        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter())
+        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter(), clock: TestClock())
         let first = Task { await monitor.ask(.notifications) }
         try await held.waitForArrival(during: first)
         let joined = AsyncStream<Void>.makeStream()
@@ -142,7 +142,7 @@ import UserNotifications
             return decisions[permission]
         }
         system.ask = { _ in requests += 1 }
-        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter())
+        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter(), clock: TestClock())
         decisions[.notifications] = .refused
         let answer = Task { await monitor.ask(.notifications) }
         try await held.waitForArrival(during: answer)
@@ -163,7 +163,7 @@ import UserNotifications
             return decisions[permission]
         }
         system.ask = { _ in requests += 1 }
-        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter())
+        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter(), clock: TestClock())
         decisions[.microphone] = .notDecided
         let answer = Task { await monitor.ask(.microphone) }
         try await held.waitForArrival(during: answer)
@@ -186,7 +186,7 @@ import UserNotifications
             }
             return decisions[permission]
         }
-        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter())
+        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter(), clock: TestClock())
         let slow = monitor.check()
         try await held.waitForArrival(during: slow)
         for _ in 0..<20 { monitor.checkIfIdle() }
@@ -239,7 +239,7 @@ import UserNotifications
 
     @Test(.timeLimit(.minutes(1))) func aChangeIsAnnouncedOnce() async {
         var granted: Set<Permission> = [.screenRecording, .microphone, .systemAudio, .fullDiskAccess, .contacts, .notifications]
-        let monitor = await PermissionMonitor(system: .test { granted.contains($0) }, workspace: NotificationCenter())
+        let monitor = await PermissionMonitor(system: .test { granted.contains($0) }, workspace: NotificationCenter(), clock: TestClock())
         #expect(monitor.missing == [.accessibility])
         @MainActor final class Count { var value = 0 }
         let count = Count()
@@ -276,7 +276,16 @@ import UserNotifications
         }
         system.isSettingsOpen = { areSettingsOpen }
         let workspace = NotificationCenter()
-        let monitor = await PermissionMonitor(system: system, workspace: workspace)
+        let clock = TestClock()
+        let monitor = await PermissionMonitor(system: system, workspace: workspace, clock: clock)
+        /// Moves the time on to the next tick and waits for what it asks.
+        func tick(after duration: Duration, asks count: Int) async {
+            // What sleeps is not waited for here, and nothing is due before the last second.
+            clock.advance(to: clock.now.advanced(by: duration - .seconds(1)))
+            await clock.advance(by: .seconds(1))
+            while askCount < count { await Task.yield() }
+            await monitor.settle()
+        }
         #expect(askCount == Permission.allCases.count)
         #expect(monitor.checkInterval == PermissionMonitor.interval)
 
@@ -296,6 +305,10 @@ import UserNotifications
         #expect(askCount == 2 * Permission.allCases.count)
         #expect(monitor.checkInterval == PermissionMonitor.intervalWhileSettingsAreOpen)
         #expect(monitor.missing == [.accessibility] && states.isGranted(.accessibility) == false)
+        // Every two seconds while it runs, counted from when it launched.
+        await tick(after: .seconds(2), asks: 3 * Permission.allCases.count)
+        await tick(after: .seconds(2), asks: 4 * Permission.allCases.count)
+        #expect(askCount == 4 * Permission.allCases.count)
 
         // It quits: what was changed last is asked about, and the timer slows again.
         granted.insert(.accessibility)
@@ -304,6 +317,10 @@ import UserNotifications
         await monitor.settle()
         #expect(monitor.missing.isEmpty)
         #expect(monitor.checkInterval == PermissionMonitor.interval)
+        #expect(askCount == 5 * Permission.allCases.count)
+        // From then on once a minute.
+        await tick(after: .seconds(60), asks: 6 * Permission.allCases.count)
+        #expect(askCount == 6 * Permission.allCases.count)
     }
 
     /// Allowing always shows the user something: the system's request while the system
@@ -451,7 +468,7 @@ import UserNotifications
             states[permission] = .allowed
         }
         system.openSettings = { record.opened.append($0) }
-        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter())
+        let monitor = await PermissionMonitor(system: system, workspace: NotificationCenter(), clock: TestClock())
 
         // The monitor last heard "allowed"; the microphone has since been reset to not decided.
         states[.microphone] = .notDecided

@@ -277,7 +277,7 @@ import Testing
         preferences.excludedBundleIDs = ["com.example.excluded"]
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
         let controller = AudioCaptureController(
-            library: library, preferences: preferences, permissions: await PermissionMonitor(system: system.permissions, workspace: NotificationCenter()),
+            library: library, preferences: preferences, permissions: await PermissionMonitor(system: system.permissions, workspace: NotificationCenter(), clock: TestClock()),
             sources: system.sound, clock: clock, onSoundWritten: { _ in }, onStatusChange: { _ in }
         )
         let syllable = second(noise: 0, burst: 0.3)
@@ -319,7 +319,7 @@ import Testing
         preferences.audioRecording = .on
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
         let controller = AudioCaptureController(
-            library: library, preferences: preferences, permissions: await PermissionMonitor(system: system.permissions, workspace: NotificationCenter()),
+            library: library, preferences: preferences, permissions: await PermissionMonitor(system: system.permissions, workspace: NotificationCenter(), clock: TestClock()),
             sources: system.sound, clock: clock, onSoundWritten: { _ in }, onStatusChange: { _ in }
         )
         controller.synchronize()

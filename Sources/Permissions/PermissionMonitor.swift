@@ -138,9 +138,12 @@ final class PermissionMonitor {
     private var nextCheck = 0
     private var published: [Permission: Int] = [:]
     private var requests: [Permission: Task<PermissionState, Never>] = [:]
-    private var timer: Timer?
+    /// The clock that the ticks and the limit of a check are counted on.
+    private let clock: any Clock<Duration>
+    /// Asks again and again, each time after `checkInterval`.
+    private var ticks: Task<Void, Never>?
     private var areSettingsOpen = false
-    /// How often the timer asks now.
+    /// The time between two ticks now.
     private(set) var checkInterval: TimeInterval = PermissionMonitor.interval
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
     static let interval: TimeInterval = 60
@@ -148,13 +151,15 @@ final class PermissionMonitor {
     /// System Settings, where the user gives and takes away permissions.
     nonisolated static let settingsBundleID = "com.apple.systempreferences"
 
-    /// - Parameter workspace: Where the workspace announces the apps that launch and quit.
-    init(
-        system: PermissionSystem, workspace: NotificationCenter,
-        limit: TimeLimit.Bound = .init(duration: .seconds(2), clock: ContinuousClock())
-    ) async {
+    /// - Parameters:
+    ///   - workspace: Where the workspace announces the apps that launch and quit.
+    ///   - clock: The clock that every time of the monitor is counted on: the time between
+    ///     two ticks and the limit of a check. A test gives one that it moves itself.
+    ///   - limit: How long a check waits for the system's answer.
+    init(system: PermissionSystem, workspace: NotificationCenter, clock: any Clock<Duration>, limit: Duration = .seconds(2)) async {
         self.system = system
-        let preflight = PermissionPreflight(system: system, limit: limit)
+        self.clock = clock
+        let preflight = PermissionPreflight(system: system, limit: .init(duration: limit, clock: clock))
         self.preflight = preflight
         states = PermissionStates([:])
         missing = []
@@ -184,7 +189,7 @@ final class PermissionMonitor {
     }
 
     isolated deinit {
-        timer?.invalidate()
+        ticks?.cancel()
         for observer in observers { observer.center.removeObserver(observer.token) }
     }
 
@@ -276,13 +281,13 @@ final class PermissionMonitor {
         for request in pending { _ = await request.value }
     }
 
-    /// A timer tick has no new information to add while a check is in progress.
+    /// A tick has no new information to add while a check is in progress.
     func checkIfIdle() {
         if checks.isEmpty { check() }
     }
 
     /// An app launched or quit. When it was System Settings, what the user changed just
-    /// before quitting it is asked about at once, and the timer follows.
+    /// before quitting it is asked about at once, and the ticks follow.
     private func settingsMayHaveOpenedOrClosed() {
         let isOpen = system.isSettingsOpen()
         guard isOpen != areSettingsOpen else { return }
@@ -290,15 +295,19 @@ final class PermissionMonitor {
         schedule()
     }
 
-    /// Sets the timer by whether System Settings runs.
+    /// Sets the time between two ticks by whether System Settings runs, and counts it from now.
     private func schedule() {
         areSettingsOpen = system.isSettingsOpen()
         checkInterval = areSettingsOpen ? Self.intervalWhileSettingsAreOpen : Self.interval
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: checkInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkIfIdle() }
+        ticks?.cancel()
+        let interval = Duration.seconds(checkInterval)
+        ticks = Task { [weak self, clock] in
+            while true {
+                do { try await clock.sleep(for: interval, tolerance: interval / 2) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.checkIfIdle()
+            }
         }
-        timer?.tolerance = checkInterval / 2
     }
 
     private func observe(_ center: NotificationCenter, _ name: Notification.Name, action: @escaping @MainActor (PermissionMonitor) -> Void) {

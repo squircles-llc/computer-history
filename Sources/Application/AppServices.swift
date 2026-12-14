@@ -63,7 +63,7 @@ final class AppServices {
         self.preferences = preferences
         settingsSystem = system.settings
         openSystemSettings = system.openSystemSettings
-        let permissions = await PermissionMonitor(system: system.permissions, workspace: system.announcements.workspace)
+        let permissions = await PermissionMonitor(system: system.permissions, workspace: system.announcements.workspace, clock: system.clock)
         self.permissions = permissions
         self.library = library
         screen = system.screen
