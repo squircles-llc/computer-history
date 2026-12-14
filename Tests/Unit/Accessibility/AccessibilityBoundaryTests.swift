@@ -244,6 +244,27 @@ import Testing
         #expect(await context.element(CGPoint(x: 3, y: 4), []) { false }.value == .unanswered)
     }
 
+    /// Secure input is looked at again when the answer about the selection has come: when
+    /// it came on while the question waited, the keyboard went to a field that takes a
+    /// secret, and what was read may be selected in it. A field that turns secure input on
+    /// need not say that it is a password field.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func noSelectionIsKeptWhenSecureInputCameOnWhileItWasAskedFor(comesOn: Bool) async throws {
+        let isOn = Mutex(false)
+        let launch = Self.launch(noting: Questions()) { question in
+            guard case .focus(readsSelection: true, _) = question else { return .permitted }
+            // The question has been put and is not answered yet.
+            isOn.withLock { $0 = comesOn }
+            return .focus(AccessibilityFocus(process: 4242, application: .app(bundleID: "com.example.editor", name: "Editor"), role: "AXTextArea", selection: "chosen"))
+        }
+        let reader = AccessibilityReader(launch: launch) { true }
+        let source = SelectionStateSource(
+            reader: reader, isAccessibilityAllowed: { true }, isSecureInputOn: { isOn.withLock { $0 } }, excludedProcesses: { _ in [] }
+        )
+        _ = await reader.isPermitted()
+        let texts = try await source.read().map { try JSONDecoder().decode(SelectionStateSource.Value.self, from: Data($0.value.utf8)).text }
+        #expect(texts == (comesOn ? [] : ["chosen"]))
+    }
+
     /// The process is told which processes are of excluded apps, and the app takes its
     /// word that an element is of one of them: nothing of the element comes to the app.
     @Test(.timeLimit(.minutes(1))) func theProcessIsToldWhichProcessesAreExcluded() async throws {

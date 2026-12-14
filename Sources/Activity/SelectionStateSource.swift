@@ -16,12 +16,27 @@ nonisolated final class SelectionStateSource: StateSource {
 
     /// Asks which element has the keyboard and what is selected in it.
     private let reader: AccessibilityReader
+    private let isAccessibilityAllowed: @Sendable () -> Bool
+    /// Whether the system's secure input is on. The system's function for it is not safe
+    /// to call from several threads at once, so it is asked on the main thread, as the
+    /// recorder of input asks it.
+    private let isSecureInputOn: @MainActor @Sendable () -> Bool
     /// The processes that run now of the apps given.
     private let excludedProcesses: @Sendable (ExcludedApps) async -> [pid_t]
     private let excluded = Mutex(ExcludedApps.none)
 
-    init(reader: AccessibilityReader, excludedProcesses: @escaping @Sendable (ExcludedApps) async -> [pid_t] = InputContext.excludedProcesses) {
+    /// - Parameters:
+    ///   - isAccessibilityAllowed: Whether the system lets the app use the Accessibility API.
+    ///   - isSecureInputOn: Whether the system's secure input is on.
+    ///   - excludedProcesses: The processes that run now of the apps given.
+    init(
+        reader: AccessibilityReader, isAccessibilityAllowed: @escaping @Sendable () -> Bool = { Permission.isAccessibilityAllowed },
+        isSecureInputOn: @escaping @MainActor @Sendable () -> Bool = { IsSecureEventInputEnabled() },
+        excludedProcesses: @escaping @Sendable (ExcludedApps) async -> [pid_t] = InputContext.excludedProcesses
+    ) {
         self.reader = reader
+        self.isAccessibilityAllowed = isAccessibilityAllowed
+        self.isSecureInputOn = isSecureInputOn
         self.excludedProcesses = excludedProcesses
     }
 
@@ -39,13 +54,17 @@ nonisolated final class SelectionStateSource: StateSource {
     }
 
     func read() async -> [StateReading] {
-        // The system's function for secure input is not safe to call from several threads at once.
-        guard Permission.isAccessibilityAllowed, !(await MainActor.run(body: { IsSecureEventInputEnabled() })) else { return [] }
+        guard isAccessibilityAllowed(), !(await isSecureInputOn()) else { return [] }
         // One question gives the element and what is selected in it, so both are of one
         // app. The accessibility process is told which processes are of excluded apps and
         // reads nothing that is selected in them, nor in this app.
         let processes = await excludedProcesses(excluded.withLock { $0 })
         guard case .answered(.value(let focus?)) = await reader.focus(readsSelection: true, excluding: processes), isRead(focus) else { return [] }
+        // The answer can come long after the question: the accessibility process reads
+        // one thing at a time. Secure input that came on meanwhile tells that the keyboard
+        // went to a field that takes a secret, which need not say that it is a password
+        // field. What was read may be selected in that field, so it is not kept.
+        guard !(await isSecureInputOn()) else { return [] }
         let reading = Self.reading(
             text: focus.selection, isCut: focus.isSelectionCut, role: focus.role, subrole: focus.subrole, bundleID: focus.application.bundleID
         )
