@@ -221,6 +221,21 @@ import Testing
         #expect(plan == .covered(hidden: [banners[1].area]))
     }
 
+    /// A notification is taken to be where its frame says only once the readings have been
+    /// the same for the settling time: Notification Center moves them without saying so.
+    @Test func notificationsAreSettledOnceTheReadingsStayTheSame() {
+        var shown = WindowImages.Shown()
+        func isSettled(_ banners: [NotificationBanner]?, at time: ContinuousClock.Instant) -> Bool { shown.isSettled(banners, at: time) }
+        let start = ContinuousClock.now, banners = [banner(editor, y: 40), banner(vault, y: 120)]
+        #expect(!isSettled(banners, at: start))
+        #expect(!isSettled(banners, at: start + .milliseconds(900)))
+        #expect(isSettled(banners, at: start + .seconds(1)))
+        #expect(!isSettled([banners[0], banner(vault, y: 130)], at: start + .seconds(2)))
+        #expect(!isSettled(nil, at: start + .seconds(4)))
+        #expect(!isSettled(banners, at: start + .seconds(6)))
+        #expect(isSettled(banners, at: start + .seconds(8)))
+    }
+
     /// While every notification shown is of an excluded app, nothing of the window is
     /// wanted, and one image is enough.
     @Test func onlyExcludedAppsNotificationsNeedOneImage() {

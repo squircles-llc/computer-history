@@ -13,8 +13,8 @@ import Synchronization
 /// notification known to be of an excluded app is left out: an image composed without
 /// Notification Center is put over it, from its edge to the side of the screen it slides
 /// in and out from. The tree is read apart from the image, so it is read before and after
-/// it, and when a reading shows an excluded app's notification and the two differ, the
-/// window is left out. A notification whose app cannot be told is in the image, and so is
+/// it, and when a reading shows an excluded app's notification and the two differ, or the
+/// readings have changed within the last second, the window is left out. A notification whose app cannot be told is in the image, and so is
 /// a window whose owner cannot be identified. The system menu bar has no app identifier.
 /// Its layer and the executable of its process identify it.
 ///
@@ -108,6 +108,7 @@ nonisolated final class WindowImages: Sendable {
     private let senders: NotificationSenders
     private let ownProcessID = ProcessInfo.processInfo.processIdentifier
     private let sources = Mutex(Sources())
+    private let shown = Mutex(Shown())
 
     init(excludedApps: ExcludedApps, notifications: NotificationBanners, senders: NotificationSenders) throws {
         guard Self.createImage != nil else {
@@ -214,7 +215,12 @@ nonisolated final class WindowImages: Sendable {
         let others = included.filter { $0.source != .app(Self.notificationCenter) }
         let before = shownNotifications(of: centers)
         let hiddenBefore = Self.hidden(before, excluded: excludedApps, sender: senders.apps(of:))
-        if Self.showsOnlyHidden(before, hidden: hiddenBefore) { return try ScreenImage(baseImage(others)) }
+        let isSettled = shown.withLock { $0.isSettled(before, at: .now) }
+        // Nothing of the window is wanted while every notification in it is of an excluded app, and
+        // while they move, where an excluded app's notification is drawn is not known.
+        if Self.showsOnlyHidden(before, hidden: hiddenBefore) || !hiddenBefore.isEmpty && !isSettled {
+            return try ScreenImage(baseImage(others))
+        }
         let image = try baseImage(included)
         // What goes over an excluded app's notification is taken next to the image, so that the two show one moment.
         let base = hiddenBefore.isEmpty ? nil : try baseImage(others)
@@ -263,6 +269,28 @@ nonisolated final class WindowImages: Sendable {
     /// Where the notifications among `banners` that are known to be of an excluded app can be seen.
     static func hidden(_ banners: [NotificationBanner]?, excluded: ExcludedApps, sender: (UUID) -> Set<String>) -> [CGRect] {
         (banners ?? []).filter { ($0.identifier.map(sender) ?? []).contains(where: excluded.isExcluded) }.map(\.area)
+    }
+
+    /// The notifications last read, and since when every reading has shown the same ones.
+    /// Notification Center moves a notification to its place over some tenths of a second
+    /// (one slides in from the side in about 0.45 s), and the tree does not say whether
+    /// one is still moving.
+    struct Shown {
+        /// How long the readings must have been the same before a notification is taken to be where its frame says.
+        static let settlingTime = Duration.seconds(1)
+
+        private var banners: [NotificationBanner]?
+        private var since: ContinuousClock.Instant?
+
+        /// Notes the reading `banners` made at `now`; whether the readings have been the same for the settling time.
+        mutating func isSettled(_ banners: [NotificationBanner]?, at now: ContinuousClock.Instant) -> Bool {
+            guard let banners, banners == self.banners, let since else {
+                self.banners = banners
+                since = banners == nil ? nil : now
+                return false
+            }
+            return now - since >= Self.settlingTime
+        }
     }
 
     /// Whether every one of the notifications `banners` is among the `hidden` ones of them:
