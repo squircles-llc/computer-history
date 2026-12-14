@@ -91,7 +91,11 @@ final class PauseView: NSView {
         for button in [previousButton, nextButton] {
             button.target = self
             pictureView.addSubview(button)
+            button.centerYAnchor.constraint(equalTo: caption.centerYAnchor).isActive = true
         }
+        // The system gives each button its size and its symbol's; only their places are set.
+        previousButton.trailingAnchor.constraint(equalTo: caption.leadingAnchor, constant: -Self.stepSpacing).isActive = true
+        nextButton.leadingAnchor.constraint(equalTo: caption.trailingAnchor, constant: Self.stepSpacing).isActive = true
         placeCaption()
         update()
     }
@@ -109,10 +113,6 @@ final class PauseView: NSView {
         let button = NSButton.glass(symbol: symbol, label: label, shape: .circle, target: nil, action: #selector(jump))
         // As large as the controls under the screen, which are the timeline's others.
         button.controlSize = .extraLarge
-        // Placed by its frame beside the caption, which is too, so it is made square
-        // there and not by the constraint a glass button with only a symbol comes with.
-        button.removeConstraints(button.constraints)
-        button.translatesAutoresizingMaskIntoConstraints = true
         button.isHidden = true
         return button
     }
@@ -208,10 +208,10 @@ final class PauseView: NSView {
         }
     }
 
-    /// Gives the caption the size of its lines, in the middle of the screen, and puts the
-    /// two buttons at its sides. Its frame is what its stack is laid out in, so it is set
-    /// as soon as the lines change: a frame too low for them, as the empty one of a new
-    /// stack is, cannot be satisfied.
+    /// Gives the caption the size of its lines, in the middle of the screen. Its frame is
+    /// what its stack is laid out in, so it is set as soon as the lines change: a frame
+    /// too low for them, as the empty one of a new stack is, cannot be satisfied. The two
+    /// buttons follow its sides.
     private func placeCaption() {
         // A stack takes a line shown or hidden into its constraints only when they are updated.
         caption.updateConstraintsForSubtreeIfNeeded()
@@ -219,13 +219,6 @@ final class PauseView: NSView {
         caption.frame = backingAlignedRect(
             CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height),
             options: .alignAllEdgesNearest)
-        for (button, isBefore) in [(previousButton, true), (nextButton, false)] {
-            let side = button.fittingSize.height
-            let x = isBefore ? caption.frame.minX - Self.stepSpacing - side : caption.frame.maxX + Self.stepSpacing
-            button.frame = backingAlignedRect(
-                CGRect(x: x, y: caption.frame.midY - side / 2, width: side, height: side),
-                options: .alignAllEdgesNearest)
-        }
     }
 
     private func update() {

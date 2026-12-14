@@ -218,9 +218,8 @@ import Testing
         view.layoutSubtreeIfNeeded()
         #expect(buttons.map(\.isHidden) == [false, true])
         for button in buttons {
-            // Its frame makes it square; a constraint for that would go against the frame.
-            #expect(!button.constraints.contains { $0.firstAttribute == .width && $0.secondAttribute == .height })
-            #expect(button.frame.width == button.frame.height && button.frame.width > 0)
+            // The system's size for the control, which holds its symbol at the system's size.
+            #expect(button.frame.width == button.frame.height && button.frame.height == button.fittingSize.height)
             #expect(abs(button.frame.midY - caption.frame.midY) <= 0.5)
         }
         #expect(abs(caption.frame.midX - 450) <= 0.5)
