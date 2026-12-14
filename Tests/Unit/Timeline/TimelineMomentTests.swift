@@ -196,6 +196,49 @@ import Testing
         }
     }
 
+    /// A move from one recording into another, across the break between them, leaves no
+    /// black: the picture it left stays, without being the playhead's, until the picture
+    /// it came to is read.
+    @Test(.timeLimit(.minutes(1))) func thePictureOfARecordingStaysUntilTheNextRecordingsIsRead() async throws {
+        let overlay = try await makeOverlay([
+            Recorded(secondsAgo: 1200), Recorded(secondsAgo: 1150), Recorded(secondsAgo: 100, window: 2), Recorded(secondsAgo: 50, window: 2),
+        ])
+        defer { overlay.close() }
+        let controller = overlay.controller
+        await controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 1150)))
+        let before = try #require(overlay.frameView.image)
+        let strip = overlay.strip
+        strip.skip(to: strip.layout.offset(for: overlay.date(secondsAgo: 60)))
+        #expect(controller.shownPicture == nil)
+        #expect(overlay.frameView.image === before)
+        #expect(overlay.views.compactMap { $0 as? PauseView }.allSatisfy { $0.alphaValue == 0 })
+        await controller.settle()
+        #expect(controller.shownPicture?.frame.id == 3)
+        #expect(overlay.frameView.image != nil && overlay.frameView.image !== before)
+    }
+
+    /// Past a break the cover stays, with its buttons, until the picture there is read.
+    @Test(.timeLimit(.minutes(1))) func theCoverOfABreakStaysUntilThePicturePastItIsRead() async throws {
+        let overlay = try await makeOverlay([
+            Recorded(secondsAgo: 1200), Recorded(secondsAgo: 1150), Recorded(secondsAgo: 100, window: 2), Recorded(secondsAgo: 50, window: 2),
+        ])
+        defer { overlay.close() }
+        let controller = overlay.controller
+        await controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 1150)))
+        await controller.pausePicturesRead()
+        let strip = overlay.strip
+        strip.skip(to: strip.layout.offset(for: overlay.date(secondsAgo: 600)))
+        let cover = try #require(overlay.views.compactMap { $0 as? PauseView }.first { $0.alphaValue == 1 })
+        #expect(overlay.frameView.image == nil)
+        strip.skip(to: strip.layout.offset(for: overlay.date(secondsAgo: 60)))
+        #expect(cover.alphaValue == 1)
+        #expect(overlay.button("Next Screen Recording")?.isHiddenOrHasHiddenAncestor == false)
+        await controller.settle()
+        #expect(cover.alphaValue == 0)
+        #expect(controller.shownPicture?.frame.id == 3)
+        #expect(overlay.button("Next Screen Recording")?.isHiddenOrHasHiddenAncestor != false)
+    }
+
     @Test(.timeLimit(.minutes(1))) func screenJumpsEndAtTheFirstAndLastPictures() async throws {
         let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 850)])
         defer { overlay.close() }
@@ -392,10 +435,11 @@ import Testing
         #expect(MomentDescription(resumed).header.title == "Window 2")
 
         // Cross the break in a single jump, then change direction before the
-        // old picture has time to decode.
+        // old picture has time to decode. Until then the picture left stays, as no one's.
+        let left = overlay.frameView.image
         overlay.strip.skip(to: overlay.strip.layout.offset(for: last))
         #expect(controller.currentFrame == nil)
-        #expect(overlay.frameView.image == nil)
+        #expect(left != nil && overlay.frameView.image === left)
         overlay.strip.skip(to: overlay.strip.layout.offset(for: inside))
         await controller.settle()
         #expect(overlay.frameView.image == nil)

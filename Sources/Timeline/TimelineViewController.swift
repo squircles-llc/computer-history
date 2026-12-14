@@ -906,8 +906,7 @@ final class TimelineViewController: NSViewController {
             // While the live picture runs, the frame view shows it; until its first image
             // arrives the frame view stays as it is, the last recorded frame or the desktop.
             if liveLink == nil, !isLiveShown { setFrameVisible(false) }
-            pauseView.alphaValue = 0
-            clearRecordingJumps()
+            uncover()
             isPauseShown = false
             preparePauses()
             pictureLabel.show(nil)
@@ -925,15 +924,17 @@ final class TimelineViewController: NSViewController {
         if playheadOffset < 600, !hasLoadedEverything {
             Task { await loadEarlier() }
         }
-        // A move can cross a whole break without stopping in it. Clear the old
-        // pixels and their actions before waiting for a new frame to decode.
+        // A move can cross a whole break without stopping in it. The picture of the
+        // recording it left is no longer the playhead's, and neither are its actions.
+        // Its pixels stay until the frame of the recording it came to is decoded, as
+        // they do along one recording; only the cover, which is ready, replaces them.
         let previousPicture = currentFrame ?? unreadableFrame
         if pause != nil || (previousPicture.map { !layout.canShow($0, at: pictureDate) } ?? false) {
             momentRequests.dropWaiting()
             currentFrame = nil
             unreadableFrame = nil
             openedResult = nil
-            if frameView.image != nil { frameView.show(nil) }
+            if pause != nil, frameView.image != nil { frameView.show(nil) }
             pictureLabel.show(nil)
         }
         showPause(pause)
@@ -1000,6 +1001,7 @@ final class TimelineViewController: NSViewController {
             updateNotice()
             frameView.show(image, scale: frame.scale)
             setFrameVisible(true)
+            uncover()
         } else if frame == nil || (isAnotherFrame && frame?.id != unreadableFrame?.id) {
             showUnreadable(frame)
         }
@@ -1075,6 +1077,7 @@ final class TimelineViewController: NSViewController {
         unreadableFrame = frame
         currentFrame = nil
         frameView.show(nil)
+        uncover()
         openedResult = nil
         // "Unable to Load" plus the thing, as in Apple's "Unable to Load Playlist".
         noticeView.show(title: Self.unableToLoadRecording, before: nil, after: nil)
@@ -1120,15 +1123,17 @@ final class TimelineViewController: NSViewController {
         Pause(start: layout.clockDate(at: gap.lowerBound), end: gap.upperBound == layout.duration ? nil : layout.clockDate(at: gap.upperBound))
     }
 
-    /// Shows the cover throughout the break.
+    /// Shows the cover throughout the break. Past the break the cover stays as it is until
+    /// the picture there is read (`uncover()`), so that nothing black shows between them.
     private func showPause(_ pause: ClosedRange<TimeInterval>?) {
         preparePauses()
         guard let pause else {
-            pauseView.alphaValue = 0
+            if currentFrame != nil { uncover() }
             textButton.isEnabled = true
             updateTextProgress()
             if isPauseShown {
-                clearRecordingJumps()
+                recordingLookup?.cancel()
+                recordingLookup = nil
                 isPauseShown = false
             }
             return
@@ -1147,6 +1152,14 @@ final class TimelineViewController: NSViewController {
         pauseView.alphaValue = 1
         textButton.isEnabled = false
         isPauseShown = true
+    }
+
+    /// Takes the cover away: the picture of a recording, the notice that it cannot be
+    /// read, or the present shows in its place.
+    private func uncover() {
+        guard pauseView.alphaValue > 0 else { return }
+        pauseView.alphaValue = 0
+        clearRecordingJumps()
     }
 
     private func clearRecordingJumps() {
