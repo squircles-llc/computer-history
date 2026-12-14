@@ -751,6 +751,34 @@ struct AgentAccessTests {
         #expect(visible["passage"]?["text"] == .string(words.text))
     }
 
+    /// A movie that does not hold a frame's own picture gives an agent none: the picture
+    /// before it, which could show an excluded app, never stands in.
+    @Test(.timeLimit(.minutes(1))) func anAgentGetsOnlyTheMomentsOwnPicture() async throws {
+        let (library, location) = try await makeLibrary()
+        let date = try await record(1, in: library, minutes: 1, text: "notes")
+        let url = location.chunkURL(relativePath: "1.mov")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        func write(_ count: Int) async throws {
+            try? FileManager.default.removeItem(at: url)
+            let writer = try await ChunkWriter(url: url, width: 640, height: 360)
+            for index in 0..<count {
+                _ = try await writer.append(TestImages.pixelBuffer(lines: ["Frame \(index)"], width: 640, height: 360))
+            }
+            _ = try await writer.finish()
+        }
+        let tools = tools(library, location)
+        let arguments: [String: JSONValue] = ["link": .string(LibraryLink.format(date))]
+        // The frame is the movie's second picture, and the movie holds one.
+        try await write(1)
+        let refused = await tools.call("moment_image", arguments: arguments)
+        #expect(refused["isError"] == true)
+        #expect(refused["content"]?.array?.contains { $0["type"] == "image" } != true)
+        try await write(2)
+        let given = await tools.call("moment_image", arguments: arguments)
+        #expect(given["isError"] == false)
+        #expect(given["content"]?.array?.first?["type"] == "image")
+    }
+
     @Test(.timeLimit(.minutes(1))) func toolsAnswerWithLinksAndLeaveExcludedAppsOut() async throws {
         let (library, location) = try await makeLibrary()
         try await record(1, in: library, minutes: 0, app: "editor", title: "Plan", text: "budget for the spring")

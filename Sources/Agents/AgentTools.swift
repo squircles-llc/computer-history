@@ -572,8 +572,11 @@ nonisolated struct AgentTools: Sendable {
         guard !excluded.contains(frame.bundleID), try await !showsExcludedApp(at: frame.date, excluded) else {
             throw Refusal("The screen at this moment showed an app the user excluded from recording.")
         }
-        let image = try await imageProvider.image(for: frame)
-        guard let png = Self.png(of: image, scale: frame.scale ?? 1) else { throw Refusal("The picture could not be made.") }
+        // The checks above are of this frame alone, so no other picture of its movie may stand in for it.
+        guard let image = try? await imageProvider.image(for: frame, requireExactSample: true),
+              let png = Self.png(of: image, scale: frame.scale ?? 1) else {
+            throw Refusal("The picture could not be made.")
+        }
         let caption: JSONValue = [
             "moment": self.link(.moment(of: frame.date)), "time": .string(Self.format(frame.date)),
             "app": .string(frame.appName), "window": JSONValue(frame.windowTitle),
