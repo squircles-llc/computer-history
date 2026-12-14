@@ -158,7 +158,8 @@ process=$(pgrep -f -- "-stage $socket( |$)")
 for attempt in {1..300}; do [[ $(send ready) == ok ]] && break; sleep 0.1; done
 [[ $(send ready) == ok ]] || { print -u2 "The app did not launch on the stage."; exit 1 }
 region=$(send display)
-[[ $region == <->,<->,<->,<-> ]] || { print -u2 "The stage did not say where its display is: $region"; exit 1 }
+# A display left of or below the main one has a negative origin.
+[[ $region == (-|)<->,(-|)<->,<->,<-> ]] || { print -u2 "The stage did not say where its display is: $region"; exit 1 }
 films=() failed=0
 movieInUse() {
     local job previous
