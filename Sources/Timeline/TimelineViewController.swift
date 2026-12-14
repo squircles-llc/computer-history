@@ -49,15 +49,26 @@ final class TimelineViewController: NSViewController {
     private var unreadableFrame: FrameReference?
     /// Whether the last attempt to load the timeline failed.
     private var hasLoadFailed = false
-    /// The pause whose picture `pauseView` holds or is being given.
-    private struct Pause: Equatable {
+    /// A break in screen recording, by the pictures at its two ends.
+    private struct Pause: Hashable {
         let start: Date
         /// A pause still in progress has no second picture yet.
         let end: Date?
     }
+    /// The pause whose pictures `pauseView` holds.
     private var shownPause: Pause?
-    /// The loading of the pictures for `shownPause`.
-    private var pausePictures: Task<Void, Never>?
+    /// What the cover of a pause shows besides its caption: the blurred pictures of its two
+    /// ends, and the pictures on either side of its middle, which its buttons go to.
+    private enum PausePictures {
+        case loading(Task<Void, Never>)
+        case ready(before: CGImage?, after: CGImage?, recordings: Library.ScreenRecordings?)
+    }
+    /// The pictures of the pauses the playhead can be in next (`TimelineLayout.pictureGaps(nearest:)`),
+    /// read before it is in one: a pause is shown whole from the moment the playhead enters it.
+    private var pausePictures: [Pause: PausePictures] = [:]
+    /// The pause that holds the moment the overlay is about to go to, whose pictures are
+    /// read like those of the pauses beside the playhead.
+    private var destinationPause: Pause?
     private var isAdaptedToPause = false
     private lazy var stripView = TimelineStripView(motion: services.motion)
     /// The soft edge at the bottom of the screen that the timeline's ticks stand on.
@@ -563,8 +574,16 @@ final class TimelineViewController: NSViewController {
         await destinations.finished()
         await momentRequests.finished()
         while let recordingLookup { await recordingLookup.value }
-        if layout.pictureGap(containing: playheadOffset) != nil { await pausePictures?.value }
+        while layout.pictureGap(containing: playheadOffset) != nil,
+              case .loading(let pictures)? = shownPause.flatMap({ pausePictures[$0] }) { await pictures.value }
         if isAtNow { await presentAdaptation?.value }
+    }
+
+    /// Waits until the pictures of the pauses beside the playhead are read.
+    func pausePicturesRead() async {
+        while let loading = pausePictures.values.lazy.compactMap({ if case .loading(let loading) = $0 { loading } else { nil } }).first {
+            await loading.value
+        }
     }
 
     /// Lays the closed overlay out as it will appear and puts every change made to it while
@@ -696,6 +715,8 @@ final class TimelineViewController: NSViewController {
         if picturesChanged { clearRecordingJumps() }
         stripView.setLayout(layout, followingPresent: followsNow)
         playheadOffset = followsNow ? layout.duration : stripView.playheadOffset
+        // The pauses beside the playhead can be others now, or have other ends.
+        if isOpen { preparePauses() }
         if (advancing || isOpen), !isAtNow {
             let pause = layout.pictureGap(containing: playheadOffset)
             if (oldPause == nil) != (pause == nil) || (currentFrame ?? unreadableFrame).map({ !layout.canShow($0, at: layout.clockDate(at: playheadOffset)) }) == true {
@@ -845,6 +866,7 @@ final class TimelineViewController: NSViewController {
             pauseView.alphaValue = 0
             clearRecordingJumps()
             isAdaptedToPause = false
+            preparePauses()
             pictureLabel.show(nil)
             updateRecordingNotice()
             setTimeTitle(Self.nowTitle)
@@ -1053,17 +1075,13 @@ final class TimelineViewController: NSViewController {
         }
     }
 
-    /// Shows the cover throughout the break. Prepare its ambient colors
-    /// before the playhead reaches it.
+    private func pause(of gap: ClosedRange<TimeInterval>) -> Pause {
+        Pause(start: layout.clockDate(at: gap.lowerBound), end: gap.upperBound == layout.duration ? nil : layout.clockDate(at: gap.upperBound))
+    }
+
+    /// Shows the cover throughout the break.
     private func showPause(_ pause: ClosedRange<TimeInterval>?) {
-        // A pause that the playhead can reach within moments.
-        let reach = TimeInterval(view.bounds.width / 2 / pointsPerSecond)
-        let near = pause ?? layout.pictureGap(containing: playheadOffset - reach) ?? layout.pictureGap(containing: playheadOffset + reach)
-        if let near {
-            let pictures = Pause(start: layout.clockDate(at: near.lowerBound), end: near.upperBound == layout.duration ? nil : layout.clockDate(at: near.upperBound))
-            if shownPause != pictures { preparePause(pictures) }
-            if pictures.end == nil { pauseView.updateDuration(near.upperBound - near.lowerBound) }
-        }
+        preparePauses()
         guard let pause else {
             pauseView.alphaValue = 0
             textButton.isEnabled = true
@@ -1075,8 +1093,16 @@ final class TimelineViewController: NSViewController {
             }
             return
         }
-        showRecordingJumps()
+        let shown = self.pause(of: pause)
         let length = pause.upperBound - pause.lowerBound
+        if shownPause != shown {
+            clearRecordingJumps()
+            shownPause = shown
+            showPictures(of: shown)
+        } else if shown.end == nil {
+            pauseView.updateDuration(length)
+        }
+        showRecordingJumps()
         pauseView.progress = length > 0 ? (playheadOffset - pause.lowerBound) / length : 0
         pauseView.alphaValue = 1
         textButton.isEnabled = false
@@ -1098,32 +1124,69 @@ final class TimelineViewController: NSViewController {
         let date = layout.clockDate(at: playheadOffset)
         guard recordingLookup == nil, recordings?.surround(date) != true else { return }
         clearRecordingJumps()
-        recordingLookup = Task { [weak self, library = services.library, pausePictures] in
-            // Loading the two blurred edges can finish a pending movie.
-            await pausePictures?.value
+        // What was read with the pause's pictures shows the buttons at once. The library is
+        // still asked: a picture may have come or gone since.
+        if let shownPause, case .ready(_, _, let known?) = pausePictures[shownPause], known.surround(date) { showJumps(to: known) }
+        recordingLookup = Task { [weak self, library = services.library, capture = services.capture, end = shownPause.map { $0.end ?? $0.start }] in
+            // Only a finished movie is found, and the one that ends the break may still be open.
+            if let end { await capture.sealForViewing(through: end) }
             guard !Task.isCancelled else { return }
             let neighbors = try? await library.screenRecordings(around: date)
             guard let self, !Task.isCancelled else { return }
             recordingLookup = nil
             guard let neighbors, isAdaptedToPause else { return }
             // A scroll can cross a single isolated picture during the seek.
-            guard neighbors.surround(layout.clockDate(at: playheadOffset)) else { return showRecordingJumps() }
-            recordings = neighbors
-            @MainActor func available(_ target: Date?) -> Bool {
-                guard let target, target < now else { return false }
-                return target < layout.start || layout.pictureGap(containing: layout.offset(for: target)) == nil
+            guard neighbors.surround(layout.clockDate(at: playheadOffset)) else {
+                if let shownPause, case .ready(let before, let after, _) = pausePictures[shownPause] {
+                    pausePictures[shownPause] = .ready(before: before, after: after, recordings: nil)
+                }
+                clearRecordingJumps()
+                return showRecordingJumps()
             }
-            pauseView.showJumps(previous: available(neighbors.previous), next: available(neighbors.next))
+            showJumps(to: neighbors)
         }
     }
 
-    /// Loads the frames on either side of a pause and gives their blurred pictures to `pauseView`.
-    private func preparePause(_ pause: Pause) {
-        pausePictures?.cancel()
-        clearRecordingJumps()
-        shownPause = pause
-        pauseView.show(before: nil, after: nil, duration: (pause.end ?? now).timeIntervalSince(pause.start))
-        pausePictures = Task {
+    private func showJumps(to neighbors: Library.ScreenRecordings) {
+        recordings = neighbors
+        func available(_ target: Date?) -> Bool {
+            guard let target, target < now else { return false }
+            return target < layout.start || layout.pictureGap(containing: layout.offset(for: target)) == nil
+        }
+        pauseView.showJumps(previous: available(neighbors.previous), next: available(neighbors.next))
+    }
+
+    /// Reads the pictures of the pauses the playhead can be in next. Those of the pauses it
+    /// has left behind are kept while they are few, for a scroll back and forth, and a
+    /// reading that has not finished for one of them is given up.
+    private func preparePauses() {
+        var near = Set(layout.pictureGaps(nearest: playheadOffset).map(pause(of:)))
+        if let destinationPause { near.insert(destinationPause) }
+        let isFull = pausePictures.count > Self.keptPauses
+        for (pause, pictures) in pausePictures where !near.contains(pause) {
+            if case .loading(let loading) = pictures {
+                loading.cancel()
+            } else if !isFull {
+                continue
+            }
+            pausePictures[pause] = nil
+        }
+        for pause in near { loadPictures(of: pause) }
+    }
+
+    /// How many pauses keep their pictures: each pause's are two of 480 pixels across.
+    private static let keptPauses = 12
+
+    /// Loads the frames on either side of a pause and keeps their blurred pictures, unless
+    /// that is done or under way.
+    /// - Returns: The loading, while it goes on.
+    @discardableResult private func loadPictures(of pause: Pause) -> Task<Void, Never>? {
+        switch pausePictures[pause] {
+        case .loading(let loading): return loading
+        case .ready: return nil
+        case nil: break
+        }
+        let loading = Task {
             func picture(at date: Date) async -> CGImage? {
                 guard !Task.isCancelled else { return nil }
                 await services.capture.sealForViewing(through: date)
@@ -1134,8 +1197,24 @@ final class TimelineViewController: NSViewController {
             }
             let before = await picture(at: pause.start)
             let after = if let end = pause.end { await picture(at: end) } else { before }
-            guard !Task.isCancelled, shownPause == pause else { return }
-            pauseView.show(before: before ?? after, after: after ?? before, duration: (pause.end ?? now).timeIntervalSince(pause.start))
+            // The pictures' reading has finished the movies at both ends, so both are found.
+            let middle = pause.start.addingTimeInterval((pause.end ?? now).timeIntervalSince(pause.start) / 2)
+            let recordings = try? await services.library.screenRecordings(around: middle)
+            guard !Task.isCancelled else { return }
+            pausePictures[pause] = .ready(before: before ?? after, after: after ?? before, recordings: recordings)
+            if shownPause == pause { showPictures(of: pause) }
+        }
+        pausePictures[pause] = .loading(loading)
+        return loading
+    }
+
+    /// Gives `pauseView` the pictures of a pause, or none until they are read.
+    private func showPictures(of pause: Pause) {
+        let duration = (pause.end ?? now).timeIntervalSince(pause.start)
+        if case .ready(let before, let after, _) = pausePictures[pause] {
+            pauseView.show(before: before, after: after, duration: duration)
+        } else {
+            pauseView.show(before: nil, after: nil, duration: duration)
         }
     }
 
@@ -1283,6 +1362,12 @@ final class TimelineViewController: NSViewController {
             // The timeline reaches the moment: back to it, or on to the present.
             if date > now { await extendToPresent() }
             if date < loadedStart { await loadEarlier(until: date) }
+            // A moment in a pause is shown with the pause's pictures, as one in a recording with its frame.
+            if let gap = layout.pictureGap(containing: layout.offset(ofMoment: min(date, now))) {
+                destinationPause = pause(of: gap)
+                await destinationPause.flatMap(loadPictures)?.value
+                destinationPause = nil
+            }
             guard !destinations.hasWaiting else { return }
             setPlayheadOffset(layout.offset(ofMoment: min(date, now)), showing: frame, result: result)
         }

@@ -47,6 +47,26 @@ struct RecordedMomentsLayoutTests {
         #expect(layout.recording(at: start + 1000).lowerBound == start + 901)
     }
 
+    @Test func theBreaksThePlayheadCanBeInNextAreTheOnesBesideIt() throws {
+        let layout = TimelineLayout(
+            windows: [window(1, from: 0, to: 20), window(2, from: 320, to: 340), window(3, from: 720, to: 740), window(4, from: 1100, to: nil)],
+            unrecorded: [], frames: [0, 20, 320, 340, 720, 740, 1100].map { frame($0) }, now: start + 1150
+        )
+        let first = try #require(layout.pictureGap(containing: 150))
+        let second = try #require(layout.pictureGap(containing: 500))
+        let third = try #require(layout.pictureGap(containing: 900))
+        #expect(first.upperBound < second.lowerBound && second.upperBound < third.lowerBound)
+        func nearest(_ offset: TimeInterval) -> [ClosedRange<TimeInterval>] {
+            layout.pictureGaps(nearest: offset).sorted { $0.lowerBound < $1.lowerBound }
+        }
+        #expect(nearest(10) == [first])
+        #expect(nearest(150) == [first, second])
+        #expect(nearest(330) == [first, second])
+        #expect(nearest(500) == [first, second, third])
+        #expect(nearest(730) == [second, third])
+        #expect(nearest(1120) == [third])
+    }
+
     @Test func aBreakInsideOnePlaybackSecondEndsWithTheFirstFreshPicture() {
         let pause = SpanRecord(
             kind: SpanRecord.unavailableKind, deviceID: 1, startDate: start + 0.125, endDate: start + 0.25,

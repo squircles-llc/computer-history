@@ -175,6 +175,27 @@ import Testing
         #expect(controller.shownPicture == nil)
     }
 
+    /// A break has its blurred pictures and its buttons from the moment the playhead enters
+    /// it: they were read while the playhead was beside it.
+    @Test(.timeLimit(.minutes(1))) func aBreakBesideThePlayheadIsShownWithItsPicturesAtOnce() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 1200), Recorded(secondsAgo: 1150), Recorded(secondsAgo: 100, window: 2)])
+        defer { overlay.close() }
+        let controller = overlay.controller
+        await controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 100)))
+        #expect(controller.shownPicture != nil)
+        await controller.pausePicturesRead()
+        let strip = overlay.strip
+        strip.skip(to: strip.layout.offset(for: overlay.date(secondsAgo: 600)))
+        #expect(controller.shownPicture == nil)
+        let cover = try #require(overlay.views.compactMap { $0 as? PauseView }.first { $0.alphaValue == 1 })
+        let pictures = try #require(cover.subviews.first?.layer?.sublayers?.filter { $0.delegate == nil })
+        #expect(pictures.count == 3)
+        #expect(pictures[0].contents != nil && pictures[1].contents != nil)
+        for label in ["Previous Screen Recording", "Next Screen Recording"] {
+            #expect(overlay.button(label)?.isHiddenOrHasHiddenAncestor == false)
+        }
+    }
+
     @Test(.timeLimit(.minutes(1))) func screenJumpsEndAtTheFirstAndLastPictures() async throws {
         let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 850)])
         defer { overlay.close() }

@@ -438,6 +438,18 @@ nonisolated struct TimelineLayout {
         return self.offset(for: gap.lowerBound)...self.offset(for: gap.upperBound)
     }
 
+    /// The screen breaks the playhead can be in next: the one at a moment or the last
+    /// before it, the one after, and from inside a break the one before as well.
+    func pictureGaps(nearest offset: TimeInterval) -> [ClosedRange<TimeInterval>] {
+        let time = clockDate(at: min(max(offset, 0), duration)).timeIntervalSince1970
+        let index = lastIndex(of: pictureBreaks, where: { $0.lowerBound.timeIntervalSince1970 <= time })
+        var indices = [index, (index ?? -1) + 1].compactMap(\.self)
+        if let index, time < pictureBreaks[index].upperBound.timeIntervalSince1970 { indices.append(index - 1) }
+        return indices.filter(pictureBreaks.indices.contains).map {
+            self.offset(for: pictureBreaks[$0].lowerBound)...self.offset(for: pictureBreaks[$0].upperBound)
+        }
+    }
+
     /// Only a picture of this run can show. The final timestamp of the
     /// previous run and the first one after a break each have their own frame.
     func recording(at date: Date) -> ClosedRange<Date> {
