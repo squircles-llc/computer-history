@@ -590,9 +590,17 @@ import Testing
 
     /// A slight vertical movement in the opposite direction as the fingers slow
     /// should not reverse the swipe. The next swipe may use the other axis.
-    @Test(arguments: [0, 1, 2]) func eachSwipeKeepsItsFirstAxis(eventsWhileOpening: Int) async throws {
+    ///
+    /// AppKit applies a gesture's movement to the scroll view only at the next refresh of
+    /// a display, which never comes while the displays sleep. So the travel is what the
+    /// strip moves itself plus what it hands the scroll view to move, which is where the
+    /// strip decides the axis.
+    @Test(arguments: [0, 1, 2]) func eachSwipeKeepsItsFirstAxis(eventsWhileOpening: Int) throws {
         let (strip, window) = makeStrip()
         defer { window.close() }
+        let scrollView = strip.scrollView
+        try #require(object_getClass(scrollView) == NSScrollView.self)
+        object_setClass(scrollView, ScrollTaker.self)
         func wheel(_ x: Int32, _ y: Int32, phase: Int64) throws -> NSEvent {
             let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0))
             event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
@@ -600,6 +608,7 @@ import Testing
         }
         for vertical in [false, true] {
             let start = strip.playheadOffset * pointsPerSecond
+            ScrollTaker.taken[ObjectIdentifier(scrollView)] = []
             let first = try vertical ? wheel(-1, 12, phase: 1) : wheel(12, -1, phase: 1)
             let second = try vertical ? wheel(-5, 2, phase: 2) : wheel(2, -5, phase: 2)
             let end = try wheel(0, 0, phase: 4)
@@ -612,15 +621,22 @@ import Testing
                     strip.scroll(with: first)
                 }
                 strip.scroll(with: second)
-                // AppKit coalesces the changes until the next display refresh.
-                let limit = ContinuousClock.now + .seconds(5)
-                while start - strip.playheadOffset * pointsPerSecond < 14, ContinuousClock.now < limit {
-                    try await Task.sleep(for: .milliseconds(10))
-                }
                 strip.scroll(with: end)
             }
-            let travel = start - strip.playheadOffset * pointsPerSecond
+            let taken = ScrollTaker.taken[ObjectIdentifier(scrollView)] ?? []
+            #expect(taken.allSatisfy { $0.hasPreciseScrollingDeltas })
+            let travel = start - strip.playheadOffset * pointsPerSecond + taken.reduce(0) { $0 + $1.scrollingDeltaX }
             #expect(abs(travel - 14) < 0.01, "Travel \(travel), vertical \(vertical)")
         }
+    }
+}
+
+/// Takes the place of the strip's scroll view for a test: it keeps each scroll event the
+/// strip hands it, in place of moving at the next refresh of a display.
+private final class ScrollTaker: NSScrollView {
+    static var taken: [ObjectIdentifier: [NSEvent]] = [:]
+
+    override func scrollWheel(with event: NSEvent) {
+        Self.taken[ObjectIdentifier(self), default: []].append(event)
     }
 }
