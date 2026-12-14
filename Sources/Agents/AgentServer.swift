@@ -127,8 +127,36 @@ nonisolated final class AgentConnection: Sendable {
         var buffer = Data()
         var inputEnded = false
         var isClosed = false
-        var requests: [String: Task<Void, Never>] = [:]
+        var requests = PendingRequests()
         var batches: [UUID: Batch] = [:]
+    }
+
+    /// The requests being answered. A request is known by a lifetime of its own, not by the
+    /// identifier the agent gave it: an agent that uses an identifier again while the first
+    /// request is still answered has two requests under it, and the end of one must not
+    /// take the other out of reach of a cancellation or of the connection's close.
+    struct PendingRequests {
+        private var tasks: [UUID: (key: String, task: Task<Void, Never>)] = [:]
+
+        var isEmpty: Bool { tasks.isEmpty }
+
+        mutating func add(_ task: Task<Void, Never>, lifetime: UUID, key: String) {
+            tasks[lifetime] = (key, task)
+        }
+
+        /// A cancellation names only the agent's identifier, so it reaches every request under it.
+        func tasks(under key: String) -> [Task<Void, Never>] {
+            tasks.values.filter { $0.key == key }.map(\.task)
+        }
+
+        mutating func remove(_ lifetime: UUID) {
+            tasks[lifetime] = nil
+        }
+
+        mutating func removeAll() -> [Task<Void, Never>] {
+            defer { tasks.removeAll() }
+            return tasks.values.map(\.task)
+        }
     }
 
     /// A batch whose answers are being gathered.
@@ -221,7 +249,7 @@ nonisolated final class AgentConnection: Sendable {
             case .message(let message) where message.method == AgentProtocol.cancelledMethod:
                 // A cancelled request is not answered (the protocol's rule for cancellation).
                 if let identifier = message.params?["requestId"] {
-                    _ = state.withLock { $0.requests[Self.key(of: identifier)] }?.cancel()
+                    for request in state.withLock({ $0.requests.tasks(under: Self.key(of: identifier)) }) { request.cancel() }
                 }
                 deliver(nil, batch: batch)
             case .message(let message):
@@ -229,16 +257,17 @@ nonisolated final class AgentConnection: Sendable {
                 // An agent waits for each answer, and no quality of service comes with it over
                 // the socket; without one the task would take the priority of whatever thread
                 // read the line.
+                let lifetime = UUID()
                 let task = Task(priority: .userInitiated) { [self] in
                     let reply = await protocolHandler.reply(to: message, in: session, revision: revision)
                     let isCancelled = Task.isCancelled
                     queue.async { [self] in
                         deliver(isCancelled ? nil : reply, batch: batch)
-                        _ = state.withLock { $0.requests.removeValue(forKey: key) }
+                        state.withLock { $0.requests.remove(lifetime) }
                         closeWhenAnswered()
                     }
                 }
-                state.withLock { $0.requests[key] = task }
+                state.withLock { $0.requests.add(task, lifetime: lifetime, key: key) }
             }
         }
     }
@@ -336,8 +365,7 @@ nonisolated final class AgentConnection: Sendable {
             if state.inputEnded { state.source?.resume() }
             state.source = nil
             state.batches.removeAll()
-            defer { state.requests.removeAll() }
-            return Array(state.requests.values)
+            return state.requests.removeAll()
         }
         for request in requests { request.cancel() }
     }

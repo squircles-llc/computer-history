@@ -751,6 +751,28 @@ struct AgentAccessTests {
         #expect(visible["passage"]?["text"] == .string(words.text))
     }
 
+    /// An agent can use a request's identifier again while the first request is answered.
+    /// The end of the first leaves the second within reach of a cancellation and of the close.
+    @Test func aFinishedRequestLeavesALaterOneWithItsIdentifierPending() async {
+        func pending() -> Task<Void, Never> { Task { try? await Task.sleep(for: .seconds(3600)) } }
+        var requests = AgentConnection.PendingRequests()
+        let (first, second, other) = (pending(), pending(), pending())
+        let (firstLifetime, secondLifetime) = (UUID(), UUID())
+        requests.add(first, lifetime: firstLifetime, key: "1")
+        requests.add(second, lifetime: secondLifetime, key: "1")
+        requests.add(other, lifetime: UUID(), key: "2")
+        #expect(requests.tasks(under: "1").count == 2)
+        requests.remove(firstLifetime)
+        #expect(requests.tasks(under: "1") == [second])
+        for request in requests.tasks(under: "1") { request.cancel() }
+        #expect(second.isCancelled && !first.isCancelled && !other.isCancelled)
+        requests.remove(secondLifetime)
+        #expect(requests.tasks(under: "1").isEmpty && !requests.isEmpty)
+        #expect(requests.removeAll() == [other])
+        #expect(requests.isEmpty)
+        for request in [first, other] { request.cancel() }
+    }
+
     /// A movie that does not hold a frame's own picture gives an agent none: the picture
     /// before it, which could show an excluded app, never stands in.
     @Test(.timeLimit(.minutes(1))) func anAgentGetsOnlyTheMomentsOwnPicture() async throws {
