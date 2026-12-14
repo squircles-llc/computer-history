@@ -204,6 +204,30 @@ import Testing
         }
     }
 
+    /// The buttons to the previous and next screen recording are round, stand at the two
+    /// sides of the caption on its center line, and show only where there is a picture.
+    @Test func theStepButtonsStandBesideTheCaption() throws {
+        let view = PauseView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), motion: .test)
+        view.show(before: nil, after: nil, duration: 1_260)
+        let screen = try #require(view.subviews.first)
+        let caption = try #require(screen.subviews.compactMap { $0 as? NSStackView }.first)
+        let buttons = screen.subviews.compactMap { $0 as? NSButton }
+        #expect(buttons.map(\.toolTip) == ["Previous Screen Recording", "Next Screen Recording"])
+        #expect(buttons.map(\.isHidden) == [true, true])
+        view.showJumps(previous: true, next: false)
+        view.layoutSubtreeIfNeeded()
+        #expect(buttons.map(\.isHidden) == [false, true])
+        for button in buttons {
+            // Its frame makes it square; a constraint for that would go against the frame.
+            #expect(!button.constraints.contains { $0.firstAttribute == .width && $0.secondAttribute == .height })
+            #expect(button.frame.width == button.frame.height && button.frame.width > 0)
+            #expect(abs(button.frame.midY - caption.frame.midY) <= 0.5)
+        }
+        #expect(abs(caption.frame.midX - 450) <= 0.5)
+        #expect(buttons[0].frame.maxX < caption.frame.minX && buttons[1].frame.minX > caption.frame.maxX)
+        #expect(abs((caption.frame.minX - buttons[0].frame.maxX) - (buttons[1].frame.minX - caption.frame.maxX)) <= 0.5)
+    }
+
     /// With `TEST_RUNNER_PREVIEW_DIRECTORY`, writes pictures at three points in a pause.
     @Test func preview() throws {
         guard let directory = PreviewImage.directory else { return }

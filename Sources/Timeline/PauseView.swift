@@ -109,6 +109,9 @@ final class PauseView: NSView {
         let button = NSButton.glass(symbol: symbol, label: label, shape: .circle, target: nil, action: #selector(jump))
         // As large as the controls under the screen, which are the timeline's others.
         button.controlSize = .extraLarge
+        // Placed by its frame beside the caption, which is too, so it is made square
+        // there and not by the constraint a glass button with only a symbol comes with.
+        button.removeConstraints(button.constraints)
         button.translatesAutoresizingMaskIntoConstraints = true
         button.isHidden = true
         return button
@@ -217,10 +220,10 @@ final class PauseView: NSView {
             CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height),
             options: .alignAllEdgesNearest)
         for (button, isBefore) in [(previousButton, true), (nextButton, false)] {
-            let size = button.fittingSize
-            let x = isBefore ? caption.frame.minX - Self.stepSpacing - size.width : caption.frame.maxX + Self.stepSpacing
+            let side = button.fittingSize.height
+            let x = isBefore ? caption.frame.minX - Self.stepSpacing - side : caption.frame.maxX + Self.stepSpacing
             button.frame = backingAlignedRect(
-                CGRect(x: x, y: caption.frame.midY - size.height / 2, width: size.width, height: size.height),
+                CGRect(x: x, y: caption.frame.midY - side / 2, width: side, height: side),
                 options: .alignAllEdgesNearest)
         }
     }
