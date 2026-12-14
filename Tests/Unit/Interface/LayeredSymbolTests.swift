@@ -96,13 +96,6 @@ import Testing
         let controller = StatusItemController(services: services, statusBar: nil)
         let addMarker = try #require(controller.menu.items.first { $0.action == NSSelectorFromString("toggleMarker") })
         try expectLayers(tinted(addMarker.image), "the menu's Add Marker")
-        // While highlighted the item shows the symbol as a template, which the menu tints as its title.
-        let highlighted = try #require(addMarker.value(forKey: "highlightedImage") as? NSImage)
-        #expect(highlighted.isTemplate)
-        try expectLayers(tinted(highlighted), "the menu's Add Marker, highlighted")
-        let settings = try #require(controller.menu.items.first { $0.action == NSSelectorFromString("openSettings") })
-        #expect(settings.image != nil)
-        #expect((settings.value(forKey: "highlightedImage") as? NSImage)?.isTemplate == true)
         try expectLayers(tinted(MarkerSymbol.delete), "Delete Marker")
         for symbol in [MarkerSymbol.marker, MarkerSymbol.delete] {
             let view = ToastPresenter.symbolView(symbol)

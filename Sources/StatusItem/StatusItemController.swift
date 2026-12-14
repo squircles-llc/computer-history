@@ -357,11 +357,11 @@ final class StatusItemController: NSObject {
         if isDiskFull { items.append(.separator()) }
         add(String(localized: "Search \(LocalizedText.appName)…", comment: "An item of the app's menu that opens the timeline and its search. The placeholder is the app's name as translated for the Finder; where your language gives the name another form here, write that form instead of the placeholder."), #selector(openTimeline), shortcut: GlobalShortcut.timeline.shortcut)
         let addMarker = add(String(localized: "Add Marker", comment: "A command that adds a marker at the moment shown, to find it again."), #selector(toggleMarker), shortcut: GlobalShortcut.marker.shortcut)
-        addMarker.setAccentSymbol(MarkerSymbol.marker)
+        addMarker.image = MarkerSymbol.marker
+        // AppKit hides an item's image unless the item asks for it.
+        addMarker.preferredImageVisibility = .visible
         items.append(.separator())
-        let settings = add(SystemString.settings.text, #selector(openSettings), shortcut: Shortcut(keyCode: 43, modifiers: .command)) // ⌘,
-        // The symbol AppKit gives the command by itself, which it draws in the title's colour.
-        settings.setAccentSymbol(LayeredSymbol.system("gear"))
+        add(SystemString.settings.text, #selector(openSettings), shortcut: Shortcut(keyCode: 43, modifiers: .command)) // ⌘,
         items.append(.separator())
         let quit = NSMenuItem(title: String(localized: "Quit", comment: "A button or a command that quits the app."), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         items.append(quit)
