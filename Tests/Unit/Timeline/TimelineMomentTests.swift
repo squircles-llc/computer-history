@@ -949,31 +949,6 @@ import Testing
         #expect(slider.accessibilityValueDescription() == Duration.seconds(240).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .wide, maximumUnitCount: 2)))
     }
 
-    /// The open zoom platter takes the side of the picture behind the whole platter, not of
-    /// what was behind the closed button: over a picture black only where the button stands,
-    /// the platter is light.
-    @Test(.timeLimit(.minutes(1))) func theOpenZoomPlatterTakesTheSideOfWhatIsBehindIt() async throws {
-        let measured = try await makeOverlay([Recorded(secondsAgo: 600), Recorded(secondsAgo: 5)])
-        let control = measured.zoomControl
-        let button = control.convert(control.bounds, to: measured.controller.view)
-        measured.close()
-
-        let overlay = try await makeOverlay([
-            Recorded(secondsAgo: 600, picture: TestImages.pixelBuffer { context in
-                context.setFillColor(.white)
-                context.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080))
-                context.setFillColor(.black)
-                context.fill(button.insetBy(dx: -4, dy: -4))
-            }),
-            Recorded(secondsAgo: 5),
-        ])
-        defer { overlay.close() }
-        await overlay.controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 590)))
-        #expect(overlay.zoomControl.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
-        overlay.zoomControl.setExpanded(true, animated: true)
-        #expect(overlay.zoomControl.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
-    }
-
     /// On a narrow screen, with a long search on the search button and the zoom platter open,
     /// the three groups of the row do not overlap, and the time stays in the middle.
     @Test(.timeLimit(.minutes(1))) func theRowsGroupsKeepApartOnANarrowScreen() async throws {

@@ -66,12 +66,8 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     var highlights: [CGRect] = [] {
         didSet {
             updateHighlights()
-            if highlights.isEmpty != oldValue.isEmpty { onDimmingChange?() }
         }
     }
-    /// Called when the view starts or stops dimming the picture around `highlights`, which
-    /// changes `brightness(behind:)` everywhere.
-    var onDimmingChange: (() -> Void)?
     /// How dark the veil over everything but the highlights is.
     private static let dimmingOpacity = 0.35
     /// Whether all the selectable text in the frame is highlighted, to show what can be
@@ -362,17 +358,6 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
             scale: scale ?? Double(window?.backingScaleFactor ?? 1), in: available.size
         )
         return CGRect(x: available.midX - size.width / 2, y: available.midY - size.height / 2, width: size.width, height: size.height)
-    }
-
-    /// The average brightness, from 0 to 1, of what the view draws behind a rectangle of
-    /// it: the picture where the picture lies, the view's black around it, and over both
-    /// the veil that dims everything but the highlights. The openings in the veil are
-    /// small beside anything that floats over the view and are counted as veiled.
-    /// In Cinema Mode the controls lie outside the picture. Treat the floor
-    /// as black so its reflection alone cannot change the controls’ appearance.
-    func brightness(behind rect: CGRect) -> Double? {
-        guard let brightness = BackdropTone.brightness(behind: rect, of: shownImage, drawnIn: imageRect, onGround: 0) else { return nil }
-        return highlights.isEmpty ? brightness : brightness * (1 - Self.dimmingOpacity)
     }
 
     /// The size at which an image is shown: the size it had on its display, in points,

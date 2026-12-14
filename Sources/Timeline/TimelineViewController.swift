@@ -69,13 +69,10 @@ final class TimelineViewController: NSViewController {
     /// The pause that holds the moment the overlay is about to go to, whose pictures are
     /// read like those of the pauses beside the playhead.
     private var destinationPause: Pause?
-    private var isAdaptedToPause = false
+    private var isPauseShown = false
     private lazy var stripView = TimelineStripView(motion: services.motion)
     /// The soft edge at the bottom of the screen that the timeline's ticks stand on.
     private let edgeEffect = TimelineEdgeEffectView()
-    /// Whether the edge and controls were last matched to the present rather than to a
-    /// recorded frame.
-    private var isAdaptedToPresent = false
     /// The display the overlay covers.
     private var displayID: CGDirectDisplayID?
     /// Drives the live picture at "Now" in Cinema Mode, while it runs.
@@ -98,16 +95,22 @@ final class TimelineViewController: NSViewController {
     /// recorded frame: a new picture of the whole display in every frame of the move
     /// makes the move uneven.
     private var liveHeldUntil = ContinuousClock.now
-    /// The latest matching of the edge and controls to the present.
-    private var presentAdaptation: Task<Void, Never>?
-    private var edgeTone = BackdropTone()
-    private var searchTone = BackdropTone()
-    /// The light or dark side each glass control is on.
-    private var controlTones: [ObjectIdentifier: BackdropTone] = [:]
     /// The glass controls in the row above the timeline.
     private var glassControls: [NSView] { [searchPill, playbackControls.play, playbackControls.time, playbackControls.now, zoomControl, textButton, infoButton, moreButton] }
-    /// Everything that floats over the picture and takes its own light or dark side from it.
-    private var adaptiveControls: [NSView] { glassControls + [pictureLabel, recordingNotice] }
+    /// Everything of glass that floats over the picture, in groups of neighbours. Each
+    /// group is light or dark by what is really under it (see `toneViews`). Neighbours
+    /// turn together, as grouped glass does in the system, and the window server reports
+    /// the brightness in time only for a handful of places at once.
+    private var floatingGlass: [[NSView]] {
+        [[searchPill], [playbackControls.play, playbackControls.time, playbackControls.now], [zoomControl, textButton, infoButton, moreButton], [pictureLabel], [recordingNotice], [searchPanel]]
+    }
+    /// Under each group of `floatingGlass`, in its place, a view that says whether what is
+    /// under it is light or dark: a recorded picture, the black around it, the dimmed
+    /// picture of a pause, or the live desktop at "Now".
+    private var toneViews: [(glass: [NSView], tone: BackdropToneView)] = []
+    /// Has the brightness under the edge and under each of `toneViews` measured again
+    /// and again while the overlay is shown.
+    private var brightnessTimer: Timer?
     /// Says, over the picture, why it is older than the moment shown, in a stretch without
     /// recording too short to be a pause, or why the search result opened was found.
     private let pictureLabel = PictureLabel()
@@ -306,11 +309,6 @@ final class TimelineViewController: NSViewController {
         frameView.autoresizingMask = [.width, .height]
         frameView.alphaValue = 0
         root.addSubview(frameView)
-        frameView.onDimmingChange = { [weak self] in
-            // Only while the controls are matched to the frame, not to the present, a pause or a notice.
-            guard let self, !isAdaptedToPresent, !isAdaptedToPause, noticeView.alphaValue == 0 else { return }
-            adaptToFrame()
-        }
         pauseView.frame = frameView.frame
         pauseView.autoresizingMask = [.width, .height]
         pauseView.onJump = { [weak self] direction in
@@ -326,12 +324,31 @@ final class TimelineViewController: NSViewController {
         noticeView.alphaValue = 0
         root.addSubview(noticeView)
 
+        // Under everything that floats over the picture. They show nothing.
+        for group in floatingGlass {
+            let tone = BackdropToneView()
+            tone.onToneChange = { [weak self, weak tone] in
+                guard let self, let tone else { return }
+                for glass in group { adapt(glass, to: tone.tone) }
+            }
+            root.addSubview(tone)
+            toneViews.append((group, tone))
+            for glass in group {
+                adapt(glass, to: tone.tone)
+                glass.postsFrameChangedNotifications = true
+                NotificationCenter.default.addObserver(self, selector: #selector(placeToneViews), name: NSView.frameDidChangeNotification, object: glass)
+            }
+        }
+
         // The timeline runs along the bottom edge of the screen, from side to side. Its
         // ticks rise from the screen's own edge, on a low soft edge that blurs and tints
         // the frame behind them and fades out just above the glass bars. The edge
-        // turns light or dark with the frame, and the timeline is drawn to match (see
-        // `adaptToBackdrop(brightness:)`).
+        // turns light or dark with what is under it, and the timeline is drawn to match.
         stripView.appearance = edgeEffect.appearance
+        edgeEffect.onToneChange = { [weak self] in
+            guard let self else { return }
+            stripView.appearance = edgeEffect.appearance
+        }
         for subview in [edgeEffect, stripView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(subview)
@@ -386,7 +403,7 @@ final class TimelineViewController: NSViewController {
             self?.zoomDidChange()
             self?.timelineIsMoving(restIsAnnounced: false)
         }
-        zoomControl.onExpansionChange = { [weak self] in self?.adaptToBackdropShown() }
+        zoomControl.onExpansionChange = { [weak self] in self?.placeToneViews() }
         // VoiceOver says the zoom as the stretch of time the timeline shows across the screen.
         zoomControl.valueDescription = { [weak self] value in
             // The strip's width, not the view's: this is first asked for while the view loads.
@@ -399,8 +416,8 @@ final class TimelineViewController: NSViewController {
         textButton.toolTip = String(localized: "Highlight Selectable Text", comment: "The help tag of the timeline's Highlight Text button.")
         frameView.onTextPendingChange = { [weak self] in self?.updateTextProgress() }
 
-        // All floating glass shares one container. Each control takes the light or dark
-        // appearance that suits the picture behind it (see `adaptToBackdrop(brightness:)`).
+        // All floating glass shares one container. Each piece takes the light or the dark
+        // appearance by what is really under it (see `toneViews`).
         let controls = NSView()
         controlsContainer.contentView = controls
         controlsContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -499,6 +516,7 @@ final class TimelineViewController: NSViewController {
     override func viewDidLayout() {
         super.viewDidLayout()
         updateCinemaMode(animated: false)
+        placeToneViews()
     }
 
     /// Keep the same space for the caption even when it disappears, so scrubbing across
@@ -513,8 +531,6 @@ final class TimelineViewController: NSViewController {
         for cover in [pauseView, noticeView] {
             cover.configureTheater(enabled: enabled, controlsInset: inset, animated: animated && cover.alphaValue > 0)
         }
-        // At Now the live desktop still fills the display.
-        if !isAtNow { adaptToBackdropShown(afterLayout: true) }
     }
 
     // MARK: Opening
@@ -534,25 +550,20 @@ final class TimelineViewController: NSViewController {
     /// that moment completely, the picture and the controls matched to it, so that it
     /// appears as it is meant to be and nothing changes in front of the user.
     /// - Parameters:
-    ///   - displayID: The display the overlay covers, whose screen stands behind it at "Now".
+    ///   - displayID: The display the overlay covers.
     ///   - opening: Where the overlay opens.
     ///   - takeScrolls: Transfers the opening swipe to the strip once it has its extent.
     func prepare(on displayID: CGDirectDisplayID?, opening: Opening, takeScrolls: () -> [NSEvent] = { [] }) async {
-        self.displayID = displayID
         searchPanel.shownDisplayID = displayID
         // The live picture the overlay closed with is of a moment past.
         stopLive(keepingPicture: false)
         let isResuming = opening == .resumed
-        // The controls' tone is measured where they and the search panel stand.
         searchPanel.anchor = services.preferences.searchPanelOrigin ?? SearchPanelView.defaultAnchor(in: view.bounds)
         zoomControl.setExpanded(false, animated: false)
         // The stretch the timeline shows across depends on the width of the screen it opens on.
         zoomControl.updateValueDescription()
         await services.capture.sealForViewing()
-        isAdaptedToPresent = false
         let resumedDate = isResuming && !isAtNow ? layout.clockDate(at: playheadOffset) : nil
-        // Opening at the present, the controls are matched to the screen while the timeline loads.
-        if resumedDate == nil, opening == .present || isResuming { adaptToPresent() }
         presentDate = Self.timelineClock(on: services.clock, wallTime: wallTime)
         let openingDate = presentDate()
         await reloadLayout(through: openingDate, loadingBefore: isResuming ? nil : openingDate)
@@ -594,15 +605,13 @@ final class TimelineViewController: NSViewController {
     }
 
     /// Waits until what the timeline shows is the moment it is at: the frame decoded and
-    /// shown, the picture of a pause it is in, and at "Now" the controls matched to the
-    /// screen.
+    /// shown, and the picture of a pause it is in.
     func settle() async {
         await destinations.finished()
         await momentRequests.finished()
         while let recordingLookup { await recordingLookup.value }
         while layout.pictureGap(containing: playheadOffset) != nil,
               case .loading(let pictures)? = shownPause.flatMap({ pausePictures[$0] }) { await pictures.value }
-        if isAtNow { await presentAdaptation?.value }
     }
 
     /// Waits until the pictures of the pauses beside the playhead are read.
@@ -641,6 +650,7 @@ final class TimelineViewController: NSViewController {
 
     func visibilityChanged(_ visible: Bool) {
         isVisible = visible
+        measureBrightness(isOpen && visible)
         updatePresentFollowing()
     }
 
@@ -741,7 +751,7 @@ final class TimelineViewController: NSViewController {
         // A newly sealed movie can supply the next picture inside a break
         // without changing either end of it.
         let passedPicture = recordings?.next.map { previousEnd <= $0 && $0 < next.end } ?? false
-        let picturesChanged = isAdaptedToPause && (layout.pictureRevision != next.pictureRevision || passedPicture)
+        let picturesChanged = isPauseShown && (layout.pictureRevision != next.pictureRevision || passedPicture)
         layout = next
         if picturesChanged { clearRecordingJumps() }
         stripView.setLayout(layout, followingPresent: followsNow)
@@ -889,8 +899,6 @@ final class TimelineViewController: NSViewController {
             momentDate = nil
             momentRequests.dropWaiting()
             updateLive()
-            // The controls are matched to the desktop only where the desktop shows.
-            if !isAdaptedToPresent, liveLink == nil, !isLiveShown { adaptToPresent() }
             currentFrame = nil
             unreadableFrame = nil
             updateNotice()
@@ -900,7 +908,7 @@ final class TimelineViewController: NSViewController {
             if liveLink == nil, !isLiveShown { setFrameVisible(false) }
             pauseView.alphaValue = 0
             clearRecordingJumps()
-            isAdaptedToPause = false
+            isPauseShown = false
             preparePauses()
             pictureLabel.show(nil)
             updateRecordingNotice()
@@ -942,7 +950,6 @@ final class TimelineViewController: NSViewController {
             }
         }
         if pause != nil {
-            isAdaptedToPresent = false
             updateNotice()
             updateTextProgress()
             updateTimeTitle()
@@ -978,7 +985,7 @@ final class TimelineViewController: NSViewController {
         }
         // A decode can finish after the playhead has entered or crossed a
         // break. A queued request will fetch the picture on the other side.
-        guard !isAtNow, !isAdaptedToPause else { return }
+        guard !isAtNow, !isPauseShown else { return }
         let position = layout.clockDate(at: playheadOffset)
         if let frame {
             guard layout.canShow(frame, at: position) else { return }
@@ -992,8 +999,6 @@ final class TimelineViewController: NSViewController {
             currentFrame = frame
             updateNotice()
             frameView.show(image, scale: frame.scale)
-            if !isAdaptedToPause { adaptToFrame() }
-            isAdaptedToPresent = false
             setFrameVisible(true)
         } else if frame == nil || (isAnotherFrame && frame?.id != unreadableFrame?.id) {
             showUnreadable(frame)
@@ -1089,7 +1094,7 @@ final class TimelineViewController: NSViewController {
         }
     }
 
-    /// Shows the notice while there is something to say, and turns the controls dark over it.
+    /// Shows the notice while there is something to say.
     private func updateNotice() {
         // A moment with no screen has its own caption. Only a missing picture
         // that should have been there is a load failure.
@@ -1097,14 +1102,13 @@ final class TimelineViewController: NSViewController {
             && layout.pictureGap(containing: playheadOffset) == nil)
         guard isShown != (noticeView.alphaValue > 0) else { return }
         noticeView.alphaValue = isShown ? 1 : 0
-        if isShown || isAdaptedToPause { adaptToDarkBackdrop() } else { adaptToFrame() }
     }
 
     /// Short interruptions keep their reason. A longer pause has the
     /// cover's own caption. A search result's reason belongs to its picture.
     private func updatePictureLabel(at date: Date? = nil) {
         guard let date = date ?? momentDate, !hasLoadFailed else { return pictureLabel.show(nil) }
-        if isAdaptedToPause {
+        if isPauseShown {
             let line = MomentDescription.notRecordedLine(for: layout.unrecorded(at: date, pictureAt: nil))
             pictureLabel.show(line.map { PictureLabel.Content(symbolName: $0.symbolName, text: $0.text) })
         } else {
@@ -1123,10 +1127,9 @@ final class TimelineViewController: NSViewController {
             pauseView.alphaValue = 0
             textButton.isEnabled = true
             updateTextProgress()
-            if isAdaptedToPause {
+            if isPauseShown {
                 clearRecordingJumps()
-                isAdaptedToPause = false
-                adaptToFrame()
+                isPauseShown = false
             }
             return
         }
@@ -1143,10 +1146,7 @@ final class TimelineViewController: NSViewController {
         pauseView.progress = length > 0 ? (playheadOffset - pause.lowerBound) / length : 0
         pauseView.alphaValue = 1
         textButton.isEnabled = false
-        if !isAdaptedToPause {
-            isAdaptedToPause = true
-            adaptToDarkBackdrop()
-        }
+        isPauseShown = true
     }
 
     private func clearRecordingJumps() {
@@ -1171,7 +1171,7 @@ final class TimelineViewController: NSViewController {
             let neighbors = try? await library.screenRecordings(around: date)
             guard let self, !Task.isCancelled else { return }
             recordingLookup = nil
-            guard let neighbors, isAdaptedToPause else { return }
+            guard let neighbors, isPauseShown else { return }
             // A scroll can cross a single isolated picture during the seek.
             guard neighbors.surround(layout.clockDate(at: playheadOffset)) else {
                 if let shownPause, case .ready(let before, let after, _) = pausePictures[shownPause] {
@@ -1255,97 +1255,64 @@ final class TimelineViewController: NSViewController {
         }
     }
 
-    /// Measures again what is behind everything that floats over the picture, where one of
-    /// them has moved or changed its size: the present, the dark picture of a pause or a
-    /// notice, or the frame.
-    private func adaptToBackdropShown(afterLayout: Bool = false) {
-        if isAdaptedToPresent {
-            adaptToPresent(afterLayout: afterLayout)
-        } else if isAdaptedToPause || noticeView.alphaValue > 0 {
-            adaptToDarkBackdrop()
+    /// Gives a piece of glass the light or the dark appearance. A popover is a window of
+    /// its own; it takes the side of the control it opens from.
+    private func adapt(_ glass: NSView, to tone: BackdropTone) {
+        if glass.appearance?.name != tone.appearanceName { glass.appearance = NSAppearance(named: tone.appearanceName) }
+        if glass === playbackControls.time { datePopover.setAppearance(glass.effectiveAppearance) }
+        if glass === infoButton { infoPopover.setAppearance(glass.effectiveAppearance) }
+    }
+
+    /// Where a piece of glass is, or is going to, in the overlay.
+    private func place(of glass: NSView) -> CGRect {
+        if glass === zoomControl {
+            // Where its platter is going to, also while it grows.
+            view.convert(zoomControl.restingBounds, from: zoomControl)
+        } else if glass === searchPanel {
+            // Where it rests when open, also while it is closed or growing out of its
+            // button, so it opens on the right side.
+            searchPanel.superview.map { view.convert(searchPanel.restingFrame, from: $0) } ?? .null
         } else {
-            adaptToFrame(afterLayout: afterLayout)
+            view.convert(glass.bounds, from: glass)
         }
     }
 
-    /// Turns everything that floats over the picture dark, for the dimmed picture of a pause.
-    private func adaptToDarkBackdrop() {
-        // The edge, controls and search panel all sit over the same dim
-        // picture. Measuring their frames here would reenter viewDidLayout.
-        adaptToBackdrop(brightness: Array(repeating: 0.1, count: adaptiveControls.count + 2))
+    /// Puts each of `toneViews` under its group of glass.
+    @objc private func placeToneViews() {
+        for (group, tone) in toneViews {
+            let frame = group.reduce(CGRect.null) { $0.union(place(of: $1)) }
+            if !frame.isNull, tone.frame != frame { tone.frame = frame }
+        }
     }
 
-    /// Turns everything that floats over the frame view light or dark to suit what the
-    /// frame view draws behind it.
-    private func adaptToFrame(afterLayout: Bool = false) {
-        if !afterLayout { view.layoutSubtreeIfNeeded() }
-        adaptToBackdrop(brightness: floatingFrames.map { frameView.brightness(behind: $0) })
+    /// Whether a piece of glass can be seen: neither it nor a view around it is hidden or
+    /// fully transparent.
+    private func isShown(_ glass: NSView) -> Bool {
+        !glass.isHiddenOrHasHiddenAncestor && sequence(first: glass, next: \.superview).allSatisfy { $0.alphaValue > 0 }
     }
 
-    /// Where the things that float over the picture are, in the frame view's coordinates,
-    /// in the order `adaptToBackdrop(brightness:)` takes them: the edge under the timeline,
-    /// each glass control, the search panel.
-    private var floatingFrames: [CGRect] {
-        // The zoom control is measured where its platter is going to, also while it grows.
-        func frame(of subview: NSView) -> CGRect {
-            subview.convert(subview === zoomControl ? zoomControl.restingBounds : subview.bounds, to: frameView)
-        }
-        // The search panel is measured where it rests when open, also while it is closed
-        // or growing out of its button, so it opens on the right side.
-        return [frame(of: edgeEffect)] + adaptiveControls.map(frame(of:)) + [view.convert(searchPanel.restingFrame, to: frameView)]
-    }
-
-    /// Turns everything that floats over the picture light or dark to suit what is
-    /// behind it: the edge under the timeline with the timeline drawn on it, and each
-    /// glass control and the search panel by what is drawn behind its own frame, so a
-    /// control over a dark corner, or past the end of a picture smaller than the screen, is
-    /// dark while another over a white page is light.
-    /// - Parameter brightness: For each of `floatingFrames`, the brightness of what is drawn behind it.
-    private func adaptToBackdrop(brightness: [Double?]) {
-        guard brightness.count == adaptiveControls.count + 2 else { return }
-        edgeTone.adapt(toBrightness: brightness[0])
-        edgeEffect.isLight = edgeTone.isLight
-        stripView.appearance = edgeEffect.appearance
-        for (control, controlBrightness) in zip(adaptiveControls, brightness.dropFirst()) {
-            var tone = controlTones[ObjectIdentifier(control)] ?? BackdropTone()
-            tone.adapt(toBrightness: controlBrightness)
-            controlTones[ObjectIdentifier(control)] = tone
-            if control.appearance?.name != tone.appearanceName { control.appearance = NSAppearance(named: tone.appearanceName) }
-        }
-        searchTone.adapt(toBrightness: brightness[brightness.count - 1])
-        if searchPanel.appearance?.name != searchTone.appearanceName {
-            searchPanel.appearance = NSAppearance(named: searchTone.appearanceName)
-        }
-        // A popover is a window of its own; it takes the side of the control it opens from.
-        datePopover.setAppearance(playbackControls.time.effectiveAppearance)
-        infoPopover.setAppearance(infoButton.effectiveAppearance)
-    }
-
-    /// At "Now" the live desktop is behind the edge and the controls. The picture of it is
-    /// the image of this display that capture kept last, which capture lends; only while
-    /// capture holds none (paused, not allowed, not started yet) is the newest recorded frame
-    /// decoded in its place.
-    private func adaptToPresent(afterLayout: Bool = false) {
-        isAdaptedToPresent = true
-        if !afterLayout { view.layoutSubtreeIfNeeded() }
-        // The desktop fills the screen, and so does the picture that stands for it.
-        let frames = floatingFrames, screen = frameView.bounds, displayID = displayID
-        let measure: @Sendable (CGImage) -> [Double?] = { image in
-            frames.map { BackdropTone.brightness(behind: $0, of: image, drawnIn: screen, onGround: 0) }
-        }
-        presentAdaptation = Task {
-            var brightness: [Double?]?
-            if let displayID {
-                brightness = await services.capture.withNewestImage(of: displayID, measure)
+    /// Starts or stops the measuring of the brightness under the edge and the glass.
+    /// It runs only while the overlay is shown: each measurement is work for the window server.
+    private func measureBrightness(_ isMeasuring: Bool) {
+        guard isMeasuring != (brightnessTimer != nil) else { return }
+        brightnessTimer?.invalidate()
+        brightnessTimer = nil
+        guard isMeasuring else { return }
+        let timer = Timer(timeInterval: BackdropBrightness.interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.edgeEffect.measure()
+                for (group, tone) in self.toneViews {
+                    // The search panel is measured while it is closed too, so that it
+                    // opens on the right side.
+                    tone.measure(group.contains { $0 === self.searchPanel || self.isShown($0) })
+                }
             }
-            if brightness == nil, let frame = try? await services.library.frame(at: presentDate()),
-               let image = try? await services.imageProvider.image(for: frame) {
-                brightness = measure(image)
-            }
-            // A frame or a pause shown meanwhile has matched the controls to itself.
-            guard let brightness, isAdaptedToPresent, !isAdaptedToPause else { return }
-            adaptToBackdrop(brightness: brightness)
         }
+        timer.tolerance = BackdropBrightness.interval / 4
+        RunLoop.main.add(timer, forMode: .common)
+        brightnessTimer = timer
+        timer.fire()
     }
 
     // MARK: Live picture at "Now"
@@ -1362,7 +1329,7 @@ final class TimelineViewController: NSViewController {
     private var wantsLive: Bool { isOpen && canShowLive }
 
     /// Takes the first live picture before the overlay appears and holds it as large as
-    /// the desktop it shows, with the controls matched to the room. So the overlay appears
+    /// the desktop it shows. The controls start dark, as the room is. So the overlay appears
     /// over the desktop with nothing left to change but the picture moving back.
     private func prepareLive() async {
         guard !isOpen, canShowLive, let displayID, let source = await services.capture.liveSource(of: displayID),
@@ -1371,9 +1338,6 @@ final class TimelineViewController: NSViewController {
         isLiveShown = true
         frameView.showLive(picture, held: !services.motion.reducesMotion())
         frameView.alphaValue = 1
-        presentAdaptation?.cancel()
-        isAdaptedToPresent = false
-        adaptToFrame()
     }
 
     private func updateLive() {
@@ -1422,7 +1386,6 @@ final class TimelineViewController: NSViewController {
             frameView.alphaValue = 0
         }
         frameView.showLive(nil)
-        if isAtNow, wasLive { adaptToPresent() }
     }
 
     /// Asks for the next image unless two are on their way: one being composed and one
@@ -1466,9 +1429,6 @@ final class TimelineViewController: NSViewController {
             } else {
                 setFrameVisible(true)
             }
-            presentAdaptation?.cancel()
-            isAdaptedToPresent = false
-            adaptToFrame()
             return
         }
         frameView.showLive(picture)
@@ -1509,7 +1469,7 @@ final class TimelineViewController: NSViewController {
             if date < loadedStart { await loadEarlier(until: date) }
             let selected = layout.detachedFrame(at: layout.offset(for: date))
             let frame = try? await services.library.screenRecording(at: date, adjacentTo: origin, selected: selected?.id)
-            guard !destinations.hasWaiting, isAdaptedToPause, positionChange == change else { return }
+            guard !destinations.hasWaiting, isPauseShown, positionChange == change else { return }
             let offset = layout.offset(for: date)
             guard let frame, date >= layout.start, date < now, layout.pictureGap(containing: offset) == nil,
                   layout.canShow(frame, at: date) else {
@@ -1786,7 +1746,7 @@ final class TimelineViewController: NSViewController {
         playheadOffset = offset
         // A whole interruption can fall between ticks of the second hand.
         let covered = layout.pictureGap(containing: offset) != nil
-        if playbackMoments.isDue(at: date) || covered != isAdaptedToPause
+        if playbackMoments.isDue(at: date) || covered != isPauseShown
             || (!covered && layout.crossesInterruption(from: previous, to: date)) {
             playheadDidMove(to: offset, isStepOfPlayback: true)
         } else if covered {
@@ -1970,7 +1930,6 @@ final class TimelineViewController: NSViewController {
         updateCinemaMode(animated: animated)
         if isLiveExiting {
             holdLive()
-            adaptToPresent()
             Task {
                 try? await Task.sleep(for: .seconds(Theater.duration))
                 guard isLiveExiting else { return }

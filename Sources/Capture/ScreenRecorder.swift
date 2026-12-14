@@ -181,14 +181,6 @@ actor ScreenRecorder {
         }
     }
 
-    /// Lends the last image of a display that its change filter kept, the newest frame of
-    /// that display before it is encoded, to `body`, which runs here, between images, so
-    /// that nothing changes the image while it is read. `nil` while capture has kept none.
-    func withNewestImage<Result: Sendable>(of displayID: CGDirectDisplayID, _ body: @Sendable (CGImage) -> Result) -> Result? {
-        guard isCurrent(round) else { return nil }
-        return targets[displayID]?.changeFilter.lastKept?.withImage(body) ?? nil
-    }
-
     /// The way to take one image of a display for the live picture at "Now", while capture
     /// runs: the screen as it is. `nil` while nothing is recorded of the display. The image
     /// is not recorded.

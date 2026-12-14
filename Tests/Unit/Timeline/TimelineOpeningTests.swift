@@ -68,11 +68,8 @@ import Testing
     /// The default zoom, in points per second.
     private static let pointsPerSecond: CGFloat = 8
 
-    /// - Parameter pictureOfTheMiddle: The screen 400 seconds ago, when it is not the white one.
     /// - Parameter orderIn: Takes each toast's window as it is shown.
-    private func makeOverlay(
-        newestWhiteScale: Double = 1, pictureOfTheMiddle: CVReadOnlyPixelBuffer? = nil, orderIn: @escaping (NSWindow) -> Void = { _ in }
-    ) async throws -> Overlay {
+    private func makeOverlay(orderIn: @escaping (NSWindow) -> Void = { _ in }) async throws -> Overlay {
         let directory = TemporaryFolder.current.appending(path: "TimelineOpeningTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "TimelineOpeningTests-\(UUID().uuidString)")))
@@ -87,8 +84,8 @@ import Testing
         let now = Date()
         for secondsAgo in [600.0, 400, 200] {
             pipeline.submit(CaptureSample(
-                pixelBuffer: (secondsAgo == 400 ? pictureOfTheMiddle : nil) ?? TestImages.pixelBuffer(lines: ["\(Int(secondsAgo)) seconds ago"]),
-                displayID: 1, date: now.addingTimeInterval(-secondsAgo), scale: secondsAgo == 200 ? newestWhiteScale : 1
+                pixelBuffer: TestImages.pixelBuffer(lines: ["\(Int(secondsAgo)) seconds ago"]),
+                displayID: 1, date: now.addingTimeInterval(-secondsAgo), scale: 1
             ))
         }
         pipeline.submit(CaptureSample(
@@ -117,7 +114,7 @@ import Testing
         overlay.strip.scroll(byPoints: -400 * Self.pointsPerSecond)
         // The picture comes when it has been read from its chunk; the test's time limit ends a
         // wait for one that never comes.
-        while overlay.controller.currentFrame == nil || !overlay.edge.isLight { try await Task.sleep(for: .milliseconds(10)) }
+        while overlay.controller.currentFrame == nil { try await Task.sleep(for: .milliseconds(10)) }
         overlay.draw()
     }
 
@@ -227,8 +224,7 @@ import Testing
         #expect(shown.count == 1)
     }
 
-    /// Changing the presentation keeps the recording for Copy Image. The edge matches
-    /// the dark floor instead of the white frame, even upon reopening.
+    /// Changing the presentation keeps the recording for Copy Image, even upon reopening.
     @Test(.timeLimit(.minutes(1))) func cinemaModeFollowsTheRecordingAndLeavesTheDesktopAlone() async throws {
         let overlay = try await makeOverlay()
         defer { overlay.close() }
@@ -236,7 +232,6 @@ import Testing
         let moment = overlay.recordedAt.addingTimeInterval(-390)
         await controller.prepare(on: nil, opening: .moment(moment))
         let picture = try #require(controller.shownPicture?.image)
-        #expect(overlay.edge.isLight)
 
         func toggle(from state: NSControl.StateValue) throws {
             let menu = controller.moreMenu()
@@ -248,7 +243,6 @@ import Testing
         }
 
         try toggle(from: .off)
-        #expect(!overlay.edge.isLight)
         #expect(controller.shownPicture?.image === picture)
         controller.willClose(animated: true)
         await controller.prepare(on: nil, opening: .present)
@@ -258,15 +252,13 @@ import Testing
         controller.willClose(animated: true)
         await controller.prepare(on: nil, opening: .moment(moment))
         #expect(overlay.frameView.alphaValue == 1)
-        #expect(!overlay.edge.isLight)
         #expect(overlay.animatedLayers.isEmpty)
         try toggle(from: .on)
-        #expect(overlay.edge.isLight)
     }
 
     /// Closed on an old moment and opened again after the reset delay, the overlay starts
     /// over at the present. When it is ordered in, the old picture is neither shown nor
-    /// fading out, and the controls are already matched to the present.
+    /// fading out.
     @Test(.timeLimit(.minutes(1))) func openingAfterTheResetDelayShowsThePresentFromTheFirstFrame() async throws {
         let overlay = try await makeOverlay()
         defer { overlay.close() }
@@ -279,8 +271,6 @@ import Testing
         #expect(overlay.frameView.image == nil || overlay.frameView.image !== oldPicture)
         #expect(overlay.frameView.alphaValue == 0)
         #expect(overlay.animatedLayers == [])
-        // The newest frame, black, stands for the desktop behind the controls.
-        #expect(!overlay.edge.isLight)
     }
 
     /// Opened again within the reset delay, the overlay is as it was left, at once.
@@ -297,7 +287,6 @@ import Testing
         #expect(overlay.frameView.image === picture)
         #expect(overlay.frameView.alphaValue == 1)
         #expect(overlay.animatedLayers == [])
-        #expect(overlay.edge.isLight)
     }
 
     /// Opened by the scroll gesture, the overlay starts at the present and has already
@@ -307,7 +296,6 @@ import Testing
         let overlay = try await makeOverlay()
         defer { overlay.close() }
         await overlay.controller.prepare(on: nil, opening: .present)
-        #expect(!overlay.edge.isLight)
         overlay.draw()
         overlay.controller.willClose(animated: true)
 
@@ -320,7 +308,6 @@ import Testing
         #expect(overlay.frameView.image != nil)
         #expect(overlay.frameView.alphaValue == 1)
         #expect(overlay.animatedLayers == [])
-        #expect(overlay.edge.isLight)
     }
 
     /// Opened by a link, the overlay shows the moment the link names, with that moment's
@@ -335,41 +322,60 @@ import Testing
         #expect(overlay.frameView.image != nil)
         #expect(overlay.frameView.alphaValue == 1)
         #expect(overlay.animatedLayers == [])
-        #expect(overlay.edge.isLight)
     }
 
-    /// A white picture of a display with 2 pixels per point is shown at half the overlay's
-    /// size, in the middle, and ends well above the controls and the timeline: they are
-    /// over the black around it and are dark, though the picture's bottom is white.
-    @Test(.timeLimit(.minutes(1))) func controlsPastTheEndOfALightPictureAreDark() async throws {
-        let overlay = try await makeOverlay(newestWhiteScale: 2)
+    /// Each glass control takes the light or the dark appearance from the view under it
+    /// that follows the brightness there, each for itself, and each tone view lies exactly
+    /// under its control.
+    @Test(.timeLimit(.minutes(1))) func eachGroupOfControlsTakesTheSideOfWhatIsUnderIt() async throws {
+        let overlay = try await makeOverlay()
         defer { overlay.close() }
-        // The white screen of 400 seconds ago fills the overlay: everything over it is light.
         await overlay.controller.prepare(on: nil, opening: .moment(overlay.recordedAt.addingTimeInterval(-390)))
-        #expect(overlay.edge.isLight)
-        #expect(overlay.buttonAppearances.count >= 6)
-        #expect(overlay.buttonAppearances.map(\.?.rawValue) == overlay.buttonAppearances.map { _ in NSAppearance.Name.aqua.rawValue })
-        overlay.controller.willClose(animated: true)
+        let root = overlay.controller.view
+        root.layoutSubtreeIfNeeded()
+        let tones = root.subviews.compactMap { $0 as? BackdropToneView }
+        func buttons(in view: NSView) -> [NSButton] { ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
+        let glass = buttons(in: root).filter { $0.bezelStyle == .glass && !$0.isHiddenOrHasHiddenAncestor }
+        let play = try #require(glass.first { $0.accessibilityLabel() == "Play" })
+        let more = try #require(glass.first { $0.accessibilityLabel() == "More" })
+        func tone(under button: NSButton) throws -> BackdropToneView {
+            let frame = root.convert(button.bounds, from: button)
+            return try #require(tones.first { $0.frame.contains(frame) })
+        }
+        // Nothing is measured off screen: all start dark.
+        #expect(overlay.buttonAppearances.allSatisfy { $0 == .darkAqua })
+        try tone(under: play).adapt(toBrightness: 0.9)
+        #expect(play.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
+        #expect(more.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        try tone(under: play).adapt(toBrightness: 0.5)
+        #expect(play.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
+        try tone(under: play).adapt(toBrightness: 0.1)
+        #expect(play.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+    }
 
-        // The white screen of 200 seconds ago covers the middle 960 × 540 points.
-        await overlay.controller.prepare(on: nil, opening: .moment(overlay.recordedAt.addingTimeInterval(-190)))
-        let frame = try #require(overlay.controller.currentFrame)
-        #expect(abs(frame.date.timeIntervalSince(overlay.recordedAt) + 200) < 1)
+    /// The edge under the timeline turns light or dark by the brightness the system
+    /// measures under it, and the timeline's ticks are drawn to match.
+    @Test(.timeLimit(.minutes(1))) func theTimelineIsDrawnForTheEdgeItStandsOn() async throws {
+        let overlay = try await makeOverlay()
+        defer { overlay.close() }
+        await overlay.controller.prepare(on: nil, opening: .present)
         #expect(!overlay.edge.isLight)
-        #expect(overlay.buttonAppearances.map(\.?.rawValue) == overlay.buttonAppearances.map { _ in NSAppearance.Name.darkAqua.rawValue })
+        #expect(overlay.strip.appearance?.name == .darkAqua)
+        overlay.edge.adapt(toBrightness: 0.9)
+        #expect(overlay.edge.isLight)
+        #expect(overlay.strip.appearance?.name == .aqua)
+        overlay.edge.adapt(toBrightness: 0.5)
+        #expect(overlay.strip.appearance?.name == .aqua)
+        overlay.edge.adapt(toBrightness: 0.1)
+        #expect(!overlay.edge.isLight)
+        #expect(overlay.strip.appearance?.name == .darkAqua)
     }
 
     /// The time is the middle of the row of controls. Play stands at its left and the way
     /// back to the present at its right, each the same space from it, of one size and on its
-    /// line. Each is light or dark by what is behind its own frame: over a picture that is
-    /// black on the left and white on the right, Play is dark and the way back is light.
+    /// line.
     @Test(.timeLimit(.minutes(1))) func playStandsAtTheLeftOfTheTime() async throws {
-        let overlay = try await makeOverlay(pictureOfTheMiddle: TestImages.pixelBuffer { context in
-            context.setFillColor(.white)
-            context.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080))
-            context.setFillColor(.black)
-            context.fill(CGRect(x: 0, y: 0, width: 960, height: 1080))
-        })
+        let overlay = try await makeOverlay()
         defer { overlay.close() }
         await overlay.controller.prepare(on: nil, opening: .present)
         overlay.strip.scroll(byPoints: -400 * Self.pointsPerSecond)
@@ -392,8 +398,6 @@ import Testing
         #expect(frame(back).minX - frame(time).maxX == 8)
         #expect(frame(play).size == frame(back).size && frame(play).height == frame(time).height)
         #expect(frame(play).midY == frame(time).midY && frame(back).midY == frame(time).midY)
-        #expect(play.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
-        #expect(back.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
     }
 
     /// In a language written from right to left the row of controls is mirrored, but what

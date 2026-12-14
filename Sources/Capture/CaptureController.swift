@@ -218,13 +218,6 @@ final class CaptureController {
         return task
     }
 
-    /// Lends the newest image of a display that capture holds in memory, the screen as the
-    /// newest frame shows it, to `body`; `nil` while capture holds none (paused, not
-    /// allowed, not started yet). Nothing is copied or decoded.
-    func withNewestImage<Result: Sendable>(of displayID: CGDirectDisplayID, _ body: @Sendable (CGImage) -> Result) async -> Result? {
-        await recorder.withNewestImage(of: displayID, body)
-    }
-
     /// The way to take images of a display for the live picture at "Now": only while the
     /// screen is being recorded. The picture is the screen as it is, excluded apps included,
     /// and is never recorded. A restart of capture ends it: each image it is asked for then fails.

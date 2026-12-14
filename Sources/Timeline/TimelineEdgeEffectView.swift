@@ -3,13 +3,15 @@ import AppKit
 /// The soft edge along the bottom of the overlay that the timeline sits on: what is behind
 /// is blurred more and more toward the screen's edge and tinted, and the effect ends at
 /// the top without a line. Like the system's scroll edge effect it turns light or dark
-/// with what is behind it.
+/// with what is really behind it, a recorded picture and the live desktop alike: the
+/// window server measures the brightness there and reports it (`BackdropBrightness`), so
+/// no picture of the screen is needed.
 ///
 /// AppKit offers the scroll edge effect only behind a title bar or split view accessory
 /// over a scroll view, and there the soft style draws nothing behind the bar itself (see
 /// "The scroll edge effect outside a scroll view" in `Lessons.md`). This view is built
 /// from the same private parts as the system's: a backdrop layer with the variable blur
-/// filter. Without those parts only the tint is drawn.
+/// filter. Without those parts only the tint is drawn, and the edge stays dark.
 final class TimelineEdgeEffectView: NSView {
     /// The blur radius at the screen's edge, in points.
     private static let blurRadius = 4.0
@@ -17,12 +19,19 @@ final class TimelineEdgeEffectView: NSView {
     private let blurLayer = TimelineEdgeEffectView.makeBlurLayer()
     private let tintLayer = CAGradientLayer()
     private var displayOptionsObservation: (any NSObjectProtocol)?
+    private var tone = BackdropTone()
+    private var brightness: BackdropBrightness?
+    /// Called when the edge has changed between light and dark.
+    var onToneChange: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         layer = CALayer()
         wantsLayer = true
-        if let blurLayer { layer?.addSublayer(blurLayer) }
+        if let blurLayer {
+            layer?.addSublayer(blurLayer)
+            brightness = BackdropBrightness(layer: blurLayer) { [weak self] in self?.adapt(toBrightness: $0) }
+        }
         tintLayer.locations = [0, 0.5, 1]
         layer?.addSublayer(tintLayer)
         appearance = NSAppearance(named: .darkAqua)
@@ -35,12 +44,22 @@ final class TimelineEdgeEffectView: NSView {
     }
 
     /// Whether the edge is light, with dark content on it.
-    var isLight = false {
-        didSet {
-            guard isLight != oldValue else { return }
-            appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
-            updateTint()
-        }
+    var isLight: Bool { tone.isLight }
+
+    /// Turns the edge light or dark if the brightness under it, from 0 to 1, is clearly
+    /// the other one.
+    func adapt(toBrightness brightness: Double) {
+        let wasLight = tone.isLight
+        tone.adapt(toBrightness: brightness)
+        guard tone.isLight != wasLight else { return }
+        appearance = NSAppearance(named: isLight ? .aqua : .darkAqua)
+        updateTint()
+        onToneChange?()
+    }
+
+    /// Has the window server measure again.
+    func measure() {
+        brightness?.measure()
     }
 
     @available(*, unavailable)
