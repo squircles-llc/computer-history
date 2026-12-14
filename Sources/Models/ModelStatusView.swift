@@ -138,7 +138,7 @@ final class ModelStatusView: NSView {
     /// The words that are the same for every model.
     static var resumeTitle: String { String(localized: "download.resume", defaultValue: "Resume", comment: "A button that goes on with a download paused to save network data.") }
     static var downloadTitle: String { String(localized: "Download", comment: "A button that downloads a model.") }
-    static var pausedForLowDataMode: String { String(localized: "The download is paused while in Low Data Mode to reduce network data usage.", comment: "While a download waits because the network is in Low Data Mode, by the name macOS gives the setting.") }
+    static var pausedForLowDataMode: String { String(localized: "The download is paused while in Low Data Mode to reduce network data usage.", comment: "While a download waits because the network is in Low Data Mode. Write Low Data Mode as System Settings, Network, names the switch in your language, in that form.") }
     static var pausedForCellularData: String { String(localized: "The download is paused to save cellular data.", comment: "While a download waits because the network is a cellular one.") }
     static var waiting: String { String(localized: "Waiting…", comment: "While a download waits for the network.") }
 

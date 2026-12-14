@@ -109,7 +109,7 @@ extension SettingsCatalog {
                         progress: .paused(fraction),
                         reason: SettingsPage.Reason(label: paused, text: {
                             switch wait {
-                            case .constrainedNetwork: s(.init("Paused for Low Data Mode.", comment: "In Settings, Search: in the popover of a model’s grey circle, while its download waits because the network is in Low Data Mode, by the name macOS gives the setting."))
+                            case .constrainedNetwork: s(.init("Paused for Low Data Mode.", comment: "In Settings, Search: in the popover of a model’s grey circle, while its download waits because the network is in Low Data Mode. Write Low Data Mode as System Settings, Network, names the switch in your language, in that form."))
                             case .expensiveNetwork: s(.init("Paused to save cellular data.", comment: "In Settings, Search: in the popover of a model’s grey circle, while its download waits because the network is a cellular one."))
                             case .network, .retry: s(.init("Waiting for the network.", comment: "In Settings, Search: in the popover of a model’s grey circle, while its download waits for the network."))
                             }

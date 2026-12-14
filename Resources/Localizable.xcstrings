@@ -97966,7 +97966,7 @@
       }
     },
     "Paused for Low Data Mode." : {
-      "comment" : "In Settings, Search: in the popover of a model’s grey circle, while its download waits because the network is in Low Data Mode, by the name macOS gives the setting.",
+      "comment" : "In Settings, Search: in the popover of a model’s grey circle, while its download waits because the network is in Low Data Mode. Write Low Data Mode as System Settings, Network, names the switch in your language, in that form.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -97983,7 +97983,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Pozastaveno v režimu malého objemu dat."
+            "value" : "Pozastaveno, protože je zapnutý režim malého objemu dat."
           }
         },
         "da" : {
@@ -98001,7 +98001,7 @@
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Σε παύση λόγω Χαμηλής κατανάλωσης δεδομένων."
+            "value" : "Σε παύση επειδή είναι ενεργή η Λειτουργία χαμηλής κατανάλωσης δεδομένων."
           }
         },
         "en-AU" : {
@@ -98085,7 +98085,7 @@
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Pauzirano zbog Moda niske uporabe podataka."
+            "value" : "Pauzirano jer je uključen Mod niske uporabe podataka."
           }
         },
         "hu" : {
@@ -98139,7 +98139,7 @@
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Wstrzymano w trybie niskiego transferu danych."
+            "value" : "Wstrzymano: włączona jest opcja „Niski transfer danych”."
           }
         },
         "pt-BR" : {
@@ -98157,25 +98157,25 @@
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Suspendată din cauza modului Trafic date redus."
+            "value" : "Suspendată: opțiunea „Mod Trafic date redus” este activată."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Приостановлено в режиме экономии данных."
+            "value" : "Приостановлено: включен режим «Экономия данных»."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Pozastavené v režime šetrenia dát."
+            "value" : "Pozastavené, pretože je zapnutý režim šetrenia dát."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Začasno ustavljeno v načinu nizke porabe podatkov."
+            "value" : "Začasno ustavljeno, ker je vklopljen način nizke porabe podatkov."
           }
         },
         "sv" : {
@@ -98199,7 +98199,7 @@
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Призупинено в режимі економії даних."
+            "value" : "Призупинено, оскільки ввімкнено режим економії даних."
           }
         },
         "vi" : {
@@ -147015,7 +147015,7 @@
       }
     },
     "The download is paused while in Low Data Mode to reduce network data usage." : {
-      "comment" : "While a download waits because the network is in Low Data Mode, by the name macOS gives the setting.",
+      "comment" : "While a download waits because the network is in Low Data Mode. Write Low Data Mode as System Settings, Network, names the switch in your language, in that form.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -147032,7 +147032,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Stahování je v režimu malého objemu dat pozastavené, aby se snížila spotřeba dat."
+            "value" : "Stahování je pozastavené, dokud je zapnutý režim malého objemu dat, aby se snížila spotřeba dat."
           }
         },
         "da" : {
@@ -147050,7 +147050,7 @@
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Η λήψη τέθηκε σε παύση κατά τη Χαμηλή κατανάλωση δεδομένων για μείωση της χρήσης δεδομένων δικτύου."
+            "value" : "Η λήψη τέθηκε σε παύση όσο είναι ενεργή η Λειτουργία χαμηλής κατανάλωσης δεδομένων, για μείωση της χρήσης δεδομένων δικτύου."
           }
         },
         "en-AU" : {
@@ -147188,7 +147188,7 @@
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Pobieranie jest wstrzymane w trybie niskiego transferu danych, aby ograniczyć użycie danych sieciowych."
+            "value" : "Pobieranie jest wstrzymane, gdy włączona jest opcja „Niski transfer danych”, aby ograniczyć użycie danych sieciowych."
           }
         },
         "pt-BR" : {
@@ -147206,25 +147206,25 @@
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Descărcarea este suspendată în modul Trafic date redus pentru a reduce utilizarea datelor de rețea."
+            "value" : "Descărcarea este suspendată cât timp opțiunea „Mod Trafic date redus” este activată, pentru a reduce utilizarea datelor de rețea."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Загрузка приостановлена в режиме экономии данных, чтобы сократить использование сети."
+            "value" : "Загрузка приостановлена, пока включен режим «Экономия данных», чтобы сократить использование сети."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sťahovanie je pozastavené v režime šetrenia dát, aby sa znížilo využitie siete."
+            "value" : "Sťahovanie je pozastavené, kým je zapnutý režim šetrenia dát, aby sa znížilo využitie siete."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Prenos je v načinu nizke porabe podatkov začasno ustavljen, da se zmanjša poraba omrežnih podatkov."
+            "value" : "Prenos je začasno ustavljen, dokler je vklopljen način nizke porabe podatkov, da se zmanjša poraba omrežnih podatkov."
           }
         },
         "sv" : {
@@ -147248,7 +147248,7 @@
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Викачування призупинено в режимі економії даних, щоб зменшити використання мережі."
+            "value" : "Викачування призупинено, поки ввімкнено режим економії даних, щоб зменшити використання мережі."
           }
         },
         "vi" : {

@@ -282,6 +282,41 @@ struct LocalizationTests {
         }
     }
 
+    /// The app's own entry of each word taken from the system is the system's word in every
+    /// language the system has, so that a word the system renames or translates anew fails
+    /// here rather than leave the app's copy behind.
+    @Test(arguments: SystemString.allCases) func aSystemStringsEntryIsTheSystemsWordInEveryLanguage(_ string: SystemString) throws {
+        let languages = Bundle.main.localizations.filter { $0 != "Base" }
+        #expect(languages.count > 40)
+        for language in languages {
+            guard let system = SystemString.lookUp(string.source, language: language) else { continue }
+            var resource = string.fallbackResource
+            resource.locale = Locale(identifier: language)
+            #expect(String(localized: resource) == system, "\(string.source.description) in \(language)")
+        }
+    }
+
+    /// "Low Data Mode" has no string of the system's in the sense the app's sentences use it,
+    /// so each translation holds the name System Settings, Network, gives the switch, as it is
+    /// written there; a rename fails here.
+    @Test func lowDataModeIsNamedAsSystemSettingsNamesIt() throws {
+        let name = SystemString.Source.path("/System/Library/ExtensionKit/Extensions/Network.appex", "Localizable", "TETHERED_ETHERNET_LOW_DATA_MODE")
+        let table = try Self.catalog("Localizable")
+        let sentences = ["Paused for Low Data Mode.", "The download is paused while in Low Data Mode to reduce network data usage."]
+        func folded(_ text: String) -> String { text.replacingOccurrences(of: "\u{AD}", with: "").lowercased() }
+        var checked = 0
+        for language in Bundle.main.localizations where language != "Base" {
+            let system = try #require(SystemString.lookUp(name, language: language), "\(language)")
+            for sentence in sentences {
+                let localizations = try #require(table[sentence]?["localizations"] as? [String: [String: [String: String]]])
+                let translation = localizations[language]?["stringUnit"]?["value"] ?? sentence
+                #expect(folded(translation).contains(folded(system)), "“\(sentence)” in \(language) does not say “\(system)”")
+                checked += 1
+            }
+        }
+        #expect(checked > 80)
+    }
+
     /// The words the system keeps in English in a language, such as a key's name on a
     /// Simplified Chinese keyboard.
     private static let keptInEnglish: [String: Set<String>] = [
