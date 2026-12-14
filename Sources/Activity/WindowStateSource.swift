@@ -17,8 +17,6 @@ nonisolated final class WindowStateSource: StateSource {
     /// windows are never recorded, so while it is frontmost the screen still shows whatever
     /// was in use before.
     private let lastFrontWindowID = Mutex<CGWindowID?>(nil)
-    /// The bundle identifier and name of each process seen, which do not change while it runs.
-    private let applications = Mutex<[pid_t: (bundleID: String, name: String)]>([:])
 
     init(reader: AccessibilityReader) {
         self.reader = reader
@@ -32,7 +30,6 @@ nonisolated final class WindowStateSource: StateSource {
     func stopListening() {
         observation.withLock { $0 += 1 }
         lastFrontWindowID.withLock { $0 = nil }
-        applications.withLock { $0.removeAll() }
     }
 
     func read() async -> [StateReading] {
@@ -51,14 +48,13 @@ nonisolated final class WindowStateSource: StateSource {
         } else {
             lastFrontWindowID.withLock { $0 = frontID }
         }
-        var livePIDs: Set<pid_t> = []
+        var applications: [pid_t: (bundleID: String, name: String)] = [:]
         // Determine the actual front window first. An excluded one in front does
         // not make the next window in the list the focused window.
         let excluded = excludedApps.withLock { $0 }
         let included = visible.filter { window in
             guard let pid = window[kCGWindowOwnerPID] as? pid_t else { return false }
-            livePIDs.insert(pid)
-            let app = application(of: pid, fallbackName: window[kCGWindowOwnerName] as? String)
+            let app = Self.application(of: pid, fallbackName: window[kCGWindowOwnerName] as? String, known: &applications)
             return !excluded.isExcluded(app.bundleID)
         }
         var readings: [StateReading] = []
@@ -66,7 +62,7 @@ nonisolated final class WindowStateSource: StateSource {
             guard let id = window[kCGWindowNumber] as? CGWindowID, let pid = window[kCGWindowOwnerPID] as? pid_t,
                   let frame = (window[kCGWindowBounds] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }),
                   frame.width > 1, frame.height > 1 else { continue }
-            let application = application(of: pid, fallbackName: window[kCGWindowOwnerName] as? String)
+            let application = Self.application(of: pid, fallbackName: window[kCGWindowOwnerName] as? String, known: &applications)
             let title = (window[kCGWindowName] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let isFront = id == frontID
             let display = Self.display(of: frame)
@@ -83,7 +79,6 @@ nonisolated final class WindowStateSource: StateSource {
             }
             readings.append(StateReading(kind: SpanRecord.windowKind, identifier: String(id), value: value, bundleID: application.bundleID))
         }
-        applications.withLock { known in known = known.filter { livePIDs.contains($0.key) } }
         return readings
     }
 
@@ -100,16 +95,18 @@ nonisolated final class WindowStateSource: StateSource {
         return found
     }
 
-    private func application(of pid: pid_t, fallbackName: String?) -> (bundleID: String, name: String) {
-        applications.withLock { known in
-            if let application = known[pid] { return application }
-            let running = NSRunningApplication(processIdentifier: pid)
-            let bundleID = running?.bundleIdentifier ?? ""
-            let application = (bundleID, running?.localizedName ?? fallbackName ?? bundleID)
-            // Only a found identifier is kept: one not found yet is looked up again.
-            if !bundleID.isEmpty { known[pid] = application }
-            return application
-        }
+    /// The app of a process, asked once for each list of windows and kept in `known` for that
+    /// list alone: the system gives the number of a process that ended to a new one, so what
+    /// an earlier list found of a number can be another app's.
+    private static func application(
+        of pid: pid_t, fallbackName: String?, known: inout [pid_t: (bundleID: String, name: String)]
+    ) -> (bundleID: String, name: String) {
+        if let application = known[pid] { return application }
+        let running = NSRunningApplication(processIdentifier: pid)
+        let bundleID = running?.bundleIdentifier ?? ""
+        let application = (bundleID, running?.localizedName ?? fallbackName ?? bundleID)
+        known[pid] = application
+        return application
     }
 
     /// The display that holds the middle of a frame given in global display coordinates.
