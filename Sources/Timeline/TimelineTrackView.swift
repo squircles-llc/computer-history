@@ -257,10 +257,6 @@ final class TimelineTrackView: NSView {
         placeContent()
     }
 
-    func x(for offset: TimeInterval) -> CGFloat {
-        leadingInset + CGFloat(offset) * pointsPerSecond - scrollX - displayShift
-    }
-
     func offset(atX x: CGFloat) -> TimeInterval {
         TimeInterval((x + scrollX + displayShift - leadingInset) / pointsPerSecond)
     }

@@ -450,8 +450,7 @@ import Testing
             }
             return pixels(.leftToRight) != pixels(.rightToLeft)
         }
-        let gaps = [TimelineGapButton(direction: .backward), TimelineGapButton(direction: .forward)]
-        for button in [play, now] + gaps {
+        for button in [play, now] {
             #expect(try !isDrawnMirrored(button.image), "\(button.accessibilityLabel() ?? "")")
         }
         #expect(try isDrawnMirrored(NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: nil)), "The check sees a mirrored symbol.")

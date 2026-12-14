@@ -75,7 +75,7 @@ import Testing
         let clicked = 1800 - 149 / pointsPerSecond
         #expect(abs(strip.playheadOffset - clicked) < 0.0001)
         #expect(reported.count == 1 && abs(reported[0] - clicked) < 0.0001)
-        #expect(abs(track.x(for: clicked) - 450) < 0.001)
+        #expect(abs(track.offset(atX: 450) - clicked) * pointsPerSecond < 0.001)
     }
 
     @Test func followingASoundWritesOnlyTheScrollPositionByAnyPartOfAPoint() throws {
@@ -357,10 +357,11 @@ import Testing
             #expect(abs(translation() - rest) < 0.001, "not one translation at frame \(frame)")
             let raised = track.raisedTicks(at: CACurrentMediaTime())
             #expect(raised.map(\.tick.date) == [tick] && raised.allSatisfy(\.isPlayheadTick), "raised at frame \(frame): \(raised.map { $0.tick.date.timeIntervalSince(start) })")
-            #expect(abs(track.x(for: tickOffset) - (track.bounds.midX + CGFloat(tickOffset - pause.upperBound) * pointsPerSecond - track.displayShift)) < 0.001)
+            let tickX = track.bounds.midX + CGFloat(tickOffset - pause.upperBound) * pointsPerSecond - track.displayShift
+            #expect(abs(track.offset(atX: tickX) - tickOffset) * pointsPerSecond < 0.001)
         }
         #expect(track.displayShift == 0)
-        #expect(abs(track.x(for: tickOffset) - track.bounds.midX) <= CGFloat(scale.momentTickStep ?? 0) * pointsPerSecond / 2)
+        #expect(abs(track.offset(atX: track.bounds.midX) - tickOffset) <= (scale.momentTickStep ?? 0) / 2)
     }
 
     /// A click in a pause goes to the nearest recording: the end of the one before or the
@@ -373,7 +374,7 @@ import Testing
         strip.pointsPerSecond = 0.1
         strip.playheadOffset = 3700
         func click(atOffset offset: TimeInterval) throws {
-            let x = track.x(for: offset)
+            let x = track.bounds.midX + CGFloat(offset - strip.playheadOffset) * strip.pointsPerSecond
             track.mouseDown(with: try mouseEvent(.leftMouseDown, x: x, in: window))
             track.mouseUp(with: try mouseEvent(.leftMouseUp, x: x, in: window))
         }
@@ -486,37 +487,33 @@ import Testing
         #expect(stop(at: 50, from: 60) == 50)
     }
 
-    /// A pause has a button at each edge that goes across it: forward from where recording
-    /// stopped, back from where it resumed.
-    @Test func aPauseHasASkipButtonAtEachEdge() throws {
+    /// A pause belongs to the same continuous track as the recordings on either side.
+    /// Even just inside each edge, a press can start a drag or select the nearer recording.
+    @Test func bothEdgesOfAPauseBelongToTheTrack() throws {
         let (strip, window) = makeStripWithGap()
         defer { window.close() }
-        // In an unshown window nothing glides, so positions are final at once.
-        var reported: [TimeInterval] = []
-        strip.onScroll = { offset, _ in reported.append(offset) }
-        func button(_ direction: TimelineGapButton.Direction) -> TimelineGapButton? {
-            strip.subviews.compactMap { $0 as? TimelineGapButton }.first { $0.direction == direction && !$0.isHidden }
+        let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
+        let gap = try #require(strip.layout.gaps.first)
+        #expect(strip.accessibilityRole() == .slider)
+        var steps: [Bool] = []
+        strip.onAccessibilityStep = { steps.append($0) }
+        #expect(strip.accessibilityPerformIncrement())
+        #expect(strip.accessibilityPerformDecrement())
+        #expect(steps == [true, false])
+
+        for scale in [pointsPerSecond, 0.1] {
+            strip.pointsPerSecond = scale
+            for edge in [gap.lowerBound, gap.upperBound] {
+                strip.playheadOffset = edge
+                let x = strip.bounds.midX + (edge == gap.lowerBound ? 15 : -15)
+                #expect(strip.hitTest(NSPoint(x: x, y: strip.bounds.midY)) === track)
+                #expect(!strip.subviews.contains { $0 is NSButton })
+                let offset = track.offset(atX: x)
+                #expect(gap.contains(offset))
+                track.onSelectOffset?(offset)
+                #expect(abs(strip.playheadOffset - edge) * scale < 1)
+            }
         }
-        // At the start of the later recording: its edge of the pause is at the playhead
-        // (x 450), the other edge far out of view.
-        strip.playheadOffset = 3700
-        let backward = try #require(button(.backward))
-        #expect(backward.frame.maxX <= 450 && backward.frame.maxX > 450 - 10)
-        #expect(button(.forward) == nil)
-        backward.performClick(nil)
-        #expect(strip.playheadOffset == 100)
-
-        // Now at the end of the earlier recording, where the forward button stands.
-        let forward = try #require(button(.forward))
-        #expect(forward.frame.minX >= 450 && forward.frame.minX < 450 + 10)
-        #expect(button(.backward) == nil)
-        forward.performClick(nil)
-        #expect(reported == [100, 3700])
-        #expect(strip.playheadOffset == 3700)
-
-        // No pause, no buttons.
-        strip.layout = TimelineLayout()
-        #expect(button(.backward) == nil && button(.forward) == nil)
     }
 
     /// The arrow keys' movement: a distance on screen, which crosses a pause it would land

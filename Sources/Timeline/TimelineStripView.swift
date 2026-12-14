@@ -17,8 +17,7 @@ import QuartzCore
 /// next page, and one that turns back partway goes back. A scroll that stops in a
 /// pause without momentum glides to an edge by the same rule, and zooming that leaves
 /// the playhead in a pause is followed by a glide to the nearer edge. Dragging does
-/// neither: the timeline follows the pointer and stays where it is let go. Each pause
-/// wide enough has a `TimelineGapButton` at either edge that goes across it.
+/// neither: the timeline follows the pointer and stays where it is let go.
 final class TimelineStripView: NSView {
     var layout: TimelineLayout {
         get { track.layout }
@@ -134,8 +133,6 @@ final class TimelineStripView: NSView {
     /// The glide in progress, after a jump.
     private var glide: TimelineGlide?
     private var glideLink: CADisplayLink?
-    /// The buttons at the edges of the pauses in view, reused as pauses scroll in and out.
-    private var gapButtons: [TimelineGapButton.Direction: [TimelineGapButton]] = [:]
     /// The offset before the latest scroll, which tells the direction of the next one.
     private var previousOffset: TimeInterval = 0
     /// Where the scroll under way, or the latest one, began.
@@ -221,7 +218,7 @@ final class TimelineStripView: NSView {
 
     // To VoiceOver the timeline is one control that is adjusted, as a slider: its value is
     // what its owner says of the moment shown (`setAccessibilityValue`), and a step moves it
-    // as an arrow key does. The buttons across pauses stay its own.
+    // as an arrow key does.
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .slider }
     override func accessibilityPerformIncrement() -> Bool {
@@ -373,7 +370,6 @@ final class TimelineStripView: NSView {
         change()
         extent.setFrameSize(NSSize(width: track.contentWidth, height: bounds.height))
         place(at: offset, as: move)
-        placeGapButtons()
     }
 
     /// Goes to an offset with a glide, and reports it like a scroll by the user.
@@ -414,7 +410,6 @@ final class TimelineStripView: NSView {
     private func advanceGlide(frameAt: CFTimeInterval, shownAt: CFTimeInterval) {
         guard var glide else { return }
         track.setDisplayShift(glide.shift(frameAt: frameAt, shownAt: shownAt))
-        placeGapButtons()
         self.glide = glide
         if glide.isOver(shownAt: shownAt) {
             self.glide = nil
@@ -423,44 +418,10 @@ final class TimelineStripView: NSView {
         }
     }
 
-    /// Puts a button at each edge in view of every pause that has room for the two.
-    private func placeGapButtons() {
-        let margin: CGFloat = 4
-        let width = TimelineGapButton.size.width
-        var used: [TimelineGapButton.Direction: Int] = [:]
-        func place(_ direction: TimelineGapButton.Direction, minX: CGFloat, destination: TimeInterval) {
-            guard minX < bounds.width, minX + width > 0 else { return }
-            let index = used[direction, default: 0]
-            used[direction] = index + 1
-            if index == gapButtons[direction, default: []].count {
-                let button = TimelineGapButton(direction: direction)
-                button.onSkip = { [weak self] in self?.skip(to: $0) }
-                addSubview(button)
-                gapButtons[direction, default: []].append(button)
-            }
-            guard let button = gapButtons[direction]?[index] else { return }
-            button.destination = destination
-            button.isHidden = false
-            button.setFrameOrigin(NSPoint(x: minX.rounded(), y: ((bounds.height - TimelineGapButton.size.height) / 2).rounded()))
-        }
-        for gap in layout.gaps {
-            let minX = track.x(for: gap.lowerBound)
-            let maxX = track.x(for: gap.upperBound)
-            guard maxX > 0, minX < bounds.width, maxX - minX >= 2 * (width + margin) + margin else { continue }
-            // Forward from where recording stopped, back from where it resumed.
-            place(.forward, minX: minX + margin, destination: gap.upperBound)
-            place(.backward, minX: maxX - margin - width, destination: gap.lowerBound)
-        }
-        for (direction, buttons) in gapButtons {
-            for button in buttons[used[direction, default: 0]...] { button.isHidden = true }
-        }
-    }
-
     private func clipViewDidScroll() {
         defer {
             track.scroll(to: scrollView.contentView.bounds.minX, placement)
             previousOffset = playheadOffset
-            placeGapButtons()
         }
         // AppKit's own move to a whole pixel, less than a pixel from where the timeline was
         // placed, is nobody's movement: the moment shown stays where it was placed.
