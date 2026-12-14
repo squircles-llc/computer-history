@@ -33,6 +33,10 @@ nonisolated enum SystemString: CaseIterable, Sendable {
     case spaceKey, controlKey, optionKey
     /// A button that puts a question off without answering it (AppKit, `Document`, `Not Now`).
     case notNow
+    /// The Dock's name (Dock, `InfoPlist`, `CFBundleDisplayName`).
+    case dock
+    /// A command that shows an item in the Finder (Dock, `DockMenus`, `SHOW_IN_FINDER`).
+    case showInFinder
     /// Focus, which silences notifications, by the name of its pane in System Settings
     /// (`FocusSettingsExtension.appex`, `InfoPlist`, `CFBundleDisplayName`).
     case focus
@@ -104,6 +108,8 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .controlKey: .appKit("FunctionKeyNames", "Control")
         case .optionKey: .appKit("FunctionKeyNames", "Option")
         case .notNow: .appKit("Document", "Not Now")
+        case .dock: .path(Self.dockPath, "InfoPlist", "CFBundleDisplayName")
+        case .showInFinder: .path(Self.dockPath, "DockMenus", "SHOW_IN_FINDER")
         case .focus: .path("/System/Library/ExtensionKit/Extensions/FocusSettingsExtension.appex", "InfoPlist", "CFBundleDisplayName")
         case .doNotDisturbFocus: .focusName("MODE_NAME_DEFAULT")
         case .personalFocus: .focusName("MODE_NAME_PERSONAL")
@@ -117,6 +123,15 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .reduceInterruptionsFocus: .focusName("MODE_NAME_REDUCE_INTERRUPTIONS")
         }
     }
+
+    static let dockPath = "/System/Library/CoreServices/Dock.app"
+    static let finderPath = "/System/Library/CoreServices/Finder.app"
+
+    /// The Finder's advice for an item the user lacks permission for, with `^0` where the
+    /// item's name goes (Finder, `LocalizableMerged`, `N30`): "You may be able to change your
+    /// permission settings. Select “^0”, choose File > Get Info, and then check the Sharing &
+    /// Permissions section." The app has no words of its own for it.
+    static let finderPermissionAdvice = Source.path(finderPath, "LocalizableMerged", "N30")
 
     /// The name of a kind of Focus, by the kind macOS reports (`semanticType`); `nil` for a
     /// Focus the user made, whose name macOS does not report, and for a kind it has no name for.
@@ -162,6 +177,8 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .controlKey: String(localized: "Control", comment: "The name of the Control key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings. Use the name in AppKit’s FunctionKeyNames table.")
         case .optionKey: String(localized: "Option", comment: "The name of the Option key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings. Use the name in AppKit’s FunctionKeyNames table.")
         case .notNow: String(localized: "Not Now", comment: "A button that puts a question off without answering it.")
+        case .dock: String(localized: "Dock", comment: "The name of the Dock, as the Finder shows it.")
+        case .showInFinder: String(localized: "Show in Finder", comment: "A button that shows an item in the Finder, such as the library's folder.")
         case .focus: String(localized: "Focus", comment: "The name of Focus, the feature of macOS that silences notifications, as System Settings names its pane. A kind of activity macOS reports that could not be read for a stretch. Use the name of the pane in System Settings.")
         case .doNotDisturbFocus: String(localized: "focus.doNotDisturb", defaultValue: "Do Not Disturb", comment: "The name of the Focus Do Not Disturb, as Control Center shows it.")
         case .personalFocus: String(localized: "focus.personal", defaultValue: "Personal", comment: "The name of the Focus Personal, as Control Center shows it.")

@@ -8,7 +8,9 @@ import Testing
     @Test(.timeLimit(.minutes(1)), .liveSystem) func theAppsOfOtherDevicesAreFound() throws {
         let sources = AppCatalog.Sources.real
         #expect(OtherDeviceApplications.application(bundleID: "com.apple.finder") == nil)
-        #expect(sources.installed("com.apple.finder")?.name == "Finder")
+        // The Finder's name in the language the system shows it in ("访达" in Simplified Chinese).
+        let shown = FileManager.default.displayName(atPath: SystemString.finderPath)
+        #expect(sources.installed("com.apple.finder")?.name == (shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown))
         let enumerator = try #require((NSClassFromString("LSApplicationRecord") as AnyObject)
             .perform(NSSelectorFromString("remotePlaceholderEnumerator"))?.takeUnretainedValue() as? NSEnumerator)
         var count = 0

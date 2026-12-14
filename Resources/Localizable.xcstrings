@@ -4746,269 +4746,6 @@
         }
       }
     },
-    "%@ doesn’t have permission to use the library’s folder. In the Finder, select the folder, choose File > Get Info, then give yourself Read & Write access in Sharing & Permissions." : {
-      "comment" : "Under the alert that the app can’t open its library, when the app may not read or write its folder. File > Get Info, Read & Write and Sharing & Permissions are the Finder’s own words: write them as the Finder in your language does. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ليس لدى %@ إذن باستخدام مجلد المكتبة. في Finder، حدد المجلد، واختر ملف > إحضار المعلومات، ثم امنح نفسك صلاحية القراءة والكتابة في المشاركة والأذونات."
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "L’app %@ no té permís per fer servir la carpeta de la biblioteca. Al Finder, selecciona la carpeta, tria Arxiu > Obtenir informació i dona’t accés de lectura i escriptura a “Compartir i permisos”."
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Aplikace %@ nemá oprávnění používat složku knihovny. Ve Finderu vyberte složku, zvolte Soubor > Informace a v části Sdílení a oprávnění si nastavte přístup Čtení a zápis."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ har ikke tilladelse til at bruge bibliotekets mappe. Vælg mappen i Finder, vælg Arkiv > Vis info, og giv dig selv adgangen Læse og skrive under Deling og tilladelser."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ hat keine Berechtigung, den Ordner der Mediathek zu verwenden. Wähle den Ordner im Finder aus, wähle „Ablage“ > „Informationen“ und gib dir unter „Teilen & Zugriffsrechte“ den Zugriff „Lesen & Schreiben“."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Το %@ δεν έχει άδεια χρήσης του φακέλου της βιβλιοθήκης. Στο Finder, επιλέξτε τον φάκελο, επιλέξτε «Αρχείο» > «Λήψη πληροφοριών» και μετά δώστε στον εαυτό σας πρόσβαση «Ανάγνωση και εγγραφή» στο «Κοινή χρήση και άδειες»."
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ doesn’t have permission to use the library’s folder. In the Finder, select the folder, choose File > Get Info, then give yourself Read & Write access in Sharing & Permissions."
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ doesn’t have permission to use the library’s folder. In the Finder, select the folder, choose File > Get Info, then give yourself Read & Write access in Sharing & Permissions."
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ doesn’t have permission to use the library’s folder. In the Finder, select the folder, choose File > Get Info, then give yourself Read & Write access in Sharing & Permissions."
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ doesn’t have permission to use the library’s folder. In the Finder, select the folder, choose File > Get Info, then give yourself Read & Write access in Sharing & Permissions."
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ doesn’t have permission to use the library’s folder. In the Finder, select the folder, choose File > Get Info, then give yourself Read & Write access in Sharing & Permissions."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ no tiene permiso para usar la carpeta de la biblioteca. En el Finder, selecciona la carpeta, elige Archivo > Obtener información y date acceso de lectura y escritura en “Compartir y permisos”."
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ no tiene permiso para usar la carpeta de la biblioteca. En el Finder, selecciona la carpeta, elige Archivo > Obtener información y date acceso de lectura y escritura en “Compartir y permisos”."
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ no tiene permiso para usar la carpeta de la biblioteca. En el Finder, selecciona la carpeta, elige Archivo > Obtener información y date acceso de lectura y escritura en “Compartir y permisos”."
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Sovelluksella %@ ei ole lupaa käyttää kirjaston kansiota. Valitse kansio Finderissa, valitse Arkisto > Näytä tiedot ja anna itsellesi Luku ja kirjoitus ‑oikeus kohdassa Jako ja oikeudet."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ n’a pas l’autorisation d’utiliser le dossier de la bibliothèque. Dans le Finder, sélectionnez le dossier, choisissez Fichier > Lire les informations, puis accordez‑vous l’accès Lecture et écriture dans Partage et permissions."
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "L’app %@ n’a pas l’autorisation d’utiliser le dossier de la bibliothèque. Dans le Finder, sélectionnez le dossier, choisissez Fichier > Lire les informations, puis accordez‑vous l’accès Lecture et écriture dans Partage et permissions."
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ל״%@״ אין הרשאה להשתמש בתיקיית הספרייה. ב‑Finder, יש לבחור את התיקייה, לבחור ״קובץ״ > ״הצג מידע״ ולהעניק לעצמך גישת ״קריאה וכתיבה״ ב״שיתוף והרשאות״."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ के पास लाइब्रेरी का फ़ोल्डर इस्तेमाल करने की अनुमति नहीं है। Finder में फ़ोल्डर चुनें, फ़ाइल > जानकारी पाएँ चुनें, फिर शेयरिंग और अनुमतियाँ में ख़ुद को पढ़ें और लिखें ऐक्सेस दें।"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ nema dopuštenje za korištenje mape medijateke. U Finderu odaberite mapu, odaberite Datoteka > Prikaži info, a zatim si u odjeljku Dijeljenje i dopuštenja dodijelite pristup Čitanje i pisanje."
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "A(z) %@ app nem jogosult a könyvtár mappájának használatára. A Finderben jelölje ki a mappát, válassza a Fájl > Infók megjelenítése lehetőséget, majd a Megosztás és engedélyek részben adjon magának Írás és olvasás jogot."
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ tidak memiliki izin untuk menggunakan folder perpustakaan. Di Finder, pilih folder, pilih File > Dapatkan Info, lalu berikan diri Anda akses Baca & Tulis di Berbagi & Izin."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ non ha l’autorizzazione per usare la cartella della libreria. Nel Finder, seleziona la cartella, scegli Archivio > Ottieni informazioni, quindi assegnati l’accesso Lettura e scrittura in “Condivisione e permessi”."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "“%@”にはライブラリのフォルダを使用する権限がありません。Finderでフォルダを選択し、“ファイル”>“情報を見る”を選択してから、“共有とアクセス権”で自分に“読み/書き”のアクセス権を与えてください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@은 보관함 폴더를 사용할 권한이 없습니다. Finder에서 폴더를 선택하고 파일 > 정보 가져오기를 선택한 다음, 공유 및 권한에서 자신에게 읽기 및 쓰기 접근 권한을 부여하십시오."
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ tidak mempunyai keizinan untuk menggunakan folder pustaka. Dalam Finder, pilih folder, pilih Fail > Dapatkan Maklumat, kemudian berikan diri anda akses Baca & Tulis dalam Perkongsian & Keizinan."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ har ikke tillatelse til å bruke bibliotekets mappe. Marker mappen i Finder, velg Arkiv > Vis info, og gi deg selv tilgangen Lese og skrive under Deling og tillatelser."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ heeft geen toestemming om de map van de bibliotheek te gebruiken. Selecteer de map in de Finder, kies ‘Archief’ > ‘Toon info’ en geef jezelf onder ‘Delen en toegangsrechten’ de toegang ‘Lees en schrijf’."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Aplikacja %@ nie ma uprawnień do korzystania z folderu biblioteki. W Finderze zaznacz folder, wybierz Plik > Pokaż informacje, a następnie w sekcji Udostępnianie i uprawnienia nadaj sobie dostęp Odczyt i zapis."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "O %@ não tem permissão para usar a pasta da biblioteca. No Finder, selecione a pasta, escolha Arquivo > Obter Informações e conceda a si mesmo acesso de Leitura e Gravação em Compartilhamento e Permissões."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "O %@ não tem permissão para usar a pasta da biblioteca. No Finder, selecione a pasta, escolha Ficheiro > Obter informações e, depois, atribua a si próprio acesso de Leitura e escrita em Partilha e permissões."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ nu are permisiunea de a folosi dosarul bibliotecii. În Finder, selectați dosarul, alegeți Fișier > Obține informații, apoi acordați‑vă accesul Citire și scriere în Partajare și permisiuni."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "У %@ нет разрешения на использование папки медиатеки. В Finder выберите папку, выберите «Файл» > «Свойства», затем в разделе «Общий доступ и права доступа» предоставьте себе доступ «Чтение и запись»."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ nemá povolenie používať priečinok knižnice. Vo Finderi vyberte priečinok, zvoľte Súbor > Informácie a potom si v časti Zdieľanie a povolenia nastavte prístup Čítanie a zápis."
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ nima dovoljenja za uporabo mape knjižnice. V Finderju izberite mapo, izberite Datoteka > Pridobi informacije in si nato v razdelku Skupna raba in dovoljenja dodelite dostop Branje in pisanje."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ har inte behörighet att använda bibliotekets mapp. Markera mappen i Finder, välj Arkiv > Visa info och ge dig själv åtkomsten Läsa och skriva under Delning och behörigheter."
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ ไม่มีสิทธิ์ใช้โฟลเดอร์ของคลัง ใน Finder ให้เลือกโฟลเดอร์ เลือก ไฟล์ > ขอข้อมูล แล้วให้สิทธิ์การเข้าถึงแบบอ่านและเขียนแก่ตัวคุณเองในการแชร์และการอนุญาต"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ uygulamasının arşivin klasörünü kullanma izni yok. Finder’da klasörü seçin, Dosya > Bilgi Al’ı seçin, sonra Paylaşma ve İzinler’de kendinize Okuma ve Yazma erişimi verin."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Програма «%@» не має дозволу використовувати папку бібліотеки. У Finder виберіть папку, виберіть «Файл» > «Отримати інформацію», а потім надайте собі доступ «Читання і запис» у розділі «Спільний доступ і дозволи»."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "%@ không có quyền sử dụng thư mục của thư viện. Trong Finder, hãy chọn thư mục, chọn Tệp > Lấy thông tin, sau đó cấp cho bạn quyền truy cập Đọc & ghi trong Chia sẻ & quyền."
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "「%@」沒有使用資料庫檔案夾的權限。請在 Finder 中選取該檔案夾，選擇「檔案」>「取得資訊」，然後在「共享與權限」中為自己設定「讀取和寫入」權限。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "“%@”没有使用资料库文件夹的权限。请在“访达”中选择该文件夹，选取“文件”>“显示简介”，然后在“共享与权限”中为自己设定“读与写”权限。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "「%@」沒有使用資料庫檔案夾的權限。請在 Finder 中選取該檔案夾，選擇「檔案」>「取得資訊」，然後在「共享與權限」中為自己設定「讀取和寫入」權限。"
-          }
-        }
-      }
-    },
     "%@ doesn’t suggest recording audio when these apps use the microphone." : {
       "comment" : "In Settings, Audio, Don’t Suggest Recording For: the description over the list of apps for which the app does not suggest recording audio. The placeholder is the app’s name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
       "localizations" : {
@@ -132758,18 +132495,18 @@
       }
     },
     "Show in Finder" : {
-      "comment" : "A button that shows the library's folder in the Finder.",
+      "comment" : "A button that shows an item in the Finder, such as the library's folder.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "إظهار في Finder"
+            "value" : "إظهار في فايندر"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Mostrar al Finder"
+            "value" : "Mostra al Finder"
           }
         },
         "cs" : {
@@ -132865,7 +132602,7 @@
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "הצג ב‑Finder"
+            "value" : "הצגה ב-Finder"
           }
         },
         "hi" : {
@@ -132889,7 +132626,7 @@
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tampilkan di Finder"
+            "value" : "Tampilkan pada Finder"
           }
         },
         "it" : {
@@ -132949,7 +132686,7 @@
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Afișează în Finder"
+            "value" : "Afișați în Finder"
           }
         },
         "ru" : {
@@ -132967,7 +132704,7 @@
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Prikaži v Finderju"
+            "value" : "Prikaži v aplikaciji Finder"
           }
         },
         "sv" : {
@@ -133000,22 +132737,22 @@
             "value" : "Hiển thị trong Finder"
           }
         },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "在 Finder 中顯示"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "在“访达”中显示"
+            "value" : "在访达中显示"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "在 Finder 中顯示"
+            "value" : "顯示於Finder"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在Finder顯示"
           }
         }
       }
@@ -137812,269 +137549,6 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "顯示全部"
-          }
-        }
-      }
-    },
-    "Show in Dock" : {
-      "comment" : "In Settings, General: a switch that shows the app’s icon in the Dock.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "إظهار في شريط الأيقونات"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Mostra al Dock"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zobrazovat v Docku"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Vis i Dock"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Im Dock anzeigen"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Εμφάνιση στο Dock"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Show in Dock"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Show in Dock"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Show in Dock"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Show in Dock"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Show in Dock"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Mostrar en el Dock"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Mostrar en el Dock"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Mostrar en el Dock"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Näytä Dockissa"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Afficher dans le Dock"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Afficher dans le Dock"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "הצגה ב-Dock"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Dock में दिखाएँ"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Prikaži u Docku"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Megjelenítés a Dockban"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tampilkan di Dock"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Mostra nel Dock"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Dockに表示"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Dock에 표시"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tunjukkan dalam Dock"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Vis i Dock"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Toon in Dock"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Pokazuj w Docku"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Mostrar no Dock"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Mostrar na Dock"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Afișare în Dock"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Показывать в Dock"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zobrazovať v Docku"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Prikaži v vrstici Dock"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Visa i Dock"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "แสดงใน Dock"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Dock’ta Göster"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Показувати в Dock"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Hiển thị trong Dock"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "在程序坞中显示"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "在Dock中顯示"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "在Dock中顯示"
           }
         }
       }
@@ -189431,6 +188905,795 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "減少打擾"
+          }
+        }
+      }
+    },
+    "Dock" : {
+      "comment" : "The name of the Dock, as the Finder shows it.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "شريط الأيقونات"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "‏Dock"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "程序坞"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Dock"
+          }
+        }
+      }
+    },
+    "Show in %@" : {
+      "comment" : "In Settings, General: a switch that shows the app’s icon in the Dock. The placeholder is the Dock’s name as the Finder shows it; where your language would change the name’s form in this sentence, word the sentence so that the name stands alone.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "إظهار في %@"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mostra al %@"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zobrazovat v panelu %@"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vis i %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Im %@ anzeigen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Εμφάνιση στο %@"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Show in %@"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Show in %@"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Show in %@"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Show in %@"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Show in %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mostrar en el %@"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mostrar en el %@"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mostrar en el %@"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Näytä %@-palkissa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Afficher dans le %@"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Afficher dans le %@"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "הצגה ב-%@"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ में दिखाएँ"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Prikaži u traci %@"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Megjelenítés ebben: %@"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tampilkan di %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mostra nel %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@に表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@에 표시"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tunjukkan dalam %@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vis i %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Toon in %@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pokazuj na pasku %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mostrar no %@"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Mostrar na %@"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Afișare în %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Показывать в %@"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zobrazovať na paneli %@"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Prikaži v vrstici %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Visa i %@"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "แสดงใน %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Şurada Göster: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Показувати в %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Hiển thị trong %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在%@中显示"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在%@中顯示"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "在%@中顯示"
+          }
+        }
+      }
+    },
+    "%@ doesn’t have permission to use the library’s folder." : {
+      "comment" : "Under the alert that the app can’t open its library, when the app may not read or write its folder. The Finder’s own advice on changing permissions follows it. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ليس لدى %@ إذن باستخدام مجلد المكتبة."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’app %@ no té permís per fer servir la carpeta de la biblioteca."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aplikace %@ nemá oprávnění používat složku knihovny."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ har ikke tilladelse til at bruge bibliotekets mappe."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ hat keine Berechtigung, den Ordner der Mediathek zu verwenden."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Το %@ δεν έχει άδεια χρήσης του φακέλου της βιβλιοθήκης."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t have permission to use the library’s folder."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t have permission to use the library’s folder."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t have permission to use the library’s folder."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t have permission to use the library’s folder."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ doesn’t have permission to use the library’s folder."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ no tiene permiso para usar la carpeta de la biblioteca."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ no tiene permiso para usar la carpeta de la biblioteca."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ no tiene permiso para usar la carpeta de la biblioteca."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sovelluksella %@ ei ole lupaa käyttää kirjaston kansiota."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ n’a pas l’autorisation d’utiliser le dossier de la bibliothèque."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "L’app %@ n’a pas l’autorisation d’utiliser le dossier de la bibliothèque."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ל״%@״ אין הרשאה להשתמש בתיקיית הספרייה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ के पास लाइब्रेरी का फ़ोल्डर इस्तेमाल करने की अनुमति नहीं है।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ nema dopuštenje za korištenje mape medijateke."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A(z) %@ app nem jogosult a könyvtár mappájának használatára."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ tidak memiliki izin untuk menggunakan folder perpustakaan."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ non ha l’autorizzazione per usare la cartella della libreria."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%@”にはライブラリのフォルダを使用する権限がありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@은 보관함 폴더를 사용할 권한이 없습니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ tidak mempunyai keizinan untuk menggunakan folder pustaka."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ har ikke tillatelse til å bruke bibliotekets mappe."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ heeft geen toestemming om de map van de bibliotheek te gebruiken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Aplikacja %@ nie ma uprawnień do korzystania z folderu biblioteki."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O %@ não tem permissão para usar a pasta da biblioteca."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "O %@ não tem permissão para usar a pasta da biblioteca."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ nu are permisiunea de a folosi dosarul bibliotecii."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "У %@ нет разрешения на использование папки медиатеки."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ nemá povolenie používať priečinok knižnice."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ nima dovoljenja za uporabo mape knjižnice."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ har inte behörighet att använda bibliotekets mapp."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ ไม่มีสิทธิ์ใช้โฟลเดอร์ของคลัง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ uygulamasının arşivin klasörünü kullanma izni yok."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Програма «%@» не має дозволу використовувати папку бібліотеки."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ không có quyền sử dụng thư mục của thư viện."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%@”没有使用资料库文件夹的权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "「%@」沒有使用資料庫檔案夾的權限。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "「%@」沒有使用資料庫檔案夾的權限。"
           }
         }
       }

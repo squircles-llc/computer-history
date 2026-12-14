@@ -285,7 +285,7 @@ struct LocalizationTests {
     /// The words the system keeps in English in a language, such as a key's name on a
     /// Simplified Chinese keyboard.
     private static let keptInEnglish: [String: Set<String>] = [
-        "de": ["Fitness"],
+        "de": ["Fitness", "Dock"],
         "zh-Hans": ["Control", "Option"],
     ]
 

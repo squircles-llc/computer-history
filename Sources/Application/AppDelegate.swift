@@ -95,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             // Nothing is recorded: without the library there is nowhere to keep it.
             logger.fault("Could not open the library: \(error)")
-            let alert = LibraryOpenAlert(error)
+            let alert = LibraryOpenAlert(error, folder: LibraryLocation.standard.directory)
             if foreground.runModal(alert.make()) == .alertSecondButtonReturn {
                 switch alert.remedy {
                 case .storage: NSWorkspace.shared.open(SystemSettingsNames.storageURL)
@@ -382,7 +382,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ]
             guard words.count == 2, let error = errors[words[1]] else { return "library <full|damaged|notPermitted|other>" }
             // Return the command's result before the modal loop waits for the next command.
-            stage?.later { [foreground] in _ = foreground.runModal(LibraryOpenAlert(error).make()) }
+            stage?.later { [foreground] in _ = foreground.runModal(LibraryOpenAlert(error, folder: LibraryLocation.standard.directory).make()) }
         case "pictureCleanup" where words.count == 1:
             guard let window = settingsWindowController.window, window.isVisible else { return "pictureCleanup, with Settings open" }
             let deletion = RecordingsDeletion(

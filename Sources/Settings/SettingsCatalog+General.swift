@@ -55,7 +55,7 @@ extension SettingsCatalog {
                     }
                 ),
                 SettingsPage.Row(
-                    "general.dock", s(.init("Show in Dock", comment: "In Settings, General: a switch that shows the app’s icon in the Dock.")), keywords: k(.init("icon, app switcher, menu bar", comment: "Search words for the switch Show in Dock in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
+                    "general.dock", s(.init("Show in \(s(.dock))", comment: "In Settings, General: a switch that shows the app’s icon in the Dock. The placeholder is the Dock’s name as the Finder shows it; where your language would change the name’s form in this sentence, word the sentence so that the name stands alone.")), keywords: k(.init("icon, app switcher, menu bar", comment: "Search words for the switch Show in Dock in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
                     control: .toggle(isOn: { preferences.showsInDock }) { isOn, _ in preferences.showsInDock = isOn }
                 ),
             ])),
