@@ -24,6 +24,10 @@ nonisolated final class AgentExclusions: Sendable {
 
     var current: Set<String> { state.withLock { $0.bundleIDs } }
 
+    /// The excluded apps as records name them: in any letter case, and under the
+    /// identifiers the system says are the same app.
+    var apps: ExcludedApps { ExcludedApps(current) }
+
     /// Comparing the sets alone would miss an exclusion added and removed during a read.
     var revision: Int { state.withLock { $0.revision } }
 
@@ -284,10 +288,10 @@ nonisolated struct AgentTools: Sendable {
 
     func search(_ arguments: [String: JSONValue]) async throws -> JSONValue {
         let text = arguments["query"]?.string ?? ""
-        let excluded = exclusions.current
-        var query = SearchQuery(text: text, isLimitedToMarked: arguments["markers"]?.bool ?? false, excluded: ExcludedApps(excluded))
+        let excluded = exclusions.apps
+        var query = SearchQuery(text: text, isLimitedToMarked: arguments["markers"]?.bool ?? false, excluded: excluded)
         if let apps = arguments["apps"]?.array, !apps.isEmpty {
-            query.bundleIDs = try await bundleIDs(of: apps.compactMap(\.string)).subtracting(excluded)
+            query.bundleIDs = try await bundleIDs(of: apps.compactMap(\.string)).filter { !excluded.isExcluded($0) }
             guard !query.bundleIDs.isEmpty else { return ["results": []] }
         }
         if let sites = arguments["sites"]?.array, !sites.isEmpty {
@@ -305,7 +309,6 @@ nonisolated struct AgentTools: Sendable {
         let pictures: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [PictureMatch])? = pictureSearch.map { search in
             { @concurrent @Sendable limit, scope in try await search.matches(for: text, in: scope, limit: limit) }
         }
-        let excludedApps = query.excluded.identifiers
         var found = try await library.search(query, limit: limit * 2, related: related, pictures: pictures)
         var isJudged = false
         if !query.terms.isEmpty, !query.isLimitedToMarked, let ranked = try await reranker?.rerank(found, query: text, in: library) {
@@ -314,9 +317,9 @@ nonisolated struct AgentTools: Sendable {
         }
         var kept: [SearchResult] = []
         for result in found where kept.count < limit {
-            if let app = ExcludedApps.reportedIdentifier(result.interaction?.value.bundleID), query.excluded.isExcluded(app) { continue }
+            if excluded.isExcluded(result.interaction?.value.bundleID) { continue }
             if let frame = result.frame {
-                guard !excludedApps.contains(frame.bundleID.lowercased()), try await !showsExcludedApp(at: frame.date, excluded) else { continue }
+                guard !excluded.isExcluded(frame.bundleID), try await !showsExcludedApp(at: frame.date, excluded) else { continue }
             }
             kept.append(result)
         }
@@ -391,7 +394,7 @@ nonisolated struct AgentTools: Sendable {
 
     /// The people, without the handles known only from apps the user excluded.
     private func shownPeople() async throws -> [Person] {
-        let excluded = Set(exclusions.current.map { $0.lowercased() })
+        let excluded = exclusions.apps.identifiers
         let people = try await people.people()
         guard !excluded.isEmpty else { return people }
         let apps = try await library.personHandleApps()
@@ -434,12 +437,10 @@ nonisolated struct AgentTools: Sendable {
         }
         let include = Set(arguments["include"]?.array?.compactMap(\.string) ?? ["windows", "notRecorded"])
         let limit = Self.integer(arguments["limit"], default: 500, in: 1...2000)
-        let excluded = exclusions.current
+        let excluded = exclusions.apps
         var items: [(date: Date, item: JSONValue)] = []
         let devices = try await deviceRecords()
-        let hidden = try await excludedStretches(from: period.start, to: period.end, excluded)
         for span in try await library.spans(from: period.start, to: period.end) where !Self.names(excluded, span.identifier, span.value) {
-            guard !Self.isOfNoApp(span.identifier, span.value) || !hidden.contains(where: { $0.contains(span.startDate) }) else { continue }
             let isWindow = span.kind == SpanRecord.windowKind
             let window = isWindow ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
             let wanted = switch span.kind {
@@ -453,7 +454,6 @@ nonisolated struct AgentTools: Sendable {
         }
         if include.contains("events") {
             for event in try await library.events(from: period.start, to: period.end) where !Self.names(excluded, event.identifier, event.value) {
-                guard !Self.isOfNoApp(event.identifier, event.value) || !hidden.contains(where: { $0.contains(event.date) }) else { continue }
                 items.append((event.date, Self.describe(event, devices: devices)))
             }
         }
@@ -472,7 +472,7 @@ nonisolated struct AgentTools: Sendable {
 
     func moment(_ arguments: [String: JSONValue]) async throws -> JSONValue {
         let link = try Self.link(arguments["link"], scheme: scheme)
-        let excluded = exclusions.current
+        let excluded = exclusions.apps
         let devices = try await deviceRecords()
         var answer: [String: JSONValue] = [:]
         var passageDate: Date?
@@ -487,14 +487,14 @@ nonisolated struct AgentTools: Sendable {
             let window = span.kind == SpanRecord.windowKind ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
             answer["span"] = try await describe(span, window: window, devices: devices)
         case .passage(let hash):
-            guard let passage = try await library.passage(hash: hash, excluding: ExcludedApps(excluded)), let last = passage.lastDate else { throw Refusal("Nothing in the library has this link any more.") }
+            guard let passage = try await library.passage(hash: hash, excluding: excluded), let last = passage.lastDate else { throw Refusal("Nothing in the library has this link any more.") }
             passageDate = last
             answer["passage"] = [
                 "link": self.link(link), "text": Self.cut(passage.text, to: Self.textBudget),
                 "first": JSONValue(passage.firstDate.map(Self.format)), "last": JSONValue(passage.lastDate.map(Self.format)),
             ]
         case .app(let bundleID):
-            guard !excluded.contains(bundleID) else { throw Refusal("Nothing in the library has this link any more.") }
+            guard !excluded.isExcluded(bundleID) else { throw Refusal("Nothing in the library has this link any more.") }
         case .site, .page, .file:
             break
         }
@@ -506,8 +506,8 @@ nonisolated struct AgentTools: Sendable {
             date = linked
         }
         let moment = try await library.moment(at: date)
-        let showsExcluded = moment.windows.contains { excluded.contains($0.value.bundleID) }
-            || moment.frame.map { excluded.contains($0.reference.bundleID) } == true
+        let showsExcluded = moment.windows.contains { excluded.isExcluded($0.value.bundleID) }
+            || moment.frame.map { excluded.isExcluded($0.reference.bundleID) } == true
         // What a link to anything but a time leads to could be of the excluded app.
         if showsExcluded, link.kind != "moment" { throw Refusal("Nothing in the library has this link any more.") }
         // A link to anything but a time leads to a frame's time, which the frame's own link keeps.
@@ -536,7 +536,7 @@ nonisolated struct AgentTools: Sendable {
         } else {
             answer["screen"] = "No screen was recorded at or near this moment."
         }
-        answer["windows"] = .array(try await moment.windows.filter { !excluded.contains($0.value.bundleID) }.asyncMap {
+        answer["windows"] = .array(try await moment.windows.filter { !excluded.isExcluded($0.value.bundleID) }.asyncMap {
             try await describe($0.span, window: $0.value, devices: devices)
         })
         if let windowText = moment.windowText, !Self.names(excluded, windowText.span.identifier, windowText.span.value) {
@@ -544,11 +544,10 @@ nonisolated struct AgentTools: Sendable {
             if windowText.isTruncated { text["readUntil"] = "The app's text was read up to a limit; there was more." }
             answer["windowText"] = .object(text)
         }
-        // While an excluded app was on screen, what names no app (typed text, keys, what was
-        // selected or copied, what was said) may be of it, and is left out.
+        // Only what names an excluded app is left out. What names no app (a key, typed
+        // text, what was selected or copied) is shown, also while an excluded app was on screen.
         let others = moment.spans.filter {
             $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind && !Self.names(excluded, $0.identifier, $0.value)
-                && !(showsExcluded && Self.isOfNoApp($0.identifier, $0.value))
         }
         answer["states"] = .array(try await others.asyncMap { try await describe($0, window: nil, devices: devices) })
         // What an excluded app played is its own, whatever is on screen.
@@ -558,18 +557,30 @@ nonisolated struct AgentTools: Sendable {
             item["text"] = Self.text(of: speech.text)
             return .object(item)
         })
-        answer["events"] = .array(moment.events.filter { !Self.names(excluded, $0.identifier, $0.value) && !(showsExcluded && Self.isOfNoApp($0.identifier, $0.value)) }.map { Self.describe($0, devices: devices) })
+        answer["events"] = .array(moment.events.filter { !Self.names(excluded, $0.identifier, $0.value) }.map { Self.describe($0, devices: devices) })
         answer["markers"] = .array(moment.markers.map { .string(Self.format($0)) })
         return .object(answer)
     }
 
     func momentImage(_ arguments: [String: JSONValue]) async throws -> [String: JSONValue] {
         let link = try Self.link(arguments["link"], scheme: scheme)
-        let excluded = exclusions.current
+        let excluded = exclusions.apps
+        // What the link names comes first, as in `moment`: a span of an excluded app can
+        // lie at a time when the screen showed another app.
+        switch link {
+        case .span(let uuid):
+            guard let span = try await library.span(uuid: uuid), !Self.names(excluded, span.identifier, span.value) else {
+                throw Refusal("Nothing in the library has this link any more.")
+            }
+        case .app(let bundleID):
+            guard !excluded.isExcluded(bundleID) else { throw Refusal("Nothing in the library has this link any more.") }
+        case .moment, .passage, .site, .page, .file:
+            break
+        }
         guard let date = try await library.date(of: link), let frame = try await library.frame(at: date) else {
             throw Refusal("No screen was recorded at or near this moment.")
         }
-        guard !excluded.contains(frame.bundleID), try await !showsExcludedApp(at: frame.date, excluded) else {
+        guard !excluded.isExcluded(frame.bundleID), try await !showsExcludedApp(at: frame.date, excluded) else {
             throw Refusal("The screen at this moment showed an app the user excluded from recording.")
         }
         // The checks above are of this frame alone, so no other picture of its movie may stand in for it.
@@ -593,9 +604,9 @@ nonisolated struct AgentTools: Sendable {
     // MARK: apps
 
     func apps() async throws -> JSONValue {
-        let excluded = exclusions.current
+        let excluded = exclusions.apps
         var apps: [JSONValue] = []
-        for app in try await library.applications() where !app.bundleID.isEmpty && !excluded.contains(app.bundleID) {
+        for app in try await library.applications() where !app.bundleID.isEmpty && !excluded.isExcluded(app.bundleID) {
             let last = try await library.date(of: .app(bundleID: app.bundleID))
             apps.append([
                 "app": .string(app.name ?? app.bundleID), "bundleID": .string(app.bundleID), "link": link(.app(bundleID: app.bundleID)),
@@ -626,7 +637,7 @@ nonisolated struct AgentTools: Sendable {
     // MARK: devices
 
     func devices() async throws -> JSONValue {
-        let excluded = exclusions.current
+        let excluded = exclusions.apps
         let reported = Dictionary(uniqueKeysWithValues: try await library.reportedDevices().map { ($0.device.id, $0) })
         return ["devices": .array(try await library.devices().map { device in
             var item = Self.describe(device).object ?? [:]
@@ -634,7 +645,7 @@ nonisolated struct AgentTools: Sendable {
                 item["first"] = .string(Self.format(reported.interval.start))
                 item["last"] = .string(Self.format(reported.interval.end))
                 item["reportedRecords"] = .number(Double(reported.recordCount))
-                item["apps"] = .array(reported.applications.filter { !excluded.contains($0) }.map { .string($0) })
+                item["apps"] = .array(reported.applications.filter { !excluded.isExcluded($0) }.map { .string($0) })
             }
             return .object(item)
         })]
@@ -751,31 +762,16 @@ nonisolated struct AgentTools: Sendable {
     // MARK: Privacy
 
     /// Whether a window of an excluded app was on screen at the moment.
-    private func showsExcludedApp(at date: Date, _ excluded: Set<String>) async throws -> Bool {
-        try await library.excludedWindow(from: date, to: date, excluding: Set(excluded.map { $0.lowercased() })) != nil
-    }
-
-    /// The stretches of a period in which a window of an excluded app was in front.
-    private func excludedStretches(from start: Date, to end: Date, _ excluded: Set<String>) async throws -> [Range<Date>] {
-        guard !excluded.isEmpty else { return [] }
-        return try await library.spans(from: start, to: end, kinds: [SpanRecord.windowKind]).compactMap { span in
-            guard Self.names(excluded, span.identifier, span.value),
-                  (try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)))?.isFront == true else { return nil }
-            return span.startDate..<max(span.startDate, span.endDate ?? .distantFuture)
-        }
-    }
-
-    /// Whether a span or an event names no app at all, so that only its time tells whose it is.
-    static func isOfNoApp(_ identifier: String?, _ value: String) -> Bool {
-        identifier == nil && !value.contains("undleID")
+    private func showsExcludedApp(at date: Date, _ excluded: ExcludedApps) async throws -> Bool {
+        try await library.excludedWindow(from: date, to: date, excluding: excluded.identifiers) != nil
     }
 
     /// Whether a span's or an event's identifier or value names an excluded app: as its
     /// `bundleID` or `parentBundleID` (the app a helper plays for), at any depth, or as its
-    /// identifier.
-    static func names(_ excluded: Set<String>, _ identifier: String?, _ value: String) -> Bool {
-        guard !excluded.isEmpty else { return false }
-        func matches(_ app: String) -> Bool { excluded.contains { $0.caseInsensitiveCompare(app) == .orderedSame } }
+    /// identifier. What names no app is of no excluded app.
+    static func names(_ excluded: ExcludedApps, _ identifier: String?, _ value: String) -> Bool {
+        guard excluded != .none else { return false }
+        func matches(_ app: String) -> Bool { excluded.isExcluded(app) }
         if let identifier, matches(identifier) { return true }
         guard value.contains("undleID"), let json = try? JSONDecoder().decode(JSONValue.self, from: Data(value.utf8)) else { return false }
         func holds(_ value: JSONValue) -> Bool {

@@ -829,6 +829,23 @@ struct AgentAccessTests {
         #expect(hidden["windows"] == [])
         let app = await tools.call("moment", arguments: ["link": "test-links://app/secret"])
         #expect(app["isError"] == true)
+        // An excluded app is the same app in any letter case, in every answer.
+        let gone = "Nothing in the library has this link any more."
+        for tool in ["moment", "moment_image"] {
+            #expect(await tools.call(tool, arguments: ["link": "test-links://app/Secret"])["content"]?.array?.first?["text"]?.string == gone)
+        }
+        // A span of the excluded app at a time when the screen showed the editor: its
+        // link leads to no moment and to no picture.
+        let device = try await library.deviceID(identifier: "MAC", model: "Test1,1")
+        try await library.insert(SpanRecord(
+            kind: "nowPlaying", deviceID: device, startDate: start, endDate: start.addingTimeInterval(1), resolution: 0, identifier: nil,
+            value: #"{"bundleID":"SECRET","title":"Song"}"#, source: "test"
+        ))
+        let song = try #require(try await library.spans(from: start, to: start.addingTimeInterval(1)).first { $0.kind == "nowPlaying" })
+        let songLink = JSONValue.string("test-links://span/\(song.uuid.uuidString.lowercased())")
+        for tool in ["moment", "moment_image"] {
+            #expect(await tools.call(tool, arguments: ["link": songLink])["content"]?.array?.first?["text"]?.string == gone)
+        }
         let image = await tools.call("moment_image", arguments: ["link": .string(LibraryLink.format(start.addingTimeInterval(600)))])
         #expect(image["isError"] == true)
 
@@ -837,9 +854,9 @@ struct AgentAccessTests {
         ]))
         #expect(timeline["items"]?.array?.compactMap { $0["bundleID"]?.string } == ["editor"])
 
-        // What names no app, as typed text, is left out while an excluded app was in front,
-        // in the timeline and in the moment, and kept otherwise.
-        let device = try await library.deviceID(identifier: "MAC", model: "Test1,1")
+        // What names no app, as typed text, is shown, also while an excluded app was in
+        // front, in the timeline and in the moment: only what names an excluded app is
+        // left out, in any letter case.
         for minutes in [0.0, 10] {
             try await library.insert(EventRecord(
                 kind: InputEventRecorder.typedTextKind, deviceID: device, date: start.addingTimeInterval(minutes * 60), identifier: nil,
@@ -850,21 +867,27 @@ struct AgentAccessTests {
             "from": .string(LibraryLink.format(start.addingTimeInterval(-60))), "to": .string(LibraryLink.format(start.addingTimeInterval(3600))),
             "include": ["events"],
         ]))
-        #expect(typed["items"]?.array?.count == 1)
+        #expect(typed["items"]?.array?.compactMap { $0["value"]?["text"]?.string } == ["typed at 0", "typed at 10"])
         let end = start.addingTimeInterval(601)
         try await library.insert(EventRecord(
             kind: InputEventRecorder.typedTextKind, deviceID: device, date: end, identifier: nil,
             value: #"{"text":"after"}"#, source: "test"
         ))
+        try await library.insert(EventRecord(
+            kind: InputEventRecorder.typedTextKind, deviceID: device, date: end, identifier: nil,
+            value: #"{"bundleID":"Secret","text":"of the excluded app"}"#, source: "test"
+        ))
         let ending = try answer(await tools.call("timeline", arguments: [
             "from": .string(LibraryLink.format(start)), "to": .string(LibraryLink.format(end.addingTimeInterval(1))),
             "include": ["events"],
         ]))
-        #expect(ending["items"]?.array?.count == 2)
-        let typedHidden = try answer(await tools.call("moment", arguments: ["link": .string(LibraryLink.format(start.addingTimeInterval(600)))]))
-        #expect(typedHidden["events"] == [] && typedHidden["speech"] == [])
+        #expect(ending["items"]?.array?.compactMap { $0["value"]?["text"]?.string } == ["typed at 0", "typed at 10", "after"])
+        let typedShown = try answer(await tools.call("moment", arguments: ["link": .string(LibraryLink.format(start.addingTimeInterval(600)))]))
+        #expect(typedShown["events"]?.array?.compactMap { $0["value"]?["text"]?.string } == ["typed at 10", "after"])
+        #expect(typedShown["speech"] == [])
         // A helper that plays for an excluded app is the app's.
-        #expect(AgentTools.names(["secret"], nil, #"{"bundleID":"helper","parentBundleID":"secret"}"#))
+        #expect(AgentTools.names(ExcludedApps(["secret"]), nil, #"{"bundleID":"helper","parentBundleID":"secret"}"#))
+        #expect(!AgentTools.names(ExcludedApps(["secret"]), nil, #"{"text":"typed"}"#))
 
         let apps = try answer(await tools.call("apps", arguments: [:]))
         #expect(apps["apps"]?.array?.compactMap { $0["bundleID"]?.string } == ["editor"])
