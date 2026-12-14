@@ -1,5 +1,5 @@
 /// What was under the pointer at a click, as far as the app there tells.
-nonisolated struct InputElement: Encodable, Sendable {
+nonisolated struct InputElement: Encodable, Equatable, Sendable {
     var role: String?
     var subrole: String?
     var title: String?

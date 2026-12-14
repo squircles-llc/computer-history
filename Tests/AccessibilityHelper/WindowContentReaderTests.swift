@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-@testable import App
 
 /// Reading a window's content from a tree of elements: the walk, the one question to a
 /// web page, and what ends a read early.
@@ -203,5 +202,81 @@ import Testing
         #expect(content.isTruncated)
         // A million characters are 200 of these elements; the read ends at the batch that passes them.
         #expect(content.elementCount == 1 + WindowContentReader.batchSize)
+    }
+
+    /// What one element says is cut where the text of the window reaches its limit: one
+    /// very long value does not make the read longer than a read may be, and what was
+    /// read before it is kept.
+    @Test func oneLongElementIsCutAtTheLimitOfTheWindow() {
+        let tree = Tree()
+        let long = String(repeating: "a", count: WindowContent.maximumCharacterCount + 100_000)
+        tree.nodes = [
+            0: .init(role: "AXWindow", title: "Window", children: [1, 2]),
+            1: .init(role: "AXTextArea", value: long),
+            2: .init(role: "AXStaticText", value: "After"),
+        ]
+        let content = WindowContentReader.read(from: 0, in: tree)
+        #expect(content.isTruncated)
+        #expect(content.lines.count == 2 && content.lines.first == "Window: Window")
+        #expect(content.lines.reduce(0) { $0 + $1.count } == WindowContent.maximumCharacterCount)
+        // The answer says that its last line is not whole, so that the start of a secret
+        // at its end is not taken for text.
+        #expect(content.isLastLineCut)
+    }
+
+    /// Every line but one that was cut is whole, and a read that ends between two lines
+    /// says that no line was cut.
+    @Test func aLineThatDoesNotFitAtAllIsLeftOut() {
+        let tree = Tree()
+        // As many characters as the first line may have after its role.
+        let head = WindowContentReader.lines(role: "AXTextArea", subrole: nil, title: nil, value: "x", description: nil, depth: 1)[0].count - 1
+        let fills = String(repeating: "a", count: WindowContent.maximumCharacterCount - head)
+        tree.nodes = [
+            0: .init(role: "AXWindow", children: [1, 2]),
+            1: .init(role: "AXTextArea", value: fills + "\nsk-abcdefghijklmnopqrstuvwxyz"),
+            2: .init(role: "AXStaticText", value: "After"),
+        ]
+        let content = WindowContentReader.read(from: 0, in: tree)
+        #expect(content.lines.count == 1 && content.isTruncated && !content.isLastLineCut)
+    }
+
+    /// Characters of many code units each are counted by their units too: the answer fits
+    /// a message whatever the characters are.
+    @Test func theTextOfAWindowFitsAMessageWhateverItsCharacters() throws {
+        let tree = Tree()
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}"
+        let wide = String(repeating: family, count: 900_000)
+        tree.nodes = [
+            0: .init(role: "AXWindow", title: "Window", children: [1, 2]),
+            1: .init(role: "AXTextArea", value: wide),
+            2: .init(role: "AXStaticText", value: "After"),
+        ]
+        let content = WindowContentReader.read(from: 0, in: tree)
+        #expect(content.isTruncated && content.isLastLineCut && content.lines.count == 2)
+        #expect(content.lines.reduce(0) { $0 + $1.utf16.count } <= WindowContent.maximumUnitCount)
+        #expect(content.lines.last?.last == Character(family))
+        let reply = AccessibilityChannel.Reply(number: 1, outcome: .answer(.windowContent(content, tree: nil)))
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        #expect(try encoder.encode(reply).count <= AccessibilityChannel.maximumLength)
+    }
+
+    @Test func anElementBecomesALineWithItsRoleAndText() {
+        #expect(WindowContentReader.lines(role: "AXButton", subrole: nil, title: "Send", value: nil, description: "Send message", depth: 2)
+            == ["  Button: Send | Send message"])
+        #expect(WindowContentReader.lines(role: "AXGroup", subrole: nil, title: "", value: nil, description: nil, depth: 1).isEmpty)
+        // The same words in title and value are said once.
+        #expect(WindowContentReader.lines(role: "AXStaticText", subrole: nil, title: "Inbox", value: "Inbox", description: nil, depth: 0)
+            == ["StaticText: Inbox"])
+    }
+
+    @Test func aLongValueIsOneLinePerLine() {
+        #expect(WindowContentReader.lines(role: "AXTextArea", subrole: nil, title: nil, value: "first\nsecond\n\nthird", description: nil, depth: 1)
+            == [" TextArea: first", "  second", "  third"])
+    }
+
+    @Test func whatAPasswordFieldHoldsIsLeftOut() {
+        #expect(WindowContentReader.lines(role: "AXTextField", subrole: "AXSecureTextField", title: "Password", value: "hunter2", description: nil, depth: 0)
+            == ["TextField: Password"])
     }
 }

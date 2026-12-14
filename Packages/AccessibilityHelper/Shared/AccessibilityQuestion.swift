@@ -1,0 +1,38 @@
+import CoreGraphics
+import Foundation
+
+/// A question about other apps that the Accessibility API answers. The app asks it of its
+/// accessibility process (`AccessibilityReader`), which makes the requests; the app itself
+/// makes none.
+nonisolated enum AccessibilityQuestion: Codable, Sendable, Equatable {
+    /// Whether the accessibility process may use the Accessibility API.
+    case permission
+    /// What is at a point of the screen, in global display coordinates with a top-left origin.
+    /// - Parameter excluded: The processes of the apps that are not recorded. Of an element
+    ///   of one of them nothing is read, and the answer is `excluded`.
+    case element(x: Double, y: Double, excluded: [pid_t] = [])
+    /// The element that has the keyboard, with the text selected in it when
+    /// `readsSelection` is set.
+    /// - Parameter excluded: As for `element`.
+    case focus(readsSelection: Bool, excluded: [pid_t] = [])
+    /// What tells the focused window of a process from its other windows.
+    case focusedWindow(process: pid_t)
+    /// The text of the focused window of a process. With `asksForTree`, the process is
+    /// first asked to build the tree of its content.
+    case windowContent(process: pid_t, asksForTree: Bool)
+    /// The file and the web page that the focused window of a process shows.
+    case windowDocument(process: pid_t)
+    /// The notifications a process shows.
+    case notifications(process: pid_t)
+
+    /// Whether the answer takes the reading of many elements. The accessibility process
+    /// works on few such questions at a time, and on them apart from the others, so that
+    /// a question about the keyboard never waits for the reading of a window.
+    var isLong: Bool {
+        switch self {
+        case .windowContent, .windowDocument: true
+        // The notifications have a short time of their own, and an image waits for them.
+        case .permission, .element, .focus, .focusedWindow, .notifications: false
+        }
+    }
+}

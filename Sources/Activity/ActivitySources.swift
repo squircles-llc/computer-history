@@ -1,4 +1,4 @@
-/// What the activity log reads of the Mac. The app runs with `real`; a
+/// What the activity log reads of the Mac. The app runs with `real(reader:)`; a
 /// test gives its own, so that nothing it makes reads other apps' windows or the user's input.
 struct ActivitySources {
     /// The lock of the screen and the sleep of the displays and of the Mac.
@@ -17,19 +17,19 @@ struct ActivitySources {
     /// Installed variants that share the same exclusion on another platform.
     var counterparts: @Sendable (String) -> [String] = { _ in [] }
 
-    /// The Mac itself.
-    static var real: ActivitySources {
+    /// The Mac itself, with other apps asked through `reader`.
+    static func real(reader: AccessibilityReader) -> ActivitySources {
         ActivitySources(
             session: SessionStateSource(
                 isScreenLocked: { SessionStateSource.isScreenLocked }, areDisplaysAsleep: { SessionStateSource.areDisplaysAsleep }
             ),
-            windows: WindowStateSource(),
+            windows: WindowStateSource(reader: reader),
             others: [
-                WindowContentSource(), SelectionStateSource(), InputIdleSource(),
+                WindowContentSource(reader: reader), SelectionStateSource(reader: reader), InputIdleSource(),
                 AudioStateSource(), CameraStateSource(), SystemStateSource(),
             ],
             nowPlaying: .real,
-            input: InputEventMonitor(), inputContext: .real, counterparts: ExcludedApps.counterparts(of:)
+            input: InputEventMonitor(), inputContext: .real(reader: reader), counterparts: ExcludedApps.counterparts(of:)
         )
     }
 }

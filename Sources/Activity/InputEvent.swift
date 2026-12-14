@@ -18,6 +18,16 @@ nonisolated enum InputEvent: Sendable {
     /// - Parameter files: The files copied, when what was copied is files.
     case clipboard(types: [String], text: String?, files: [URL])
 
+    /// Whether the event is recorded under the app in front when nothing else names its
+    /// app: a press, a copy, and a key that names no process.
+    var belongsToAppInFront: Bool {
+        switch self {
+        case .mouseDown, .clipboard: true
+        case .keyDown(_, _, _, _, _, let process): process == nil
+        case .mouseUp: false
+        }
+    }
+
     /// Shortcuts and clicks remain events when the user turns off typed text.
     var recordingSwitch: RecordingSwitch? {
         switch self {

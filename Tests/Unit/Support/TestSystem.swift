@@ -32,7 +32,7 @@ extension SystemSources {
                 ActivitySources(
                     session: SessionStateSource(isScreenLocked: { false }, areDisplaysAsleep: { false }),
                     windows: NoStates(kinds: [SpanRecord.windowKind]), others: [], nowPlaying: .none, input: NoInput(),
-                    inputContext: InputContext(frontBundleID: { nil }, bundleID: { _ in nil }, isSecureEntry: { false }, element: { _ in nil })
+                    inputContext: InputContext(frontBundleID: { nil }, bundleID: { _ in nil }, isSecureEntry: { .answered(false) }, element: { _, _ in .value(nil) })
                 )
             },
             siteIcons: { SiteIcons(library: $0, networkStates: { AsyncStream { $0.yield(.none) } }) { _, _ in nil } },

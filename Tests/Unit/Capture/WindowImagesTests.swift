@@ -166,9 +166,9 @@ import Testing
         }
     }
 
-    private func banner(_ identifier: UUID?, y: CGFloat) -> NotificationBanners.Banner {
+    private func banner(_ identifier: UUID?, y: CGFloat) -> NotificationBanner {
         let frame = CGRect(x: 1100, y: y, width: 340, height: 70)
-        return NotificationBanners.Banner(identifier: identifier, frame: frame, area: frame)
+        return NotificationBanner(identifier: identifier, frame: frame, area: frame)
     }
 
     /// Only the notifications of apps not excluded are drawn; an excluded app's are named

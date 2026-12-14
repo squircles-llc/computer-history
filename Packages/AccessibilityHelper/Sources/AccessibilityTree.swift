@@ -4,7 +4,7 @@ import Synchronization
 
 /// Another app's accessibility tree. Each question is a message to that app, which pays
 /// for the answer.
-nonisolated struct AccessibilityTree: WindowContentTree, Sendable {
+struct AccessibilityTree: WindowContentTree, Sendable {
     /// An accessibility element. It is a reference to an object in another process, and
     /// messages to it may be sent from any thread.
     struct Element: Hashable, @unchecked Sendable {
@@ -17,14 +17,10 @@ nonisolated struct AccessibilityTree: WindowContentTree, Sendable {
 
     private static let texts = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute]
 
-    init() {
-        AccessibilityMessaging.prepare()
-    }
-
     func focusedWindow(ofProcess pid: pid_t) -> Element? {
         var focused: AnyObject?
         let application = AXUIElementCreateApplication(pid)
-        guard AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &focused) == .success,
+        guard AccessibilityAPI.noted(AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &focused)) == .success,
               let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
         return Element(element: focused as! AXUIElement)
     }

@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import Foundation
+import Synchronization
 import Testing
 @testable import App
 
@@ -19,7 +20,7 @@ import Testing
     }
 
     private func makeLog(
-        frontBundleID: String? = "com.example.editor", isSecureEntry: Bool = false,
+        frontBundleID: String? = "com.example.editor", isSecureEntry: Bool = false, secureEntry: (@Sendable () -> Asked<Bool>)? = nil,
         element: @escaping @Sendable (CGPoint) -> InputElement? = { _ in nil }
     ) async throws -> Log {
         let directory = TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)")
@@ -30,7 +31,7 @@ import Testing
         await recorder.drain()
         let context = InputContext(
             frontBundleID: { frontBundleID }, bundleID: { _ in nil },
-            isSecureEntry: { isSecureEntry }, element: element
+            isSecureEntry: { secureEntry?() ?? .answered(isSecureEntry) }, element: { point, _ in .value(element(point)) }
         )
         let input = InputEventRecorder(log: recorder, context: context, clock: TestClock())
         return Log(library: library, location: location, recorder: recorder, input: input)
@@ -63,7 +64,7 @@ import Testing
         recorder.configure(isPaused: false, excludedBundleIDs: ["com.example.vault"])
         await recorder.drain()
         let apps: [pid_t: String] = [10: "com.example.editor", 20: "com.example.vault"]
-        let context = InputContext(frontBundleID: { "com.example.editor" }, bundleID: { apps[$0] }, isSecureEntry: { false }, element: { _ in nil })
+        let context = InputContext(frontBundleID: { "com.example.editor" }, bundleID: { apps[$0] }, isSecureEntry: { .answered(false) }, element: { _, _ in .value(nil) })
         let input = InputEventRecorder(log: recorder, context: context, clock: TestClock())
         func key(_ character: String, to process: pid_t?, code: Int = kVK_ANSI_A, modifiers: [InputEvent.Modifier] = [], at offset: TimeInterval) async {
             await input.receive(.keyDown(characters: character, name: character, keyCode: UInt16(code), modifiers: modifiers, isRepeat: false, process: process), at: start.addingTimeInterval(offset))?.value
@@ -88,6 +89,81 @@ import Testing
         await type("hunter2", into: log.input)
         await log.input.endTyping().value
         #expect(try await log.events().isEmpty)
+    }
+
+    /// When nothing tells whether a password field has the keyboard, no part of the burst
+    /// is kept, up to the end that every burst has: the rest of a secret whose first
+    /// character got no answer is not the start of another burst. The question is asked
+    /// once for the burst, so the keys behind the first do not each wait for an answer.
+    @Test(.timeLimit(.minutes(1))) func aBurstWithoutAnAnswerIsNotKeptToItsEnd() async throws {
+        let asked = Mutex(0)
+        let log = try await makeLog(secureEntry: {
+            // Only the first question has no answer.
+            asked.withLock { $0 += 1; return $0 } == 1 ? .unanswered : .answered(false)
+        })
+        await type("sk-abcdefghijklmnop", into: log.input)
+        #expect(asked.withLock { $0 } == 1)
+        // A key that does something ends the burst, as it ends any.
+        await log.input.receive(key("\r", code: kVK_Return), at: start.addingTimeInterval(5))?.value
+        await type("after", into: log.input, from: 6)
+        await log.input.endTyping().value
+        let events = try await log.events()
+        #expect(try events.compactMap(text(of:)) == ["after"])
+        #expect(!events.contains { $0.value.contains("abcdefghijklmnop") })
+        #expect(asked.withLock { $0 } == 2)
+    }
+
+    /// A press and a copy are of the app that was in front in the turn of the main thread
+    /// that received them, whatever comes to the front right after.
+    @MainActor @Test(.timeLimit(.minutes(1))) func aPressAndACopyBelongToTheAppInFrontWhenReceived() async throws {
+        let directory = TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let recorder = ActivityRecorder(library: library, sources: [], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1"), clock: TestClock()) { false }
+        recorder.start()
+        await recorder.drain()
+        let front = Mutex("com.example.first")
+        let context = InputContext(
+            frontBundleID: { front.withLock { $0 } }, bundleID: { _ in nil }, isSecureEntry: { .answered(false) }, element: { _, _ in .value(nil) }
+        )
+        let input = InputEventRecorder(log: recorder, context: context, clock: TestClock())
+        let press = try #require(input.receive(.mouseDown(button: .left, location: .zero, clickCount: 1, modifiers: []), at: start))
+        let copy = try #require(input.receive(.clipboard(types: ["public.utf8-plain-text"], text: "copied", files: []), at: start.addingTimeInterval(1)))
+        // Another app comes to the front at once, in the same turn: nothing was waited for.
+        front.withLock { $0 = "com.example.second" }
+        await press.value
+        await copy.value
+        await recorder.drain()
+        let events = try await library.events(from: .distantPast, to: .distantFuture)
+        #expect(events.count == 2 && events.allSatisfy { $0.value.contains("com.example.first") })
+    }
+
+    /// The exclusions of the moment a press was received are given with the question about
+    /// its place, and a press that is told to be in an excluded app is not recorded, also
+    /// when another app is in front.
+    @Test(.timeLimit(.minutes(1))) func aPressInAnExcludedAppIsNotRecorded() async throws {
+        let directory = TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let recorder = ActivityRecorder(library: library, sources: [], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1"), clock: TestClock()) { false }
+        recorder.start()
+        await recorder.drain()
+        recorder.configure(isPaused: false, excludedBundleIDs: ["com.example.vault"])
+        let given = Mutex<[ExcludedApps]>([])
+        let context = InputContext(
+            frontBundleID: { "com.example.editor" }, bundleID: { _ in nil }, isSecureEntry: { .answered(false) },
+            element: { point, excluded in
+                given.withLock { $0.append(excluded) }
+                return point == .zero ? .excluded : .value(nil)
+            }
+        )
+        let input = InputEventRecorder(log: recorder, context: context, clock: TestClock())
+        await input.receive(.mouseDown(button: .left, location: .zero, clickCount: 1, modifiers: []), at: start)?.value
+        await input.receive(.mouseUp(button: .left, location: CGPoint(x: 80, y: 0)), at: start.addingTimeInterval(0.1))?.value
+        await recorder.drain()
+        #expect(try await library.events(from: .distantPast, to: .distantFuture).isEmpty)
+        await input.receive(.mouseDown(button: .left, location: CGPoint(x: 5, y: 5), clickCount: 1, modifiers: []), at: start.addingTimeInterval(1))?.value
+        await recorder.drain()
+        #expect(try await library.events(from: .distantPast, to: .distantFuture).count == 1)
+        #expect(given.withLock { $0 }.allSatisfy { $0.isExcluded("com.example.vault") } && given.withLock { $0.count } == 2)
     }
 
     @Test(.timeLimit(.minutes(1))) func typingIsOneEventWithDeletionsApplied() async throws {
@@ -243,6 +319,74 @@ import Testing
 
     @Test func aPasswordFieldIsLeftOut() {
         #expect(SelectionStateSource.reading(text: "hunter2", role: "AXTextField", subrole: "AXSecureTextField", bundleID: nil) == nil)
+    }
+
+    /// A selection that came cut can end in the start of a secret that is no longer long
+    /// enough to be found. What is kept is a start of what the whole selection would give.
+    @Test func aSelectionThatCameCutKeepsNoStartOfASecret() throws {
+        let words = String(repeating: "word ", count: 20)
+        let whole = words + "sk-abcdefghijklmnopqrstuvwxyz0123456789 and more"
+        let cut = String(whole.prefix(words.count + 12))
+        #expect(SecretRedactor.redact(cut).contains("sk-abcdefg"))
+        let reading = try #require(SelectionStateSource.reading(text: cut, isCut: true, role: nil, subrole: nil, bundleID: nil))
+        let value = try JSONDecoder().decode(SelectionStateSource.Value.self, from: Data(reading.value.utf8))
+        #expect(!value.text.contains("sk-") && value.isTruncated == true)
+        #expect(SecretRedactor.redact(whole).hasPrefix(value.text) && !value.text.isEmpty)
+        // A secret that is whole and far enough from the cut is replaced, and the words
+        // after it are kept.
+        let long = whole + String(repeating: " word", count: 30)
+        let kept = SecretRedactor.redactCut(long)
+        #expect(kept.contains(SecretRedactor.marker + " and more word") && SecretRedactor.redact(long).hasPrefix(kept))
+    }
+
+    /// A token is found by what it mixes, and its only digit can be its last character: a
+    /// cut just before it leaves letters that no pattern finds, however many. Nothing of
+    /// a word that reached the cut is kept, in a selection or in a line of a window.
+    @Test func nothingOfATokenThatReachedTheCutIsKept() throws {
+        let words = String(repeating: "word ", count: 20)
+        let token = String(repeating: "Ab", count: 40) + "7"
+        #expect(SecretRedactor.redact(words + token) == words + SecretRedactor.marker)
+        let cut = words + String(token.dropLast())
+        #expect(SecretRedactor.redact(cut) == cut)
+        #expect(SecretRedactor.redactCut(cut) == String(words.dropLast()))
+        let reading = try #require(SelectionStateSource.reading(text: cut, isCut: true, role: nil, subrole: nil, bundleID: nil))
+        let value = try JSONDecoder().decode(SelectionStateSource.Value.self, from: Data(reading.value.utf8))
+        #expect(value.text == String(words.dropLast()) && value.isTruncated == true)
+        // A line that is one long token: nothing is kept from it.
+        #expect(SecretRedactor.redactCut(String(repeating: "Ab", count: 5000)).isEmpty)
+        #expect(SecretRedactor.redactCut("TextArea: " + String(repeating: "Ab", count: 5000)) == "TextArea:")
+        // A token that ends in digits is not kept as its letters.
+        #expect(SecretRedactor.redactCut(words + String(repeating: "Ab", count: 20) + "1234 " + String(repeating: "x", count: 64)) == String(words.dropLast()))
+    }
+
+    /// A card number that the cut reached is kept at no position of the cut: not a group
+    /// of it, also when the cut is after it and the margin reaches into it.
+    @Test func noPartOfACardNumberAtTheCutIsKept() {
+        let words = String(repeating: "word ", count: 30)
+        for card in ["4111 1111 1111 1111", "4111-1111-1111-1111", "4111111111111111"] {
+            let whole = words + card + " " + String(repeating: "after ", count: 20)
+            #expect(SecretRedactor.redact(whole).contains(SecretRedactor.marker))
+            for length in (words.count + 1)...whole.count {
+                let kept = SecretRedactor.redactCut(String(whole.prefix(length)))
+                #expect(!kept.contains("1"), "cut at \(length - words.count) of \(card)")
+                #expect(SecretRedactor.redact(whole).hasPrefix(kept))
+            }
+        }
+    }
+
+    /// A private key that the cut reached: its first line cut inside leaves no key after
+    /// it, and with its first line whole it is replaced to the end.
+    @Test func aPrivateKeyAtTheCutIsReplacedOrLeftOut() {
+        let words = String(repeating: "word ", count: 30)
+        let header = "-----BEGIN RSA PRIVATE KEY-----"
+        let key = header + "\n" + (0..<6).map { _ in "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj" }.joined(separator: "\n")
+        let whole = words + key
+        for length in (words.count + 1)...whole.count {
+            let kept = SecretRedactor.redactCut(String(whole.prefix(length)))
+            #expect(!kept.contains("MIIEv"), "cut at \(length - words.count)")
+            #expect(words.hasPrefix(kept) || kept.hasPrefix(words))
+        }
+        #expect(SecretRedactor.redactCut(whole + "\n" + String(repeating: "x", count: 70)).hasSuffix(SecretRedactor.marker))
     }
 
     @Test func aLongSelectionIsCut() throws {

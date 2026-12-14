@@ -2,7 +2,7 @@ import Foundation
 
 /// The tree of elements a window is made of, as the reading of its content needs it.
 /// The live tree is another app's accessibility tree; tests give a tree of their own.
-nonisolated protocol WindowContentTree {
+protocol WindowContentTree {
     associatedtype Element: Hashable
 
     /// What each element says, in the order given, with the neighbours asked for.
@@ -14,11 +14,11 @@ nonisolated protocol WindowContentTree {
 }
 
 /// Which neighbours of an element are asked for along with what it says.
-nonisolated enum WindowContentRelation: Sendable {
+enum WindowContentRelation: Sendable {
     case children, parent
 }
 
-nonisolated enum WindowContentAnswer<Value> {
+enum WindowContentAnswer<Value> {
     case value(Value)
     /// The tree has no answer to this question; other questions may still be answered.
     case none
@@ -28,7 +28,7 @@ nonisolated enum WindowContentAnswer<Value> {
 
 extension WindowContentAnswer: Sendable where Value: Sendable {}
 
-nonisolated struct WindowContentAttributes<Element> {
+struct WindowContentAttributes<Element> {
     var role: String?
     var subrole: String?
     var title: String?

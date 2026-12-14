@@ -80,6 +80,11 @@ actor InputEventRecorder {
     }
 
     private struct Typing {
+        /// Whether the burst is kept. It is not when nothing told, at its start, whether a
+        /// password field had the keyboard: then no part of it is gathered or recorded, up
+        /// to the end that every burst has, so that the rest of a secret is not kept as
+        /// the start of another burst.
+        var isKept = true
         var text = ""
         var deletedBefore = 0
         let received: RecordingConfiguration
@@ -107,11 +112,18 @@ actor InputEventRecorder {
 
     /// A keystroke received while typing is off must never wait for a handler
     /// that might see the switch on again.
+    ///
+    /// Called on the main thread in the turn that received the event, so that the app in
+    /// front is the one the event happened in.
     @discardableResult
-    nonisolated func receive(_ event: InputEvent, at date: Date) -> Task<Void, Never>? {
+    @MainActor func receive(_ event: InputEvent, at date: Date) -> Task<Void, Never>? {
         let received = log.configuration
         guard received.allows(event.recordingSwitch, since: received) else { return nil }
-        return work.add { await self.handle(event, at: date, received: received) }
+        // The app in front is taken now, not when the events before this one have been
+        // handled, and not in a later turn of the main thread: by then another app may be
+        // in front.
+        let front = event.belongsToAppInFront ? context.frontBundleID() : nil
+        return work.add { await self.handle(event, at: date, received: received, front: front) }
     }
 
     /// A change of exclusion ends a burst under its old app. A pause or a disabled
@@ -135,7 +147,9 @@ actor InputEventRecorder {
         work.add { await self.finishBurst() }
     }
 
-    private func handle(_ event: InputEvent, at date: Date, received: RecordingConfiguration) async {
+    /// - Parameter front: The app that was in front when the event was received, for an
+    ///   event that belongs to it.
+    private func handle(_ event: InputEvent, at date: Date, received: RecordingConfiguration, front: String?) async {
         let source = event.recordingSwitch
         guard log.configuration.allows(source, since: received) else { return }
         switch event {
@@ -143,16 +157,12 @@ actor InputEventRecorder {
             finishBurst()
             // A press in an excluded app starts no drag either.
             press = nil
-            let target = context.element(location)
+            // Nothing is read of what an excluded app shows at the place, and its press is
+            // not recorded.
+            guard case .value(let target) = await context.element(location, received.excludedApps) else { return }
             // A click belongs to the app it lands in, which is not yet in front when the
             // click brings it forward.
-            let bundleID: String?
-            if let targetBundleID = target?.bundleID {
-                bundleID = targetBundleID
-            } else {
-                bundleID = await context.frontBundleID()
-                guard log.configuration.allows(source, since: received) else { return }
-            }
+            let bundleID = target?.bundleID ?? front
             guard log.configuration.allows(source, since: received), !received.excludedApps.isExcluded(bundleID) else { return }
             press = (button, location, bundleID)
             log.record(
@@ -183,7 +193,7 @@ actor InputEventRecorder {
                 guard let app = context.bundleID(process) else { return }
                 bundleID = app
             } else {
-                bundleID = await context.frontBundleID()
+                bundleID = front
             }
             guard log.configuration.allows(source, since: received) else { return }
             await keyDown(
@@ -191,7 +201,7 @@ actor InputEventRecorder {
                 bundleID: bundleID, at: date, received: received
             )
         case .clipboard(let types, let text, let files):
-            let bundleID = await context.frontBundleID()
+            let bundleID = front
             guard log.configuration.allows(source, since: received), !received.excludedApps.isExcluded(bundleID) else { return }
             let redacted = text.map(SecretRedactor.redact)
             let isTruncated = (redacted?.count ?? 0) > Self.maximumClipboardLength
@@ -213,7 +223,7 @@ actor InputEventRecorder {
         typingTimeout = nil
         guard let typing else { return }
         self.typing = nil
-        guard !typing.text.isEmpty || typing.deletedBefore > 0 else { return }
+        guard typing.isKept, !typing.text.isEmpty || typing.deletedBefore > 0 else { return }
         log.record(
             event: Self.typedTextKind, identifier: nil,
             value: TypedTextValue(
@@ -256,10 +266,19 @@ actor InputEventRecorder {
         }
         guard isDelete || scalar.map({ $0.value >= 0x20 && $0.value != 0x7F }) == true else { return }
         if typing == nil {
-            guard !context.isSecureEntry() else { return }
-            typing = Typing(received: received, start: date, last: date, bundleID: bundleID)
+            let isSecure = await context.isSecureEntry()
+            // The answer can be long in coming. A key does not wait through a pause or
+            // through typed text being off for recording to be on again.
+            guard log.configuration.allows(.typedText, since: received) else { return }
+            switch isSecure {
+            case .answered(true): return
+            case .answered(false): typing = Typing(received: received, start: date, last: date, bundleID: bundleID)
+            case .unanswered: typing = Typing(isKept: false, received: received, start: date, last: date, bundleID: bundleID)
+            }
         }
-        if isDelete {
+        if typing?.isKept == false {
+            // Nothing of the burst is held; it ends as every burst does.
+        } else if isDelete {
             if typing?.text.isEmpty == true { typing?.deletedBefore += 1 } else { typing?.text.removeLast() }
         } else {
             typing?.text += characters

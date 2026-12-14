@@ -38,7 +38,7 @@ The permissions the app asks for, and what each gives, are in `Documentation/Beh
 Unit tests:
 
 ```bash
-xcodebuild test -project App.xcodeproj -scheme App -configuration Debug -derivedDataPath build -only-testing:Tests
+xcodebuild test -project App.xcodeproj -scheme App -configuration Debug -derivedDataPath build -only-testing:Tests -only-testing:AccessibilityHelperTests
 ```
 
 Always build first: `xcodebuild test` alone can compile the tests against a stale app. The unit tests use temporary libraries, never start capture, show nothing on screen, and read nothing of the Mac they run on that needs a permission.

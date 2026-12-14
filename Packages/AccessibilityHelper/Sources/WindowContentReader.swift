@@ -1,4 +1,3 @@
-import ApplicationServices
 import Foundation
 
 /// Reads what the focused window of an app shows, from its accessibility tree, as lines
@@ -11,44 +10,47 @@ import Foundation
 /// walked. It is asked once for all of its elements, and those are asked what they say
 /// from several threads, which takes a half to a quarter of the time of a walk for the
 /// same lines. A page that does not know that question is walked.
-nonisolated struct WindowContentReader: Sendable {
-    struct Content: Sendable, Equatable {
-        var lines: [String]
-        var elementCount: Int
-        /// Whether the read ended before the whole tree was seen: at a limit, or because
-        /// the app stopped answering.
-        var isTruncated: Bool
-    }
-
+enum WindowContentReader {
     static let maximumElementCount = 20_000
-    static let maximumDuration: TimeInterval = 2
-    static let maximumCharacterCount = 1_000_000
     /// How many elements of a page are asked for their attributes between two looks at the limits.
     static let batchSize = 500
     private static let webAreaRole = "AXWebArea"
 
-    private let tree = AccessibilityTree()
-
-    func read(pid: pid_t) -> Content? {
-        guard let window = tree.focusedWindow(ofProcess: pid) else { return nil }
-        return Self.read(from: window, in: tree)
-    }
-
-    static func read<Tree: WindowContentTree>(from root: Tree.Element, in tree: Tree) -> Content {
+    static func read<Tree: WindowContentTree>(from root: Tree.Element, in tree: Tree) -> WindowContent {
         let start = Date()
-        var content = Content(lines: [], elementCount: 0, isTruncated: false)
-        var characterCount = 0
+        var content = WindowContent(lines: [], elementCount: 0, isTruncated: false)
+        var characterCount = 0, unitCount = 0
+        /// Whether a line did not fit whole: the text is then at its limit.
+        var isFull = false
         func isOverLimit() -> Bool {
-            content.elementCount >= maximumElementCount || characterCount >= maximumCharacterCount
-                || Date().timeIntervalSince(start) >= maximumDuration
+            content.elementCount >= maximumElementCount || isFull || characterCount >= WindowContent.maximumCharacterCount
+                || unitCount >= WindowContent.maximumUnitCount || Date().timeIntervalSince(start) >= WindowContent.maximumDuration
         }
         func add(_ attributes: WindowContentAttributes<Tree.Element>, depth: Int) {
             let lines = lines(
                 role: attributes.role, subrole: attributes.subrole, title: attributes.title, value: attributes.value,
                 description: attributes.description, depth: depth
             )
-            characterCount += lines.reduce(0) { $0 + $1.count }
-            content.lines += lines
+            // What one element says is cut where the window's text reaches its limit: a
+            // read is never longer than that, whatever a single element holds. Every line
+            // but the last is whole, and the answer says when the last is not.
+            for line in lines {
+                guard !isFull else { return }
+                let start = TextCut.start(
+                    of: line, characters: WindowContent.maximumCharacterCount - characterCount,
+                    units: WindowContent.maximumUnitCount - unitCount - WindowContent.unitsPerLine
+                )
+                if start.isCut {
+                    content.isTruncated = true
+                    // Nothing is added after this line, whichever limit cut it.
+                    isFull = true
+                    guard !start.text.isEmpty else { return }
+                    content.isLastLineCut = true
+                }
+                characterCount += start.text.count
+                unitCount += start.text.utf16.count + WindowContent.unitsPerLine
+                content.lines.append(String(start.text))
+            }
         }
         var seen: Set<Tree.Element> = []
         // Depth first, so the lines come in the order the window is read.
@@ -119,7 +121,7 @@ nonisolated struct WindowContentReader: Sendable {
     /// depth. An element that says nothing gives no line. What a password field holds is
     /// left out.
     static func lines(role: String?, subrole: String?, title: String?, value: String?, description: String?, depth: Int) -> [String] {
-        let isSecure = subrole == (kAXSecureTextFieldSubrole as String)
+        let isSecure = subrole == AccessibilityFocus.secureTextFieldSubrole
         var texts: [String] = []
         for text in [title, isSecure ? nil : value, description] {
             guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, !texts.contains(text) else { continue }

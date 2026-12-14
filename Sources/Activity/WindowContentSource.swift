@@ -1,5 +1,4 @@
 import AppKit
-import ApplicationServices
 import Synchronization
 
 /// Reports the text of the window in front, read from its accessibility tree. The state
@@ -14,58 +13,86 @@ nonisolated final class WindowContentSource: StateSource {
 
     private struct LastRead {
         var pid: pid_t
-        /// The window read, by the hash of its accessibility element, which an equal element
-        /// shares: a reading stands only for its own window.
-        var window: CFHashCode?
+        /// The window read, by what the accessibility process tells its element by: a reading
+        /// stands only for its own window.
+        var window: UInt?
         var date: Date
         var duration: TimeInterval
         var reading: StateReading?
     }
 
-    private let reader = WindowContentReader()
-    private let lastRead = Mutex<LastRead?>(nil)
+    /// Asks an app for the text of its focused window.
+    private let reader: AccessibilityReader
+    /// The last read, and the number of the uninterrupted observation it is of: each change
+    /// of excluded apps and each pause begins another. Only a read that was answered is kept.
+    private let state = Mutex<(observation: Int, lastRead: LastRead?)>((0, nil))
     private let excludedApps = Mutex(ExcludedApps.none)
-    /// The processes that were asked to build their tree.
+    /// The processes that were asked to build their tree (`TreeRequest`).
     private let askedProcesses = Mutex<Set<pid_t>>([])
+
+    init(reader: AccessibilityReader) {
+        self.reader = reader
+    }
 
     /// Apps whose windows are never read.
     func setExcludedApps(_ apps: ExcludedApps) {
         excludedApps.withLock { $0 = apps }
-        lastRead.withLock { $0 = nil }
+        stopListening()
+    }
+
+    private func forgetLastRead() {
+        state.withLock { $0.lastRead = nil }
     }
 
     func stopListening() {
         // A window can keep its number and title while its contents change during a pause.
-        lastRead.withLock { $0 = nil }
-    }
-
-    /// The hash of the focused window's accessibility element of a process.
-    private static func focusedWindow(of pid: pid_t) -> CFHashCode? {
-        AccessibilityMessaging.prepare()
-        var window: AnyObject?
-        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString, &window) == .success,
-              let window else { return nil }
-        return CFHash(window)
+        state.withLock { $0 = ($0.observation + 1, nil) }
     }
 
     func read() async -> [StateReading] {
-        guard AXIsProcessTrusted(), let front = NSWorkspace.shared.frontmostApplication,
+        // What was read while the app could ask does not stand for a time when it cannot.
+        guard Permission.isAccessibilityAllowed else {
+            forgetLastRead()
+            return []
+        }
+        guard let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return [] }
         let pid = front.processIdentifier
         let bundleID = front.bundleIdentifier ?? ""
         guard !excludedApps.withLock({ $0.isExcluded(bundleID) }) else { return [] }
         let now = Date()
-        let window = Self.focusedWindow(of: pid)
-        if let last = lastRead.withLock({ $0 }), last.pid == pid, last.window == window {
+        let (observation, last) = state.withLock { ($0.observation, $0.lastRead) }
+        // A reading stands only for its own window, so nothing is known while no window is
+        // told, and what was read before does not stand for what cannot be read now.
+        guard case .answered(let window) = await reader.focusedWindow(of: pid) else {
+            forgetLastRead()
+            return []
+        }
+        if let last, last.pid == pid, last.window == window {
             let sinceInput = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
             let isDue = Self.isDue(sinceLastRead: now.timeIntervalSince(last.date), lastDuration: last.duration, sinceLastInput: sinceInput)
             if !isDue { return last.reading.map { [$0] } ?? [] }
         }
-        let isBuildingTree = askToBuildTree(pid)
-        let content = reader.read(pid: pid)
+        let asksForTree = !askedProcesses.withLock { $0.contains(pid) }
+        // A read that had no answer is no reading, and is made again at the next read.
+        guard case .answered(let (content, tree)) = await reader.windowContent(of: pid, asksForTree: asksForTree) else {
+            forgetLastRead()
+            return []
+        }
+        // An app that is still starting does not answer yet; it is asked again next time.
+        if let tree, tree != .unanswered {
+            askedProcesses.withLock { asked in
+                if asked.count > 500 { asked = [] }
+                asked.insert(pid)
+            }
+        }
+        let isBuildingTree = tree == .taken
         let duration = Date().timeIntervalSince(now)
         var reading: StateReading?
-        if let content, !content.lines.isEmpty {
+        if var content, !content.lines.isEmpty {
+            // Secrets are replaced in whole lines. A last line that came cut is treated so
+            // that no start of a secret is left at its end.
+            if content.isLastLineCut, let last = content.lines.popLast() { content.lines.append(SecretRedactor.redactCut(last)) }
             reading = StateReading(
                 kind: Self.kind,
                 value: WindowContentValue(
@@ -76,24 +103,12 @@ nonisolated final class WindowContentSource: StateSource {
         }
         // An app that was just asked to build its tree has not built it yet: what was read
         // stands until the next read, which is not made to wait.
-        lastRead.withLock { $0 = LastRead(pid: pid, window: window, date: isBuildingTree ? .distantPast : now, duration: duration, reading: reading) }
-        return reading.map { [$0] } ?? []
-    }
-
-    /// Apps made with Electron do not build the accessibility tree of their content until
-    /// an assistive app asks for it with this attribute. Other apps do not have the
-    /// attribute and refuse it. Returns whether the app took it, the first time it is asked.
-    private func askToBuildTree(_ pid: pid_t) -> Bool {
-        guard !askedProcesses.withLock({ $0.contains(pid) }) else { return false }
-        let application = AXUIElementCreateApplication(pid)
-        let result = AXUIElementSetAttributeValue(application, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        // An app that is still starting does not answer yet; it is asked again next time.
-        guard result != .cannotComplete else { return false }
-        askedProcesses.withLock { asked in
-            if asked.count > 500 { asked = [] }
-            asked.insert(pid)
+        let read = LastRead(pid: pid, window: window, date: isBuildingTree ? .distantPast : now, duration: duration, reading: reading)
+        // What was read across an exclusion or a pause is of the observation before it.
+        state.withLock { state in
+            if state.observation == observation { state.lastRead = read }
         }
-        return result == .success
+        return reading.map { [$0] } ?? []
     }
 
     /// Whether the window should be read again. The app that is read pays for the read, so

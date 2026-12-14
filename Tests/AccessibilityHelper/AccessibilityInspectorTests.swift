@@ -1,0 +1,116 @@
+import ApplicationServices
+import Foundation
+import Synchronization
+import Testing
+
+/// What the accessibility process tells of single elements, with elements of the test's own.
+struct AccessibilityInspectorTests {
+    /// An element of a test: the process it belongs to and what it answers.
+    private struct Element: Sendable {
+        var process: pid_t?
+        var texts: [String: String] = [:]
+        var window: String?
+    }
+
+    private struct Elements: AccessibilityElements {
+        var atPoint: Element?
+        var focused: Element?
+        /// How many times an element was asked for a text.
+        let reads = Counter()
+
+        func element(at point: CGPoint) -> Element? { atPoint }
+        func focusedElement() -> Element? { focused }
+        func process(of element: Element) -> pid_t? { element.process }
+        func text(_ attribute: String, of element: Element) -> String? {
+            reads.count.add(1, ordering: .relaxed)
+            return element.texts[attribute]
+        }
+        func window(of element: Element) -> Element? { element.window.map { Element(process: element.process, texts: [kAXTitleAttribute: $0]) } }
+    }
+
+    private final class Counter: Sendable {
+        let count = Atomic(0)
+    }
+
+    private static let owner: pid_t = 1
+
+    private func inspector(atPoint: Element? = nil, focused: Element? = nil) -> AccessibilityInspector<Elements> {
+        AccessibilityInspector(elements: Elements(atPoint: atPoint, focused: focused), owner: Self.owner)
+    }
+
+    @Test func whatIsAtAPointIsToldWithItsProcessAndWindow() {
+        let long = String(repeating: "a", count: 300)
+        let button = Element(
+            process: 10, texts: [kAXRoleAttribute: "AXButton", kAXSubroleAttribute: "", kAXTitleAttribute: long, kAXDescriptionAttribute: "described", kAXIdentifierAttribute: "send"],
+            window: "Message"
+        )
+        // What an element says is cut at 200 characters, and an empty text is none.
+        #expect(inspector(atPoint: button).element(at: .zero) == .element(AccessibilityElement(
+            process: 10, role: "AXButton", subrole: nil, title: String(repeating: "a", count: 200), identifier: "send", window: "Message"
+        )))
+        // An element without a title is named by its description. One whose process the
+        // system does not tell, and that names no window, is told all the same.
+        let image = Element(process: nil, texts: [kAXRoleAttribute: "AXImage", kAXDescriptionAttribute: "described"])
+        #expect(inspector(atPoint: image).element(at: .zero) == .element(AccessibilityElement(process: nil, role: "AXImage", title: "described")))
+        // An element of the app itself is told like any other: the app decides what it keeps.
+        #expect(inspector(atPoint: Element(process: Self.owner, texts: [kAXRoleAttribute: "AXMenuBarItem"])).element(at: .zero)
+            == .element(AccessibilityElement(process: Self.owner, role: "AXMenuBarItem")))
+        #expect(inspector().element(at: .zero) == .element(nil))
+    }
+
+    @Test func whatHasTheKeyboardIsToldWithItsSubrole() {
+        let field = Element(process: 10, texts: [kAXRoleAttribute: "AXTextArea", kAXSelectedTextAttribute: "chosen"])
+        // Without the question for it, neither the selection nor the role is read.
+        #expect(inspector(focused: field).focus(readsSelection: false) == .focus(AccessibilityFocus(process: 10)))
+        #expect(inspector(focused: field).focus(readsSelection: true) == .focus(AccessibilityFocus(process: 10, role: "AXTextArea", selection: "chosen")))
+        let password = Element(process: 10, texts: [kAXRoleAttribute: "AXTextField", kAXSubroleAttribute: kAXSecureTextFieldSubrole, kAXSelectedTextAttribute: "hunter2"])
+        let secure = AccessibilityFocus(process: 10, subrole: AccessibilityFocus.secureTextFieldSubrole)
+        #expect(inspector(focused: password).focus(readsSelection: true) == .focus(secure))
+        #expect(secure.isPasswordField && !AccessibilityFocus(process: 10).isPasswordField)
+        #expect(inspector().focus(readsSelection: true) == .focus(nil))
+    }
+
+    /// The selection of a password field and of the app itself never leaves its process.
+    @Test func noSelectionIsReadOfTheAppItself() {
+        let own = Element(process: Self.owner, texts: [kAXRoleAttribute: "AXTextArea", kAXSelectedTextAttribute: "chosen"])
+        #expect(inspector(focused: own).focus(readsSelection: true) == .focus(AccessibilityFocus(process: Self.owner)))
+        // An element whose process the system does not tell is read, as an element of no app.
+        let unknown = Element(process: nil, texts: [kAXSelectedTextAttribute: "chosen"])
+        #expect(inspector(focused: unknown).focus(readsSelection: true) == .focus(AccessibilityFocus(process: nil, selection: "chosen")))
+    }
+
+    /// Of an element of a process that the question names as excluded, nothing is read:
+    /// not its name at a point, not what is selected in it.
+    @Test func nothingIsReadOfAnExcludedProcess() {
+        let button = Element(process: 10, texts: [kAXRoleAttribute: "AXButton", kAXTitleAttribute: "Private"], window: "Vault")
+        let field = Element(process: 10, texts: [kAXRoleAttribute: "AXTextArea", kAXSelectedTextAttribute: "chosen"])
+        let asked = inspector(atPoint: button, focused: field)
+        #expect(asked.element(at: .zero, excluding: [10, 11]) == .excluded)
+        #expect(asked.focus(readsSelection: true, excluding: [10]) == .excluded)
+        #expect(asked.elements.reads.count.load(ordering: .relaxed) == 0)
+        // Another process's exclusion changes nothing.
+        #expect(asked.focus(readsSelection: true, excluding: [11]) == .focus(AccessibilityFocus(process: 10, role: "AXTextArea", selection: "chosen")))
+        // An element whose process the system does not tell is of no excluded app.
+        let unknown = Element(process: nil, texts: [kAXRoleAttribute: "AXImage"])
+        #expect(inspector(atPoint: unknown).element(at: .zero, excluding: [10]) == .element(AccessibilityElement(process: nil, role: "AXImage")))
+    }
+
+    @Test func aLongSelectionIsCut() throws {
+        let long = String(repeating: "a", count: AccessibilityFocus.maximumSelectionLength + 1)
+        guard case .focus(let focus?) = inspector(focused: Element(process: 10, texts: [kAXSelectedTextAttribute: long])).focus(readsSelection: true) else {
+            Issue.record("No element was told.")
+            return
+        }
+        #expect(focus.selection?.count == AccessibilityFocus.maximumSelectionLength && focus.isSelectionCut)
+        // Characters of many code units each are cut by the units, which a message's length goes by.
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}"
+        let wide = String(repeating: family, count: AccessibilityFocus.maximumSelectionUnits / family.utf16.count + 10)
+        guard case .focus(let cut?) = inspector(focused: Element(process: 10, texts: [kAXSelectedTextAttribute: wide])).focus(readsSelection: true) else {
+            Issue.record("No element was told.")
+            return
+        }
+        let units = try #require(cut.selection?.utf16.count)
+        #expect(units <= AccessibilityFocus.maximumSelectionUnits && units > AccessibilityFocus.maximumSelectionUnits - family.utf16.count && cut.isSelectionCut)
+        #expect(cut.selection?.last == Character(family))
+    }
+}

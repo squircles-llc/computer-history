@@ -228,8 +228,8 @@ nonisolated final class WindowImages: Sendable {
     }
 
     /// The notifications that the processes show; `nil` when one cannot be read.
-    private func shownNotifications(of processIDs: Set<pid_t>) -> [NotificationBanners.Banner]? {
-        var banners: [NotificationBanners.Banner] = []
+    private func shownNotifications(of processIDs: Set<pid_t>) -> [NotificationBanner]? {
+        var banners: [NotificationBanner] = []
         for processID in processIDs.sorted() {
             guard let shown = notifications.read(processID) else { return nil }
             banners += shown
@@ -255,7 +255,7 @@ nonisolated final class WindowImages: Sendable {
     /// when they could not be read) and the apps `excluded` are excluded. `sender` gives the
     /// apps that records name as the sender of a notification. A notification whose app cannot
     /// be told is drawn.
-    static func plan(for banners: [NotificationBanners.Banner]?, excluded: ExcludedApps, sender: (UUID) -> Set<String>) -> NotificationPlan {
+    static func plan(for banners: [NotificationBanner]?, excluded: ExcludedApps, sender: (UUID) -> Set<String>) -> NotificationPlan {
         guard let banners else { return .whole }
         var areas: [CGRect] = [], hidden: [CGRect] = []
         for banner in banners {

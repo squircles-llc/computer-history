@@ -1,0 +1,10 @@
+// Unit tests of the accessibility process's code, which is no part of the app: the test
+// bundle holds that code itself and has no host.
+SDKROOT = macosx
+SUPPORTED_PLATFORMS = macosx
+MACOSX_DEPLOYMENT_TARGET = 27.2
+PRODUCT_NAME = $(TARGET_NAME)
+PRODUCT_BUNDLE_IDENTIFIER = llc.squircles.computer-history.accessibility-helper-tests
+CODE_SIGN_STYLE = Automatic
+GENERATE_INFOPLIST_FILE = YES
+SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated

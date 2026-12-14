@@ -6,7 +6,7 @@ import ApplicationServices
 /// app's element does not reach the app's windows or anything inside them. Only the
 /// timeout of the system-wide element holds for every element of this process, so there is
 /// one, set here, and a call that is known to take longer sets its own on its element.
-nonisolated enum AccessibilityMessaging {
+enum AccessibilityMessaging {
     /// For every message that is not given its own timeout. An app answers a question
     /// about one element in well under a millisecond; one that takes this long is hung.
     static let timeout: Float = 0.25

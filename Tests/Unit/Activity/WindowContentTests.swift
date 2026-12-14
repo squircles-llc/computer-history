@@ -4,25 +4,6 @@ import Testing
 
 /// The text of windows, read from the accessibility tree and stored in blocks.
 @Suite(.temporaryFolder) struct WindowContentTests {
-    @Test func anElementBecomesALineWithItsRoleAndText() {
-        #expect(WindowContentReader.lines(role: "AXButton", subrole: nil, title: "Send", value: nil, description: "Send message", depth: 2)
-            == ["  Button: Send | Send message"])
-        #expect(WindowContentReader.lines(role: "AXGroup", subrole: nil, title: "", value: nil, description: nil, depth: 1).isEmpty)
-        // The same words in title and value are said once.
-        #expect(WindowContentReader.lines(role: "AXStaticText", subrole: nil, title: "Inbox", value: "Inbox", description: nil, depth: 0)
-            == ["StaticText: Inbox"])
-    }
-
-    @Test func aLongValueIsOneLinePerLine() {
-        #expect(WindowContentReader.lines(role: "AXTextArea", subrole: nil, title: nil, value: "first\nsecond\n\nthird", description: nil, depth: 1)
-            == [" TextArea: first", "  second", "  third"])
-    }
-
-    @Test func whatAPasswordFieldHoldsIsLeftOut() {
-        #expect(WindowContentReader.lines(role: "AXTextField", subrole: "AXSecureTextField", title: "Password", value: "hunter2", description: nil, depth: 0)
-            == ["TextField: Password"])
-    }
-
     @Test func passagesElsewhereStayWhenOnePlaceChanges() {
         let lines = (0..<400).map { "line number \($0) of the document" }
         var changed = lines

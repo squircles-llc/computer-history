@@ -6,11 +6,12 @@ nonisolated struct ScreenSource: Sendable {
     /// Whether every display sleeps.
     var areDisplaysAsleep: @Sendable () -> Bool
 
-    /// The Mac's displays, with the senders of notifications read from `biomeStore`.
-    static func real(biomeStore: BiomeStore) -> ScreenSource {
+    /// The Mac's displays, with the senders of notifications read from `biomeStore` and the
+    /// notifications on screen asked through `reader`.
+    static func real(biomeStore: BiomeStore, reader: AccessibilityReader) -> ScreenSource {
         let senders = NotificationSenders(store: biomeStore)
         return ScreenSource(
-            displays: { try await ScreenContent.displays(for: $0, notifications: .real, senders: senders) },
+            displays: { try await ScreenContent.displays(for: $0, notifications: .reading(through: reader), senders: senders) },
             areDisplaysAsleep: { SessionStateSource.areDisplaysAsleep }
         )
     }

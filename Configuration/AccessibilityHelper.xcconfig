@@ -1,0 +1,12 @@
+// The accessibility process: a tool inside the app that asks other apps what the app needs
+// to know of them. It has no interface, and the app's own code is no part of it.
+SDKROOT = macosx
+SUPPORTED_PLATFORMS = macosx
+MACOSX_DEPLOYMENT_TARGET = 27.2
+PRODUCT_NAME = AccessibilityHelper
+PRODUCT_MODULE_NAME = AccessibilityHelper
+PRODUCT_BUNDLE_IDENTIFIER = llc.squircles.computer-history.accessibility-helper
+SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated
+CODE_SIGN_STYLE = Automatic
+ENABLE_HARDENED_RUNTIME = YES
+SKIP_INSTALL = YES

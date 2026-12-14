@@ -73,6 +73,10 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
         return await withTaskExecutorPreference(executor) { await preflight() }
     }
 
+    /// Whether the system lets this process use the Accessibility API now. It asks the user
+    /// for nothing.
+    static var isAccessibilityAllowed: Bool { AXIsProcessTrusted() }
+
     private func preflight() async -> PermissionState {
         switch self {
         case .screenRecording: CGPreflightScreenCaptureAccess() ? .allowed : PermissionService.preflight(self) == .notDecided ? .notDecided : .refused

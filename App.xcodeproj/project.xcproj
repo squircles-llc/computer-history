@@ -13,13 +13,17 @@
     { "kind": "folder", "path": "Packages/KeyboardShortcuts/Sources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Packages/VectorScan/Sources", "target-membership": [ "App" ] },
     { "kind": "folder", "path": "Packages/NowPlayingHelper/Sources", "target-membership": [ "NowPlayingHelper" ] },
+    { "kind": "folder", "path": "Packages/AccessibilityHelper/Shared", "target-membership": [ "App", "AccessibilityHelper", "AccessibilityHelperTests" ] },
+    { "kind": "folder", "path": "Packages/AccessibilityHelper/Sources", "target-membership": [ "AccessibilityHelper", "AccessibilityHelperTests" ] },
+    { "kind": "folder", "path": "Packages/AccessibilityHelper/Main", "target-membership": [ "AccessibilityHelper" ] },
     { "kind": "folder", "path": "Resources", "target-membership": [ "App" ] },
     {
       "kind": "group",
       "path": "Tests",
       "children": [
         { "kind": "folder", "path": "Unit", "target-membership": [ "Tests" ] },
-        { "kind": "folder", "path": "UI", "target-membership": [ "UITests" ] }
+        { "kind": "folder", "path": "UI", "target-membership": [ "UITests" ] },
+        { "kind": "folder", "path": "AccessibilityHelper", "target-membership": [ "AccessibilityHelperTests" ] }
       ]
     },
     { "path": "Packages/WordIndex/Cargo.toml", "target-membership": [ { "build-phase": "WordIndex/compile-sources" } ] },
@@ -33,6 +37,8 @@
         { "path": "Tests.xcconfig" },
         { "path": "UITests.xcconfig" },
         { "path": "NowPlayingHelper.xcconfig" },
+        { "path": "AccessibilityHelper.xcconfig" },
+        { "path": "AccessibilityHelperTests.xcconfig" },
         { "path": "WordIndex.xcconfig" }
       ]
     },
@@ -47,6 +53,11 @@
           "path": "<PRODUCTS>/libNowPlayingHelper.dylib", "id": "A00000000000000000000007", "type": "compiled.mach-o.dylib", "index": false,
           "target-membership": [ { "build-phase": "App/copy/Embed Now Playing Helper", "code-sign-on-copy": true } ]
         },
+        {
+          "path": "<PRODUCTS>/AccessibilityHelper", "id": "A0000000000000000000000B", "type": "compiled.mach-o.executable", "index": false,
+          "target-membership": [ { "build-phase": "App/copy/Embed Accessibility Helper", "code-sign-on-copy": true } ]
+        },
+        { "path": "<PRODUCTS>/AccessibilityHelperTests.xctest", "id": "A0000000000000000000000D", "type": "wrapper.cfbundle", "index": false },
         {
           "path": "<PRODUCTS>/libWordIndex.a", "id": "A00000000000000000000009", "type": "archive.ar", "index": false,
           "target-membership": [ { "build-phase": "App/frameworks" } ]
@@ -64,12 +75,13 @@
         { "name": "Debug", "file": "Configuration/App.xcconfig" },
         { "name": "Release", "file": "Configuration/App.xcconfig" }
       ],
-      "dependencies": [ "NowPlayingHelper", "WordIndex" ],
+      "dependencies": [ "NowPlayingHelper", "AccessibilityHelper", "WordIndex" ],
       "build-phases": [
         "compile-sources",
         "frameworks",
         "resources",
         { "kind": "copy", "name": "Embed Now Playing Helper", "bundle-base-path": "frameworks-directory" },
+        { "kind": "copy", "name": "Embed Accessibility Helper", "bundle-base-path": "executables-directory" },
         {
           "kind": "script",
           "name": "Write Acknowledgments",
@@ -135,6 +147,34 @@
       "specialized-configurations": [
         { "name": "Debug", "file": "Configuration/NowPlayingHelper.xcconfig" },
         { "name": "Release", "file": "Configuration/NowPlayingHelper.xcconfig" }
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks"
+      ]
+    },
+    {
+      "name": "AccessibilityHelper",
+      "id": "A0000000000000000000000C",
+      "product": "id:A0000000000000000000000B",
+      "product-type": "tool",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Configuration/AccessibilityHelper.xcconfig" },
+        { "name": "Release", "file": "Configuration/AccessibilityHelper.xcconfig" }
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks"
+      ]
+    },
+    {
+      "name": "AccessibilityHelperTests",
+      "id": "A0000000000000000000000E",
+      "product": "id:A0000000000000000000000D",
+      "product-type": "bundle.unit-test",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Configuration/AccessibilityHelperTests.xcconfig" },
+        { "name": "Release", "file": "Configuration/AccessibilityHelperTests.xcconfig" }
       ],
       "build-phases": [
         "compile-sources",

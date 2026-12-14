@@ -32,7 +32,7 @@ final class Foreground {
         /// Asks the system to make this app the active one.
         var requestActivation: () -> Void
         /// Makes this app the frontmost one; returns whether the system accepted.
-        var makeFrontmost: () -> Bool
+        var makeFrontmost: @MainActor () -> Bool
         /// The app that is frontmost now.
         var frontmostApplication: () -> NSRunningApplication?
         /// Whether this app is the active one.

@@ -30,9 +30,16 @@ import Testing
             var sources = activity()
             sources.input = input
             sources.counterparts = { $0 == "mobile" ? ["editor"] : [] }
-            sources.inputContext.frontBundleID = {
+            sources.inputContext.frontBundleID = { "editor" }
+            // The handler waits where it asks about the Mac: for a key, whether a password
+            // field has the keyboard; for a press, what is under it.
+            sources.inputContext.isSecureEntry = {
                 await held.suspendOnce()
-                return "editor"
+                return .answered(false)
+            }
+            sources.inputContext.element = { _, _ in
+                await held.suspendOnce()
+                return .excluded
             }
             return sources
         }
@@ -59,6 +66,9 @@ import Testing
                 input.handler?(.clipboard(types: [], text: text, files: []), Date())
             }
         }
+        // A copy waits for nothing itself; it waits behind a press that does, and that is
+        // not recorded.
+        if source == .clipboard { input.handler?(.mouseDown(button: .left, location: .zero, clickCount: 1, modifiers: []), Date()) }
         send("x")
         defer { held.release() }
         try await held.waitForArrival(during: Task { await services.activity.settle() })

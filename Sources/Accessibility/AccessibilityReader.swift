@@ -1,0 +1,318 @@
+import CoreGraphics
+import Foundation
+import OSLog
+import Synchronization
+
+/// Asks the accessibility process what the app needs to know of other apps, and keeps that
+/// process running: it is started at the first question, and started again after its run
+/// ended (`AccessibilityRun`).
+///
+/// A process that did not answer is not waited for again. From the end of a run, every
+/// question gets no answer at once, until another run has answered a question of the
+/// reader's own; that run is started not sooner than a time after the last end that doubles
+/// with each run that fails, and never while an earlier start has not returned. So a
+/// process that is silent, dead or cannot start costs what records the Mac one question's
+/// time once, and then nothing.
+///
+/// The app itself never uses the Accessibility API to ask about other apps: a request can
+/// be answered inside the asking process, by AppKit, on the asking thread. The code that
+/// makes the requests is no part of the app; it is the tool `AccessibilityHelper` inside it.
+/// Every question is answered within its time limit, counted from when it is asked, the
+/// starting of the process included. Safe to call from any thread.
+nonisolated final class AccessibilityReader: Sendable {
+    /// How the accessibility process is started.
+    struct Launch: Sendable {
+        var start: @Sendable () throws -> AccessibilityRun.Started
+
+        /// The tool inside the app; `nil` when the app does not hold it.
+        static var real: Launch? {
+            Bundle.main.url(forAuxiliaryExecutable: executableName).map { process($0, arguments: []) }
+        }
+
+        /// The name of the tool's file in the app.
+        static let executableName = "AccessibilityHelper"
+
+        /// An executable that takes the questions on its standard input and gives the
+        /// answers on its standard output.
+        static func process(_ executable: URL, arguments: [String]) -> Launch {
+            Launch {
+                var questions: [Int32] = [0, 0], answers: [Int32] = [0, 0]
+                guard pipe(&questions) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+                guard pipe(&answers) == 0 else {
+                    questions.forEach { close($0) }
+                    throw POSIXError(.init(rawValue: errno) ?? .EIO)
+                }
+                // The ends the app keeps are not passed on to any process it starts.
+                _ = fcntl(questions[1], F_SETFD, FD_CLOEXEC)
+                _ = fcntl(answers[0], F_SETFD, FD_CLOEXEC)
+                let process = Process()
+                process.executableURL = executable
+                process.arguments = arguments
+                // Nothing of this process's environment is the other's: not what a test runner
+                // or a debugger put there for this one.
+                process.environment = [:]
+                process.standardInput = FileHandle(fileDescriptor: questions[0], closeOnDealloc: false)
+                process.standardOutput = FileHandle(fileDescriptor: answers[1], closeOnDealloc: false)
+                process.standardError = FileHandle.nullDevice
+                // The ends the process holds are closed here, so that its end is seen as the
+                // end of its answers.
+                defer {
+                    close(questions[0])
+                    close(answers[1])
+                }
+                do {
+                    try process.run()
+                } catch {
+                    close(questions[1])
+                    close(answers[0])
+                    throw error
+                }
+                return AccessibilityRun.Started(name: String(process.processIdentifier), questions: questions[1], answers: answers[0]) {
+                    // It keeps nothing that an orderly end would save, and may not be answering.
+                    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                }
+            }
+        }
+    }
+
+    /// How long a question about one element or one window may take, the starting of the
+    /// process included. The process itself gives up a single message to an app much sooner.
+    static let limit = DispatchTimeInterval.seconds(2)
+    /// The same for a question that reads a whole window, which has its own limit of time.
+    static let readingLimit = DispatchTimeInterval.milliseconds(Int(WindowContent.maximumDuration * 1000) + 1500)
+    /// The same for the notifications on screen, which the process reads within
+    /// `NotificationBanner.readingLimit`: an image waits for the answer.
+    static let notificationLimit = DispatchTimeInterval.milliseconds(Int(NotificationBanner.readingLimit * 1000) + 150)
+    /// The least time from the end of a run to the start of the next, after one failure;
+    /// it doubles with each further one, up to `longestStartInterval`.
+    static let startInterval: TimeInterval = 1
+    static let longestStartInterval: TimeInterval = 60
+
+    private let launch: Launch?
+    private let startInterval: TimeInterval
+    private let isAllowed: @Sendable () -> Bool
+    private let state: Mutex<State>
+    private let logger = Logger(subsystem: "Accessibility", category: "AccessibilityReader")
+
+    private struct State {
+        /// The run that is open, if one is.
+        var run: AccessibilityRun?
+        /// Whether the open run has still to answer the reader's own question: until it
+        /// has, no other question is given to it.
+        var isProving = false
+        /// Whether a start of the process has not returned yet. No other is begun meanwhile.
+        var isStarting = false
+        /// Not before this is the next run started; `nil` while no run has ended.
+        var nextStart: DispatchTime?
+        /// The time from the end of the next run that fails to the start after it.
+        var interval: TimeInterval
+        var number: UInt64 = 0
+    }
+
+    /// What is done with one question.
+    private enum Course {
+        case none
+        case ask(AccessibilityRun, UInt64)
+        case prove(AccessibilityRun, UInt64)
+    }
+
+    /// - Parameters:
+    ///   - launch: How the process is started; `nil` when it cannot be.
+    ///   - startInterval: The least time from the end of a run to the start of the next.
+    ///   - isAllowed: Whether the app may use the Accessibility API. While it may not,
+    ///     nothing is asked and no process is started.
+    init(launch: Launch?, startInterval: TimeInterval = AccessibilityReader.startInterval, isAllowed: @escaping @Sendable () -> Bool) {
+        self.launch = launch
+        self.startInterval = startInterval
+        self.isAllowed = isAllowed
+        state = Mutex(State(interval: startInterval))
+        if launch == nil { logger.fault("The app does not hold its accessibility process. Nothing of other apps is read.") }
+    }
+
+    /// The reader of the app: the tool inside it, asked while the system lets the app use
+    /// the Accessibility API.
+    static var real: AccessibilityReader {
+        AccessibilityReader(launch: .real) { Permission.isAccessibilityAllowed }
+    }
+
+    deinit {
+        state.withLock { $0.run }?.end()
+    }
+
+    // MARK: Questions
+
+    /// What the system finds at a point of the screen.
+    /// - Parameter excluded: The processes of the apps that are not recorded. The
+    ///   accessibility process reads nothing of an element of one of them.
+    func element(at point: CGPoint, excluding excluded: [pid_t] = []) async -> Asked<Excludable<AccessibilityElement?>> {
+        switch await answer(to: .element(x: point.x, y: point.y, excluded: excluded), within: Self.limit) {
+        case .element(let element): .answered(.value(element))
+        case .excluded: .answered(.excluded)
+        default: .unanswered
+        }
+    }
+
+    /// The element that has the keyboard.
+    /// - Parameter excluded: As for `element(at:excluding:)`.
+    func focus(readsSelection: Bool, excluding excluded: [pid_t] = []) async -> Asked<Excludable<AccessibilityFocus?>> {
+        switch await answer(to: .focus(readsSelection: readsSelection, excluded: excluded), within: Self.limit) {
+        case .focus(let focus): .answered(.value(focus))
+        case .excluded: .answered(.excluded)
+        default: .unanswered
+        }
+    }
+
+    /// What tells the focused window of a process from its other windows.
+    func focusedWindow(of process: pid_t) async -> Asked<UInt?> {
+        guard case .focusedWindow(let window) = await answer(to: .focusedWindow(process: process), within: Self.limit) else { return .unanswered }
+        return .answered(window)
+    }
+
+    /// The text of the focused window of a process.
+    func windowContent(of process: pid_t, asksForTree: Bool) async -> Asked<(content: WindowContent?, tree: TreeRequest?)> {
+        let question = AccessibilityQuestion.windowContent(process: process, asksForTree: asksForTree)
+        guard case .windowContent(let content, let tree) = await answer(to: question, within: Self.readingLimit) else { return .unanswered }
+        return .answered((content, tree))
+    }
+
+    /// The file and the web page that the focused window of a process shows.
+    /// - Returns: `isWhole` is whether the search for the page came to its end: when it did
+    ///   not, a page that was not found may be there all the same.
+    func windowDocument(of process: pid_t) async -> Asked<(url: String?, document: String?, isWhole: Bool)> {
+        guard case .windowDocument(let url, let document, let isWhole) = await answer(to: .windowDocument(process: process), within: Self.limit) else {
+            return .unanswered
+        }
+        return .answered((url, document, isWhole))
+    }
+
+    /// The notifications a process shows; `nil` when they cannot be read in full. Waits for
+    /// the answer, so it is not for the main thread.
+    func notifications(of process: pid_t) -> [NotificationBanner]? {
+        let found = Mutex<AccessibilityAnswer?>(nil)
+        let done = DispatchSemaphore(value: 0)
+        ask(.notifications(process: process), within: Self.notificationLimit) { answer in
+            found.withLock { $0 = answer }
+            done.signal()
+        }
+        // The question's own limit answers it in time; this wait has one of its own all the same.
+        guard done.wait(timeout: .now() + Self.notificationLimit + .milliseconds(100)) == .success,
+              case .notifications(let banners) = found.withLock({ $0 }) else { return nil }
+        return banners
+    }
+
+    /// Whether the accessibility process runs and may use the Accessibility API.
+    func isPermitted() async -> Bool {
+        await answer(to: .permission, within: Self.limit) == .permitted
+    }
+
+    // MARK: The process
+
+    private func answer(to question: AccessibilityQuestion, within limit: DispatchTimeInterval) async -> AccessibilityAnswer? {
+        await withCheckedContinuation { continuation in
+            ask(question, within: limit) { continuation.resume(returning: $0) }
+        }
+    }
+
+    /// Asks one question. `answer` is called once, on any thread, with `nil` when nothing is known.
+    private func ask(_ question: AccessibilityQuestion, within limit: DispatchTimeInterval, answer: @escaping @Sendable (AccessibilityAnswer?) -> Void) {
+        let deadline = DispatchTime.now() + limit
+        guard isAllowed() else { return answer(nil) }
+        switch course() {
+        case .none:
+            answer(nil)
+        case .ask(let run, let number):
+            run.ask(AccessibilityChannel.Request(number: number, question: question), before: deadline) { [weak self, logger] outcome in
+                switch outcome {
+                case .answer(let found):
+                    // The process works: the next one that fails is started again soon.
+                    if let self { state.withLock { $0.interval = self.startInterval } }
+                    return answer(found)
+                case .busy: logger.error("The accessibility process took no more questions of this kind.")
+                case .tooLong: logger.error("An answer of the accessibility process was longer than a message may be.")
+                case .refused, nil: break
+                }
+                answer(nil)
+            }
+        case .prove(let run, let number):
+            // The question that began the run does not wait for it.
+            answer(nil)
+            prove(run, number: number)
+        }
+    }
+
+    /// Asks a run the reader's own question. The run is given no other until it has
+    /// answered, and is ended when it does not.
+    private func prove(_ run: AccessibilityRun, number: UInt64) {
+        run.ask(AccessibilityChannel.Request(number: number, question: .permission), before: .now() + Self.limit) { [weak self, weak run] outcome in
+            // Any answer shows that the process takes questions and gives answers.
+            guard outcome != nil else {
+                run?.end()
+                return
+            }
+            self?.state.withLock { state in
+                if let run, state.run === run { state.isProving = false }
+            }
+        }
+    }
+
+    /// A question's time was over while the process of `run` had not had the time to
+    /// answer. Nothing more waits for that process: the next questions have no answer at
+    /// once, until it has answered the reader.
+    private func runOutlived(_ run: AccessibilityRun) {
+        let number = state.withLock { state -> UInt64? in
+            guard state.run === run, !state.isProving else { return nil }
+            state.isProving = true
+            state.number += 1
+            return state.number
+        }
+        if let number { prove(run, number: number) }
+    }
+
+    /// Decides what is done with a question, and starts a run when one is due.
+    private func course() -> Course {
+        state.withLock { state in
+            state.number += 1
+            if let run = state.run {
+                return state.isProving ? .none : .ask(run, state.number)
+            }
+            guard let launch, !state.isStarting, state.nextStart.map({ $0 <= .now() }) ?? true else { return .none }
+            state.isStarting = true
+            // Making the run does not wait for the process. The run is told of its end under
+            // this lock at the soonest, so it is the open run by then.
+            let run = AccessibilityRun(
+                start: launch.start,
+                returned: { [weak self] in self?.state.withLock { $0.isStarting = false } },
+                first: { [weak self] in self?.note($0, ofProcess: $1) },
+                outlived: { [weak self] in self?.runOutlived($0) },
+                ended: { [weak self] in self?.runEnded($0) }
+            )
+            state.run = run
+            // The first run of all is given the question that began it. A run after one
+            // that ended has to answer the reader before it is given any.
+            state.isProving = state.nextStart != nil
+            return state.isProving ? .prove(run, state.number) : .ask(run, state.number)
+        }
+    }
+
+    private func runEnded(_ run: AccessibilityRun) {
+        state.withLock { state in
+            guard state.run === run else { return }
+            state.run = nil
+            state.isProving = false
+            state.nextStart = .now() + state.interval
+            state.interval = min(state.interval * 2, Self.longestStartInterval)
+        }
+    }
+
+    /// Says in the log, once for each run of the process, whether it may ask other apps. The
+    /// system decides that by the app that started the process; a process that may not,
+    /// while the app may, reads nothing, and the log is where that shows.
+    private func note(_ outcome: AccessibilityOutcome, ofProcess process: String) {
+        if outcome == .refused {
+            guard isAllowed() else { return }
+            logger.fault("The accessibility process \(process, privacy: .public) may not use the Accessibility API, though the app may. Nothing of other apps is read.")
+        } else {
+            logger.notice("The accessibility process \(process, privacy: .public) may use the Accessibility API.")
+        }
+    }
+}

@@ -68,6 +68,16 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "A0000000000000000000000E"
+               BuildableName = "AccessibilityHelperTests.xctest"
+               BlueprintName = "AccessibilityHelperTests"
+               ReferencedContainer = "container:App.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "A00000000000000000000006"
                BuildableName = "UITests.xctest"
                BlueprintName = "UITests"
