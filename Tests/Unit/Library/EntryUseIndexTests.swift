@@ -48,6 +48,7 @@ struct EntryUseIndexTests {
         var library: Library! = try Library(location: location, commitInterval: nil)
         let database = try SQLiteDatabase(url: location.databaseURL)
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.sealChunk(id: 1, frameCount: 100, byteCount: 1)
         for screen in 1...40 { try await record(screen, asFrame: Int64(screen), in: library) }
         // The uses are moved into the table as they grow, not one commit at a time.
         let moved = try database.query("SELECT COUNT(*) FROM entryUse") { $0.integer(0) }.first ?? 0
@@ -82,6 +83,7 @@ struct EntryUseIndexTests {
 
         // A reading may take the identifier of a deleted one, and its uses are found all the same.
         try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: start.addingTimeInterval(2000)))
+        try await library.sealChunk(id: 2, frameCount: 30, byteCount: 1)
         for screen in 1...30 { try await record(screen, asFrame: Int64(2000 + screen), chunk: 2, in: library) }
         try expectMoved(in: database)
         for screen in [1, 30] {

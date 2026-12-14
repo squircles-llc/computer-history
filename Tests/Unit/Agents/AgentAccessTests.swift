@@ -500,6 +500,20 @@ struct AgentAccessTests {
         #expect(try await agent.search(query) == initial)
     }
 
+    @Test(.timeLimit(.minutes(1))) func aPassageStartsAtItsFirstViewablePicture() async throws {
+        let (library, location) = try await makeLibrary()
+        // The earlier picture is in a movie that is still being written.
+        try await library.insert(ChunkRecord(id: 3, relativePath: "3.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.insert(FrameRecord(id: 1, date: start + 60, chunkID: 3, chunkIndex: 0, windowSpanID: nil))
+        try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "Osprey")]), forFrame: 1)
+        let shown = try await record(2, in: library, minutes: 2, text: "Osprey")
+        let agent = tools(library, location)
+        let hit = try #require(try await agent.search(["query": "osprey"])["results"]?.array?.first)
+        let opened = try answer(await agent.call("moment", arguments: ["link": try #require(hit["passage"]?["link"])]))
+        #expect(opened["passage"]?["first"]?.string == AgentTools.format(shown))
+        #expect(opened["passage"]?["last"]?.string == AgentTools.format(shown))
+    }
+
     @Test(.timeLimit(.minutes(1))) func aPassageLinkCanStartAtTheFirstClearPictureOfATitle() async throws {
         let (library, location) = try await makeLibrary()
         try await record(1, in: library, minutes: 0, app: "private", text: "Osprey")
@@ -586,9 +600,11 @@ struct AgentAccessTests {
         #expect(try await library.passage(hash: part.hash, excluding: apps) == nil)
         try await library.insert(FrameRecord(id: 2, date: start + 2, chunkID: 1, chunkIndex: 0, windowSpanID: nil))
         try await library.setReading(reading, forFrame: 2)
-        #expect(try await library.passage(hash: part.hash)?.firstDate == start)
+        // A movie still being written gives no date to either caller.
+        #expect(try await library.passage(hash: part.hash)?.firstDate == start + 2)
         #expect(try await library.passage(hash: part.hash, excluding: apps)?.firstDate == start + 2)
         try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
+        #expect(try await library.passage(hash: part.hash)?.firstDate == start)
         #expect(try await library.passage(hash: part.hash, excluding: apps)?.firstDate == start)
         try await addExcludedWindow(in: library, from: start, to: start + 2)
         #expect(try await library.passage(hash: part.hash, excluding: apps)?.firstDate == start + 2)

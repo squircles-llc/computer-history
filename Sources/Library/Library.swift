@@ -6910,7 +6910,7 @@ actor Library {
         let shown = windows.sql(span: "window", firstParameter: 2, screenAt: "shown.date")
         let frames = try database.query(
             """
-            SELECT MIN(shown.date) FROM \(windows.isEmpty ? "frame AS shown" : Self.viewableFrames)
+            SELECT MIN(shown.date) FROM \(Self.viewableFrames)
             \(windows.isEmpty ? "" : "LEFT JOIN span AS window ON window.id = shown.windowSpanID")
             WHERE shown.readingID IN (SELECT value FROM json_each(?1)) AND \(shown.sql)
             """,
