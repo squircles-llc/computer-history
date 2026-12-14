@@ -167,7 +167,7 @@ nonisolated final class AccessibilityReader: Sendable {
     /// - Parameter excluded: The processes of the apps that are not recorded. The
     ///   accessibility process reads nothing of an element of one of them.
     func element(at point: CGPoint, excluding excluded: [pid_t] = []) async -> Asked<Excludable<AccessibilityElement>> {
-        await askElement(at: point, excluding: excluded).value
+        await askElement(at: point, excluding: excluded) { $0 }.value
     }
 
     /// The same, asked before this returns: the question's time counts from now, and the
@@ -175,13 +175,23 @@ nonisolated final class AccessibilityReader: Sendable {
     ///
     /// The answer tells what holds at the moment of the question, so the question is
     /// given only to a process that is known to answer (`isOfTheMoment`).
-    func askElement(at point: CGPoint, excluding excluded: [pid_t]) -> Pending<Excludable<AccessibilityElement>> {
-        Pending { give in
+    /// - Parameters:
+    ///   - isLate: Tells whether an answer that arrives now arrives too late to count.
+    ///   - resolve: Makes of the answer what the asker keeps. It runs when the answer
+    ///     arrives, once: what it reads of a process is read then, not when the answer
+    ///     is taken, by when the process may have ended.
+    func askElement<Found: Sendable>(
+        at point: CGPoint, excluding excluded: [pid_t], refusing isLate: (@Sendable () -> Bool)? = nil,
+        resolve: @escaping @Sendable (Excludable<AccessibilityElement>) -> Found
+    ) -> Pending<Found> {
+        Pending(refusing: isLate) { arrived in
             ask(.element(x: point.x, y: point.y, excluded: excluded), within: Self.limit, isOfTheMoment: true) { answer in
-                switch answer {
-                case .element(let element): give(.answered(.value(element)))
-                case .excluded: give(.answered(.excluded))
-                default: give(.unanswered)
+                arrived {
+                    switch answer {
+                    case .element(let element): .answered(resolve(.value(element)))
+                    case .excluded: .answered(resolve(.excluded))
+                    default: .unanswered
+                    }
                 }
             }
         }
@@ -191,17 +201,22 @@ nonisolated final class AccessibilityReader: Sendable {
     /// process could not tell, because a request of its failed.
     /// - Parameter excluded: As for `element(at:excluding:)`.
     func focus(readsSelection: Bool, excluding excluded: [pid_t] = []) async -> Asked<Excludable<AccessibilityFocus?>> {
-        await askFocus(readsSelection: readsSelection, excluding: excluded).value
+        await askFocus(readsSelection: readsSelection, excluding: excluded) { $0 }.value
     }
 
     /// The same, asked before this returns, as `askElement(at:excluding:)` is.
-    func askFocus(readsSelection: Bool, excluding excluded: [pid_t]) -> Pending<Excludable<AccessibilityFocus?>> {
-        Pending { give in
+    func askFocus<Found: Sendable>(
+        readsSelection: Bool, excluding excluded: [pid_t], refusing isLate: (@Sendable () -> Bool)? = nil,
+        resolve: @escaping @Sendable (Excludable<AccessibilityFocus?>) -> Found
+    ) -> Pending<Found> {
+        Pending(refusing: isLate) { arrived in
             ask(.focus(readsSelection: readsSelection, excluded: excluded), within: Self.limit, isOfTheMoment: true) { answer in
-                switch answer {
-                case .focus(let focus): give(.answered(.value(focus)))
-                case .excluded: give(.answered(.excluded))
-                default: give(.unanswered)
+                arrived {
+                    switch answer {
+                    case .focus(let focus): .answered(resolve(.value(focus)))
+                    case .excluded: .answered(resolve(.excluded))
+                    default: .unanswered
+                    }
                 }
             }
         }

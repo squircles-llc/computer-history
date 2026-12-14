@@ -27,15 +27,17 @@ nonisolated struct InputContext: Sendable {
     ///
     /// The question is put before this returns, in the turn of the main thread that
     /// receives the key, and it does not wait there; the answer is waited for when the
-    /// key's turn has come.
-    var keyboard: @MainActor @Sendable ([pid_t]) -> Pending<Excludable<KeyboardTarget>>
+    /// key's turn has come. The second value tells whether an answer that arrives now
+    /// arrives too late: the question has it before it is put, and an answer is judged
+    /// by it at the moment it arrives. The app of a process is read at that moment too.
+    var keyboard: @MainActor @Sendable ([pid_t], @escaping @Sendable () -> Bool) -> Pending<Excludable<KeyboardTarget>>
     /// What is under a point of the screen, in global display coordinates. `excluded` when
     /// it is known to be of one of the processes given, which are not recorded: nothing
     /// is read of it then. `unanswered` when it cannot be told, because nothing was found
     /// there, the request for it failed, the accessibility process did not answer or the
     /// app may not use the Accessibility API: the press is then of no known app. Asked as
     /// `keyboard` is.
-    var element: @MainActor @Sendable (CGPoint, [pid_t]) -> Pending<Excludable<InputElement>>
+    var element: @MainActor @Sendable (CGPoint, [pid_t], @escaping @Sendable () -> Bool) -> Pending<Excludable<InputElement>>
 
     /// The processes that run now of the apps that are not recorded.
     static let excludedProcesses: @MainActor @Sendable (ExcludedApps) -> [pid_t] = { apps in
@@ -60,10 +62,10 @@ nonisolated struct InputContext: Sendable {
             },
             isSecureInputOn: isSecureInputOn,
             excludedProcesses: excludedProcesses,
-            keyboard: { excluded in
+            keyboard: { excluded, isLate in
                 // Without the permission no app can be asked, and nothing is known of a field.
                 guard isAccessibilityAllowed() else { return Pending(.unanswered) }
-                return reader.askFocus(readsSelection: false, excluding: excluded).map { answer in
+                return reader.askFocus(readsSelection: false, excluding: excluded, refusing: isLate) { answer in
                     switch answer {
                     case .excluded: return .excluded
                     case .value(nil): return .value(KeyboardTarget())
@@ -73,11 +75,11 @@ nonisolated struct InputContext: Sendable {
                     }
                 }
             },
-            element: { location, excluded in
+            element: { location, excluded, isLate in
                 guard isAccessibilityAllowed() else { return Pending(.unanswered) }
                 // The accessibility process is told which processes it reads nothing of,
                 // so no name of an excluded app's element is read or sent.
-                return reader.askElement(at: location, excluding: excluded).map { answer in
+                return reader.askElement(at: location, excluding: excluded, refusing: isLate) { answer in
                     switch answer {
                     case .excluded: return .excluded
                     case .value(let element):

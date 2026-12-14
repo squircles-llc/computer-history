@@ -52,21 +52,21 @@ import Testing
             sources.inputContext.frontBundleID = { input.front }
             // The handler waits where it asks about the Mac: for a key, whether a password
             // field has the keyboard; for a press, what is under it.
-            sources.inputContext.keyboard = { _ in
+            sources.inputContext.keyboard = { _, _ in
                 // The questions are put in the order of the keys.
                 if let keyboard { return keyboard(typed.withLock { $0.isEmpty ? "" : $0.removeFirst() }) }
                 return Pending { give in
                     Task {
                         await held.suspendOnce()
-                        give(.answered(.value(KeyboardTarget())))
+                        give { .answered(.value(KeyboardTarget())) }
                     }
                 }
             }
-            sources.inputContext.element = { _, _ in
+            sources.inputContext.element = { _, _, _ in
                 Pending { give in
                     Task {
                         await held.suspendOnce()
-                        give(.answered(.excluded))
+                        give { .answered(.excluded) }
                     }
                 }
             }

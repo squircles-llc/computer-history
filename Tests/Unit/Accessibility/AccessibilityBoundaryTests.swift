@@ -220,10 +220,10 @@ import Testing
         // The process has answered once: a question about the moment is given to it.
         _ = await reader.isPermitted()
         // A process that names no app that runs: the element is known, its app is not.
-        #expect(await context.keyboard([]).value == .answered(.value(KeyboardTarget(isSecret: true, hasElement: true))))
+        #expect(await context.keyboard([]) { false }.value == .answered(.value(KeyboardTarget(isSecret: true, hasElement: true))))
         subrole.withLock { $0 = nil }
-        #expect(await context.keyboard([]).value == .answered(.value(KeyboardTarget(hasElement: true))))
-        guard case .answered(.value(let found)) = await context.element(CGPoint(x: 3, y: 4), []).value else {
+        #expect(await context.keyboard([]) { false }.value == .answered(.value(KeyboardTarget(hasElement: true))))
+        guard case .answered(.value(let found)) = await context.element(CGPoint(x: 3, y: 4), [], { false }).value else {
             Issue.record("The element was told as excluded.")
             return
         }
@@ -246,8 +246,8 @@ import Testing
             excludedProcesses: { $0 == excludedApps ? [77] : [] }
         )
         _ = await reader.isPermitted()
-        #expect(await context.element(CGPoint(x: 3, y: 4), context.excludedProcesses(excludedApps)).value == .answered(.excluded))
-        #expect(await context.element(CGPoint(x: 3, y: 4), []).value != .answered(.excluded))
+        #expect(await context.element(CGPoint(x: 3, y: 4), context.excludedProcesses(excludedApps)) { false }.value == .answered(.excluded))
+        #expect(await context.element(CGPoint(x: 3, y: 4), []) { false }.value != .answered(.excluded))
         #expect(asked.all == [.permission, .element(x: 3, y: 4, excluded: [77]), .element(x: 3, y: 4)])
         // The processes of the apps that run now: this one, when it is excluded.
         let own = try #require(Bundle.main.bundleIdentifier)
@@ -262,8 +262,8 @@ import Testing
         let asked = Questions()
         let silent = AccessibilityReader(launch: Self.launch(noting: asked) { _ in nil }) { true }
         let context = InputContext.real(reader: silent, isAccessibilityAllowed: { true }, isSecureInputOn: { false })
-        #expect(await context.keyboard([]).value == .unanswered)
-        #expect(await context.element(.zero, []).value == .unanswered)
+        #expect(await context.keyboard([]) { false }.value == .unanswered)
+        #expect(await context.element(.zero, []) { false }.value == .unanswered)
         // A process that has not answered yet is given the reader's own question, and none
         // about the moment.
         let deadline = ContinuousClock.now + .seconds(10)
@@ -272,8 +272,8 @@ import Testing
         let count = asked.all.count
         let refused = InputContext.real(reader: silent, isAccessibilityAllowed: { false }, isSecureInputOn: { false })
         // Without the permission nothing is known of a field: what is typed is not kept.
-        #expect(await refused.keyboard([]).value == .unanswered)
-        #expect(await refused.element(.zero, []).value == .unanswered)
+        #expect(await refused.keyboard([]) { false }.value == .unanswered)
+        #expect(await refused.element(.zero, []) { false }.value == .unanswered)
         #expect(asked.all.count == count)
     }
 

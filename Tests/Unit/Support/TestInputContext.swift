@@ -15,7 +15,7 @@ extension InputContext {
     ) -> InputContext {
         InputContext(
             frontBundleID: frontBundleID, isSecureInputOn: isSecureInputOn, excludedProcesses: { $0 == .none ? [] : [testExcludedProcess] },
-            keyboard: { Pending(keyboard($0)) }, element: { Pending(element($0, $1)) }
+            keyboard: { excluded, _ in Pending(keyboard(excluded)) }, element: { point, excluded, _ in Pending(element(point, excluded)) }
         )
     }
 }

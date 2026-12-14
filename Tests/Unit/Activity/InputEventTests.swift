@@ -75,8 +75,9 @@ import Testing
     private final class Held<Answer: Sendable>: Sendable {
         private let waiting = Mutex<[@Sendable () -> Void]>([])
 
-        func pending(_ value: Asked<Answer>) -> Pending<Answer> {
-            Pending { give in waiting.withLock { $0.append { give(value) } } }
+        /// - Parameter isLate: Whether the answer arrives too late, when the test gives it.
+        func pending(_ value: Asked<Answer>, refusing isLate: (@Sendable () -> Bool)? = nil) -> Pending<Answer> {
+            Pending(refusing: isLate) { arrived in waiting.withLock { $0.append { arrived { value } } } }
         }
 
         var count: Int { waiting.withLock { $0.count } }
@@ -142,14 +143,14 @@ import Testing
         let processes: [pid_t] = excluded.isEmpty ? [] : [InputContext.testExcludedProcess]
         let context = InputContext(
             frontBundleID: { front.current }, isSecureInputOn: { false }, excludedProcesses: { $0 == .none ? [] : [InputContext.testExcludedProcess] },
-            keyboard: { given in
+            keyboard: { given, isLate in
                 // Each question names the processes of the apps excluded when its key was received.
                 #expect(given == processes)
-                return holds ? keys.pending(keyboard.current) : Pending(keyboard.current)
+                return holds ? keys.pending(keyboard.current, refusing: isLate) : Pending(keyboard.current)
             },
-            element: { _, given in
+            element: { _, given, isLate in
                 #expect(given == processes)
-                return holds ? presses.pending(press) : Pending(.unanswered)
+                return holds ? presses.pending(press, refusing: isLate) : Pending(.unanswered)
             }
         )
         return Routed(
@@ -412,8 +413,8 @@ import Testing
                 return "com.example.editor"
             },
             isSecureInputOn: { false }, excludedProcesses: { _ in [] },
-            keyboard: { _ in isSecond.withLock { $0 } ? Pending(.unanswered) : first.pending(Self.element(of: "com.example.editor")) },
-            element: { _, _ in Pending(.unanswered) }
+            keyboard: { _, _ in isSecond.withLock { $0 } ? Pending(.unanswered) : first.pending(Self.element(of: "com.example.editor")) },
+            element: { _, _, _ in Pending(.unanswered) }
         )
         let input = InputEventRecorder(log: recorder, context: context, clock: clock)
         let one = await input.receive(key("a"), at: start)
@@ -453,10 +454,10 @@ import Testing
         #expect(values.map { $0["bundleID"] as? String } == [nil, "com.example.editor", "com.example.editor"])
     }
 
-    /// An answer is too late by the time it comes at, counted from the moment its event
+    /// An answer is too late by the time it arrives at, counted from the moment its event
     /// was received, and not by the task that ends the wait: here the time passes and
-    /// nothing that sleeps is woken, so that task never runs. The answers name an allowed
-    /// app; they are not used.
+    /// nothing that sleeps, or begins to sleep after, is woken, so that task never ends
+    /// the wait, whenever it starts. The answers name an allowed app; they are not used.
     @Test(.timeLimit(.minutes(1))) func anAnswerAfterItsTimeIsNoneBeforeTheWaitIsEnded() async throws {
         let routed = try await makeRouted(holds: true, press: Self.inEditor)
         routed.keyboard.withLock { $0 = Self.element(of: "com.example.editor") }
@@ -470,6 +471,22 @@ import Testing
         let values = try await routed.values()
         #expect(values.count == 1 && values.first?["button"] as? String == "left")
         #expect(values.allSatisfy { $0["bundleID"] == nil && $0["target"] == nil })
+    }
+
+    /// An answer that arrived in time is the answer, however late it is taken: here the
+    /// second press's answer, an excluded app, arrives at once, and its turn comes only
+    /// after its time, behind a press whose answer is late. The second press is not stored.
+    @Test(.timeLimit(.minutes(1))) func anAnswerThatArrivedInTimeStaysWhenItIsTakenLate() async throws {
+        let routed = try await makeRouted(holds: true)
+        let first = await routed.input.receive(.mouseDown(button: .left, location: .zero, clickCount: 1, modifiers: []), at: start)
+        let second = await routed.input.receive(.mouseDown(button: .right, location: .zero, clickCount: 1, modifiers: []), at: start.addingTimeInterval(1))
+        routed.presses.give(1)
+        routed.clock.pass(InputEventRecorder.answerLimit)
+        routed.presses.give(0)
+        await first?.value
+        await second?.value
+        let values = try await routed.values()
+        #expect(values.count == 1 && values.first?["button"] as? String == "left")
     }
 
     /// A typed key left out because too many events waited belongs to the run it was

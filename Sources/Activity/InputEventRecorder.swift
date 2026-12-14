@@ -312,20 +312,18 @@ actor InputEventRecorder {
         // its turn comes ends by that limit.
         // An answer that comes later than `answerLimit` after the event was received is
         // none: it would tell who has the keyboard, or what is at the place, some time
-        // after the event. That is decided where the answer comes, in the step that
-        // takes it (`Pending.refuse`): an answer that came in time is the answer,
-        // whatever runs after it, and one that came late is none, whether or not the
-        // task below has run. That task only ends the wait of a handler whose answer
-        // does not come.
+        // after the event. The question is given that time before it is put, and its
+        // answer is judged by it at the moment it arrives (`Pending`): an answer that
+        // arrived in time is the answer, whatever runs after it and whenever it is
+        // taken, and one that arrived late is none, whether or not the task below has
+        // run. That task only ends the wait of a handler whose answer does not come.
         var keyboard: Pending<Excludable<KeyboardTarget>>?
         var element: Pending<Excludable<InputElement>>?
         if role.asksWhoHasTheKeyboard {
-            keyboard = context.keyboard(context.excludedProcesses(received.excludedApps))
+            keyboard = context.keyboard(context.excludedProcesses(received.excludedApps), limit.isOver)
         } else if case .mouseDown(_, let location, _, _) = event {
-            element = context.element(location, context.excludedProcesses(received.excludedApps))
+            element = context.element(location, context.excludedProcesses(received.excludedApps), limit.isOver)
         }
-        keyboard?.refuse(when: limit.isOver)
-        element?.refuse(when: limit.isOver)
         let asked = (keyboard, element)
         if keyboard?.isGiven == false || element?.isGiven == false {
             Task {

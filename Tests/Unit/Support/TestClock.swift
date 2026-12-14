@@ -21,6 +21,8 @@ nonisolated final class TestClock: Clock, Sendable {
         var now = Instant(offset: .zero)
         var nextID = 0
         var sleepers: [Sleeper] = []
+        /// Whether nothing is woken until the time is advanced (`pass`).
+        var wakesNothing = false
         /// Calls to `advance(by:)` that wait for something to sleep until a moment they reach.
         var advances: [(until: Instant, continuation: CheckedContinuation<Void, Never>)] = []
     }
@@ -45,7 +47,7 @@ nonisolated final class TestClock: Clock, Sendable {
                     // Checked under the lock the cancellation handler takes, so that a
                     // cancellation is seen whether it came before or after this point.
                     if Task.isCancelled { return .cancelled }
-                    if deadline <= state.now { return .due }
+                    if deadline <= state.now, !state.wakesNothing { return .due }
                     state.sleepers.append(Sleeper(id: id, deadline: deadline, continuation: continuation))
                     let reached = state.advances.filter { deadline <= $0.until }
                     state.advances.removeAll { deadline <= $0.until }
@@ -81,16 +83,22 @@ nonisolated final class TestClock: Clock, Sendable {
         advance(to: until)
     }
 
-    /// Moves the time on and wakes nothing that sleeps: for a test that shows that a
-    /// deadline which is read holds without the task that sleeps until it.
+    /// Moves the time on and wakes nothing: what sleeps goes on sleeping, and what
+    /// begins to sleep after this sleeps too, also until a moment that has passed, until
+    /// the time is advanced. For a test that shows that a deadline which is read holds
+    /// without the task that sleeps until it, whenever that task starts.
     func pass(_ duration: Duration) {
-        state.withLock { $0.now = $0.now.advanced(by: duration) }
+        state.withLock { state in
+            state.now = state.now.advanced(by: duration)
+            state.wakesNothing = true
+        }
     }
 
     /// Move the clock without waiting for a sleeper, for a deadline checked by a caller
     /// that takes its own turns.
     func advance(to until: Instant) {
         let due = state.withLock { state in
+            state.wakesNothing = false
             state.now = until
             defer { state.sleepers.removeAll { $0.deadline <= until } }
             return state.sleepers.filter { $0.deadline <= until }
