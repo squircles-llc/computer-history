@@ -837,7 +837,7 @@ struct MomentDescription: Equatable {
                 ?? String(localized: "Camera in use", comment: "A state of the Mac in a moment's info: a camera was in use.")
             return StateLine(spanID: span.id, symbolName: "web.camera", text: text)
         case SystemStateSource.powerKind where value["isLowPowerModeEnabled"] as? Bool == true:
-            return StateLine(spanID: span.id, symbolName: "bolt.badge.automatic", text: String(localized: "Low Power Mode", comment: "A state of the Mac in a moment's info, by the name System Settings gives the setting."))
+            return StateLine(spanID: span.id, symbolName: "bolt.badge.automatic", text: SystemString.lowPowerMode.text)
         default: return nil
         }
     }
@@ -858,8 +858,8 @@ struct MomentDescription: Equatable {
         case SystemStateSource.powerKind:
             // The power source as macOS names it in its own words, which are not shown.
             let sourceName = switch value["source"] as? String {
-            case "Battery Power": String(localized: "Battery", comment: "In a moment's details, beside Power: the Mac ran on its battery.")
-            case "AC Power": String(localized: "Power Adapter", comment: "In a moment's details, beside Power: the Mac ran on its power adapter.")
+            case "Battery Power": SystemString.battery.text
+            case "AC Power": SystemString.powerAdapter.text
             case let source?: source
             case nil: unknown
             }

@@ -32224,7 +32224,7 @@
       }
     },
     "Battery" : {
-      "comment" : "In a moment's details, beside Power: the Mac ran on its battery.",
+      "comment" : "In a moment's details, beside Power: the Mac ran on its battery, as System Settings, Battery, names it.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -72932,7 +72932,7 @@
       }
     },
     "Low Power Mode" : {
-      "comment" : "A state of the Mac in a moment's info, by the name System Settings gives the setting.",
+      "comment" : "A state of the Mac in a moment's info: Low Power Mode was on, by the name of its row in Control Center.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -73039,7 +73039,7 @@
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "מצב סוללה חלשה"
+            "value" : "מצב חיסכון באנרגיה"
           }
         },
         "hi" : {
@@ -73093,7 +73093,7 @@
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Spareblussmodus"
+            "value" : "Sparebluss­modus"
           }
         },
         "nl" : {
@@ -91654,7 +91654,7 @@
       }
     },
     "Now Playing" : {
-      "comment" : "The name of the Now Playing pane of Settings, which holds the switch of what plays on the Mac, by the name macOS gives it in Control Center, in its sidebar and its window’s title.",
+      "comment" : "What plays on the Mac, by the name of its module in Control Center: the name of the Now Playing pane of Settings and of the source in the app’s menu, why a search result was found, and what VoiceOver says before what played in a moment’s info.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -91912,269 +91912,6 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "播放中"
-          }
-        }
-      }
-    },
-    "Now Playing can’t be read on this version of macOS." : {
-      "comment" : "In Settings, Now Playing: a warning that the app can’t read what is playing on the Mac. Now Playing is the name macOS gives it in Control Center.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "تتعذر قراءة قيد التشغيل على هذا الإصدار من macOS."
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No es pot llegir “Ara sona” en aquesta versió del macOS."
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Položku Právě hraje nelze v této verzi macOS přečíst."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Afspiller nu kan ikke læses i denne version af macOS."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "„Jetzt läuft“ kann mit dieser macOS-Version nicht gelesen werden."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Δεν είναι δυνατή η ανάγνωση του «Παίζει τώρα» σε αυτή την έκδοση του macOS."
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing can’t be read on this version of macOS."
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing can’t be read on this version of macOS."
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing can’t be read on this version of macOS."
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing can’t be read on this version of macOS."
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing can’t be read on this version of macOS."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "“Ahora suena” no se puede leer en esta versión de macOS."
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No se pueden leer los datos de Ahora suena en esta versión de macOS."
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "No se pueden leer los datos de Ahora suena en esta versión de macOS."
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Toistossa nyt -tietoja ei voi lukea tässä macOS-versiossa."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "À l’écoute ne peut pas être lu sur cette version de macOS."
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Impossible de lire « À l’écoute » avec cette version de macOS."
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "לא ניתן לקרוא את ״מופעל כעת״ בגירסה זו של macOS."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "macOS के इस संस्करण पर “अभी चल रहा है” पढ़ा नहीं जा सकता।"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "„Izvodi se“ nije moguće pročitati u ovoj verziji macOS-a."
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "A „Lejátszás alatt” nem olvasható a macOS ezen verzióján."
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Sedang Diputar tidak dapat dibaca di versi macOS ini."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Con questa versione di macOS non è possibile leggere cosa è in riproduzione."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "このバージョンのmacOSでは“再生中”を読み取れません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "이 버전의 macOS에서는 ‘지금 재생 중’을 읽을 수 없습니다."
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kini Dimainkan tidak boleh dibaca pada versi macOS ini."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "«Spilles nå» kan ikke leses i denne versjonen av macOS."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "'Huidig onderdeel' kan in deze versie van macOS niet worden gelezen."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "W tej wersji systemu macOS nie można odczytać informacji „Odtwarzane”."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Não é possível ler as informações de Reproduzindo nesta versão do macOS."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Não é possível ler “A reproduzir” nesta versão do macOS."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Datele „În redare” nu pot fi citite pe această versiune de macOS."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "В этой версии macOS невозможно прочитать данные «Исполняется»."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Údaje Práve hrá sa v tejto verzii macOS nedajú prečítať."
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Podatkov »Predvaja se« v tej različici macOS ni mogoče brati."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Spelas nu kan inte läsas i den här versionen av macOS."
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ไม่สามารถอ่าน “กำลังเล่นอยู่” บน macOS เวอร์ชั่นนี้ได้"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Şu An Çalınan, macOS’in bu sürümünde okunamıyor."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "У цій версії macOS неможливо прочитати дані «Зараз грає»."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Không thể đọc mục Đang phát trên phiên bản macOS này."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "无法在此版本的macOS上读取“播放中”。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "無法在此版本的macOS上讀取「播放中」。"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "無法在此macOS版本上讀取「播放中」。"
           }
         }
       }
@@ -104810,7 +104547,7 @@
       }
     },
     "Power Adapter" : {
-      "comment" : "In a moment's details, beside Power: the Mac ran on its power adapter.",
+      "comment" : "In a moment's details, beside Power: the Mac ran on its power adapter, as System Settings, Battery, names it.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -104827,7 +104564,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Napájecí adaptér"
+            "value" : "Adaptér"
           }
         },
         "da" : {
@@ -104929,7 +104666,7 @@
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Adapter za napajanje"
+            "value" : "Strujni kabel"
           }
         },
         "hu" : {
@@ -104947,7 +104684,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Alimentatore"
+            "value" : "Alimentatore di corrente"
           }
         },
         "ja" : {
@@ -104989,7 +104726,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Adaptador de Energia"
+            "value" : "Alimentação"
           }
         },
         "pt-PT" : {
@@ -111121,269 +110858,6 @@
         }
       }
     },
-    "Record Now Playing" : {
-      "comment" : "In Settings, Now Playing: a switch that turns the recording of what plays on the Mac on and off. Now Playing is the name macOS gives it in Control Center.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "تسجيل “قيد التشغيل”"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Grava «Ara sona»"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zaznamenávat Právě hraje"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Optag Afspiller nu"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "„Jetzt läuft“ aufnehmen"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Εγγραφή του «Παίζει τώρα»"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Record Now Playing"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Record Now Playing"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Record Now Playing"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Record Now Playing"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Record Now Playing"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Grabar «Ahora suena»"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Grabar “Ahora suena”"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Grabar “Ahora suena”"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tallenna Toistossa nyt"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enregistrer « À l’écoute »"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enregistrer « À l’écoute »"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "הקלטת ״מופעל כעת״"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "“अभी चल रहा है” रिकॉर्ड करें"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snimaj Izvodi se"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Lejátszás alatt rögzítése"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Rekam Sedang Diputar"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Registra «In riproduzione»"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "“再生中”を記録"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "‘지금 재생 중’ 기록"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Rakam Kini Dimainkan"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ta opp Spilles nå"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Neem ‘Huidig onderdeel’ op"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nagrywaj Odtwarzane"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Gravar “Reproduzindo”"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Gravar «A reproduzir»"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Înregistrare „În redare”"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Записывать «Исполняется»"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nahrávať Práve hrá"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snemaj Predvaja se"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Spela in Spelas nu"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "บันทึก “กำลังเล่นอยู่”"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Şu An Çalınanı Kaydet"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Записувати «Зараз грає»"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ghi mục Đang phát"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "錄製「播放中」"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "录制“播放中”"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "錄製「播放中」"
-          }
-        }
-      }
-    },
     "Record Screen" : {
       "comment" : "In Settings, Screen: a switch that turns the pictures of the screen on and off. While it is off, the rest of the recording goes on.",
       "localizations" : {
@@ -116118,276 +115592,6 @@
         }
       }
     },
-    "recording.source.nowPlaying" : {
-      "comment" : "A source of recording: what plays on the Mac, by the name macOS gives it in Control Center. A row of the app's menu that turns it on and off, and in a moment's info a source that was not recorded or read for a stretch.",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "قيد التشغيل"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ara sona"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Právě hraje"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Afspiller nu"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Jetzt läuft"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Παίζει τώρα"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Now Playing"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ahora suena"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ahora suena"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ahora suena"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Toistossa nyt"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "À l’écoute"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "À l’écoute"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "מופעל כעת"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "अभी चल रहा है"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Izvodi se"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Lejátszás alatt"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Sedang Diputar"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "In riproduzione"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "再生中"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "지금 재생 중"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kini Dimainkan"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Spilles nå"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Huidig onderdeel"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Odtwarzane"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Reproduzindo"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "A reproduzir"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "În redare"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Исполняется"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Práve hrá"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Predvaja se"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Spelas nu"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "กำลังเล่นอยู่"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Şu An Çalınan"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Зараз грає"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Đang phát"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "播放中"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "播放中"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "播放中"
-          }
-        }
-      }
-    },
     "recording.source.otherDevices" : {
       "comment" : "A source of recording: the activity macOS reports from the user's other devices. A row of the app's menu that turns its import on and off, and in a moment's info a source that was not read for a stretch.",
       "extractionState" : "extracted_with_value",
@@ -118502,269 +117706,6 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "錄製螢幕上的內容和視窗標題。"
-          }
-        }
-      }
-    },
-    "Records what plays on this Mac, as Now Playing in Control Center shows it: the title, the artist and the app." : {
-      "comment" : "In Settings, Now Playing: the line at the top of the pane that says what the source records. Now Playing is the name macOS gives it in Control Center.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "يسجل ما يتم تشغيله على هذا الـ Mac كما يعرضه “قيد التشغيل” في مركز التحكم: العنوان والفنان والتطبيق."
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Grava el que es reprodueix en aquest Mac, tal com ho mostra «Ara sona» al centre de control: el títol, l’artista i l’app."
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Zaznamenává, co se na tomto Macu přehrává, tak jak to ukazuje Právě hraje v ovládacím centru: název, interpreta a aplikaci."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Optager det, der afspilles på denne Mac, som Afspiller nu i Kontrolcenter viser det: titlen, kunstneren og appen."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nimmt auf, was auf diesem Mac wiedergegeben wird, so wie „Jetzt läuft“ im Kontrollzentrum es anzeigt: den Titel, den Künstler und die App."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Καταγράφει ό,τι παίζει σε αυτό το Mac, όπως το δείχνει το «Παίζει τώρα» στο Κέντρο ελέγχου: τον τίτλο, τον καλλιτέχνη και την εφαρμογή."
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Records what plays on this Mac, as Now Playing in Control Centre shows it: the title, the artist and the app."
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Records what plays on this Mac, as Now Playing in Control Centre shows it: the title, the artist and the app."
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Records what plays on this Mac, as Now Playing in Control Centre shows it: the title, the artist and the app."
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Records what plays on this Mac, as Now Playing in Control Centre shows it: the title, the artist and the app."
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Records what plays on this Mac, as Now Playing in Control Center shows it: the title, the artist and the app."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Graba lo que se reproduce en este Mac, tal como lo muestra «Ahora suena» en el centro de control: el título, el artista y la app."
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Graba lo que se reproduce en esta Mac, tal como lo muestra “Ahora suena” en el centro de control: el título, el artista y la app."
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Graba lo que se reproduce en esta Mac, tal como lo muestra “Ahora suena” en el centro de control: el título, el artista y la app."
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tallentaa, mitä tällä Macilla toistetaan, kuten Ohjauskeskuksen Toistossa nyt näyttää sen: nimen, esittäjän ja apin."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enregistre ce qui est lu sur ce Mac, tel que l’affiche « À l’écoute » dans le centre de contrôle : le titre, l’artiste et l’app."
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Enregistre ce qui est lu sur ce Mac, tel que l’affiche « À l’écoute » dans le centre de contrôle : le titre, l’artiste et l’app."
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "מקליטה את מה שמתנגן ב-Mac זה, כפי ש״מופעל כעת״ במרכז הבקרה מציג זאת: השם, האמן והיישום."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "इस Mac पर जो चल रहा है उसे रिकॉर्ड करता है, जैसा कंट्रोल सेंटर में “अभी चल रहा है” दिखाता है: शीर्षक, कलाकार और ऐप।"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snima ono što se reproducira na ovom Mac računalu, kako to prikazuje Izvodi se u Kontrolnom centru: naslov, izvođača i aplikaciju."
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Rögzíti, mi szól ezen a Macen, ahogy a Vezérlőközpont Lejátszás alatt része mutatja: a címet, az előadót és az appot."
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Merekam apa yang diputar di Mac ini, seperti yang ditampilkan Sedang Diputar di Pusat Kontrol: judul, artis, dan app."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Registra ciò che viene riprodotto su questo Mac, come lo mostra «In riproduzione» in Centro di Controllo: il titolo, l’artista e l’app."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "このMacで再生されているものを、コントロールセンターの“再生中”の表示どおりに記録します（タイトル、アーティスト、アプリ）。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "제어 센터의 ‘지금 재생 중’에 표시되는 대로 이 Mac에서 재생되는 항목의 제목, 아티스트, 앱을 기록합니다."
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Merakam perkara yang dimainkan pada Mac ini, seperti yang ditunjukkan oleh Kini Dimainkan dalam Pusat Kawalan: tajuk, artis dan app."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tar opp det som spilles av på denne Macen, slik Spilles nå i Kontrollsenter viser det: tittelen, artisten og appen."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Neemt op wat er op deze Mac wordt afgespeeld, zoals ‘Huidig onderdeel’ in het bedieningspaneel het toont: de titel, de artiest en de app."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nagrywa to, co jest odtwarzane na tym Macu, tak jak pokazuje to Odtwarzane w centrum sterowania: tytuł, wykonawcę i aplikację."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Grava o que é reproduzido neste Mac, como mostrado em “Reproduzindo” na Central de Controle: o título, o artista e o app."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Grava o que é reproduzido neste Mac, tal como é mostrado em «A reproduzir» no Centro de controlo: o título, o artista e a aplicação."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Înregistrează ce se redă pe acest Mac, așa cum apare în „În redare” din Centrul de control: titlul, artistul și aplicația."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Записывает то, что воспроизводится на этом Mac, как это показывает «Исполняется» в Пункте управления: название, исполнителя и приложение."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Nahráva, čo sa na tomto Macu prehráva, tak ako to ukazuje Práve hrá v ovládacom centre: názov, interpreta a apku."
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Snema, kaj se predvaja v tem Macu, kot to prikazuje Predvaja se v Nadzornem središču: naslov, izvajalca in aplikacijo."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Spelar in det som spelas upp på den här datorn, som Spelas nu i Kontrollcenter visar det: titeln, artisten och appen."
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "บันทึกสิ่งที่เล่นบน Mac เครื่องนี้ตามที่ “กำลังเล่นอยู่” ในศูนย์ควบคุมแสดง: ชื่อเรื่อง ศิลปิน และแอป"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Bu Mac’te çalınanları, Denetim Merkezi’ndeki Şu An Çalınan’ın gösterdiği gibi kaydeder: başlık, sanatçı ve uygulama."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Записує те, що відтворюється на цьому Mac, як це показує «Зараз грає» в Центрі керування: назву, виконавця й програму."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ghi nội dung đang phát trên máy Mac này, như Đang phát trong Trung tâm điều khiển hiển thị: tiêu đề, nghệ sĩ và ứng dụng."
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "按照「控制中心」中「播放中」的顯示，錄製此Mac上播放的內容：標題、藝人和App。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "按照控制中心“播放中”的显示，录制这台Mac上播放的内容：标题、艺人和App。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "依照「控制中心」中「播放中」的顯示，錄製此Mac上播放的內容：標題、藝人和App。"
           }
         }
       }
@@ -176601,276 +175542,6 @@
         }
       }
     },
-    "momentInfo.play" : {
-      "comment" : "What VoiceOver says of what played on the Mac at a moment, in the moment's info, before its title, artist, album and app. The name macOS gives what plays in Control Center.",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "قيد التشغيل"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ara sona"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Právě hraje"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Afspiller nu"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Jetzt läuft"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Παίζει τώρα"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Now Playing"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ahora suena"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ahora suena"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ahora suena"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Toistossa nyt"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "À l’écoute"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "À l’écoute"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "מופעל כעת"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "अभी चल रहा है"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Izvodi se"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Lejátszás alatt"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Sedang Diputar"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "In riproduzione"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "再生中"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "지금 재생 중"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kini Dimainkan"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Spilles nå"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Huidig onderdeel"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Odtwarzane"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Reproduzindo"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "A reproduzir"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "În redare"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Исполняется"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Práve hrá"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Predvaja se"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Spelas nu"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "กำลังเล่นอยู่"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Şu An Çalınan"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Зараз грає"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Đang phát"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "播放中"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "播放中"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "播放中"
-          }
-        }
-      }
-    },
     "momentInfo.quit.app" : {
       "comment" : "A row of a moment's What Was Done: the app the user quit, by its name.",
       "extractionState" : "extracted_with_value",
@@ -180854,276 +179525,6 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "未顯示在螢幕上的文字"
-          }
-        }
-      }
-    },
-    "reason.nowPlaying" : {
-      "comment" : "Why a search result was found: the title, artist or album of what was playing then matched the search. Shown under the result and on the picture once it is opened. The name macOS gives what plays in Control Center, and of the pane of Settings that records it.",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "قيد التشغيل"
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ara sona"
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Právě hraje"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Afspiller nu"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Jetzt läuft"
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Παίζει τώρα"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Now Playing"
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Now Playing"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ahora suena"
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ahora suena"
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Ahora suena"
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Toistossa nyt"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "À l’écoute"
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "À l’écoute"
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "מופעל כעת"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "अभी चल रहा है"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Izvodi se"
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Lejátszás alatt"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Sedang Diputar"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "In riproduzione"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "再生中"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "지금 재생 중"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kini Dimainkan"
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Spilles nå"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Huidig onderdeel"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Odtwarzane"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Reproduzindo"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "A reproduzir"
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "În redare"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Исполняется"
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Práve hrá"
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Predvaja se"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Spelas nu"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "กำลังเล่นอยู่"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Şu An Çalınan"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Зараз грає"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Đang phát"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "播放中"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "播放中"
-          }
-        },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "播放中"
           }
         }
       }
@@ -189694,6 +188095,1058 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "「%@」沒有使用資料庫檔案夾的權限。"
+          }
+        }
+      }
+    },
+    "%@ can’t be read on this version of macOS." : {
+      "comment" : "In Settings, Now Playing: a warning that the app can’t read what is playing on the Mac. The placeholder is the name of Now Playing in Control Center; where your language would change the name’s form in this sentence, word the sentence so that the name stands alone.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "تتعذر قراءة %@ على هذا الإصدار من macOS."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No es pot llegir “%@” en aquesta versió del macOS."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Položku %@ nelze v této verzi macOS přečíst."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ kan ikke læses i denne version af macOS."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "„%@“ kann mit dieser macOS-Version nicht gelesen werden."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Δεν είναι δυνατή η ανάγνωση του «%@» σε αυτή την έκδοση του macOS."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ can’t be read on this version of macOS."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ can’t be read on this version of macOS."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ can’t be read on this version of macOS."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ can’t be read on this version of macOS."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ can’t be read on this version of macOS."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%@” no se puede leer en esta versión de macOS."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se pueden leer los datos de %@ en esta versión de macOS."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "No se pueden leer los datos de %@ en esta versión de macOS."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ -tietoja ei voi lukea tässä macOS-versiossa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ ne peut pas être lu sur cette version de macOS."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Impossible de lire « %@ » avec cette version de macOS."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "לא ניתן לקרוא את ״%@״ בגירסה זו של macOS."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "macOS के इस संस्करण पर “%@” पढ़ा नहीं जा सकता।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "„%@“ nije moguće pročitati u ovoj verziji macOS-a."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A „%@” nem olvasható a macOS ezen verzióján."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ tidak dapat dibaca di versi macOS ini."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Con questa versione di macOS non è possibile leggere «%@»."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "このバージョンのmacOSでは“%@”を読み取れません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "이 버전의 macOS에서는 ‘%@’을 읽을 수 없습니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ tidak boleh dibaca pada versi macOS ini."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "«%@» kan ikke leses i denne versjonen av macOS."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "'%@' kan in deze versie van macOS niet worden gelezen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "W tej wersji systemu macOS nie można odczytać informacji „%@”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não é possível ler as informações de %@ nesta versão do macOS."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Não é possível ler “%@” nesta versão do macOS."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Datele „%@” nu pot fi citite pe această versiune de macOS."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "В этой версии macOS невозможно прочитать данные «%@»."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Údaje %@ sa v tejto verzii macOS nedajú prečítať."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Podatkov »%@« v tej različici macOS ni mogoče brati."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ kan inte läsas i den här versionen av macOS."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ไม่สามารถอ่าน “%@” บน macOS เวอร์ชั่นนี้ได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@, macOS’in bu sürümünde okunamıyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "У цій версії macOS неможливо прочитати дані «%@»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Không thể đọc mục %@ trên phiên bản macOS này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "无法在此版本的macOS上读取“%@”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "無法在此版本的macOS上讀取「%@」。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "無法在此macOS版本上讀取「%@」。"
+          }
+        }
+      }
+    },
+    "Record %@" : {
+      "comment" : "In Settings, Now Playing: a switch that turns the recording of what plays on the Mac on and off. The placeholder is the name of Now Playing in Control Center; where your language would change the name’s form in this sentence, word the sentence so that the name stands alone.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "تسجيل “%@”"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Grava «%@»"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zaznamenávat %@"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Optag %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "„%@“ aufnehmen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Εγγραφή του «%@»"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Record %@"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Record %@"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Record %@"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Record %@"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Record %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Grabar «%@»"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Grabar “%@”"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Grabar “%@”"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tallenna %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Enregistrer « %@ »"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Enregistrer « %@ »"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "הקלטת ״%@״"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%@” रिकॉर्ड करें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Snimaj %@"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%@ rögzítése"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Rekam %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Registra «%@»"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "“%@”を記録"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "‘%@’ 기록"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Rakam %@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ta opp %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Neem ‘%@’ op"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nagrywaj %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gravar “%@”"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Gravar «%@»"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Înregistrare „%@”"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Записывать «%@»"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nahrávať %@"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Snemaj %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spela in %@"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "บันทึก “%@”"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kaydet: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Записувати «%@»"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ghi mục %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "录制“%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "錄製「%@」"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "錄製「%@」"
+          }
+        }
+      }
+    },
+    "Records what plays on this Mac, as %@ in %@ shows it: the title, the artist and the app." : {
+      "comment" : "In Settings, Now Playing: the line at the top of the pane that says what the source records. The first placeholder is the name of Now Playing in Control Center, the second the name of Control Center; where your language would change a name’s form in this sentence, word the sentence so that each name stands alone, such as after a noun for what it is.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "يسجل ما يتم تشغيله على هذا الـ Mac كما يعرضه “%1$@” في %2$@: العنوان والفنان والتطبيق."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Grava el que es reprodueix en aquest Mac, tal com ho mostra «%1$@» al %2$@: el títol, l’artista i l’app."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Zaznamenává, co se na tomto Macu přehrává, tak jak to ukazuje %1$@ v části %2$@: název, interpreta a aplikaci."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Optager det, der afspilles på denne Mac, som %1$@ i %2$@ viser det: titlen, kunstneren og appen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nimmt auf, was auf diesem Mac wiedergegeben wird, so wie „%1$@“ im %2$@ es anzeigt: den Titel, den Künstler und die App."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Καταγράφει ό,τι παίζει σε αυτό το Mac, όπως το δείχνει το «%1$@» στο %2$@: τον τίτλο, τον καλλιτέχνη και την εφαρμογή."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Records what plays on this Mac, as %1$@ in %2$@ shows it: the title, the artist and the app."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Records what plays on this Mac, as %1$@ in %2$@ shows it: the title, the artist and the app."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Records what plays on this Mac, as %1$@ in %2$@ shows it: the title, the artist and the app."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Records what plays on this Mac, as %1$@ in %2$@ shows it: the title, the artist and the app."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Records what plays on this Mac, as %1$@ in %2$@ shows it: the title, the artist and the app."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Graba lo que se reproduce en este Mac, tal como lo muestra «%1$@» en el %2$@: el título, el artista y la app."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Graba lo que se reproduce en esta Mac, tal como lo muestra “%1$@” en el %2$@: el título, el artista y la app."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Graba lo que se reproduce en esta Mac, tal como lo muestra “%1$@” en el %2$@: el título, el artista y la app."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tallentaa, mitä tällä Macilla toistetaan, kuten %1$@ näyttää sen kohteessa %2$@: nimen, esittäjän ja apin."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Enregistre ce qui est lu sur ce Mac, tel que l’affiche « %1$@ » dans le %2$@ : le titre, l’artiste et l’app."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Enregistre ce qui est lu sur ce Mac, tel que l’affiche « %1$@ » dans le %2$@ : le titre, l’artiste et l’app."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "מקליטה את מה שמתנגן ב-Mac זה, כפי ש״%1$@״ ב%2$@ מציג זאת: השם, האמן והיישום."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "इस Mac पर जो चल रहा है उसे रिकॉर्ड करता है, जैसा %2$@ में “%1$@” दिखाता है: शीर्षक, कलाकार और ऐप।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Snima ono što se reproducira na ovom Mac računalu, kako to prikazuje %1$@ u odjeljku %2$@: naslov, izvođača i aplikaciju."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Rögzíti, mi szól ezen a Macen, ahogy a(z) %2$@ „%1$@” része mutatja: a címet, az előadót és az appot."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Merekam apa yang diputar di Mac ini, seperti yang ditampilkan %1$@ di %2$@: judul, artis, dan app."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Registra ciò che viene riprodotto su questo Mac, come lo mostra «%1$@» in %2$@: il titolo, l’artista e l’app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "このMacで再生されているものを、%2$@の“%1$@”の表示どおりに記録します（タイトル、アーティスト、アプリ）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%2$@의 ‘%1$@’에 표시되는 대로 이 Mac에서 재생되는 항목의 제목, 아티스트, 앱을 기록합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Merakam perkara yang dimainkan pada Mac ini, seperti yang ditunjukkan oleh %1$@ dalam %2$@: tajuk, artis dan app."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tar opp det som spilles av på denne Macen, slik %1$@ i %2$@ viser det: tittelen, artisten og appen."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Neemt op wat er op deze Mac wordt afgespeeld, zoals ‘%1$@’ in het %2$@ het toont: de titel, de artiest en de app."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nagrywa to, co jest odtwarzane na tym Macu, tak jak pokazuje to %1$@ w %2$@: tytuł, wykonawcę i aplikację."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Grava o que é reproduzido neste Mac, como mostrado em “%1$@” na %2$@: o título, o artista e o app."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Grava o que é reproduzido neste Mac, tal como é mostrado em «%1$@» na %2$@: o título, o artista e a aplicação."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Înregistrează ce se redă pe acest Mac, așa cum apare în „%1$@” din „%2$@”: titlul, artistul și aplicația."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Записывает то, что воспроизводится на этом Mac, как это показывает «%1$@» в разделе «%2$@»: название, исполнителя и приложение."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nahráva, čo sa na tomto Macu prehráva, tak ako to ukazuje %1$@ v časti %2$@: názov, interpreta a apku."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Snema, kaj se predvaja v tem Macu, kot to prikazuje %1$@ v razdelku %2$@: naslov, izvajalca in aplikacijo."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Spelar in det som spelas upp på den här datorn, som %1$@ i %2$@ visar det: titeln, artisten och appen."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "บันทึกสิ่งที่เล่นบน Mac เครื่องนี้ตามที่ “%1$@” ใน%2$@แสดง: ชื่อเรื่อง ศิลปิน และแอป"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bu Mac’te çalınanları, %2$@ içinde “%1$@” bölümünün gösterdiği gibi kaydeder: başlık, sanatçı ve uygulama."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Записує те, що відтворюється на цьому Mac, як це показує «%1$@» у розділі «%2$@»: назву, виконавця й програму."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ghi nội dung đang phát trên máy Mac này, như %1$@ trong %2$@ hiển thị: tiêu đề, nghệ sĩ và ứng dụng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "按照%2$@“%1$@”的显示，录制这台Mac上播放的内容：标题、艺人和App。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "依照「%2$@」中「%1$@」的顯示，錄製此Mac上播放的內容：標題、藝人和App。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "按照「%2$@」中「%1$@」的顯示，錄製此Mac上播放的內容：標題、藝人和App。"
+          }
+        }
+      }
+    },
+    "Control Center" : {
+      "comment" : "The name of Control Center, as the Finder shows it.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "مركز التحكم"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Centre de control"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ovládací centrum"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kontrolcenter"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kontrollzentrum"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Κέντρο ελέγχου"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control Centre"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control Centre"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control Centre"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control Centre"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control Center"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Centro de control"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Centro de control"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Centro de control"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ohjauskeskus"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Centre de contrôle"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Centre de contrôle"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "מרכז הבקרה"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "कंट्रोल सेंटर"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kontrolni centar"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vezérlőközpont"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pusat Kontrol"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Centro di Controllo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "コントロールセンター"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "제어 센터"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pusat Kawalan"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kontrollsenter"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Bedieningspaneel"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Centrum sterowania"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Central de Controle"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Central de controlo"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Centru de control"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Пункт управления"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ovládacie centrum"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nadzorno središče"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kontrollcenter"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ศูนย์ควบคุม"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Denetim Merkezi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Центр керування"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Trung tâm điều khiển"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "控制中心"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "控制中心"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "控制中心"
           }
         }
       }

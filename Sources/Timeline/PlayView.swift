@@ -102,7 +102,7 @@ final class PlayView: NSView {
 
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel(String(localized: "momentInfo.play", defaultValue: "Now Playing", comment: "What VoiceOver says of what played on the Mac at a moment, in the moment's info, before its title, artist, album and app. The name macOS gives what plays in Control Center."))
+        setAccessibilityLabel(SystemString.nowPlaying.text)
     }
 
     @available(*, unavailable)

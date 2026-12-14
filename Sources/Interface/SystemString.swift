@@ -37,6 +37,16 @@ nonisolated enum SystemString: CaseIterable, Sendable {
     case dock
     /// A command that shows an item in the Finder (Dock, `DockMenus`, `SHOW_IN_FINDER`).
     case showInFinder
+    /// What plays on the Mac, by the name of its module in Control Center (Control Center,
+    /// `NowPlaying`, `Now Playing`), and Control Center's own name (`InfoPlist`,
+    /// `CFBundleDisplayName`).
+    case nowPlaying, controlCenter
+    /// Low Power Mode, by the name of its row in Control Center (Control Center, `EnergyMode`,
+    /// `Low Power Mode`).
+    case lowPowerMode
+    /// Where the Mac's power comes from, as System Settings, Battery, names it
+    /// (`PowerPreferences.appex`, `BatteryUI`, `BATTERY_TITLE` and `POWER_ADAPTER_TITLE`).
+    case battery, powerAdapter
     /// Focus, which silences notifications, by the name of its pane in System Settings
     /// (`FocusSettingsExtension.appex`, `InfoPlist`, `CFBundleDisplayName`).
     case focus
@@ -110,6 +120,11 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .notNow: .appKit("Document", "Not Now")
         case .dock: .path(Self.dockPath, "InfoPlist", "CFBundleDisplayName")
         case .showInFinder: .path(Self.dockPath, "DockMenus", "SHOW_IN_FINDER")
+        case .nowPlaying: .path(Self.controlCenterPath, "NowPlaying", "Now Playing")
+        case .controlCenter: .path(Self.controlCenterPath, "InfoPlist", "CFBundleDisplayName")
+        case .lowPowerMode: .path(Self.controlCenterPath, "EnergyMode", "Low Power Mode")
+        case .battery: .path(Self.batteryPath, "BatteryUI", "BATTERY_TITLE")
+        case .powerAdapter: .path(Self.batteryPath, "BatteryUI", "POWER_ADAPTER_TITLE")
         case .focus: .path("/System/Library/ExtensionKit/Extensions/FocusSettingsExtension.appex", "InfoPlist", "CFBundleDisplayName")
         case .doNotDisturbFocus: .focusName("MODE_NAME_DEFAULT")
         case .personalFocus: .focusName("MODE_NAME_PERSONAL")
@@ -126,6 +141,8 @@ nonisolated enum SystemString: CaseIterable, Sendable {
 
     static let dockPath = "/System/Library/CoreServices/Dock.app"
     static let finderPath = "/System/Library/CoreServices/Finder.app"
+    static let controlCenterPath = "/System/Library/CoreServices/ControlCenter.app"
+    static let batteryPath = "/System/Library/ExtensionKit/Extensions/PowerPreferences.appex"
 
     /// The Finder's advice for an item the user lacks permission for, with `^0` where the
     /// item's name goes (Finder, `LocalizableMerged`, `N30`): "You may be able to change your
@@ -179,6 +196,11 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .notNow: String(localized: "Not Now", comment: "A button that puts a question off without answering it.")
         case .dock: String(localized: "Dock", comment: "The name of the Dock, as the Finder shows it.")
         case .showInFinder: String(localized: "Show in Finder", comment: "A button that shows an item in the Finder, such as the library's folder.")
+        case .nowPlaying: String(localized: "Now Playing", comment: "What plays on the Mac, by the name of its module in Control Center: the name of the Now Playing pane of Settings and of the source in the app’s menu, why a search result was found, and what VoiceOver says before what played in a moment’s info.")
+        case .controlCenter: String(localized: "Control Center", comment: "The name of Control Center, as the Finder shows it.")
+        case .lowPowerMode: String(localized: "Low Power Mode", comment: "A state of the Mac in a moment's info: Low Power Mode was on, by the name of its row in Control Center.")
+        case .battery: String(localized: "Battery", comment: "In a moment's details, beside Power: the Mac ran on its battery, as System Settings, Battery, names it.")
+        case .powerAdapter: String(localized: "Power Adapter", comment: "In a moment's details, beside Power: the Mac ran on its power adapter, as System Settings, Battery, names it.")
         case .focus: String(localized: "Focus", comment: "The name of Focus, the feature of macOS that silences notifications, as System Settings names its pane. A kind of activity macOS reports that could not be read for a stretch. Use the name of the pane in System Settings.")
         case .doNotDisturbFocus: String(localized: "focus.doNotDisturb", defaultValue: "Do Not Disturb", comment: "The name of the Focus Do Not Disturb, as Control Center shows it.")
         case .personalFocus: String(localized: "focus.personal", defaultValue: "Personal", comment: "The name of the Focus Personal, as Control Center shows it.")

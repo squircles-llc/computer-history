@@ -41,7 +41,7 @@ nonisolated enum RecordingSwitch: String, CaseIterable, Sendable {
         case .windowText: String(localized: "Window Text", comment: "A source of recording: the text of the window in front and what is selected in it. A row of the app's menu that turns it on and off, the name of its pane in Settings, and in a moment's info a source that was not recorded at a moment.")
         case .typedText: String(localized: "recording.source.typedText", defaultValue: "Typed Text", comment: "A source of recording: what the user typed. A row of the app's menu that turns it on and off, and in a moment's info a source that was not recorded at a moment.")
         case .clipboard: String(localized: "Clipboard", comment: "A source of recording: what the user copied. A row of the app's menu that turns it on and off, and in a moment's info a source that was not recorded at a moment.")
-        case .nowPlaying: String(localized: "recording.source.nowPlaying", defaultValue: "Now Playing", comment: "A source of recording: what plays on the Mac, by the name macOS gives it in Control Center. A row of the app's menu that turns it on and off, and in a moment's info a source that was not recorded or read for a stretch.")
+        case .nowPlaying: SystemString.nowPlaying.text
         case .reportedActivity: String(localized: "recording.source.otherDevices", defaultValue: "Other Devices", comment: "A source of recording: the activity macOS reports from the user's other devices. A row of the app's menu that turns its import on and off, and in a moment's info a source that was not read for a stretch.")
         }
     }
