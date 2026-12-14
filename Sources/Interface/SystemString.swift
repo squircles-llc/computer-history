@@ -30,9 +30,13 @@ nonisolated enum SystemString: CaseIterable, Sendable {
     /// picker names them to VoiceOver (AppKit, `Accessibility`).
     case previousMonth, nextMonth
     /// Keys in shortcuts and on the keyboard (AppKit, `FunctionKeyNames`).
-    case spaceKey, controlKey, optionKey
+    case spaceKey, controlKey, optionKey, commandKey
     /// A button that puts a question off without answering it (AppKit, `Document`, `Not Now`).
     case notNow
+    /// The alert of System Settings for a keyboard shortcut the system or another app already
+    /// uses: its title and its message (`SpotlightPreferenceExtension.appex`, `Localizable`,
+    /// `HOT_KEY_IN_USE_TITLE` and `HOT_KEY_IN_USE_MESSAGE`).
+    case shortcutInUse, shortcutInUseBySystem
     /// The Dock's name (Dock, `InfoPlist`, `CFBundleDisplayName`).
     case dock
     /// A command that shows an item in the Finder (Dock, `DockMenus`, `SHOW_IN_FINDER`).
@@ -117,7 +121,10 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .spaceKey: .appKit("FunctionKeyNames", "Space")
         case .controlKey: .appKit("FunctionKeyNames", "Control")
         case .optionKey: .appKit("FunctionKeyNames", "Option")
+        case .commandKey: .appKit("FunctionKeyNames", "Command")
         case .notNow: .appKit("Document", "Not Now")
+        case .shortcutInUse: .path(Self.shortcutSettingsPath, "Localizable", "HOT_KEY_IN_USE_TITLE")
+        case .shortcutInUseBySystem: .path(Self.shortcutSettingsPath, "Localizable", "HOT_KEY_IN_USE_MESSAGE")
         case .dock: .path(Self.dockPath, "InfoPlist", "CFBundleDisplayName")
         case .showInFinder: .path(Self.dockPath, "DockMenus", "SHOW_IN_FINDER")
         case .nowPlaying: .path(Self.controlCenterPath, "NowPlaying", "Now Playing")
@@ -140,6 +147,7 @@ nonisolated enum SystemString: CaseIterable, Sendable {
     }
 
     static let dockPath = "/System/Library/CoreServices/Dock.app"
+    static let shortcutSettingsPath = "/System/Library/ExtensionKit/Extensions/SpotlightPreferenceExtension.appex"
     static let finderPath = "/System/Library/CoreServices/Finder.app"
     static let controlCenterPath = "/System/Library/CoreServices/ControlCenter.app"
     static let batteryPath = "/System/Library/ExtensionKit/Extensions/PowerPreferences.appex"
@@ -191,9 +199,12 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         case .previousMonth: String(localized: "Previous Month", comment: "A button of the calendar that goes to the month before.")
         case .nextMonth: String(localized: "Next Month", comment: "A button of the calendar that goes to the month after.")
         case .spaceKey: String(localized: "Space", comment: "The space bar, as a keyboard shortcut names it, such as Control-Option-Space.")
-        case .controlKey: String(localized: "Control", comment: "The name of the Control key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings. Use the name in AppKit’s FunctionKeyNames table.")
-        case .optionKey: String(localized: "Option", comment: "The name of the Option key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings. Use the name in AppKit’s FunctionKeyNames table.")
+        case .controlKey: String(localized: "Control", comment: "The name of the Control key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings and in the alert of the shortcut recorder about the Option key. Use the name in AppKit’s FunctionKeyNames table.")
+        case .optionKey: String(localized: "Option", comment: "The name of the Option key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings and in the alert of the shortcut recorder about the Option key. Use the name in AppKit’s FunctionKeyNames table.")
+        case .commandKey: String(localized: "Command", comment: "The name of the Command key on a Mac keyboard, in the alert of the shortcut recorder about the Option key. Use the name in AppKit’s FunctionKeyNames table.")
         case .notNow: String(localized: "Not Now", comment: "A button that puts a question off without answering it.")
+        case .shortcutInUse: String(localized: "Keyboard Shortcut in Use", comment: "The title of the alert shown when the keys pressed to record a keyboard shortcut are already in use. System Settings’ own title for it.")
+        case .shortcutInUseBySystem: String(localized: "This keyboard shortcut is already in use by the system or another application. Please choose another shortcut or use Keyboard settings to customize other system shortcuts.", comment: "The message of the alert shown when the keys pressed to record a keyboard shortcut are already a shortcut of macOS. System Settings’ own message for it. Keyboard settings are in System Settings.")
         case .dock: String(localized: "Dock", comment: "The name of the Dock, as the Finder shows it.")
         case .showInFinder: String(localized: "Show in Finder", comment: "A button that shows an item in the Finder, such as the library's folder.")
         case .nowPlaying: String(localized: "Now Playing", comment: "What plays on the Mac, by the name of its module in Control Center: the name of the Now Playing pane of Settings and of the source in the app’s menu, why a search result was found, and what VoiceOver says before what played in a moment’s info.")

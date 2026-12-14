@@ -3,8 +3,11 @@
 // and README.md in the folder above.
 // This file was changed for Computer History: its words are in the app's string catalog
 // (`String(localized:comment:)`) and "OK" is AppKit's (`SystemString.ok`); both alerts about
-// keys already in use have the title "Keyboard Shortcut in Use" and System Settings' wording,
-// and the one about a menu item names it in its message instead of its title; the field is as
+// keys already in use have System Settings' own title, "Keyboard Shortcut in Use", and the one
+// about the system has System Settings' own message, both read from System Settings
+// (`SystemString.shortcutInUse`, `.shortcutInUseBySystem`); the one about a menu item names it
+// in its message instead of its title; the alert about the Option key names the keys by
+// AppKit's names (`SystemString.optionKey`, `.commandKey`, `.controlKey`); the field is as
 // wide as its placeholders and the longest shortcut in the app's language need, at least the
 // width it had (`widestTextWidth`); `NSObjectProtocol` as a type is written `any NSObjectProtocol`.
 
@@ -490,20 +493,20 @@ extension KeyboardShortcuts {
 				if let menuItem = shortcut.menuItemTakenByMainMenu(currentShortcut: currentShortcut) {
 					let message = String(localized: "This keyboard shortcut is already in use by the “\(menuItem.title)” menu item.", comment: "The message of the alert shown when the keys pressed to record a keyboard shortcut are already the shortcut of a command in the app's menus. The placeholder is the command's name.")
 					// TODO: Find a better way to make it possible to dismiss the alert by pressing "Enter". How can we make the input automatically temporarily lose focus while the alert is open?
-					guard handleConflict(conflictPolicy.menuItem, title: String(localized: "Keyboard Shortcut in Use", comment: "The title of the alert shown when the keys pressed to record a keyboard shortcut are already in use."), message: message) else {
+					guard handleConflict(conflictPolicy.menuItem, title: SystemString.shortcutInUse.text, message: message) else {
 						return nil
 					}
 				}
 
 				// See: https://developer.apple.com/forums/thread/763878?answerId=804374022#804374022
 				if shortcut.isDisallowed, conflictPolicy.disallowed != .allow {
-					showAlert(title: String(localized: "Option modifier must be combined with Command or Control.", comment: "The alert shown when the keys pressed to record a keyboard shortcut are Option, or Option and Shift, with a key, which macOS does not let an app take as a global shortcut."))
+					showAlert(title: String(localized: "\(SystemString.optionKey.text) modifier must be combined with \(SystemString.commandKey.text) or \(SystemString.controlKey.text).", comment: "The alert shown when the keys pressed to record a keyboard shortcut are Option, or Option and Shift, with a key, which macOS does not let an app take as a global shortcut. The placeholders are the names of the Option, Command and Control keys, as AppKit names them in your language (FunctionKeyNames)."))
 					return nil
 				}
 
 				// TODO: Add button to offer to open the relevant system settings pane for the user.
 				if shortcut.isTakenBySystem {
-					guard handleConflict(conflictPolicy.systemShortcut, title: String(localized: "Keyboard Shortcut in Use", comment: "The title of the alert shown when the keys pressed to record a keyboard shortcut are already in use."), message: String(localized: "This keyboard shortcut is already in use by the system or another application. Please choose another shortcut or use Keyboard settings to customize other system shortcuts.", comment: "The message of the alert shown when the keys pressed to record a keyboard shortcut are already a shortcut of macOS. Keyboard settings are in System Settings.")) else {
+					guard handleConflict(conflictPolicy.systemShortcut, title: SystemString.shortcutInUse.text, message: SystemString.shortcutInUseBySystem.text) else {
 						return nil
 					}
 				}

@@ -42847,7 +42847,7 @@
       }
     },
     "Control" : {
-      "comment" : "The name of the Control key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings. Use the name in AppKit’s FunctionKeyNames table.",
+      "comment" : "The name of the Control key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings and in the alert of the shortcut recorder about the Option key. Use the name in AppKit’s FunctionKeyNames table.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -43089,12 +43089,6 @@
             "value" : "Control"
           }
         },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Control"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -43102,6 +43096,12 @@
           }
         },
         "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Control"
+          }
+        },
+        "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "Control"
@@ -71091,7 +71091,7 @@
       }
     },
     "Keyboard Shortcut in Use" : {
-      "comment" : "The title of the alert shown when the keys pressed to record a keyboard shortcut are already in use.",
+      "comment" : "The title of the alert shown when the keys pressed to record a keyboard shortcut are already in use. System Settings’ own title for it.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -94810,7 +94810,7 @@
       }
     },
     "Option" : {
-      "comment" : "The name of the Option key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings. Use the name in AppKit’s FunctionKeyNames table.",
+      "comment" : "The name of the Option key on a Mac keyboard, shown on the keycap in the scroll gesture in Settings and in the alert of the shortcut recorder about the Option key. Use the name in AppKit’s FunctionKeyNames table.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -95052,12 +95052,6 @@
             "value" : "Option"
           }
         },
-        "zh-HK" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Option"
-          }
-        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
@@ -95069,268 +95063,11 @@
             "state" : "machine_translated",
             "value" : "Option"
           }
-        }
-      }
-    },
-    "Option modifier must be combined with Command or Control." : {
-      "comment" : "The alert shown when the keys pressed to record a keyboard shortcut are Option, or Option and Shift, with a key, which macOS does not let an app take as a global shortcut.",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "يجب دمج مفتاح option مع Command أو تحكم."
-          }
-        },
-        "ca" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "La tecla Opció s’ha de combinar amb Ordre o Control."
-          }
-        },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klávesa Option musí být kombinována s klávesou Command nebo Control."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Alternativ skal kombineres med Kommando eller Kontroller."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Die Option-Taste muss mit der Befehlstaste oder der Control-Taste kombiniert werden."
-          }
-        },
-        "el" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Το πλήκτρο Option πρέπει να συνδυάζεται με το Command ή το Control."
-          }
-        },
-        "en-AU" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Option modifier must be combined with Command or Control."
-          }
-        },
-        "en-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Option modifier must be combined with Command or Control."
-          }
-        },
-        "en-GB" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Option modifier must be combined with Command or Control."
-          }
-        },
-        "en-IN" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Option modifier must be combined with Command or Control."
-          }
-        },
-        "en-PH" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Option modifier must be combined with Command or Control."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "La tecla Opción debe combinarse con Comando o Control."
-          }
-        },
-        "es-419" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "La tecla Opción debe combinarse con Comando o Control."
-          }
-        },
-        "es-US" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "La tecla Opción debe combinarse con Comando o Control."
-          }
-        },
-        "fi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Optio-näppäintä on käytettävä yhdessä Komento- tai Ctrl-näppäimen kanssa."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "La touche Option doit être combinée avec Commande ou Contrôle."
-          }
-        },
-        "fr-CA" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "La touche Option doit être combinée avec Commande ou Contrôle."
-          }
-        },
-        "he" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "יש לשלב את מקש Option עם Command או Control."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "विकल्प कुंजी को कमांड या कंट्रोल के साथ मिलाना होगा।"
-          }
-        },
-        "hr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tipka Option mora se kombinirati s tipkom Command ili Kontrola."
-          }
-        },
-        "hu" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Az Option billentyűt a Command vagy a Ctrl billentyűvel együtt kell használni."
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Option harus dikombinasikan dengan Command atau Control."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Il tasto Opzione deve essere combinato con Comando o Controllo."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Optionキーは、CommandキーまたはControlキーと組み合わせる必要があります。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Option 키는 Command 또는 Control 키와 함께 사용해야 합니다."
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Option mesti digabungkan dengan Command atau Control."
-          }
-        },
-        "nb" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tilvalg-tasten må kombineres med Kommando eller Kontroll."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "De Option-toets moet worden gecombineerd met Command of Control."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Klawisz Option musi być użyty razem z klawiszem Command lub Control."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "A tecla Opção deve ser combinada com Comando ou Controle."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "A tecla Opção tem de ser combinada com Comando ou Controlo."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tasta Opțiune trebuie combinată cu Comandă sau Control."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Клавиша Option должна использоваться вместе с Command или Control."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Kláves Option musí byť kombinovaný s klávesom Command alebo Control."
-          }
-        },
-        "sl" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Tipko Option je treba kombinirati s tipko Ukaz ali Control."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Alternativ måste kombineras med Kommando eller Kontroll."
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "ต้องใช้ปุ่ม Option ร่วมกับ Command หรือ Control"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Option tuşu Komut veya Kontrol ile birlikte kullanılmalıdır."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Клавішу Option потрібно поєднувати з Command або Керування."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Phím Option phải được kết hợp với Command hoặc Control."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Option 键必须与 Command 键或 Control 键组合使用。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "machine_translated",
-            "value" : "Option 鍵必須與 Command 鍵或 Control 鍵組合使用。"
-          }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Option 鍵必須與 Command 鍵或 Control 鍵組合使用。"
+            "value" : "Option"
           }
         }
       }
@@ -154385,7 +154122,7 @@
       }
     },
     "This keyboard shortcut is already in use by the system or another application. Please choose another shortcut or use Keyboard settings to customize other system shortcuts." : {
-      "comment" : "The message of the alert shown when the keys pressed to record a keyboard shortcut are already a shortcut of macOS. Keyboard settings are in System Settings.",
+      "comment" : "The message of the alert shown when the keys pressed to record a keyboard shortcut are already a shortcut of macOS. System Settings’ own message for it. Keyboard settings are in System Settings.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -189147,6 +188884,532 @@
           "stringUnit" : {
             "state" : "machine_translated",
             "value" : "控制中心"
+          }
+        }
+      }
+    },
+    "Command" : {
+      "comment" : "The name of the Command key on a Mac keyboard, in the alert of the shortcut recorder about the Option key. Use the name in AppKit’s FunctionKeyNames table.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "‏Command"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ordre"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kommando"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Befehl"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Comando"
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Comando"
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Comando"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Komento"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Commande"
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Commande"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "‏Command"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "कमांड"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Comando"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kommando"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Comando"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Comando"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Comandă"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ukaz"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kommando"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Komut"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Command"
+          }
+        }
+      }
+    },
+    "%@ modifier must be combined with %@ or %@." : {
+      "comment" : "The alert shown when the keys pressed to record a keyboard shortcut are Option, or Option and Shift, with a key, which macOS does not let an app take as a global shortcut. The placeholders are the names of the Option, Command and Control keys, as AppKit names them in your language (FunctionKeyNames).",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "يجب دمج %1$@ مع %2$@ أو %3$@."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La tecla %1$@ s’ha de combinar amb %2$@ o %3$@."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Klávesa %1$@ musí být kombinována s klávesou %2$@ nebo %3$@."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ skal kombineres med %2$@ eller %3$@."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ muss mit %2$@ oder %3$@ kombiniert werden."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Το πλήκτρο %1$@ πρέπει να συνδυάζεται με το %2$@ ή το %3$@."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ modifier must be combined with %2$@ or %3$@."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ modifier must be combined with %2$@ or %3$@."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ modifier must be combined with %2$@ or %3$@."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ modifier must be combined with %2$@ or %3$@."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ modifier must be combined with %2$@ or %3$@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La tecla %1$@ debe combinarse con %2$@ o %3$@."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La tecla %1$@ debe combinarse con %2$@ o %3$@."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La tecla %1$@ debe combinarse con %2$@ o %3$@."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@-näppäintä on käytettävä yhdessä %2$@- tai %3$@-näppäimen kanssa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La touche %1$@ doit être combinée avec %2$@ ou %3$@."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "La touche %1$@ doit être combinée avec %2$@ ou %3$@."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "יש לשלב את מקש %1$@ עם %2$@ או %3$@."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ कुंजी को %2$@ या %3$@ के साथ मिलाना होगा।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tipka %1$@ mora se kombinirati s tipkom %2$@ ili %3$@."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A(z) %1$@ billentyűt a(z) %2$@ vagy a(z) %3$@ billentyűvel együtt kell használni."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ harus dikombinasikan dengan %2$@ atau %3$@."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Il tasto %1$@ deve essere combinato con %2$@ o %3$@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@キーは、%2$@キーまたは%3$@キーと組み合わせる必要があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ 키는 %2$@ 또는 %3$@ 키와 함께 사용해야 합니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ mesti digabungkan dengan %2$@ atau %3$@."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@-tasten må kombineres med %2$@ eller %3$@."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "De %1$@-toets moet worden gecombineerd met %2$@ of %3$@."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Klawisz %1$@ musi być użyty razem z klawiszem %2$@ lub %3$@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A tecla %1$@ deve ser combinada com %2$@ ou %3$@."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "A tecla %1$@ tem de ser combinada com %2$@ ou %3$@."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tasta %1$@ trebuie combinată cu %2$@ sau %3$@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Клавиша %1$@ должна использоваться вместе с %2$@ или %3$@."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kláves %1$@ musí byť kombinovaný s klávesom %2$@ alebo %3$@."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Tipko %1$@ je treba kombinirati s tipko %2$@ ali %3$@."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ måste kombineras med %2$@ eller %3$@."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ต้องใช้ปุ่ม %1$@ ร่วมกับ %2$@ หรือ %3$@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ tuşu %2$@ veya %3$@ ile birlikte kullanılmalıdır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Клавішу %1$@ потрібно поєднувати з %2$@ або %3$@."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Phím %1$@ phải được kết hợp với %2$@ hoặc %3$@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ 键必须与 %2$@ 键或 %3$@ 键组合使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ 鍵必須與 %2$@ 鍵或 %3$@ 鍵組合使用。"
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "%1$@ 鍵必須與 %2$@ 鍵或 %3$@ 鍵組合使用。"
           }
         }
       }
