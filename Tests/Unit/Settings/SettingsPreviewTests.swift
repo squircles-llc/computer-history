@@ -263,17 +263,28 @@ import Testing
         }
     }
 
-    @Test func theDesktopUsesFourSmallPicturesAndOnlyEveningLightInDarkMode() throws {
+    @Test func theDesktopDrawsTheLightOfFourWallpapersAndOnlyEveningLightInDarkMode() throws {
+        typealias Wallpaper = PreviewLandscape.Wallpaper
+        // The first pixel of the reference decoder for each hash, and its average color.
+        let expected: [(Wallpaper, [UInt16])] = [(.morning, [184, 201, 237]), (.afternoon, [139, 148, 165]), (.dusk, [60, 69, 118]), (.night, [56, 84, 126])]
+        for (wallpaper, corner) in expected {
+            let hash = wallpaper.hash
+            #expect(hash.columns == 4 && hash.rows == 3 && hash.colors.count == 12)
+            let small = try #require(wallpaper.image(size: NSSize(width: 48, height: 30), scale: 1))
+            let large = try #require(wallpaper.image(size: NSSize(width: 468, height: 276), scale: 2))
+            #expect(small.width == 48 && small.height == 30 && large.width == 936 && large.height == 552 && large.bitsPerComponent == 16)
+            #expect(wallpaper.image(size: NSSize(width: 468, height: 276), scale: 2) === large)
+            for picture in [small, large] {
+                let data = try #require(picture.dataProvider?.data as Data?)
+                let first = data.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self).prefix(3)) }
+                // The picture has 16 bits a color; the reference has 8.
+                #expect(first.map { UInt16((Double($0) / 257).rounded()) } == corner)
+            }
+        }
+        #expect(BlurHash("") == nil && BlurHash("LoDTbZj]t8f5?wj]t8ayxwayadb") == nil && BlurHash("LoDTbZj]t8f5?wj]t8ayxwayad!!") == nil)
         let skies: [PreviewLandscape.Sky] = [.day, .sunset, .twilight, .moonlight]
-        let pictures = try skies.map { sky in
-            let wallpaper = sky.wallpaper(dark: false)
-            #expect(wallpaper.size == NSSize(width: 48, height: 30))
-            return try #require(wallpaper.tiffRepresentation)
-        }
-        #expect(Set(pictures).count == 4)
-        for (sky, index) in zip(skies, [2, 2, 3, 3]) {
-            #expect(sky.wallpaper(dark: true).tiffRepresentation == pictures[index])
-        }
+        #expect(skies.map { $0.wallpaper(dark: false) } == [.morning, .afternoon, .dusk, .night])
+        #expect(skies.map { $0.wallpaper(dark: true) } == [.dusk, .dusk, .night, .night])
     }
 
     @Test func safariHasOneHeightForAllTheGlassInTheToolbar() throws {

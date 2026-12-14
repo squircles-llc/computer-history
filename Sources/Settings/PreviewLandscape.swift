@@ -2,17 +2,55 @@ import AppKit
 
 /// Desktop light for the examples, and separate artwork for the record and website.
 final class PreviewLandscape: NSView {
+    /// The light of the Catalina wallpaper at four times of day, from first to last.
+    /// Each is a BlurHash of four by three components, drawn at the size it is shown at.
+    enum Wallpaper: CaseIterable {
+        case morning, afternoon, dusk, night
+
+        var hash: BlurHash {
+            let string = switch self {
+            case .morning: "LoDTbZj]t8f5?wj]t8ayxwayadbH"
+            case .afternoon: "LSC$}|E2tSWB~qM|xaRkpJjEs+Rk"
+            case .dusk: "LE6bG.ITo#oI-@RPj]j?byacV?bH"
+            case .night: "L73]fwyFtooeyGtTo$ogMxadVqay"
+            }
+            guard let hash = BlurHash(string) else { preconditionFailure("The wallpaper's BlurHash is not one.") }
+            return hash
+        }
+
+        private struct Key: Hashable {
+            let wallpaper: Wallpaper, width: Int, height: Int
+        }
+
+        /// A pane shows the same few sizes again each time it opens. A window that is
+        /// resized or moved between displays asks for others, and the first are let go.
+        private static var pictures: [Key: CGImage] = [:]
+
+        /// The light at a size in points, drawn once for each size in pixels.
+        func image(size: NSSize, scale: CGFloat) -> CGImage? {
+            let key = Key(wallpaper: self, width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
+            if let picture = Self.pictures[key] { return picture }
+            guard let picture = hash.image(width: key.width, height: key.height) else { return nil }
+            if Self.pictures.count >= 16 { Self.pictures.removeAll() }
+            Self.pictures[key] = picture
+            return picture
+        }
+
+        func draw(in rect: NSRect, scale: CGFloat) {
+            guard let context = NSGraphicsContext.current?.cgContext, let picture = image(size: rect.size, scale: scale) else { return }
+            context.draw(picture, in: rect)
+        }
+    }
+
     enum Sky {
         case day, sunset, twilight, moonlight
 
-        /// These are 48 × 30 decodes of 4 × 3 BlurHashes of Catalina. The images
-        /// carry just the light of the wallpaper. Stretch them across each desktop.
-        func wallpaper(dark: Bool) -> NSImage {
+        func wallpaper(dark: Bool) -> Wallpaper {
             switch (self, dark) {
-            case (.day, false): NSImage(resource: .catalinaMorning)
-            case (.sunset, false): NSImage(resource: .catalinaAfternoon)
-            case (.twilight, false), (.day, true), (.sunset, true): NSImage(resource: .catalinaDusk)
-            case (.moonlight, _), (.twilight, true): NSImage(resource: .catalinaNight)
+            case (.day, false): .morning
+            case (.sunset, false): .afternoon
+            case (.twilight, false), (.day, true), (.sunset, true): .dusk
+            case (.moonlight, _), (.twilight, true): .night
             }
         }
 
@@ -49,9 +87,14 @@ final class PreviewLandscape: NSView {
         needsDisplay = true
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        sky.wallpaper(dark: dark).draw(in: bounds)
+        sky.wallpaper(dark: dark).draw(in: bounds, scale: window?.backingScaleFactor ?? 2)
     }
 
     /// A complete picture, including the part outside the viewport of a moving timeline.
@@ -60,12 +103,13 @@ final class PreviewLandscape: NSView {
         sky: Sky, size: NSSize, scale: CGFloat, dark: Bool, foreground: () -> Void
     ) -> CGImage? {
         image(size: size, scale: scale) {
-            sky.wallpaper(dark: dark).draw(in: NSRect(origin: .zero, size: size))
+            sky.wallpaper(dark: dark).draw(in: NSRect(origin: .zero, size: size), scale: scale)
             foreground()
         }
     }
 
-    private static func image(size: NSSize, scale: CGFloat, draw: () -> Void) -> CGImage? {
+    /// A picture on nothing, for what lies over a light that changes.
+    static func image(size: NSSize, scale: CGFloat, draw: () -> Void) -> CGImage? {
         guard size.width > 0, size.height > 0, let context = CGContext(
             data: nil, width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)),
             bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
