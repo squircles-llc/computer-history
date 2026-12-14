@@ -17,7 +17,7 @@ wait 0.5
 timeline
 wait 2.5
 shot overlay-now
-press Back to the End of the Previous Recording
+key left
 wait 2
 shot overlay-recording
 press Get Info
