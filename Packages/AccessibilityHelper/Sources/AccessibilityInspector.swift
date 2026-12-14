@@ -19,9 +19,8 @@ struct AccessibilityInspector<Elements: AccessibilityElements>: Sendable {
         guard let found = elements.element(at: point) else { return .elementUnknown }
         let process = elements.process(of: found)
         if let process, process == owner || excluded.contains(process) { return .excluded }
-        let application = process.map(elements.application)
         return .element(AccessibilityElement(
-            process: process, bundleID: application?.bundleID, applicationName: application?.name, role: text(kAXRoleAttribute, of: found), subrole: text(kAXSubroleAttribute, of: found),
+            process: process, application: process.map(elements.application) ?? .noApp, role: text(kAXRoleAttribute, of: found), subrole: text(kAXSubroleAttribute, of: found),
             // What a password field shows is its dots; its name is enough.
             title: text(kAXTitleAttribute, of: found) ?? text(kAXDescriptionAttribute, of: found),
             identifier: text(kAXIdentifierAttribute, of: found),
@@ -74,7 +73,7 @@ struct AccessibilityInspector<Elements: AccessibilityElements>: Sendable {
     }
 
     private func focus(of process: pid_t?, subrole: String?) -> AccessibilityFocus {
-        AccessibilityFocus(process: process, bundleID: process.flatMap { elements.application(of: $0).bundleID }, subrole: subrole)
+        AccessibilityFocus(process: process, application: process.map(elements.application) ?? .noApp, subrole: subrole)
     }
 
     private func text(_ attribute: String, of element: Elements.Element) -> String? {

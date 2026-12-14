@@ -23,15 +23,18 @@ struct AccessibilityInspectorTests {
         let reads = Counter()
         /// The apps of the processes that are running apps.
         var applications: [pid_t: String] = [:]
+        /// Whether the list of running apps can be asked.
+        var hasList = true
         /// How many times the app of a process was asked for.
         let lookups = Counter()
 
         func element(at point: CGPoint) -> Element? { atPoint }
         func focusedElement() -> AccessibilityRead<Element> { failsFocus ? .unknown : focused.map { .value($0) } ?? .none }
         func process(of element: Element) -> pid_t? { element.process }
-        func application(of process: pid_t) -> (bundleID: String?, name: String?) {
+        func application(of process: pid_t) -> AccessibilityApplication {
             lookups.count.add(1, ordering: .relaxed)
-            return (applications[process].map { "com.example.\($0.lowercased())" }, applications[process])
+            guard hasList else { return .unknown }
+            return applications[process].map { .app(bundleID: "com.example.\($0.lowercased())", name: $0) } ?? .noApp
         }
         func read(_ attribute: String, of element: Element) -> AccessibilityRead<String> {
             reads.count.add(1, ordering: .relaxed)
@@ -86,24 +89,30 @@ struct AccessibilityInspectorTests {
 
     /// The app of an element is named in the reading of the element, by its process, so
     /// the answer is complete: for what is at a point with the app's name, for what has
-    /// the keyboard once for all who ask. A process that is no running app names none,
-    /// and the app of an excluded process, or of no process, is not asked for.
+    /// the keyboard once for all who ask, with the same two things. A process that is no
+    /// running app is said to be none, and a list that cannot be asked is said to be not
+    /// known, which is not the same. The app of an excluded process, or of no process, is
+    /// not asked for.
     @Test func theAppOfAnElementIsNamedInItsReading() {
         let element = Element(process: 10, texts: [kAXRoleAttribute: "AXButton"])
         var asked = inspector(atPoint: element, focused: element)
         asked.elements.applications = [10: "Editor"]
-        #expect(asked.element(at: .zero) == .element(AccessibilityElement(process: 10, bundleID: "com.example.editor", applicationName: "Editor", role: "AXButton")))
-        #expect(asked.focus(readsSelection: true) == .focus(AccessibilityFocus(process: 10, bundleID: "com.example.editor", role: "AXButton")))
+        let editor = AccessibilityApplication.app(bundleID: "com.example.editor", name: "Editor")
+        #expect(asked.element(at: .zero) == .element(AccessibilityElement(process: 10, application: editor, role: "AXButton")))
+        #expect(asked.focus(readsSelection: true) == .focus(AccessibilityFocus(process: 10, application: editor, role: "AXButton")))
         #expect(asked.elements.lookups.count.load(ordering: .relaxed) == 2)
         #expect(asked.keyboard(excluding: [[], [11], [10]]) == [
-            .focus(AccessibilityFocus(process: 10, bundleID: "com.example.editor")), .focus(AccessibilityFocus(process: 10, bundleID: "com.example.editor")), .excluded,
+            .focus(AccessibilityFocus(process: 10, application: editor)), .focus(AccessibilityFocus(process: 10, application: editor)), .excluded,
         ])
         #expect(asked.elements.lookups.count.load(ordering: .relaxed) == 3)
         #expect(asked.element(at: .zero, excluding: [10]) == .excluded && asked.focus(readsSelection: false, excluding: [10]) == .excluded)
         #expect(asked.elements.lookups.count.load(ordering: .relaxed) == 3)
         // A process that is no running app, and an element of no process.
         asked.elements.applications = [:]
-        #expect(asked.element(at: .zero) == .element(AccessibilityElement(process: 10, role: "AXButton")))
+        #expect(asked.element(at: .zero) == .element(AccessibilityElement(process: 10, application: .noApp, role: "AXButton")))
+        asked.elements.hasList = false
+        #expect(asked.element(at: .zero) == .element(AccessibilityElement(process: 10, application: .unknown, role: "AXButton")))
+        #expect(asked.focus(readsSelection: false) == .focus(AccessibilityFocus(process: 10, application: .unknown)))
         let unknown = inspector(atPoint: Element(process: nil, texts: [kAXRoleAttribute: "AXImage"]))
         #expect(unknown.element(at: .zero) == .element(AccessibilityElement(process: nil, role: "AXImage")))
         #expect(unknown.elements.lookups.count.load(ordering: .relaxed) == 0)

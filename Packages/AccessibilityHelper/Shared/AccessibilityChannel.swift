@@ -3,13 +3,27 @@ import Foundation
 /// The messages between the app and its accessibility process, over a pipe each way: each
 /// message is four bytes of length and then a binary property list.
 nonisolated enum AccessibilityChannel {
-    struct Request: Codable, Sendable {
+    /// The version of the messages. Every message says it, and one of another version is
+    /// no message: the app and its accessibility process are built together, and a
+    /// process of another build (the app was replaced on disk while it ran) is not
+    /// understood in part, with what it does not say taken as said. It changes with
+    /// every change of what a message holds.
+    static let version = 2
+
+    /// A message says the version it is of.
+    protocol Message: Codable, Sendable {
+        var version: Int { get }
+    }
+
+    struct Request: Message {
+        var version = AccessibilityChannel.version
         /// Tells the answer to this question from the answers to others asked meanwhile.
         var number: UInt64
         var question: AccessibilityQuestion
     }
 
-    struct Reply: Codable, Sendable {
+    struct Reply: Message {
+        var version = AccessibilityChannel.version
         var number: UInt64
         var outcome: AccessibilityOutcome
     }
@@ -64,12 +78,13 @@ nonisolated enum AccessibilityChannel {
     }
 
     /// Reads one message, waiting for it; `nil` when the other side is gone or sent what is
-    /// no message.
-    static func read<Message: Decodable>(_ type: Message.Type, from descriptor: Int32) -> Message? {
+    /// no message, which a message of another version is.
+    static func read<Read: Message>(_ type: Read.Type, from descriptor: Int32) -> Read? {
         guard let head = bytes(4, from: descriptor) else { return nil }
         let length = Int(head.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) })
         guard length <= maximumLength, let body = bytes(length, from: descriptor) else { return nil }
-        return try? PropertyListDecoder().decode(type, from: body)
+        guard let message = try? PropertyListDecoder().decode(type, from: body), message.version == version else { return nil }
+        return message
     }
 
     private static func bytes(_ count: Int, from descriptor: Int32) -> Data? {

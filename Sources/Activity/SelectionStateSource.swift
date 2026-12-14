@@ -47,7 +47,7 @@ nonisolated final class SelectionStateSource: StateSource {
         let processes = await excludedProcesses(excluded.withLock { $0 })
         guard case .answered(.value(let focus?)) = await reader.focus(readsSelection: true, excluding: processes), isRead(focus) else { return [] }
         let reading = Self.reading(
-            text: focus.selection, isCut: focus.isSelectionCut, role: focus.role, subrole: focus.subrole, bundleID: focus.bundleID
+            text: focus.selection, isCut: focus.isSelectionCut, role: focus.role, subrole: focus.subrole, bundleID: focus.application.bundleID
         )
         return reading.map { [$0] } ?? []
     }
@@ -56,7 +56,7 @@ nonisolated final class SelectionStateSource: StateSource {
     /// an excluded app's, also when its process began after the question was put. The
     /// accessibility process itself answers nothing of this app's elements.
     private func isRead(_ focus: AccessibilityFocus) -> Bool {
-        !excluded.withLock { $0.isExcluded(focus.bundleID) }
+        !excluded.withLock { $0.isExcluded(focus.application.bundleID) }
     }
 
     /// The reading for a selection, or `nil` when there is nothing to record: no text

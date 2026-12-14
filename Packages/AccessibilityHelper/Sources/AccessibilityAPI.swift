@@ -31,7 +31,7 @@ struct AccessibilityAPI: AccessibilityElements {
         return AXUIElementGetPid(element, &process) == .success ? process : nil
     }
 
-    func application(of process: pid_t) -> (bundleID: String?, name: String?) {
+    func application(of process: pid_t) -> AccessibilityApplication {
         ProcessApplication.of(process)
     }
 

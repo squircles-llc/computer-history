@@ -211,13 +211,12 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func theAppsQuestionsAboutTheKeyboardAndAPointGoToTheProcess() async throws {
         let asked = Questions()
         let subrole = Mutex<String?>(AccessibilityFocus.secureTextFieldSubrole)
+        let application = Mutex(AccessibilityApplication.app(bundleID: "com.example.editor", name: "Editor"))
         let launch = Self.launch(noting: asked) { question in
             if case .element = question {
-                return .element(AccessibilityElement(
-                    process: 4242, bundleID: "com.example.editor", applicationName: "Editor", role: "AXButton", title: "Send", window: "Message"
-                ))
+                return .element(AccessibilityElement(process: 4242, application: application.withLock { $0 }, role: "AXButton", title: "Send", window: "Message"))
             }
-            return .focus(AccessibilityFocus(process: 4242, bundleID: "com.example.editor", subrole: subrole.withLock { $0 }))
+            return .focus(AccessibilityFocus(process: 4242, application: application.withLock { $0 }, subrole: subrole.withLock { $0 }))
         }
         let reader = AccessibilityReader(launch: launch) { true }
         let context = InputContext.real(reader: reader, isAccessibilityAllowed: { true }, isSecureInputOn: { false })
@@ -235,6 +234,14 @@ import Testing
         #expect(found.role == "AXButton" && found.title == "Send" && found.window == "Message")
         #expect(found.bundleID == "com.example.editor" && found.applicationName == "Editor")
         #expect(asked.all == [.permission, .focus(readsSelection: false), .focus(readsSelection: false), .element(x: 3, y: 4)])
+        // A process that is no running app: the element is known, and it is of no app.
+        application.withLock { $0 = .noApp }
+        #expect(await context.keyboard([]) { false }.value == .answered(.value(KeyboardTarget(hasElement: true))))
+        // An app that could not be read is not known: that is no answer, for a key and
+        // for a press, and not an element of no app.
+        application.withLock { $0 = .unknown }
+        #expect(await context.keyboard([]) { false }.value == .unanswered)
+        #expect(await context.element(CGPoint(x: 3, y: 4), []) { false }.value == .unanswered)
     }
 
     /// The process is told which processes are of excluded apps, and the app takes its

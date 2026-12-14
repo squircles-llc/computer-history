@@ -73,8 +73,11 @@ nonisolated struct InputContext: Sendable {
                         case .unanswered: give(.unanswered)
                         case .answered(.excluded): give(.answered(.excluded))
                         case .answered(.value(nil)): give(.answered(.value(KeyboardTarget())))
+                        // An element whose app could not be read is not known to be of
+                        // any app: that is no answer.
+                        case .answered(.value(let focus?)) where focus.application == .unknown: give(.unanswered)
                         case .answered(.value(let focus?)):
-                            give(.answered(.value(KeyboardTarget(isSecret: focus.isPasswordField, hasElement: true, bundleID: focus.bundleID))))
+                            give(.answered(.value(KeyboardTarget(isSecret: focus.isPasswordField, hasElement: true, bundleID: focus.application.bundleID))))
                         }
                     }
                 }
@@ -88,10 +91,11 @@ nonisolated struct InputContext: Sendable {
                         switch answer {
                         case .unanswered: give(.unanswered)
                         case .answered(.excluded): give(.answered(.excluded))
+                        case .answered(.value(let element)) where element.application == .unknown: give(.unanswered)
                         case .answered(.value(let element)):
                             give(.answered(.value(InputElement(
                                 role: element.role, subrole: element.subrole, title: element.title, identifier: element.identifier,
-                                bundleID: element.bundleID, applicationName: element.applicationName, window: element.window
+                                bundleID: element.application.bundleID, applicationName: element.application.name, window: element.window
                             ))))
                         }
                     }

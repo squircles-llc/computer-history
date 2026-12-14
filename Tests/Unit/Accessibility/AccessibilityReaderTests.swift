@@ -447,30 +447,25 @@ import Testing
         }
     }
 
-    /// No more questions wait for one run than may: one more has no answer at once. As
-    /// many may wait as events may wait in the recorder of input, 256, each with its
-    /// question, and 64 more for what else is read.
+    /// As many questions wait for one run as may, and one more has no answer at once:
+    /// one for each of the 256 events that may wait in the recorder of input, and 64 for
+    /// what else is read. The process of the test never answers.
     @Test func aQuestionBeyondWhatMayWaitIsNotAsked() async {
-        let service = Service { _ in nil }
-        let reader = AccessibilityReader(launch: service.launch) { true }
-        let first = Mutex<ContinuousClock.Duration?>(nil)
-        let clock = ContinuousClock()
-        let start = clock.now
-        await withTaskGroup(of: Void.self) { group in
-            for _ in 0..<(AccessibilityRun.maximumWaiting + 30) {
-                group.addTask {
-                    // A question that is given to a run that has not answered yet.
-                    _ = await reader.focusedWindow(of: 10)
-                    first.withLock { $0 = $0 ?? clock.now - start }
-                }
-            }
-        }
-        // The first that had no answer did not wait for the time limit.
-        #expect(first.withLock { $0 }.map { $0 < .seconds(1) } == true)
-        // No more than may wait were given to the process. How many it has read by now
-        // is its own affair, so the number that may wait is named itself.
-        #expect(service.questions.withLock { $0 }.count <= AccessibilityRun.maximumWaiting)
         #expect(InputEventRecorder.maximumWaitingCount == 256 && AccessibilityRun.maximumWaiting == 320)
+        let service = Service { _ in nil }
+        let run = AccessibilityRun(start: service.launch.start, first: { _, _ in })
+        let answered = Mutex<[UInt64]>([])
+        for number in 1...321 {
+            run.ask(AccessibilityChannel.Request(number: UInt64(number), question: .permission), before: .now() + .seconds(60)) { outcome in
+                #expect(outcome == nil)
+                answered.withLock { $0.append(UInt64(number)) }
+            }
+            // Each of the 320 waits; the one after them has no answer before `ask` returns.
+            #expect(answered.withLock { $0 } == (number == 321 ? [321] : []))
+        }
+        // The questions that waited have no answer when the run ends.
+        run.end()
+        #expect(await Self.comes { answered.withLock { $0.count } == 321 })
     }
 
     /// A real process that ends at once, one that cannot be started, and one that answers
@@ -507,6 +502,27 @@ import Testing
             #expect(AccessibilityChannel.write(AccessibilityChannel.Reply(number: 9, outcome: outcome), to: write) == .sent)
             #expect(AccessibilityChannel.read(AccessibilityChannel.Reply.self, from: read)?.outcome == outcome)
         }
+        // A message of another version is no message, and so is one that says no version:
+        // nothing of it is taken, with what it does not say read as said.
+        struct Unversioned: Encodable {
+            var number: UInt64 = 9
+            var outcome = AccessibilityOutcome.answer(.permitted)
+        }
+        #expect(AccessibilityChannel.write(AccessibilityChannel.Reply(version: AccessibilityChannel.version - 1, number: 9, outcome: .answer(.permitted)), to: write) == .sent)
+        #expect(AccessibilityChannel.read(AccessibilityChannel.Reply.self, from: read) == nil)
+        #expect(AccessibilityChannel.write(Unversioned(), to: write) == .sent)
+        #expect(AccessibilityChannel.read(AccessibilityChannel.Reply.self, from: read) == nil)
+        #expect(AccessibilityChannel.write(AccessibilityChannel.Request(version: AccessibilityChannel.version + 1, number: 9, question: .permission), to: write) == .sent)
+        #expect(AccessibilityChannel.read(AccessibilityChannel.Request.self, from: read) == nil)
+        // An element or a focus that does not say its app is none either.
+        struct Appless: Encodable {
+            var process: pid_t = 10
+        }
+        let appless = try PropertyListEncoder().encode(Appless())
+        #expect((try? PropertyListDecoder().decode(AccessibilityElement.self, from: appless)) == nil)
+        #expect((try? PropertyListDecoder().decode(AccessibilityFocus.self, from: appless)) == nil)
+        let whole = try PropertyListEncoder().encode(AccessibilityFocus(process: 10))
+        #expect(try PropertyListDecoder().decode(AccessibilityFocus.self, from: whole) == AccessibilityFocus(process: 10, application: .noApp))
         // The end of the pipe, and what is no message, is no message.
         #expect(AccessibilityChannel.write(AccessibilityChannel.Request(number: 1, question: .permission), to: write) == .sent)
         #expect(AccessibilityChannel.read(AccessibilityChannel.Reply.self, from: read) == nil)

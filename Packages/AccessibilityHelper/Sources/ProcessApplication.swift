@@ -9,10 +9,9 @@ import OSLog
 /// AppKit is no part of this process, so the list is asked through the functions of
 /// Launch Services that `NSRunningApplication` itself uses (`_LSASNCreateWithPid`,
 /// `_LSCopyApplicationInformationItem`), which no SDK declares; they are looked up by
-/// name. Asking does not put this process on the list. Without them the app is read from
-/// the bundle that holds the process's executable, and the log says which function is
-/// missing. That names no process whose executable is outside a bundle's `Contents/MacOS`,
-/// and for a few processes another identifier than the list has.
+/// name. Asking does not put this process on the list. Without them the app of a process
+/// is not known, and the log says once which function is missing: nothing else names
+/// the same app for every process, and a wrong app is worse than none.
 enum ProcessApplication {
     private typealias Create = @convention(c) (CFAllocator?, pid_t) -> Unmanaged<CFTypeRef>?
     private typealias Item = @convention(c) (Int32, CFTypeRef, CFString) -> Unmanaged<CFTypeRef>?
@@ -26,35 +25,19 @@ enum ProcessApplication {
         let services = dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_NOW)
         guard let create = dlsym(services, "_LSASNCreateWithPid"), let item = dlsym(services, "_LSCopyApplicationInformationItem") else {
             Logger(subsystem: "Accessibility", category: "ProcessApplication").fault(
-                "_LSASNCreateWithPid or _LSCopyApplicationInformationItem is missing: the app of a process is read from its bundle"
+                "_LSASNCreateWithPid or _LSCopyApplicationInformationItem is missing: the app of a process is not known"
             )
             return nil
         }
         return (unsafeBitCast(create, to: Create.self), unsafeBitCast(item, to: Item.self))
     }()
 
-    /// The app of the process `process`; nothing when the process is no running app.
-    static func of(_ process: pid_t) -> (bundleID: String?, name: String?) {
-        guard let functions else { return executable(of: process).map(inBundle(ofExecutable:)) ?? (nil, nil) }
-        guard let application = functions.create(nil, process)?.takeRetainedValue() else { return (nil, nil) }
+    /// The app of the process `process`.
+    static func of(_ process: pid_t) -> AccessibilityApplication {
+        guard let functions else { return .unknown }
+        guard let application = functions.create(nil, process)?.takeRetainedValue() else { return .noApp }
         func item(_ key: CFString) -> String? { functions.item(session, application, key)?.takeRetainedValue() as? String }
-        return (item(kCFBundleIdentifierKey), item(nameKey as CFString))
-    }
-
-    /// The path of the executable of a process that runs.
-    static func executable(of process: pid_t) -> String? {
-        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        let length = Int(proc_pidpath(process, &path, UInt32(path.count)))
-        return length > 0 ? String(decoding: path[..<length].map { UInt8(bitPattern: $0) }, as: UTF8.self) : nil
-    }
-
-    /// The app of the bundle whose `Contents/MacOS` folder holds the executable at `path`.
-    static func inBundle(ofExecutable path: String) -> (bundleID: String?, name: String?) {
-        let folder = URL(filePath: path).deletingLastPathComponent()
-        let contents = folder.deletingLastPathComponent()
-        guard folder.lastPathComponent == "MacOS", contents.lastPathComponent == "Contents" else { return (nil, nil) }
-        guard let bundle = Bundle(url: contents.deletingLastPathComponent()), let bundleID = bundle.bundleIdentifier else { return (nil, nil) }
-        let name = bundle.localizedInfoDictionary?[kCFBundleNameKey as String] ?? bundle.infoDictionary?[kCFBundleNameKey as String]
-        return (bundleID, name as? String)
+        let (bundleID, name) = (item(kCFBundleIdentifierKey), item(nameKey as CFString))
+        return bundleID == nil && name == nil ? .noApp : .app(bundleID: bundleID, name: name)
     }
 }

@@ -4,10 +4,8 @@ import Foundation
 nonisolated struct AccessibilityFocus: Codable, Sendable, Equatable {
     /// The process the element belongs to; `nil` when the system does not tell.
     var process: pid_t?
-    /// The bundle identifier of the app of that process, as the system's list of running
-    /// apps names it: read by the accessibility process when it read the element. `nil`
-    /// when the process is no running app.
-    var bundleID: String?
+    /// The app of that process. It is part of every answer: one without it is no answer.
+    var application = AccessibilityApplication.noApp
     /// The element's subrole, which tells a password field (`secureTextFieldSubrole`).
     var subrole: String?
     var role: String?
