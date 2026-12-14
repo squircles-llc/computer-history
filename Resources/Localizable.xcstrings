@@ -68198,7 +68198,7 @@
       }
     },
     "Input Source" : {
-      "comment" : "A label in a moment's details: the keyboard input source, as macOS names it.",
+      "comment" : "A label in a moment's details: the keyboard input source that was in use. The app’s own label for one source: System Settings, Keyboard, heads the list of them Input Sources.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -139651,7 +139651,7 @@
       }
     },
     "Sound Input" : {
-      "comment" : "A label in a moment's details: the device sound came in by, as System Settings, Sound, names it.",
+      "comment" : "A label in a moment's details: the device sound came in by. The app’s own label: System Settings, Sound, calls the same list Input, which alone would not say what came in.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -139914,7 +139914,7 @@
       }
     },
     "Sound Output" : {
-      "comment" : "A label in a moment's details: the device sound went out by, as System Settings, Sound, names it.",
+      "comment" : "A label in a moment's details: the device sound went out by. The app’s own label: System Settings, Sound, calls the same list Output, which alone would not say what went out.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

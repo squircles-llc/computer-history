@@ -852,8 +852,8 @@ struct MomentDescription: Equatable {
             return Detail(label: String(localized: "Recorded From", comment: "A label in a moment's details: the microphone sound was recorded from."), value: name ?? unknown, detail: since)
         case AudioStateSource.deviceKind:
             let label = value["role"] as? String == "input"
-                ? String(localized: "Sound Input", comment: "A label in a moment's details: the device sound came in by, as System Settings, Sound, names it.")
-                : String(localized: "Sound Output", comment: "A label in a moment's details: the device sound went out by, as System Settings, Sound, names it.")
+                ? String(localized: "Sound Input", comment: "A label in a moment's details: the device sound came in by. The app’s own label: System Settings, Sound, calls the same list Input, which alone would not say what came in.")
+                : String(localized: "Sound Output", comment: "A label in a moment's details: the device sound went out by. The app’s own label: System Settings, Sound, calls the same list Output, which alone would not say what went out.")
             return Detail(label: label, value: name ?? unknown)
         case SystemStateSource.powerKind:
             // The power source as macOS names it in its own words, which are not shown.
@@ -865,7 +865,7 @@ struct MomentDescription: Equatable {
             }
             return Detail(label: String(localized: "Power", comment: "A label in a moment's details: where the Mac's power came from."), value: sourceName)
         case SystemStateSource.inputSourceKind:
-            return Detail(label: String(localized: "Input Source", comment: "A label in a moment's details: the keyboard input source, as macOS names it."), value: name ?? unknown)
+            return Detail(label: String(localized: "Input Source", comment: "A label in a moment's details: the keyboard input source that was in use. The app’s own label for one source: System Settings, Keyboard, heads the list of them Input Sources."), value: name ?? unknown)
         case SystemStateSource.systemKind:
             let appearance = (value["appearance"] as? String).map {
                 $0.localizedCaseInsensitiveContains("dark")
