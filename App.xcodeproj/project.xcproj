@@ -81,7 +81,7 @@
         "frameworks",
         "resources",
         { "kind": "copy", "name": "Embed Now Playing Helper", "bundle-base-path": "frameworks-directory" },
-        { "kind": "copy", "name": "Embed Accessibility Helper", "bundle-base-path": "executables-directory" },
+        { "kind": "copy", "name": "Embed Accessibility Helper", "bundle-base-path": "contents-directory", "relative-path": "Helpers" },
         {
           "kind": "script",
           "name": "Write Acknowledgments",

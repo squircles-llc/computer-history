@@ -98,6 +98,26 @@ import Testing
         return [0xFEED_FACF, 0xCFFA_EDFE, 0xFEED_FACE, 0xCEFA_EDFE, 0xCAFE_BABE, 0xBEBA_FECA].contains(magic)
     }
 
+    /// Whether a file is a program, machine code that a process can be started from, and
+    /// not a library.
+    private static func isProgram(_ file: URL) throws -> Bool {
+        guard try isMachineCode(file) else { return false }
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var head = try handle.read(upToCount: 20) ?? Data()
+        guard head.count == 20 else { return false }
+        // A file for several processors begins with a list of them, in the other byte
+        // order: the first one's header is at the place the list gives.
+        if [0xCAFE_BABE, 0xBEBA_FECA].contains(head.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }) {
+            let offset = head.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: 16, as: UInt32.self)) }
+            try handle.seek(toOffset: UInt64(offset))
+            head = try handle.read(upToCount: 20) ?? Data()
+            guard head.count == 20 else { return false }
+        }
+        // The kind of file in a header: 2 is a program (`MH_EXECUTE`).
+        return head.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self) } == 2
+    }
+
     /// The symbols a file of machine code takes from the system, as `nm` lists them.
     private static func symbolsTaken(by file: URL) throws -> Set<String> {
         let process = Process()
@@ -114,13 +134,26 @@ import Testing
         return Set(listed.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) })
     }
 
+    /// The tool is not beside the app's executable. From there it would have the app as its
+    /// bundle, and Launch Services would list it as a second running copy of the app.
+    @Test func theToolIsNoSecondCopyOfTheApp() throws {
+        let tool = try #require(AccessibilityReader.Launch.executable(in: .main))
+        let folder = try #require(Bundle.main.executableURL).deletingLastPathComponent()
+        #expect(tool.deletingLastPathComponent().lastPathComponent == "Helpers")
+        #expect(tool.deletingLastPathComponent().standardizedFileURL != folder.standardizedFileURL)
+        #expect(Bundle.main.url(forAuxiliaryExecutable: AccessibilityReader.Launch.executableName) == nil)
+        // The app's executable is the only program in its folder.
+        let programs = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { try Self.isProgram($0) }
+        #expect(programs.map(\.lastPathComponent) == [try #require(Bundle.main.executableURL).lastPathComponent])
+    }
+
     /// The app's own machine code holds no request of the Accessibility API but the one it
     /// makes about itself: whatever its sources say, whichever way a function is named or
     /// passed on, nothing in the app can ask another app. The tool inside it holds them, and
     /// is no app: it loads no interface that a request could come back to.
     @Test func theAppsCodeHoldsNoRequestOfTheAccessibilityAPI() throws {
         let folder = try #require(Bundle.main.executableURL).deletingLastPathComponent()
-        let tool = try #require(Bundle.main.url(forAuxiliaryExecutable: AccessibilityReader.Launch.executableName))
+        let tool = try #require(AccessibilityReader.Launch.executable(in: .main))
         // Everything the app loads of its own: its executables, and the libraries in it.
         let frameworks = Bundle.main.privateFrameworksURL.flatMap { FileManager.default.enumerator(at: $0, includingPropertiesForKeys: [.isRegularFileKey]) }
         let libraries = try (frameworks?.compactMap { $0 as? URL } ?? []).filter { try Self.isMachineCode($0) }

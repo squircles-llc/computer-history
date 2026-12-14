@@ -26,11 +26,23 @@ nonisolated final class AccessibilityReader: Sendable {
 
         /// The tool inside the app; `nil` when the app does not hold it.
         static var real: Launch? {
-            Bundle.main.url(forAuxiliaryExecutable: executableName).map { process($0, arguments: []) }
+            executable(in: Bundle.main).map { process($0, arguments: []) }
         }
 
         /// The name of the tool's file in the app.
         static let executableName = "AccessibilityHelper"
+
+        /// The tool's file in an app, `nil` when the app does not hold it. It is in
+        /// `Contents/Helpers`, not beside the app's executable: a process whose file is in
+        /// `Contents/MacOS` has the app as its bundle, and when it checks in with Launch
+        /// Services (the Accessibility client does, by itself)
+        /// it is listed as a second running copy of the app, under the app's identifier and
+        /// path. An Apple event to the app by its path or identifier then finds two
+        /// processes. From `Contents/Helpers` it is listed as a background process of its own.
+        static func executable(in bundle: Bundle) -> URL? {
+            let url = bundle.bundleURL.appending(path: "Contents/Helpers/\(executableName)", directoryHint: .notDirectory)
+            return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
+        }
 
         /// An executable that takes the questions on its standard input and gives the
         /// answers on its standard output.
