@@ -171,23 +171,69 @@ import Testing
         return NotificationBanner(identifier: identifier, frame: frame, area: frame)
     }
 
-    /// Only the notifications of apps not excluded are drawn; an excluded app's are named
-    /// so that nothing is drawn there.
-    @Test func onlyNotificationsOfAppsNotExcludedAreDrawn() {
+    private func plan(_ before: [NotificationBanner]?, _ after: [NotificationBanner]?) -> WindowImages.NotificationPlan {
+        WindowImages.plan(before: before, after: after, excluded: excluded, sender: sender)
+    }
+
+    /// While no notification is known to be of an excluded app, the window is in the image
+    /// whole, as the window server composed it, whatever else changed. An excluded app's
+    /// notification is named so that it is covered.
+    @Test func onlyAnExcludedAppsNotificationIsCovered() {
         let banners = [banner(editor, y: 40), banner(vault, y: 120)]
-        #expect(WindowImages.plan(for: banners, excluded: excluded, sender: sender) == .shown(areas: [banners[0].frame], hidden: [banners[1].area]))
-        #expect(WindowImages.plan(for: [banners[0]], excluded: excluded, sender: sender) == .shown(areas: [banners[0].frame], hidden: []))
+        #expect(plan([banners[0]], [banners[0]]) == .whole)
+        #expect(plan([banners[0]], [banners[0], banner(unknown, y: 200)]) == .whole)
+        #expect(plan([], []) == .whole)
+        #expect(plan(banners, banners) == .covered(hidden: [banners[1].area]))
+        #expect(plan([banners[1]], [banners[1]]) == .covered(hidden: [banners[1].area]))
     }
 
     /// Only a notification known to be of an excluded app is left out. One without a record,
-    /// or whose record names no app, is drawn, and so is the whole window when its tree
-    /// cannot be read. A window that shows no notification to draw has nothing to draw.
+    /// or whose record names no app, is in the image, and so is the whole window when its
+    /// tree cannot be read.
     @Test func aNotificationWhoseAppCannotBeToldIsDrawn() {
-        #expect(WindowImages.plan(for: nil, excluded: excluded, sender: sender) == .whole)
-        #expect(WindowImages.plan(for: [], excluded: excluded, sender: sender) == .leftOut)
-        #expect(WindowImages.plan(for: [banner(vault, y: 40)], excluded: excluded, sender: sender) == .leftOut)
+        #expect(plan(nil, nil) == .whole)
+        #expect(plan(nil, [banner(editor, y: 40)]) == .whole)
         let banners = [banner(vault, y: 40), banner(nil, y: 120), banner(unknown, y: 200)]
-        #expect(WindowImages.plan(for: banners, excluded: excluded, sender: sender) == .shown(areas: [banners[1].frame, banners[2].frame], hidden: [banners[0].area]))
+        #expect(plan(banners, banners) == .covered(hidden: [banners[0].area]))
+    }
+
+    /// The tree is read apart from the image. When an excluded app's notification is in
+    /// either reading and the readings differ, where it was in the image is not known.
+    @Test func anExcludedAppsNotificationThatChangedLeavesTheWindowOut() {
+        let allowed = banner(editor, y: 40)
+        #expect(plan([allowed], [allowed, banner(vault, y: 120)]) == .leftOut)
+        #expect(plan([allowed, banner(vault, y: 120)], [allowed]) == .leftOut)
+        #expect(plan([allowed, banner(vault, y: 120)], [allowed, banner(vault, y: 130)]) == .leftOut)
+        #expect(plan([banner(vault, y: 120)], nil) == .leftOut)
+        #expect(plan(nil, [banner(vault, y: 120)]) == .leftOut)
+    }
+
+    /// The app of a notification can become known between the two readings: the
+    /// notification is covered all the same.
+    @Test func anAppLearnedAfterTheImageHidesItsNotification() {
+        let banners = [banner(editor, y: 40), banner(vault, y: 120)]
+        var asked = 0
+        let plan = WindowImages.plan(before: banners, after: banners, excluded: excluded) { identifier in
+            guard identifier == vault else { return sender(identifier) }
+            asked += 1
+            return asked == 1 ? [] : sender(identifier)
+        }
+        #expect(plan == .covered(hidden: [banners[1].area]))
+    }
+
+    /// While every notification shown is of an excluded app, nothing of the window is
+    /// wanted, and one image is enough.
+    @Test func onlyExcludedAppsNotificationsNeedOneImage() {
+        func showsOnlyHidden(_ banners: [NotificationBanner]?) -> Bool {
+            WindowImages.showsOnlyHidden(banners, hidden: WindowImages.hidden(banners, excluded: excluded, sender: sender))
+        }
+        #expect(showsOnlyHidden([banner(vault, y: 40)]))
+        #expect(showsOnlyHidden([banner(vault, y: 40), banner(vault, y: 120)]))
+        #expect(!showsOnlyHidden([banner(vault, y: 40), banner(editor, y: 120)]))
+        #expect(!showsOnlyHidden([banner(vault, y: 40), banner(nil, y: 120)]))
+        #expect(!showsOnlyHidden([banner(editor, y: 40)]))
+        #expect(!showsOnlyHidden([]))
+        #expect(!showsOnlyHidden(nil))
     }
 
     private static func image(width: Int, height: Int, color: CGColor?) throws -> CGImage {
@@ -202,60 +248,75 @@ import Testing
         return try #require(context.makeImage())
     }
 
-    /// Notification Center's window, composed alone, is drawn over the image only around
-    /// the notification of an app not excluded, at the display's scale with the origin at the
-    /// top left, and never from an excluded app's notification's edge to the side of the
-    /// screen it slides from, even where the margins meet.
-    @Test(arguments: [false, true]) func theWindowIsDrawnOnlyAroundAllowedNotifications(onTheLeft: Bool) throws {
+    /// The image composed with Notification Center stays as it is everywhere, a shadow
+    /// outside a notification's frame too, but from an excluded app's notification's edge,
+    /// with the margin, to the side of the screen it slides from, where the image composed
+    /// without Notification Center takes its place, at the display's scale with the origin
+    /// at the top left.
+    @Test(arguments: [false, true]) func onlyAnExcludedAppsNotificationIsCoveredInTheImage(onTheLeft: Bool) throws {
         // A display of 400 × 200 points at 2 pixels a point, placed right of another.
         let bounds = CGRect(x: 1000, y: 0, width: 400, height: 200)
-        let layer = try Self.image(width: 800, height: 400, color: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        let whole = try Self.image(width: 800, height: 400, color: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
         let base = try Self.image(width: 800, height: 400, color: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
         let x: CGFloat = onTheLeft ? 1040 : 1260
-        let allowed = CGRect(x: x, y: 20, width: 100, height: 40), hidden = CGRect(x: x, y: 70, width: 100, height: 40)
-        let image = try ScreenImage(try #require(WindowImages.paste(layer, over: base, in: [allowed], except: [hidden], bounds: bounds)))
-        func isLayer(x: CGFloat, y: CGFloat) -> Bool {
+        let allowed = CGRect(x: x, y: 20, width: 100, height: 40), hidden = CGRect(x: x, y: 100, width: 100, height: 40)
+        let band = try #require(WindowImages.band(around: hidden, in: bounds))
+        let image = try ScreenImage(try #require(WindowImages.cover(whole, with: base, in: [band], bounds: bounds)))
+        func isWhole(x: CGFloat, y: CGFloat) -> Bool {
             image.withPixels { pixels in
                 let offset = Int(y * 2) * image.bytesPerRow + Int((x - bounds.minX) * 2) * 4
                 return pixels[offset + 2] > 200 && pixels[offset] < 50
             }
         }
-        #expect(isLayer(x: allowed.midX, y: allowed.midY))
-        #expect(isLayer(x: allowed.minX + 0.5, y: allowed.minY + 0.5))
-        #expect(!isLayer(x: allowed.minX - 1, y: allowed.midY))
-        #expect(!isLayer(x: allowed.maxX + 1, y: allowed.midY))
-        #expect(!isLayer(x: allowed.midX, y: allowed.minY - 1))
-        // The excluded notification's margin wins over the other's frame.
-        #expect(!isLayer(x: allowed.midX, y: hidden.minY - WindowImages.margin + 1))
-        #expect(isLayer(x: allowed.midX, y: hidden.minY - WindowImages.margin - 1))
-        #expect(!isLayer(x: hidden.midX, y: hidden.midY))
+        #expect(isWhole(x: allowed.midX, y: allowed.midY))
+        // Outside the allowed notification's frame, where its shadow is.
+        #expect(isWhole(x: allowed.minX - 10, y: allowed.minY - 10))
+        #expect(isWhole(x: allowed.midX, y: allowed.maxY + 10))
+        #expect(isWhole(x: bounds.midX, y: bounds.maxY - 1))
+        #expect(!isWhole(x: hidden.midX, y: hidden.midY))
+        #expect(!isWhole(x: hidden.midX, y: hidden.minY - WindowImages.margin + 1))
+        #expect(isWhole(x: hidden.midX, y: hidden.minY - WindowImages.margin - 1))
+        #expect(!isWhole(x: hidden.midX, y: hidden.maxY + WindowImages.margin - 1))
+        #expect(isWhole(x: hidden.midX, y: hidden.maxY + WindowImages.margin + 1))
+        // From the edge away from the side to that side of the screen.
         let side = onTheLeft ? bounds.minX + 0.5 : bounds.maxX - 0.5
-        #expect(!isLayer(x: side, y: hidden.midY))
+        #expect(!isWhole(x: side, y: hidden.midY))
+        let inner = onTheLeft ? hidden.maxX + WindowImages.margin : hidden.minX - WindowImages.margin
+        #expect(!isWhole(x: inner + (onTheLeft ? -1 : 1), y: hidden.midY))
+        #expect(isWhole(x: inner + (onTheLeft ? 1 : -1), y: hidden.midY))
     }
 
-    /// Where frames overlap, a translucent part of the window is drawn once, as anywhere else.
-    @Test func overlappingFramesDrawTheWindowOnce() throws {
+    /// A notification on another display covers nothing of this one, and a band that
+    /// touches part of a pixel covers the whole pixel.
+    @Test func aBandIsThePartOfTheDisplayAndCoversEveryPixelItTouches() throws {
         let bounds = CGRect(x: 0, y: 0, width: 400, height: 200)
-        let layer = try Self.image(width: 800, height: 400, color: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.5))
+        #expect(WindowImages.band(around: CGRect(x: 600, y: 20, width: 100, height: 40), in: bounds) == nil)
+        #expect(WindowImages.band(around: CGRect(x: 250, y: 400, width: 100, height: 40), in: bounds) == nil)
+        // One that ends 10 points before the next display: its margin is not a part of that display.
+        #expect(WindowImages.band(around: CGRect(x: 290, y: 20, width: 100, height: 40), in: CGRect(x: 400, y: 0, width: 400, height: 200)) == nil)
+        // A display left of and above the main one; two notifications whose bands overlap.
+        let other = CGRect(x: -400, y: -200, width: 400, height: 200)
+        let first = WindowImages.band(around: CGRect(x: -150, y: -180, width: 100, height: 40), in: other)
+        #expect(first == CGRect(x: -170, y: -200, width: 170, height: 80))
+        #expect(WindowImages.band(around: CGRect(x: -380, y: -130, width: 100, height: 40), in: other) == CGRect(x: -400, y: -150, width: 140, height: 80))
+        let whole = try Self.image(width: 800, height: 400, color: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
         let base = try Self.image(width: 800, height: 400, color: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
-        let frames = [CGRect(x: 100, y: 20, width: 100, height: 40), CGRect(x: 150, y: 20, width: 100, height: 40)]
-        let image = try ScreenImage(try #require(WindowImages.paste(layer, over: base, in: frames, except: [], bounds: bounds)))
-        func red(x: Int) -> UInt8 { image.withPixels { $0[80 * image.bytesPerRow + x * 2 * 4 + 2] } }
-        #expect(red(x: 120) > 100)
-        #expect(red(x: 175) == red(x: 120))
+        let band = try #require(WindowImages.band(around: CGRect(x: 250.25, y: 60.25, width: 100, height: 40), in: bounds))
+        let image = try ScreenImage(try #require(WindowImages.cover(whole, with: base, in: [band], bounds: bounds)))
+        func isBase(x: Int, y: Int) -> Bool { image.withPixels { $0[y * image.bytesPerRow + x * 4] > 200 } }
+        // The band starts at 230.25 and 40.25 points: pixel 460 and row 80 are touched, 459 and 79 are not.
+        #expect(isBase(x: 460, y: 80))
+        #expect(!isBase(x: 459, y: 80))
+        #expect(!isBase(x: 460, y: 79))
+        #expect(isBase(x: 799, y: 240))
+        #expect(!isBase(x: 799, y: 241))
     }
 
-    /// Where the window composed alone holds nothing, the image is unchanged.
-    @Test func anEmptyPartOfTheWindowLeavesTheImage() throws {
+    /// Images of different sizes are not combined.
+    @Test func imagesOfDifferentSizesAreNotCombined() throws {
         let bounds = CGRect(x: 0, y: 0, width: 400, height: 200)
-        let layer = try Self.image(width: 800, height: 400, color: nil)
-        let base = try Self.image(width: 800, height: 400, color: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
-        let image = try ScreenImage(try #require(WindowImages.paste(layer, over: base, in: [CGRect(x: 250, y: 20, width: 100, height: 40)], except: [], bounds: bounds)))
-        let isBase = image.withPixels { pixels in
-            let offset = 80 * image.bytesPerRow + 600 * 4
-            return pixels[offset] > 200 && pixels[offset + 2] < 50
-        }
-        #expect(isBase)
+        let whole = try Self.image(width: 800, height: 400, color: nil), base = try Self.image(width: 400, height: 200, color: nil)
+        #expect(WindowImages.cover(whole, with: base, in: [bounds], bounds: bounds) == nil)
     }
 
     /// The app that sent a notification is found by its record in the system's stream of
@@ -284,6 +345,6 @@ import Testing
         try fixture.write(records, to: .notificationUsage)
         #expect(senders.apps(of: fourth) == ["com.example.vault", "com.example.editor"])
         let banner = banner(fourth, y: 40)
-        #expect(WindowImages.plan(for: [banner], excluded: excluded, sender: senders.apps(of:)) == .leftOut)
+        #expect(WindowImages.plan(before: [banner], after: [banner], excluded: excluded, sender: senders.apps(of:)) == .covered(hidden: [banner.area]))
     }
 }

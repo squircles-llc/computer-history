@@ -6,19 +6,17 @@ import Synchronization
 /// window on screen but this app's own, those of excluded apps, and the pointer's layer.
 ///
 /// Notification Center shows every app's notifications in its own window, several at once,
-/// so while any app is excluded its window is not composed with the others. The
-/// notifications it shows are read from its accessibility tree (`NotificationBanners`), and
-/// each is matched to the app that sent it by its record (`NotificationSenders`). The image
-/// is composed without Notification Center, and the window, composed alone, is drawn over it
-/// only inside the frame of a notification of an app not excluded, never where an excluded
-/// app's is, from its edge to the side of the screen it slides in and out from. So a notification the
-/// tree does not show yet, or no longer shows, is in no image. The tree is read apart from
-/// the images, so it is read again after them, and when the notifications changed in
-/// between, the window is left out. Only what is known to be of an excluded app is left out: a
-/// notification that names no record, or whose record names no app, is drawn; when the tree
-/// cannot be read the whole window is in the image; and a window whose owner cannot be
-/// identified is in it too. The system menu bar has no app identifier. Its layer and the
-/// executable of its process identify it.
+/// and the window server composes that window with the others, so a notification has the
+/// shadow and the glass it has on the screen. While any app is excluded, the notifications
+/// the window shows are read from its accessibility tree (`NotificationBanners`), and each
+/// is matched to the app that sent it by its record (`NotificationSenders`). Only a
+/// notification known to be of an excluded app is left out: an image composed without
+/// Notification Center is put over it, from its edge to the side of the screen it slides
+/// in and out from. The tree is read apart from the image, so it is read before and after
+/// it, and when a reading shows an excluded app's notification and the two differ, the
+/// window is left out. A notification whose app cannot be told is in the image, and so is
+/// a window whose owner cannot be identified. The system menu bar has no app identifier.
+/// Its layer and the executable of its process identify it.
 ///
 /// An image is taken with one call each time. A stream that stays open makes the system
 /// treat the display as shared, and the system silences every notification while a display
@@ -212,19 +210,30 @@ nonisolated final class WindowImages: Sendable {
         guard !excludedApps.identifiers.isEmpty else { return try ScreenImage(baseImage(included)) }
         let centerWindows = included.filter { $0.source == .app(Self.notificationCenter) }
         guard !centerWindows.isEmpty else { return try ScreenImage(baseImage(included)) }
-        let others = included.filter { $0.source != .app(Self.notificationCenter) }
         let centers = Set(centerWindows.map(\.processID))
+        let others = included.filter { $0.source != .app(Self.notificationCenter) }
         let before = shownNotifications(of: centers)
-        let plan = Self.plan(for: before, excluded: excludedApps, sender: senders.apps(of:))
-        if plan == .whole { return try ScreenImage(baseImage(included)) }
-        guard case .shown(let areas, let hidden) = plan, areas.contains(where: { $0.intersects(bounds) })
-        else { return try ScreenImage(baseImage(others)) }
-        let base = try baseImage(others)
-        guard let layer = try? compose(centerWindows), shownNotifications(of: centers) == before,
-              let image = Self.paste(layer, over: base, in: areas, except: hidden, bounds: bounds),
-              let screenImage = try? ScreenImage(image)
-        else { return try ScreenImage(base) }
-        return screenImage
+        let hiddenBefore = Self.hidden(before, excluded: excludedApps, sender: senders.apps(of:))
+        if Self.showsOnlyHidden(before, hidden: hiddenBefore) { return try ScreenImage(baseImage(others)) }
+        let image = try baseImage(included)
+        // What goes over an excluded app's notification is taken next to the image, so that the two show one moment.
+        let base = hiddenBefore.isEmpty ? nil : try baseImage(others)
+        // A tree that cannot be read names no excluded app's notification, and a second reading waits as long as the first.
+        let after = before == nil ? nil : shownNotifications(of: centers)
+        switch Self.plan(before: before, after: after, excluded: excludedApps, sender: senders.apps(of:)) {
+        case .whole:
+            return try ScreenImage(image)
+        case .leftOut:
+            return try ScreenImage(base ?? baseImage(others))
+        case .covered(let hidden):
+            let bands = hidden.compactMap { Self.band(around: $0, in: bounds) }
+            guard !bands.isEmpty else { return try ScreenImage(image) }
+            let under = try base ?? baseImage(others)
+            guard let covered = Self.cover(image, with: under, in: bands, bounds: bounds), let screenImage = try? ScreenImage(covered) else {
+                return try ScreenImage(under)
+            }
+            return screenImage
+        }
     }
 
     /// The notifications that the processes show; `nil` when one cannot be read.
@@ -242,86 +251,87 @@ nonisolated final class WindowImages: Sendable {
 
     /// What an image holds of Notification Center's window.
     enum NotificationPlan: Equatable {
+        /// All of it, as the window server composed it with the other windows.
+        case whole
+        /// All of it but the excluded apps' notifications, which are at `hidden`, with the
+        /// stacks they are in.
+        case covered(hidden: [CGRect])
         /// Nothing.
         case leftOut
-        /// All of it: the notifications cannot be read, so none is known to be of an excluded app.
-        case whole
-        /// Only the notifications' frames `areas`, of apps not known to be excluded; the
-        /// excluded apps' are at `hidden`, with the stacks they are in.
-        case shown(areas: [CGRect], hidden: [CGRect])
     }
 
-    /// What an image holds of Notification Center's window while it shows `banners` (`nil`
-    /// when they could not be read) and the apps `excluded` are excluded. `sender` gives the
-    /// apps that records name as the sender of a notification. A notification whose app cannot
-    /// be told is drawn.
-    static func plan(for banners: [NotificationBanner]?, excluded: ExcludedApps, sender: (UUID) -> Set<String>) -> NotificationPlan {
-        guard let banners else { return .whole }
-        var areas: [CGRect] = [], hidden: [CGRect] = []
-        for banner in banners {
-            let apps = banner.identifier.map(sender) ?? []
-            if apps.contains(where: excluded.isExcluded) { hidden.append(banner.area) } else { areas.append(banner.frame) }
-        }
-        return areas.isEmpty ? .leftOut : .shown(areas: areas, hidden: hidden)
+    /// Where the notifications among `banners` that are known to be of an excluded app can be seen.
+    static func hidden(_ banners: [NotificationBanner]?, excluded: ExcludedApps, sender: (UUID) -> Set<String>) -> [CGRect] {
+        (banners ?? []).filter { ($0.identifier.map(sender) ?? []).contains(where: excluded.isExcluded) }.map(\.area)
+    }
+
+    /// Whether every one of the notifications `banners` is among the `hidden` ones of them:
+    /// nothing of the window is wanted then, and the image needs no second reading.
+    static func showsOnlyHidden(_ banners: [NotificationBanner]?, hidden: [CGRect]) -> Bool {
+        guard let banners, !banners.isEmpty else { return false }
+        return hidden.count == banners.count
+    }
+
+    /// What an image holds of Notification Center's window, which showed `before` when the
+    /// image was asked for and `after` once it was taken (`nil` when the notifications could
+    /// not be read), while the apps `excluded` are excluded. `sender` gives the apps that records
+    /// name as the sender of a notification, and can learn them between the readings. Only a notification known
+    /// to be of an excluded app is left out; when one is shown and the readings differ, where
+    /// it was in the image is not known.
+    static func plan(
+        before: [NotificationBanner]?, after: [NotificationBanner]?, excluded: ExcludedApps, sender: (UUID) -> Set<String>
+    ) -> NotificationPlan {
+        var areas = hidden(before, excluded: excluded, sender: sender)
+        for area in hidden(after, excluded: excluded, sender: sender) where !areas.contains(area) { areas.append(area) }
+        if areas.isEmpty { return .whole }
+        return before == after ? .covered(hidden: areas) : .leftOut
     }
 
     /// How far around an excluded app's notification nothing of Notification Center is
     /// drawn: its shadow and the glass's edge are outside its frame.
     static let margin: CGFloat = 20
 
-    /// `base` with what `layer` holds inside the frames `areas`, but not at `hidden`, each
-    /// from its edge, with the margin, to the side of `bounds` that it slides in and out
-    /// from. Nothing is drawn outside the frames, not even their shadows: a notification that
-    /// the tree does not show yet can be drawn right beside one it shows. `bounds` is what
-    /// the images are of, in global display coordinates with the origin at the top left.
-    /// `nil` when the images differ in size or cannot be drawn.
-    static func paste(_ layer: CGImage, over base: CGImage, in areas: [CGRect], except hidden: [CGRect], bounds: CGRect) -> CGImage? {
-        guard layer.width == base.width, layer.height == base.height, !bounds.isEmpty, let space = base.colorSpace,
+    /// The part of `bounds` where nothing of Notification Center is drawn on account of an
+    /// excluded app's notification at `area`: from its edge, with the margin, to the side of
+    /// `bounds` that it slides in and out from. `nil` when the notification is not in `bounds`.
+    static func band(around area: CGRect, in bounds: CGRect) -> CGRect? {
+        // The margin of a notification on the next display is not a part of this one.
+        guard area.intersects(bounds) else { return nil }
+        var band = area.insetBy(dx: -margin, dy: -margin)
+        if band.midX >= bounds.midX {
+            band.size.width = bounds.maxX - band.minX
+        } else {
+            band.size.width = band.maxX - bounds.minX
+            band.origin.x = bounds.minX
+        }
+        band = band.intersection(bounds)
+        return band.isNull || band.isEmpty ? nil : band
+    }
+
+    /// `image` with `base` in its place inside `bands`, at every pixel a band touches.
+    /// `bounds` is what the images are of, in global display coordinates with the origin at
+    /// the top left, and the bands are parts of it. `nil` when the images differ in size or
+    /// cannot be drawn.
+    static func cover(_ image: CGImage, with base: CGImage, in bands: [CGRect], bounds: CGRect) -> CGImage? {
+        guard image.width == base.width, image.height == base.height, !bounds.isEmpty, let space = image.colorSpace,
               let context = CGContext(
-                data: nil, width: base.width, height: base.height, bitsPerComponent: base.bitsPerComponent, bytesPerRow: 0,
-                space: space, bitmapInfo: base.bitmapInfo.rawValue
+                data: nil, width: image.width, height: image.height, bitsPerComponent: image.bitsPerComponent, bytesPerRow: 0,
+                space: space, bitmapInfo: image.bitmapInfo.rawValue
               )
         else { return nil }
-        let whole = CGRect(x: 0, y: 0, width: base.width, height: base.height)
-        let scaleX = CGFloat(base.width) / bounds.width, scaleY = CGFloat(base.height) / bounds.height
-        /// The pixels of a part of `bounds`, whole pixels inside it or, `outward`, every pixel
-        /// it touches; the context's origin is at the bottom left.
-        func pixels(_ rect: CGRect, outward: Bool) -> CGRect? {
-            let rect = rect.intersection(bounds)
-            guard !rect.isNull, !rect.isEmpty else { return nil }
-            let minX = (rect.minX - bounds.minX) * scaleX, maxX = (rect.maxX - bounds.minX) * scaleX
-            let minY = (bounds.maxY - rect.maxY) * scaleY, maxY = (bounds.maxY - rect.minY) * scaleY
-            let place = outward
-                ? CGRect(x: minX.rounded(.down), y: minY.rounded(.down), width: maxX.rounded(.up) - minX.rounded(.down), height: maxY.rounded(.up) - minY.rounded(.down))
-                : CGRect(x: minX.rounded(.up), y: minY.rounded(.up), width: maxX.rounded(.down) - minX.rounded(.up), height: maxY.rounded(.down) - minY.rounded(.up))
-            return place.width > 0 && place.height > 0 ? place : nil
-        }
+        let whole = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let scaleX = CGFloat(image.width) / bounds.width, scaleY = CGFloat(image.height) / bounds.height
         context.interpolationQuality = .none
         context.setBlendMode(.copy)
+        context.draw(image, in: whole)
+        // The context's origin is at the bottom left.
+        let places = bands.map { band in
+            let minX = ((band.minX - bounds.minX) * scaleX).rounded(.down), maxX = ((band.maxX - bounds.minX) * scaleX).rounded(.up)
+            let minY = ((bounds.maxY - band.maxY) * scaleY).rounded(.down), maxY = ((bounds.maxY - band.minY) * scaleY).rounded(.up)
+            return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        }
+        context.clip(to: places)
         context.draw(base, in: whole)
-        // One drawing clipped to every frame at once, so that where frames overlap the layer is not drawn twice.
-        let places = areas.compactMap { pixels($0, outward: false) }
-        if !places.isEmpty {
-            context.saveGState()
-            context.clip(to: places)
-            context.setBlendMode(.normal)
-            context.draw(layer, in: whole)
-            context.restoreGState()
-        }
-        for area in hidden {
-            var band = area.insetBy(dx: -margin, dy: -margin)
-            if band.midX >= bounds.midX {
-                band.size.width = bounds.maxX - band.minX
-            } else {
-                band.size.width = band.maxX - bounds.minX
-                band.origin.x = bounds.minX
-            }
-            guard let place = pixels(band, outward: true) else { continue }
-            context.saveGState()
-            context.clip(to: place)
-            context.draw(base, in: whole)
-            context.restoreGState()
-        }
         return context.makeImage()
     }
 }
