@@ -62,7 +62,10 @@ nonisolated enum SearchToken: Sendable, Hashable {
             switch token {
             case .app(let bundleID, _): query.bundleIDs.insert(bundleID)
             case .site(let host): query.hosts.insert(host)
-            case .period(let period): query.period = period
+            case .period(let period):
+                // A token's days end at the midnight after the last of them, and a query's period
+                // holds both of its ends: the moment at that midnight belongs to the next day.
+                query.period = DateInterval(start: period.start, end: max(period.start, Library.lastMoment(before: period.end)))
             case .person(let person): query.people.append(SearchPerson(handles: Set(person.personHandles), name: person.card?.name))
             }
         }

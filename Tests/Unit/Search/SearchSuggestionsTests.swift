@@ -132,7 +132,11 @@ struct SearchSuggestionsTests {
             SearchToken.app(bundleID: "com.apple.Safari", name: "Safari"), .site(host: "www.github.com"), .period(Self.day(-1)),
         ]
         let query = SearchToken.query(text: "pull request", tokens: tokens, isLimitedToMarked: true)
-        #expect(query == SearchQuery(text: "pull request", bundleIDs: ["com.apple.Safari"], hosts: ["www.github.com"], isLimitedToMarked: true, period: Self.day(-1)))
+        // The day's period holds its last moment and not the midnight that starts the next day.
+        let day = Self.day(-1)
+        let searched = DateInterval(start: day.start, end: Library.lastMoment(before: day.end))
+        #expect(query == SearchQuery(text: "pull request", bundleIDs: ["com.apple.Safari"], hosts: ["www.github.com"], isLimitedToMarked: true, period: searched))
+        #expect(searched.end < day.end && !searched.contains(Self.day(0).start) && searched.contains(day.end.addingTimeInterval(-0.001)))
         // A second period takes the place of the first; a token already there is not added again.
         let replaced = SearchToken.adding(.period(Self.day(0)), to: tokens)
         #expect(replaced.map(\.key) == [tokens[0].key, tokens[1].key, SearchToken.period(Self.day(0)).key])
