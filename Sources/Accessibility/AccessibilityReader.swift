@@ -102,6 +102,7 @@ nonisolated final class AccessibilityReader: Sendable {
 
     private let launch: Launch?
     private let startInterval: TimeInterval
+    private let clock: AccessibilityClock
     private let isAllowed: @Sendable () -> Bool
     private let state: Mutex<State>
     private let logger = Logger(subsystem: "Accessibility", category: "AccessibilityReader")
@@ -140,11 +141,16 @@ nonisolated final class AccessibilityReader: Sendable {
     /// - Parameters:
     ///   - launch: How the process is started; `nil` when it cannot be.
     ///   - startInterval: The least time from the end of a run to the start of the next.
+    ///   - clock: The time the reader and its runs go by.
     ///   - isAllowed: Whether the app may use the Accessibility API. While it may not,
     ///     nothing is asked and no process is started.
-    init(launch: Launch?, startInterval: TimeInterval = AccessibilityReader.startInterval, isAllowed: @escaping @Sendable () -> Bool) {
+    init(
+        launch: Launch?, startInterval: TimeInterval = AccessibilityReader.startInterval, clock: AccessibilityClock = .real,
+        isAllowed: @escaping @Sendable () -> Bool
+    ) {
         self.launch = launch
         self.startInterval = startInterval
+        self.clock = clock
         self.isAllowed = isAllowed
         state = Mutex(State(interval: startInterval))
         if launch == nil { logger.fault("The app does not hold its accessibility process. Nothing of other apps is read.") }
@@ -245,7 +251,7 @@ nonisolated final class AccessibilityReader: Sendable {
             done.signal()
         }
         // The question's own limit answers it in time; this wait has one of its own all the same.
-        guard done.wait(timeout: .now() + Self.notificationLimit + .milliseconds(100)) == .success,
+        guard clock.waits(done, clock.now() + Self.notificationLimit + .milliseconds(100)),
               case .notifications(let banners) = found.withLock({ $0 }) else { return nil }
         return banners
     }
@@ -281,7 +287,7 @@ nonisolated final class AccessibilityReader: Sendable {
         _ question: AccessibilityQuestion, within limit: DispatchTimeInterval, isOfTheMoment: Bool = false,
         answer: @escaping @Sendable (AccessibilityAnswer?) -> Void
     ) {
-        let deadline = DispatchTime.now() + limit
+        let deadline = clock.now() + limit
         guard isAllowed() else { return answer(nil) }
         switch course(isOfTheMoment: isOfTheMoment) {
         case .none:
@@ -329,7 +335,7 @@ nonisolated final class AccessibilityReader: Sendable {
     /// Asks a run the reader's own question. The run is given no other until it has
     /// answered, and is ended when it does not.
     private func prove(_ run: AccessibilityRun, number: UInt64) {
-        run.ask(AccessibilityChannel.Request(number: number, question: .permission), before: .now() + Self.limit) { [weak self, weak run] outcome in
+        run.ask(AccessibilityChannel.Request(number: number, question: .permission), before: clock.now() + Self.limit) { [weak self, weak run] outcome in
             // Any answer shows that the process takes questions and gives answers.
             guard outcome != nil else {
                 run?.end()
@@ -369,7 +375,7 @@ nonisolated final class AccessibilityReader: Sendable {
                 state.isProbed = true
                 return .probe(run, state.number)
             }
-            guard let launch, !state.isStarting, state.nextStart.map({ $0 <= .now() }) ?? true else { return .none }
+            guard let launch, !state.isStarting, state.nextStart.map({ $0 <= clock.now() }) ?? true else { return .none }
             state.isStarting = true
             // Making the run does not wait for the process. The run is told of its end under
             // this lock at the soonest, so it is the open run by then.
@@ -378,7 +384,8 @@ nonisolated final class AccessibilityReader: Sendable {
                 returned: { [weak self] in self?.state.withLock { $0.isStarting = false } },
                 first: { [weak self] in self?.note($0, ofProcess: $1) },
                 outlived: { [weak self] in self?.runOutlived($0) },
-                ended: { [weak self] in self?.runEnded($0) }
+                ended: { [weak self] in self?.runEnded($0) },
+                clock: clock
             )
             state.run = run
             state.hasAnswered = false
@@ -399,7 +406,7 @@ nonisolated final class AccessibilityReader: Sendable {
             state.isProving = false
             state.hasAnswered = false
             state.isProbed = false
-            state.nextStart = .now() + state.interval
+            state.nextStart = clock.now() + state.interval
             state.interval = min(state.interval * 2, Self.longestStartInterval)
         }
     }

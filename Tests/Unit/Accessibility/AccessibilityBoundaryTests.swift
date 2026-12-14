@@ -218,7 +218,7 @@ import Testing
             }
             return .focus(AccessibilityFocus(process: 4242, application: application.withLock { $0 }, subrole: subrole.withLock { $0 }))
         }
-        let reader = AccessibilityReader(launch: launch) { true }
+        let reader = AccessibilityReader(launch: launch, clock: TestAccessibilityClock().clock) { true }
         let context = InputContext.real(reader: reader, isAccessibilityAllowed: { true }, isSecureInputOn: { false })
         // The process has answered once: a question about the moment is given to it.
         _ = await reader.isPermitted()
@@ -256,7 +256,7 @@ import Testing
             isOn.withLock { $0 = comesOn }
             return .focus(AccessibilityFocus(process: 4242, application: .app(bundleID: "com.example.editor", name: "Editor"), role: "AXTextArea", selection: "chosen"))
         }
-        let reader = AccessibilityReader(launch: launch) { true }
+        let reader = AccessibilityReader(launch: launch, clock: TestAccessibilityClock().clock) { true }
         let source = SelectionStateSource(
             reader: reader, isAccessibilityAllowed: { true }, isSecureInputOn: { isOn.withLock { $0 } }, excludedProcesses: { _ in [] }
         )
@@ -274,7 +274,7 @@ import Testing
             return .element(AccessibilityElement(process: nil, role: "AXButton"))
         }
         let excludedApps = ExcludedApps(["com.example.vault"])
-        let reader = AccessibilityReader(launch: launch) { true }
+        let reader = AccessibilityReader(launch: launch, clock: TestAccessibilityClock().clock) { true }
         let context = InputContext.real(
             reader: reader, isAccessibilityAllowed: { true }, isSecureInputOn: { false },
             excludedProcesses: { $0 == excludedApps ? [77] : [] }
@@ -294,14 +294,13 @@ import Testing
     /// recorded without it. Without the permission nothing is asked at all.
     @Test(.timeLimit(.minutes(1))) func withoutAnAnswerTheAppAsksNothingItself() async throws {
         let asked = Questions()
-        let silent = AccessibilityReader(launch: Self.launch(noting: asked) { _ in nil }) { true }
+        let silent = AccessibilityReader(launch: Self.launch(noting: asked) { _ in nil }, clock: TestAccessibilityClock().clock) { true }
         let context = InputContext.real(reader: silent, isAccessibilityAllowed: { true }, isSecureInputOn: { false })
         #expect(await context.keyboard([]) { false }.value == .unanswered)
         #expect(await context.element(.zero, []) { false }.value == .unanswered)
         // A process that has not answered yet is given the reader's own question, and none
         // about the moment.
-        let deadline = ContinuousClock.now + .seconds(10)
-        while asked.all.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        while asked.all.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
         #expect(asked.all == [.permission])
         let count = asked.all.count
         let refused = InputContext.real(reader: silent, isAccessibilityAllowed: { false }, isSecureInputOn: { false })
@@ -337,7 +336,7 @@ import Testing
     /// nothing of any other app.
     @Test(.timeLimit(.minutes(1)), .liveSystem) func aQuestionAboutTheAppIsAnsweredOnTheMainThread() async throws {
         let launch = try #require(AccessibilityReader.Launch.real)
-        let reader = AccessibilityReader(launch: launch) { true }
+        let reader = AccessibilityReader(launch: launch, clock: TestAccessibilityClock().clock) { true }
         guard await reader.isPermitted() else {
             // Nothing was asked of any app: the process answers only whether it may ask.
             Issue.record("The accessibility process may not use the Accessibility API for the app that hosts the tests, so nothing was asked.")

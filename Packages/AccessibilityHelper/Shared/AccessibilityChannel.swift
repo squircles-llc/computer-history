@@ -46,7 +46,10 @@ nonisolated enum AccessibilityChannel {
     ///   `nil` for one that blocks, which waits for the other side as long as it lives. It is
     ///   a time of the clock that every deadline and timer of the questions goes by, which
     ///   stands still while the Mac sleeps.
-    static func write<Message: Encodable>(_ message: Message, to descriptor: Int32, before deadline: DispatchTime? = nil) -> Sent {
+    /// - Parameter now: The time of that clock.
+    static func write<Message: Encodable>(
+        _ message: Message, to descriptor: Int32, before deadline: DispatchTime? = nil, now: () -> DispatchTime = { .now() }
+    ) -> Sent {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         guard let body = try? encoder.encode(message), body.count <= maximumLength else { return .tooLong }
@@ -56,7 +59,7 @@ nonisolated enum AccessibilityChannel {
             var written = 0
             while written < bytes.count {
                 // Nothing is written after the deadline, also to a pipe that would take it.
-                if let deadline, deadline <= .now() { return .failed }
+                if let deadline, deadline <= now() { return .failed }
                 let count = Darwin.write(descriptor, bytes.baseAddress! + written, bytes.count - written)
                 if count > 0 {
                     written += count
@@ -64,7 +67,7 @@ nonisolated enum AccessibilityChannel {
                     continue
                 } else if count < 0, errno == EAGAIN, let deadline {
                     // The pipe is full: wait until the other side has read, but not past the deadline.
-                    let now = DispatchTime.now()
+                    let now = now()
                     guard deadline > now else { return .failed }
                     var waiting = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
                     let milliseconds = (deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000

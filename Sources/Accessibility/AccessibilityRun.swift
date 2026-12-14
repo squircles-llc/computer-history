@@ -19,9 +19,9 @@ import Synchronization
 /// The run keeps nothing that keeps the run: what it calls is given the run, and holds it
 /// only for the call.
 ///
-/// Every deadline and every timer goes by one clock, the one of `DispatchTime`, which
-/// stands still while the Mac sleeps: a sleep ends no run, and no time is over on one clock
-/// and not on another.
+/// Every deadline and every timer goes by one clock (`AccessibilityClock`), in the app the
+/// one of `DispatchTime`, which stands still while the Mac sleeps: a sleep ends no run, and
+/// no time is over on one clock and not on another.
 nonisolated final class AccessibilityRun: Sendable {
     /// A started process, with the ends of the pipes that the app holds. The run closes them.
     struct Started: Sendable {
@@ -61,6 +61,7 @@ nonisolated final class AccessibilityRun: Sendable {
     /// The start of the process, each write to it and the closing of its pipe, in order.
     private let queue = DispatchQueue(label: "AccessibilityRun", qos: .userInitiated)
     private let logger = Logger(subsystem: "Accessibility", category: "AccessibilityRun")
+    private let clock: AccessibilityClock
     private let startDeadline: DispatchTime
     private let outlived: @Sendable (AccessibilityRun) -> Void
     private let ended: @Sendable (AccessibilityRun) -> Void
@@ -72,15 +73,18 @@ nonisolated final class AccessibilityRun: Sendable {
     ///   - outlived: Called with the run when a question's time is over and the run goes
     ///     on, because the process had not had the time to answer.
     ///   - ended: Called once, with the run, when it has ended.
+    ///   - clock: The time the run goes by.
     init(
         start: @escaping @Sendable () throws -> Started, returned: @escaping @Sendable () -> Void = {},
         first: @escaping @Sendable (AccessibilityOutcome, _ process: String) -> Void,
-        outlived: @escaping @Sendable (AccessibilityRun) -> Void = { _ in }, ended: @escaping @Sendable (AccessibilityRun) -> Void = { _ in }
+        outlived: @escaping @Sendable (AccessibilityRun) -> Void = { _ in }, ended: @escaping @Sendable (AccessibilityRun) -> Void = { _ in },
+        clock: AccessibilityClock = .real
     ) {
-        startDeadline = .now() + Self.startLimit
+        self.clock = clock
+        startDeadline = clock.now() + Self.startLimit
         self.outlived = outlived
         self.ended = ended
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: startDeadline) { [weak self] in
+        clock.after(startDeadline) { [weak self] in
             guard let self, state.withLock({ $0.isOpen && $0.started == nil }) else { return }
             logger.fault("The accessibility process did not start in time.")
             end()
@@ -105,7 +109,7 @@ nonisolated final class AccessibilityRun: Sendable {
             let isOpen = state.withLock { state in
                 if state.isOpen {
                     state.started = started
-                    state.startTime = .now()
+                    state.startTime = clock.now()
                 }
                 return state.isOpen
             }
@@ -115,7 +119,7 @@ nonisolated final class AccessibilityRun: Sendable {
                 close(started.questions)
             }
             // What asks waits for the answers at this quality of service.
-            let reading = Thread { [weak self] in
+            let reading = Thread { [weak self, clock] in
                 var isFirst = true
                 while let reply = AccessibilityChannel.read(AccessibilityChannel.Reply.self, from: started.answers) {
                     guard let self else { break }
@@ -124,7 +128,7 @@ nonisolated final class AccessibilityRun: Sendable {
                     guard let waiting = self.take(reply.number) else { continue }
                     // An answer that comes after its question's time is no answer, and the
                     // run that gave it has ended, whether or not its timer came first.
-                    if waiting.deadline < .now() {
+                    if waiting.deadline < clock.now() {
                         self.logger.error("The accessibility process answered too late and is ended.")
                         self.end()
                         waiting.answer(nil)
@@ -154,13 +158,13 @@ nonisolated final class AccessibilityRun: Sendable {
             return true
         }
         guard isTaken else { return answer(nil) }
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: deadline) { [weak self] in
+        clock.after(deadline) { [weak self] in
             guard let self, let late = take(request.number) else { return }
             // The process has its own time to start, and one that had started only just
             // before the question's time was over did not have the time to answer it: such
             // a question has no answer, and the run goes on.
             let hadItsTime = state.withLock { state in
-                state.startTime.map { $0 + Self.answerTime <= late.deadline } ?? (DispatchTime.now() >= startDeadline)
+                state.startTime.map { $0 + Self.answerTime <= late.deadline } ?? (clock.now() >= startDeadline)
             }
             if hadItsTime {
                 logger.error("The accessibility process did not answer in time and is ended.")
@@ -176,7 +180,7 @@ nonisolated final class AccessibilityRun: Sendable {
             // A question whose time is over, or whose run has ended, is not written.
             let descriptor = state.withLock { $0.waiting[request.number] == nil ? nil : $0.started?.questions }
             guard let descriptor else { return }
-            if AccessibilityChannel.write(request, to: descriptor, before: deadline) != .sent { end() }
+            if AccessibilityChannel.write(request, to: descriptor, before: deadline, now: clock.now) != .sent { end() }
         }
     }
 
