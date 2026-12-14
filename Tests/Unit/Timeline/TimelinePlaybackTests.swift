@@ -128,7 +128,7 @@ import Testing
     }
 
     /// The overlay over ten minutes of one window, moved to 400 seconds ago.
-    private func makeOverlay() async throws -> Overlay {
+    private func makeOverlay(screenBreak: Bool = false) async throws -> Overlay {
         let directory = TemporaryFolder.current.appending(path: "TimelinePlaybackTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "TimelinePlaybackTests-\(UUID().uuidString)")))
@@ -154,6 +154,12 @@ import Testing
         await pipeline.seal()
         await indexer.drain()
 
+        if screenBreak {
+            _ = try await library.insert(SpanRecord(
+                kind: SpanRecord.unavailableKind, deviceID: 1, startDate: now - 397, endDate: now - 204, resolution: 0,
+                identifier: RecordingSwitch.screen.logIdentifier, value: #"{"reason":"turnedOff"}"#, source: "test"
+            ))
+        }
         let controller = TimelineViewController(services: services, toasts: ToastPresenter(motion: .test, screen: { nil }, orderIn: { _ in }))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1920, height: 1080), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
@@ -299,6 +305,26 @@ import Testing
         #expect(overlay.output.flushCount == 1)
         try await advance(overlay, by: .milliseconds(500))
         #expect(abs(overlay.strip.playheadOffset - (landed + 0.5)) <= Self.sample)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aScreenJumpWhilePlayingPlaysOnFromThePicture() async throws {
+        let overlay = try await makeOverlay(screenBreak: true)
+        defer { overlay.close() }
+        overlay.controller.show(overlay.strip.layout.end - 310)
+        await overlay.controller.settle()
+        let button = try #require(overlay.controller.view.descendants(ofType: NSButton.self).first {
+            $0.accessibilityLabel() == "Next Screen Recording"
+        })
+        try #require(overlay.playButton).performClick(nil)
+        await performed(overlay)
+        button.performClick(nil)
+        await overlay.controller.settle()
+        let landing = overlay.strip.playheadOffset
+        #expect(overlay.controller.shownPicture?.frame.date == overlay.strip.layout.clockDate(at: landing))
+        await performed(overlay)
+        #expect(overlay.output.flushCount == 1)
+        try await advance(overlay, by: .milliseconds(500))
+        #expect(abs(overlay.strip.playheadOffset - (landing + 0.5)) <= Self.sample)
     }
 
     /// Moves the timeline as a scroll does: the scroll view's own position changes.

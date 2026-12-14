@@ -382,12 +382,17 @@ final class TimelineStripView: NSView {
     /// are the ones arrived at from the first moment. Only the drawing of the timeline
     /// travels the distance, with the tall tick in it, as one piece.
     func skip(to offset: TimeInterval) {
+        glide(to: offset)
+        onScroll?(playheadOffset, .jump)
+    }
+
+    /// Move the strip alone when the caller already has the exact frame to show.
+    func glide(to offset: TimeInterval) {
         // Without a window on screen there is no display to pace a glide, and with Reduce
         // Motion there is no glide: the drawing is there at once.
         let glides = window?.isVisible == true && !motion.reducesMotion()
         place(at: min(max(offset, 0), layout.duration), as: glides ? .jumpLeavingDrawing : .jump)
         if glides { startGlide() }
-        onScroll?(playheadOffset, .jump)
     }
 
     /// Lets the drawing catch up with a scroll position that has just jumped, from where

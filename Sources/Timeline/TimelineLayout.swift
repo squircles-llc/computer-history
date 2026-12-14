@@ -70,6 +70,7 @@ nonisolated struct TimelineLayout {
     private var nextGap = Date.distantFuture
     private var screenPauseContinues = false
     private var revision: Int?
+    private(set) var pictureRevision = 0
 
     init() {}
 
@@ -311,6 +312,7 @@ nonisolated struct TimelineLayout {
                readFrom >= layout.clockDate(at: fixedThrough ?? 0),
                try library.timelineContinues(from: readFrom, to: now, with: layout.continuing) {
                 layout.revision = revision
+                layout.pictureRevision = library.pictureRevision
                 layout.extendedFrom = layout.end
                 if layout.screenPauseContinues, let last {
                     let moments = try library.recordedMoments(in: [readFrom...now])
@@ -337,6 +339,7 @@ nonisolated struct TimelineLayout {
             try layout.indexPictureBreaks { try library.firstFrameDate(onOrAfter: $0) }
         }
         layout.revision = revision
+        layout.pictureRevision = library.pictureRevision
         return layout
     }
 

@@ -5,7 +5,8 @@ import CoreImage
 /// cannot be read, and when the timeline cannot be loaded. For a pause:
 /// the frames on either side of the pause, blurred beyond recognition and dimmed, one
 /// turning into the other as the playhead travels across, with a caption that says how
-/// long recording was paused.
+/// long recording was paused, between a button that goes to the last picture before the
+/// break and one that goes to the first picture after it.
 ///
 /// The picture changes with every movement of the playhead, so that crossing a pause is
 /// seen as travel: the frame before fades into the frame after, each drifts in size, and
@@ -29,6 +30,20 @@ final class PauseView: NSView {
     }
     private var captionSeconds: TimeInterval?
     private let durationLabel = NSTextField(labelWithString: "")
+
+    /// A way out of the break, to the nearest picture on one side of it.
+    enum Direction {
+        case backward, forward
+    }
+
+    // Beside the caption as the buttons that step a day stand beside the date in Calendar:
+    // the one that goes back at its left, the one that goes forward at its right.
+    private let previousButton = PauseView.stepButton(.backward)
+    private let nextButton = PauseView.stepButton(.forward)
+    /// Called when one of the buttons beside the caption is pressed.
+    var onJump: ((Direction) -> Void)?
+    /// The space between the caption and a button beside it.
+    private static let stepSpacing: CGFloat = 24
 
     /// The dimming in the middle of the pause, from its length.
     private var deepestDimming: CGFloat = 0.5
@@ -73,6 +88,10 @@ final class PauseView: NSView {
         caption.alignment = .centerX
         caption.spacing = 4
         pictureView.addSubview(caption)
+        for button in [previousButton, nextButton] {
+            button.target = self
+            pictureView.addSubview(button)
+        }
         placeCaption()
         update()
     }
@@ -80,8 +99,38 @@ final class PauseView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    // Scenery: presses and scrolls belong to what lies around it.
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    private static func stepButton(_ direction: Direction) -> NSButton {
+        let back = direction == .backward
+        let label = back
+            ? String(localized: "Previous Screen Recording", comment: "Help tag and VoiceOver label of the button at the left of “No Screen Recording”. Goes to the last recorded picture before this moment.")
+            : String(localized: "Next Screen Recording", comment: "Help tag and VoiceOver label of the button at the right of “No Screen Recording”. Goes to the first recorded picture after this moment.")
+        // Recorded time runs from left to right in every language, so these do not mirror.
+        let symbol = NSImage(systemSymbolName: back ? "backward.end.fill" : "forward.end.fill", accessibilityDescription: nil)
+        let button = NSButton.glass(symbol: symbol, label: label, shape: .circle, target: nil, action: #selector(jump))
+        // As large as the controls under the screen, which are the timeline's others.
+        button.controlSize = .extraLarge
+        button.translatesAutoresizingMaskIntoConstraints = true
+        button.isHidden = true
+        return button
+    }
+
+    @objc private func jump(_ sender: NSButton) {
+        onJump?(sender === previousButton ? .backward : .forward)
+    }
+
+    /// Shows a button for each side of the break that has a picture to go to. A sound, a
+    /// marker or a recorded window is not a destination.
+    func showJumps(previous: Bool, next: Bool) {
+        previousButton.isHidden = !previous
+        nextButton.isHidden = !next
+        needsLayout = true
+    }
+
+    // Scenery, but for its buttons: every other press and scroll belongs to what lies around it.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return [previousButton, nextButton].first { !$0.isHidden && (hit === $0 || hit.isDescendant(of: $0)) }
+    }
 
     /// Sets the pause shown.
     /// - Parameters:
@@ -156,9 +205,10 @@ final class PauseView: NSView {
         }
     }
 
-    /// Gives the caption the size of its lines, in the middle of the screen. Its frame is
-    /// what its stack is laid out in, so it is set as soon as the lines change: a frame
-    /// too low for them, as the empty one of a new stack is, cannot be satisfied.
+    /// Gives the caption the size of its lines, in the middle of the screen, and puts the
+    /// two buttons at its sides. Its frame is what its stack is laid out in, so it is set
+    /// as soon as the lines change: a frame too low for them, as the empty one of a new
+    /// stack is, cannot be satisfied.
     private func placeCaption() {
         // A stack takes a line shown or hidden into its constraints only when they are updated.
         caption.updateConstraintsForSubtreeIfNeeded()
@@ -166,6 +216,13 @@ final class PauseView: NSView {
         caption.frame = backingAlignedRect(
             CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height),
             options: .alignAllEdgesNearest)
+        for (button, isBefore) in [(previousButton, true), (nextButton, false)] {
+            let size = button.fittingSize
+            let x = isBefore ? caption.frame.minX - Self.stepSpacing - size.width : caption.frame.maxX + Self.stepSpacing
+            button.frame = backingAlignedRect(
+                CGRect(x: x, y: caption.frame.midY - size.height / 2, width: size.width, height: size.height),
+                options: .alignAllEdgesNearest)
+        }
     }
 
     private func update() {

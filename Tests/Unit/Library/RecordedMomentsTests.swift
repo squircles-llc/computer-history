@@ -71,6 +71,33 @@ struct RecordedMomentsTests {
         #expect(try await library.lastRecordedDate(before: date(300)) == Library.lastMoment(before: date(150)))
     }
 
+    @Test(.timeLimit(.minutes(1))) func screenJumpsChooseOnlyAdjacentReadablePictures() async throws {
+        let library = try library()
+        let target = date(10)
+        for (id, time) in [(1, 5.0), (2, 9.875), (3, 10.25), (4, 10.125), (5, 25)] {
+            try await library.insert(ChunkRecord(
+                id: Int64(id), relativePath: "\(id).mov", displayID: UInt32(id), width: 10, height: 10, startDate: date(time)
+            ))
+            try await library.insert(FrameRecord(id: Int64(id), date: date(time), chunkID: Int64(id), chunkIndex: 0, windowSpanID: nil))
+            if id != 4 { try await library.sealChunk(id: Int64(id), frameCount: 1, byteCount: 10) }
+        }
+        let near = try await library.screenRecordings(around: target)
+        #expect(near.previous == date(9.875))
+        #expect(near.next == date(10.25))
+        #expect(near.surround(date(10.124)))
+        #expect(!near.surround(date(10.25)))
+        #expect(try await library.screenRecordings(around: date(5)).previous == nil)
+        #expect(try await library.screenRecordings(around: date(25)).next == nil)
+        #expect(try await library.screenRecording(at: date(10.25), adjacentTo: target)?.displayID == 3)
+        let revision = await library.pictureRevision
+        try await library.addMarker(at: target)
+        #expect(await library.pictureRevision == revision)
+        try await library.sealChunk(id: 4, frameCount: 1, byteCount: 10)
+        #expect(await library.pictureRevision != revision)
+        #expect(try await library.screenRecording(at: date(10.25), adjacentTo: target) == nil)
+        #expect(try await library.screenRecording(at: date(10.125), adjacentTo: target)?.displayID == 4)
+    }
+
     @Test(.timeLimit(.minutes(1))) func aPictureWithoutAWindowCanOnlyShowAtItsOwnTime() async throws {
         let library = try library()
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(1)))

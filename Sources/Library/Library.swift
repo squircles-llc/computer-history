@@ -2164,7 +2164,7 @@ actor Library {
         try change(commit: .atOnce) {
             if let first = try database.query(
                 "SELECT startDate FROM chunk WHERE id = ?", [id], map: { $0.date(0) }
-            ).first { recordingChanged(from: first) }
+            ).first { recordingChanged(from: first, pictures: true) }
             let trimmed = try database.query(
                 "DELETE FROM frame WHERE chunkID = ? AND chunkIndex >= ? RETURNING id", [id, frameCount], map: { $0.integer(0) }
             )
@@ -2772,16 +2772,20 @@ actor Library {
     /// Each layout keeps its own revision. Remember only recent writes. A
     /// reader older than this list must refresh its entire range.
     private(set) var timelineRevision = 0
+    /// The revision at which movies became readable or were removed. A
+    /// change of marker, sound or app does not move a neighboring picture.
+    private(set) var pictureRevision = 0
     private static let changeLimit = 256
     private var recordingChanges: [Date] = []
 
-    private func recordingChanged(from date: Date = .distantPast) {
+    private func recordingChanged(from date: Date = .distantPast, pictures: Bool = false) {
         if recordingChanges.count < Self.changeLimit {
             recordingChanges.append(date)
         } else {
             recordingChanges[timelineRevision % Self.changeLimit] = date
         }
         timelineRevision += 1
+        if pictures || date == .distantPast { pictureRevision = timelineRevision }
     }
 
     func earliestRecordingChange(since revision: Int) -> Date? {
@@ -3123,6 +3127,44 @@ actor Library {
             ).first == true { hours.append(hour) }
         }
         return hours
+    }
+
+    /// The pictures immediately around a moment on any display. The same
+    /// neighbors hold throughout the open interval between the two dates.
+    nonisolated struct ScreenRecordings {
+        let previous: Date?
+        let next: Date?
+
+        func surround(_ date: Date) -> Bool {
+            (previous ?? .distantPast) < date && date < (next ?? .distantFuture)
+        }
+    }
+
+    /// Seek in the frame index in each direction. Only sealed movies are
+    /// readable. A marker, a sound or a change of window has no bearing here.
+    func screenRecordings(around date: Date) throws -> ScreenRecordings {
+        try database.query(
+            """
+            SELECT (SELECT frame.date FROM frame CROSS JOIN chunk ON chunk.id = frame.chunkID
+                    WHERE frame.date < ?1 AND chunk.isSealed = 1 ORDER BY frame.date DESC LIMIT 1),
+                   (SELECT frame.date FROM frame CROSS JOIN chunk ON chunk.id = frame.chunkID
+                    WHERE frame.date > ?1 AND chunk.isSealed = 1 ORDER BY frame.date LIMIT 1)
+            """, [date]
+        ) { row in
+            ScreenRecordings(previous: row.isNull(0) ? nil : row.date(0), next: row.isNull(1) ? nil : row.date(1))
+        }[0]
+    }
+
+    /// Recheck both the choice and the movie after a jump loads older history.
+    /// A new picture may have appeared in between or the old one been removed.
+    func screenRecording(at target: Date, adjacentTo date: Date, selected: Int64? = nil) throws -> FrameReference? {
+        let recordings = try screenRecordings(around: date)
+        guard recordings.previous == target || recordings.next == target else { return nil }
+        if let selected {
+            guard let picture = try frame(id: selected), picture.date == target else { return nil }
+            return picture
+        }
+        return try frame(exactlyAt: target)
     }
 
     /// The date of the first frame at or after `date`, for jumping to a point in time that

@@ -184,6 +184,12 @@ final class TimelineViewController: NSViewController {
     /// Return to Now, one after the other: each waits for the stretch it needs to be loaded,
     /// and one that a newer place has replaced while it waited is not gone to.
     private lazy var destinations = LatestRequests<Destination> { [weak self] in await self?.go(to: $0) }
+    /// One seek covers a whole stretch between pictures, including all the
+    /// intermediate markers and changes of recording state.
+    private var recordings: Library.ScreenRecordings?
+    private var recordingLookup: Task<Void, Never>?
+    private var jumpedToPicture = false
+    private var positionChange = 0
     /// The moment the timeline shows, which its info is about; `nil` at "Now".
     private var momentDate: Date?
     /// The info of the moments the playhead was moved to while the info is shown.
@@ -276,6 +282,12 @@ final class TimelineViewController: NSViewController {
         }
         pauseView.frame = frameView.frame
         pauseView.autoresizingMask = [.width, .height]
+        pauseView.onJump = { [weak self] direction in
+            guard let self, let recordings,
+                  let date = direction == .backward ? recordings.previous : recordings.next else { return }
+            collapseSearchIfIdle()
+            destinations.request(.picture(date, from: layout.clockDate(at: playheadOffset), positionChange))
+        }
         pauseView.alphaValue = 0
         root.addSubview(pauseView)
         noticeView.frame = frameView.frame
@@ -468,7 +480,7 @@ final class TimelineViewController: NSViewController {
             cover.configureTheater(enabled: enabled, controlsInset: inset, animated: animated && cover.alphaValue > 0)
         }
         // At Now the live desktop still fills the display.
-        if !isAtNow { adaptToBackdropShown() }
+        if !isAtNow { adaptToBackdropShown(afterLayout: true) }
     }
 
     // MARK: Opening
@@ -550,6 +562,7 @@ final class TimelineViewController: NSViewController {
     func settle() async {
         await destinations.finished()
         await momentRequests.finished()
+        while let recordingLookup { await recordingLookup.value }
         if layout.pictureGap(containing: playheadOffset) != nil { await pausePictures?.value }
         if isAtNow { await presentAdaptation?.value }
     }
@@ -675,14 +688,19 @@ final class TimelineViewController: NSViewController {
         hasLoadedEverything = complete
         let oldStart = layout.start
         let oldPause = layout.pictureGap(containing: playheadOffset)
+        // A newly sealed movie can supply the next picture inside a break
+        // without changing either end of it.
+        let passedPicture = recordings?.next.map { previousEnd <= $0 && $0 < next.end } ?? false
+        let picturesChanged = isAdaptedToPause && (layout.pictureRevision != next.pictureRevision || passedPicture)
         layout = next
+        if picturesChanged { clearRecordingJumps() }
         stripView.setLayout(layout, followingPresent: followsNow)
         playheadOffset = followsNow ? layout.duration : stripView.playheadOffset
         if (advancing || isOpen), !isAtNow {
             let pause = layout.pictureGap(containing: playheadOffset)
             if (oldPause == nil) != (pause == nil) || (currentFrame ?? unreadableFrame).map({ !layout.canShow($0, at: layout.clockDate(at: playheadOffset)) }) == true {
                 playheadDidMove(to: playheadOffset)
-            } else if oldPause != pause {
+            } else if oldPause != pause || picturesChanged {
                 showPause(pause)
             }
         }
@@ -773,7 +791,9 @@ final class TimelineViewController: NSViewController {
     // MARK: Position
 
     private var pointsPerSecond: CGFloat { CGFloat(pow(2, zoomControl.value)) }
-    private var isAtNow: Bool { layout.isAtNow(playheadOffset) }
+    // A button chooses an exact frame even in the last half second. A
+    // scroll or playback still uses the usual tolerance at the live edge.
+    private var isAtNow: Bool { !jumpedToPicture && layout.isAtNow(playheadOffset) }
 
     /// The picture the overlay shows, which Copy Image and Save Image… take: none at "Now",
     /// where the desktop shows, in a pause, where the pause's picture stands in for the
@@ -799,8 +819,11 @@ final class TimelineViewController: NSViewController {
     /// - Parameter isStepOfPlayback: Whether the timeline came there by itself, following
     ///   the sound.
     private func playheadDidMove(
-        to offset: TimeInterval, showing exactFrame: FrameReference? = nil, result: SearchResult? = nil, isStepOfPlayback: Bool = false
+        to offset: TimeInterval, showing exactFrame: FrameReference? = nil, result: SearchResult? = nil,
+        isStepOfPlayback: Bool = false, isPictureJump: Bool = false
     ) {
+        if !isStepOfPlayback { positionChange += 1 }
+        jumpedToPicture = isPictureJump
         // While the timeline bounces at an end, its position lies outside the recording.
         playheadOffset = min(max(offset, 0), layout.duration)
         isPictureOfPlayhead = false
@@ -820,6 +843,7 @@ final class TimelineViewController: NSViewController {
             openedResult = nil
             setFrameVisible(false)
             pauseView.alphaValue = 0
+            clearRecordingJumps()
             isAdaptedToPause = false
             pictureLabel.show(nil)
             updateRecordingNotice()
@@ -1045,11 +1069,13 @@ final class TimelineViewController: NSViewController {
             textButton.isEnabled = true
             updateTextProgress()
             if isAdaptedToPause {
+                clearRecordingJumps()
                 isAdaptedToPause = false
                 adaptToFrame()
             }
             return
         }
+        showRecordingJumps()
         let length = pause.upperBound - pause.lowerBound
         pauseView.progress = length > 0 ? (playheadOffset - pause.lowerBound) / length : 0
         pauseView.alphaValue = 1
@@ -1060,9 +1086,41 @@ final class TimelineViewController: NSViewController {
         }
     }
 
+    private func clearRecordingJumps() {
+        recordingLookup?.cancel()
+        recordingLookup = nil
+        guard recordings != nil else { return }
+        recordings = nil
+        pauseView.showJumps(previous: false, next: false)
+    }
+
+    private func showRecordingJumps() {
+        let date = layout.clockDate(at: playheadOffset)
+        guard recordingLookup == nil, recordings?.surround(date) != true else { return }
+        clearRecordingJumps()
+        recordingLookup = Task { [weak self, library = services.library, pausePictures] in
+            // Loading the two blurred edges can finish a pending movie.
+            await pausePictures?.value
+            guard !Task.isCancelled else { return }
+            let neighbors = try? await library.screenRecordings(around: date)
+            guard let self, !Task.isCancelled else { return }
+            recordingLookup = nil
+            guard let neighbors, isAdaptedToPause else { return }
+            // A scroll can cross a single isolated picture during the seek.
+            guard neighbors.surround(layout.clockDate(at: playheadOffset)) else { return showRecordingJumps() }
+            recordings = neighbors
+            @MainActor func available(_ target: Date?) -> Bool {
+                guard let target, target < now else { return false }
+                return target < layout.start || layout.pictureGap(containing: layout.offset(for: target)) == nil
+            }
+            pauseView.showJumps(previous: available(neighbors.previous), next: available(neighbors.next))
+        }
+    }
+
     /// Loads the frames on either side of a pause and gives their blurred pictures to `pauseView`.
     private func preparePause(_ pause: Pause) {
         pausePictures?.cancel()
+        clearRecordingJumps()
         shownPause = pause
         pauseView.show(before: nil, after: nil, duration: (pause.end ?? now).timeIntervalSince(pause.start))
         pausePictures = Task {
@@ -1084,24 +1142,27 @@ final class TimelineViewController: NSViewController {
     /// Measures again what is behind everything that floats over the picture, where one of
     /// them has moved or changed its size: the present, the dark picture of a pause or a
     /// notice, or the frame.
-    private func adaptToBackdropShown() {
+    private func adaptToBackdropShown(afterLayout: Bool = false) {
         if isAdaptedToPresent {
-            adaptToPresent()
+            adaptToPresent(afterLayout: afterLayout)
         } else if isAdaptedToPause || noticeView.alphaValue > 0 {
             adaptToDarkBackdrop()
         } else {
-            adaptToFrame()
+            adaptToFrame(afterLayout: afterLayout)
         }
     }
 
     /// Turns everything that floats over the picture dark, for the dimmed picture of a pause.
     private func adaptToDarkBackdrop() {
-        adaptToBackdrop(brightness: floatingFrames.map { _ in 0.1 })
+        // The edge, controls and search panel all sit over the same dim
+        // picture. Measuring their frames here would reenter viewDidLayout.
+        adaptToBackdrop(brightness: Array(repeating: 0.1, count: adaptiveControls.count + 2))
     }
 
     /// Turns everything that floats over the frame view light or dark to suit what the
     /// frame view draws behind it.
-    private func adaptToFrame() {
+    private func adaptToFrame(afterLayout: Bool = false) {
+        if !afterLayout { view.layoutSubtreeIfNeeded() }
         adaptToBackdrop(brightness: floatingFrames.map { frameView.brightness(behind: $0) })
     }
 
@@ -1109,7 +1170,6 @@ final class TimelineViewController: NSViewController {
     /// in the order `adaptToBackdrop(brightness:)` takes them: the edge under the timeline,
     /// each glass control, the search panel.
     private var floatingFrames: [CGRect] {
-        view.layoutSubtreeIfNeeded()
         // The zoom control is measured where its platter is going to, also while it grows.
         func frame(of subview: NSView) -> CGRect {
             subview.convert(subview === zoomControl ? zoomControl.restingBounds : subview.bounds, to: frameView)
@@ -1149,8 +1209,9 @@ final class TimelineViewController: NSViewController {
     /// the image of this display that capture kept last, which capture lends; only while
     /// capture holds none (paused, not allowed, not started yet) is the newest recorded frame
     /// decoded in its place.
-    private func adaptToPresent() {
+    private func adaptToPresent(afterLayout: Bool = false) {
         isAdaptedToPresent = true
+        if !afterLayout { view.layoutSubtreeIfNeeded() }
         // The desktop fills the screen, and so does the picture that stands for it.
         let frames = floatingFrames, screen = frameView.bounds, displayID = displayID
         let measure: @Sendable (CGImage) -> [Double?] = { image in
@@ -1181,6 +1242,8 @@ final class TimelineViewController: NSViewController {
     private enum Destination {
         /// A moment, with the frame of a search result and the result.
         case moment(Date, frame: FrameReference? = nil, result: SearchResult? = nil)
+        /// A picture on the other side of a screen recording break.
+        case picture(Date, from: Date, Int)
         /// The first moment recorded from a time on, as the date chooser names it.
         case firstRecording(from: Date)
         /// The present.
@@ -1195,6 +1258,22 @@ final class TimelineViewController: NSViewController {
             await extendToPresent()
             guard !destinations.hasWaiting else { return }
             stripView.skip(to: layout.duration)
+        case .picture(let date, let origin, let change):
+            if date < loadedStart { await loadEarlier(until: date) }
+            let selected = layout.detachedFrame(at: layout.offset(for: date))
+            let frame = try? await services.library.screenRecording(at: date, adjacentTo: origin, selected: selected?.id)
+            guard !destinations.hasWaiting, isAdaptedToPause, positionChange == change else { return }
+            let offset = layout.offset(for: date)
+            guard let frame, date >= layout.start, date < now, layout.pictureGap(containing: offset) == nil,
+                  layout.canShow(frame, at: date) else {
+                clearRecordingJumps()
+                showRecordingJumps()
+                return
+            }
+            openedResult = nil
+            stripView.glide(to: offset)
+            playheadDidMove(to: offset, showing: frame, isPictureJump: true)
+            playheadDidJumpWhilePlaying()
         case .firstRecording(let date):
             // A chosen time may fall in a pause; show the first thing recorded from then on.
             await services.capture.sealForViewing()
@@ -1789,6 +1868,8 @@ final class TimelineViewController: NSViewController {
     ///   not when the app quits, where nothing may be left of them when the app's windows are closed.
     func willClose(animated: Bool) {
         isOpen = false
+        positionChange += 1
+        clearRecordingJumps()
         visibilityChanged(false)
         isZooming = false
         stripView.cancelScroll()

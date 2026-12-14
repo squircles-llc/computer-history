@@ -133,6 +133,72 @@ import Testing
     /// The time button's title for a moment, at the default zoom, where it names the second.
     private func title(of date: Date) -> String { MomentFormatter(now: Date()).string(for: date, toTheSecond: true) }
 
+    /// Screen jumps cross recordings of other kinds only on request. A
+    /// picture right beside the live edge can be chosen just as precisely.
+    @Test(.timeLimit(.minutes(1))) func screenJumpsReachTheNearestPicturesAcrossSoundAndMarkers() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let overlay = try await makeOverlay([
+            Recorded(secondsAgo: 1200), Recorded(secondsAgo: 950.25), Recorded(secondsAgo: 0.125, window: 2)
+        ], wallTime: { now })
+        defer { overlay.close() }
+        let time = now - 500
+        let sound = try await overlay.library.beginSound(.microphone, at: time - 10)
+        try await overlay.library.endSound(id: sound.id, at: time + 10, byteCount: 120)
+        try await overlay.library.addMarker(at: time)
+        let controller = overlay.controller
+        await controller.prepare(on: nil, opening: .moment(time))
+        let strip = overlay.strip
+        let scale = overlay.zoomControl.value
+        for (label, date) in [("Previous Screen Recording", now - 950.25), ("Next Screen Recording", now - 0.125)] {
+            controller.show(time)
+            await controller.settle()
+            controller.view.layoutSubtreeIfNeeded()
+            #expect(strip.layout.clockDate(at: strip.playheadOffset) == time)
+            #expect(controller.shownPicture == nil)
+            let button = try #require(overlay.button(label))
+            let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: controller.view)
+            #expect(controller.view.hitTest(point) === button)
+            button.performClick(nil)
+            await controller.settle()
+            #expect(controller.shownPicture?.frame.date == date)
+            #expect(strip.layout.clockDate(at: strip.playheadOffset) == date)
+            #expect(overlay.zoomControl.value == scale)
+            #expect(button.isHiddenOrHasHiddenAncestor)
+        }
+        controller.show(time)
+        await controller.settle()
+        let button = try #require(overlay.button("Next Screen Recording"))
+        button.performClick(nil)
+        controller.show(time + 5)
+        await controller.settle()
+        #expect(strip.layout.clockDate(at: strip.playheadOffset) == time + 5)
+        #expect(controller.shownPicture == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func screenJumpsEndAtTheFirstAndLastPictures() async throws {
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 850)])
+        defer { overlay.close() }
+        let controller = overlay.controller
+        let early = overlay.date(secondsAgo: 1400), late = overlay.date(secondsAgo: 400)
+        try await overlay.library.addMarker(at: early)
+        try await overlay.library.addMarker(at: late)
+        await controller.prepare(on: nil, opening: .moment(early))
+        let forward = try #require(overlay.button("Next Screen Recording"))
+        #expect(!forward.isHiddenOrHasHiddenAncestor)
+        #expect(overlay.button("Previous Screen Recording")?.isHiddenOrHasHiddenAncestor != false)
+        controller.show(late)
+        await controller.settle()
+        let back = try #require(overlay.button("Previous Screen Recording"))
+        #expect(!back.isHiddenOrHasHiddenAncestor)
+        #expect(forward.isHiddenOrHasHiddenAncestor)
+        back.performClick(nil)
+        await controller.settle()
+        let picture = try #require(controller.shownPicture?.frame)
+        #expect(picture.id == 2)
+        // Compare at the precision of the library's Unix timestamps.
+        #expect(picture.date.timeIntervalSince1970 == overlay.date(secondsAgo: 850).timeIntervalSince1970)
+    }
+
     /// A search result's moment is shown whole: the time button says the result's own time,
     /// not its frame's, and the outlines are drawn only once the frame they belong to is
     /// shown. At no step does the overlay say the new moment's time, or draw its outlines,
