@@ -178,6 +178,8 @@ final class TimelineViewController: NSViewController {
     private var isOpen = false
     private var isVisible = false
     private var isZooming = false
+    /// The scale of the pinch on a touch screen at its latest step, 1 as it begins.
+    private var touchPinchScale: CGFloat = 1
     /// Start of the range whose recordings are loaded. Earlier ones load as the playhead nears them.
     private var loadedStart = Date()
     /// The times of the markers within the loaded range.
@@ -304,11 +306,25 @@ final class TimelineViewController: NSViewController {
     }
 
     override func loadView() {
-        let root = NSView()
+        let root = OverlayView()
         root.wantsLayer = true
+        // Everything but the search panel lies in the timeline's scroll view, which fills the
+        // view: a swipe on a touch screen that begins on any of it scrolls the timeline, and
+        // a pinch there zooms it. The search panel is beside the scroll view, so touches on it
+        // are its own, as scrolls and pinches of a trackpad over it are (`handleGesture(_:)`).
+        let scrollView = stripView.scrollView
+        root.resizing = { [stripView] in stripView.resizeScrollView($0) }
+        scrollView.frame = root.bounds
+        scrollView.autoresizingMask = [.width, .height]
+        root.addSubview(scrollView)
+        let ground = scrollView.ground
+        let pinch = NSMagnificationGestureRecognizer(target: self, action: #selector(pinch(_:)))
+        // A pinch on a trackpad arrives as events, which the window gives to `handleGesture(_:)`.
+        pinch.allowedTouchTypes = .direct
+        scrollView.addGestureRecognizer(pinch)
         frameView.autoresizingMask = [.width, .height]
         frameView.alphaValue = 0
-        root.addSubview(frameView)
+        ground.addSubview(frameView)
         pauseView.frame = frameView.frame
         pauseView.autoresizingMask = [.width, .height]
         pauseView.onJump = { [weak self] direction in
@@ -318,11 +334,11 @@ final class TimelineViewController: NSViewController {
             destinations.request(.picture(date, from: layout.clockDate(at: playheadOffset), positionChange))
         }
         pauseView.alphaValue = 0
-        root.addSubview(pauseView)
+        ground.addSubview(pauseView)
         noticeView.frame = frameView.frame
         noticeView.autoresizingMask = [.width, .height]
         noticeView.alphaValue = 0
-        root.addSubview(noticeView)
+        ground.addSubview(noticeView)
 
         // Under everything that floats over the picture. They show nothing.
         for group in floatingGlass {
@@ -331,7 +347,7 @@ final class TimelineViewController: NSViewController {
                 guard let self, let tone else { return }
                 for glass in group { adapt(glass, to: tone.tone) }
             }
-            root.addSubview(tone)
+            ground.addSubview(tone)
             toneViews.append((group, tone))
             for glass in group {
                 adapt(glass, to: tone.tone)
@@ -351,7 +367,7 @@ final class TimelineViewController: NSViewController {
         }
         for subview in [edgeEffect, stripView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
-            root.addSubview(subview)
+            ground.addSubview(subview)
         }
         stripView.pointsPerSecond = pointsPerSecond
         stripView.onScroll = { [weak self] offset, movement in
@@ -421,7 +437,7 @@ final class TimelineViewController: NSViewController {
         let controls = NSView()
         controlsContainer.contentView = controls
         controlsContainer.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(controlsContainer)
+        ground.addSubview(controlsContainer)
         updateSearchPillTitle(Self.searchTitle)
         for subview in glassControls {
             subview.translatesAutoresizingMaskIntoConstraints = false
@@ -430,9 +446,9 @@ final class TimelineViewController: NSViewController {
         // Over the time it qualifies, where the picture is least likely to hold what is looked
         // for: above the row of controls, under the search panel.
         pictureLabel.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(pictureLabel)
+        ground.addSubview(pictureLabel)
         recordingNotice.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(recordingNotice)
+        ground.addSubview(recordingNotice)
         // Play, the time and the way back to the present, which stand together in the middle.
         let transport = NSLayoutGuide()
         controls.addLayoutGuide(transport)
@@ -1549,14 +1565,7 @@ final class TimelineViewController: NSViewController {
         }
         if !isZooming, isOverSearch(event) { return false }
         if event.type == .magnify {
-            isZooming = !ends && !event.phase.isEmpty
-            timelineIsMoving(restIsAnnounced: !event.phase.isEmpty)
-            zoom(byMagnification: event.magnification, around: location)
-            // Zooming around the pointer can bring a pause under the playhead.
-            if ends {
-                stripView.settleOutOfPause()
-                timelineDidRest()
-            }
+            pinch(byMagnification: event.magnification, around: location, hasPhases: !event.phase.isEmpty, ends: ends)
             return true
         }
         // Option-scrolling zooms the timeline. It is the pinch for input that cannot pinch:
@@ -1577,6 +1586,39 @@ final class TimelineViewController: NSViewController {
         // Everything else is ordinary scrolling, handed to the timeline's scroll view.
         stripView.scroll(with: event)
         return true
+    }
+
+    /// One step of a pinch, on a trackpad or on a touch screen.
+    /// - Parameters:
+    ///   - magnification: The change of scale since the step before.
+    ///   - location: The middle of the pinch, in the view.
+    ///   - hasPhases: Whether the pinch says when it ends.
+    ///   - ends: Whether this step is its end.
+    private func pinch(byMagnification magnification: CGFloat, around location: NSPoint, hasPhases: Bool, ends: Bool) {
+        isZooming = !ends && hasPhases
+        timelineIsMoving(restIsAnnounced: hasPhases)
+        zoom(byMagnification: magnification, around: location)
+        // Zooming around the pointer can bring a pause under the playhead.
+        if ends {
+            stripView.settleOutOfPause()
+            timelineDidRest()
+        }
+    }
+
+    /// A pinch of two fingers on a touch screen, anywhere but on the search panel.
+    @objc private func pinch(_ recognizer: NSMagnificationGestureRecognizer) {
+        // The recognizer tells the scale since the pinch began. A step is the change of it.
+        let scale = max(1 + recognizer.magnification, 0.01)
+        switch recognizer.state {
+        case .began, .changed:
+            if recognizer.state == .began { touchPinchScale = 1 }
+            pinch(byMagnification: scale / touchPinchScale - 1, around: recognizer.location(in: view), hasPhases: true, ends: false)
+            touchPinchScale = scale
+        case .ended, .cancelled:
+            pinch(byMagnification: 0, around: recognizer.location(in: view), hasPhases: true, ends: true)
+        default:
+            break
+        }
     }
 
     /// An opening swipe belongs to the strip even when the panel appears under
@@ -2258,5 +2300,16 @@ final class TimelineViewController: NSViewController {
         )
         controller.onJump = { [weak self] in self?.jump(to: $0) }
         datePopover.show(controller, relativeTo: playbackControls.time.bounds, of: playbackControls.time, preferredEdge: .maxY)
+    }
+}
+
+/// The overlay's view, which has the timeline keep the moment shown as its size changes.
+private final class OverlayView: NSView {
+    /// Runs the change of size it is given.
+    var resizing: ((() -> Void) -> Void)?
+
+    override func setFrameSize(_ newSize: NSSize) {
+        guard let resizing, newSize != frame.size else { return super.setFrameSize(newSize) }
+        resizing { super.setFrameSize(newSize) }
     }
 }

@@ -357,6 +357,8 @@ final class Stage {
     click <x> <y>         press and release the mouse button at a point
     hover <x> <y>         move over a point
     scroll <dx> <dy> [<x> <y>]  scroll by points: the front window, or the scroll view at a point
+    swipe <x1> <y1> <x2> <y2>   one finger on a touch screen, from a point to another; takes a quarter of a second
+    pinch <x> <y> <from> <to>   two fingers on a touch screen around a point, from a distance apart to another
     key <name>            escape, return, tab, space, delete, left, right, up, down or one character; prefix cmd+, shift+, option+, control+
     type <text>           insert text where the insertion point is
     permission <name> <state>  read a permission as allowed, limited, refused or notDecided
@@ -466,6 +468,14 @@ final class Stage {
                 guard let window = keyWindow else { return "no window open" }
                 window.sendEvent(event)
             }
+        case "swipe":
+            guard numbers.count == 4, let start = screenPoint(numbers[0], numbers[1]), let end = screenPoint(numbers[2], numbers[3]) else { return "swipe <x1> <y1> <x2> <y2>" }
+            guard let window = window(at: start) else { return "no window there" }
+            return StageTouch.swipe(in: window, from: window.convertPoint(fromScreen: start), to: window.convertPoint(fromScreen: end))
+        case "pinch":
+            guard numbers.count == 4, let center = screenPoint(numbers[0], numbers[1]) else { return "pinch <x> <y> <from> <to>" }
+            guard let window = window(at: center) else { return "no window there" }
+            return StageTouch.pinch(in: window, around: window.convertPoint(fromScreen: center), from: numbers[2], to: numbers[3])
         case "key":
             return key(rest)
         case "type":

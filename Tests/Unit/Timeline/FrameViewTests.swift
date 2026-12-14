@@ -59,6 +59,16 @@ import VisionKit
         #expect(reader.count == 1)
     }
 
+    /// The text layer has a recognizer that selects text by dragging, for the pointer only: a
+    /// finger's swipe that begins on text scrolls the timeline, as it does beside the text.
+    @Test func aSwipeOnTheTextIsNotTheTextLayers() throws {
+        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 800, height: 200), clock: ContinuousClock()) { _ in nil }
+        view.show(picture("Swiped"))
+        let pans = view.descendants(ofType: NSView.self).flatMap(\.gestureRecognizers).compactMap { $0 as? NSPanGestureRecognizer }
+        #expect(!pans.isEmpty)
+        #expect(pans.allSatisfy { $0.isEnabled && !$0.allowedTouchTypes.contains(.direct) })
+    }
+
     /// VisionKit needs a reading with text to lay out a highlight. The choice is kept
     /// while a picture is being read, even when its reading finds no text.
     @Test(.timeLimit(.minutes(1))) func anEmptyTextLayerIsNeverAskedToHighlight() async throws {

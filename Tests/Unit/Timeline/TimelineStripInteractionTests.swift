@@ -17,7 +17,7 @@ import Testing
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 44), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 900, height: 44), motion: .test)
-        window.contentView?.addSubview(strip)
+        strip.place(in: window)
         strip.layout = TimelineLayout(windows: [segment], now: start.addingTimeInterval(3600))
         strip.pointsPerSecond = pointsPerSecond
         strip.playheadOffset = 1800
@@ -161,7 +161,7 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 900, height: 44), motion: .test)
-        window.contentView?.addSubview(strip)
+        strip.place(in: window)
         strip.layout = TimelineLayout(windows: windows, now: start.addingTimeInterval(3600))
         strip.pointsPerSecond = 0.2
         strip.playheadOffset = 1800
@@ -282,7 +282,9 @@ import Testing
     @Test func scrollingIsDoneByAStandardScrollView() {
         let (strip, window) = makeStrip()
         defer { window.close() }
-        #expect(type(of: strip.scrollView) == NSScrollView.self)
+        // Its class adds the views that lie over it and changes nothing of how it scrolls.
+        let scrollWheel = #selector(NSScrollView.scrollWheel(with:))
+        #expect(type(of: strip.scrollView).instanceMethod(for: scrollWheel) == NSScrollView.instanceMethod(for: scrollWheel))
         // Its content is as long as the timeline: an hour, plus half the width at each end.
         #expect(strip.scrollView.documentView?.frame.width == 3600 * pointsPerSecond + 900)
         // The scroll position and the playhead offset are the same thing.
@@ -320,7 +322,7 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 2045, height: 44), motion: .test)
-        window.contentView?.addSubview(strip)
+        strip.place(in: window)
         func recording(_ id: Int64, from: TimeInterval, to: TimeInterval) -> FrontWindowRecord {
             frontWindow(
                 id: id, bundleID: "com.apple.finder", appName: "Finder", windowTitle: nil, url: nil, displayID: 1,
@@ -596,7 +598,7 @@ import Testing
         let (strip, window) = makeStrip()
         defer { window.close() }
         let scrollView = strip.scrollView
-        try #require(object_getClass(scrollView) == NSScrollView.self)
+        try #require(object_getClass(scrollView) == TimelineScrollView.self)
         object_setClass(scrollView, ScrollTaker.self)
         func wheel(_ x: Int32, _ y: Int32, phase: Int64) throws -> NSEvent {
             let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0))
@@ -630,7 +632,7 @@ import Testing
 
 /// Takes the place of the strip's scroll view for a test: it keeps each scroll event the
 /// strip hands it, in place of moving at the next refresh of a display.
-private final class ScrollTaker: NSScrollView {
+private final class ScrollTaker: TimelineScrollView {
     static var taken: [ObjectIdentifier: [NSEvent]] = [:]
 
     override func scrollWheel(with event: NSEvent) {

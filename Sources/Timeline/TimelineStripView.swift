@@ -7,7 +7,10 @@ import QuartzCore
 /// Scrolling is done by a standard `NSScrollView`, so distance, momentum and the bounce at
 /// the ends are the system's own. The playhead offset is simply the scroll position. The
 /// scroll view's content is an empty view as long as the timeline; `TimelineTrackView`
-/// lies over the scroll view and draws what is at the scroll position.
+/// draws what is at the scroll position.
+///
+/// The scroll view is not inside this view: this view is one of the views in it, as
+/// `scrollView` says.
 ///
 /// Pauses in recording scroll by like everything else, at their real length. A swipe is
 /// only kept from coming to rest in one: when its momentum begins, the scroll view asks
@@ -113,8 +116,15 @@ final class TimelineStripView: NSView {
     /// A change to the extent of the scroll view must not disturb a gesture or a glide.
     var isMoving: Bool { announcesRest || glide != nil }
 
-    /// The standard scroll view that does all the scrolling.
-    let scrollView = NSScrollView()
+    /// The standard scroll view that does all the scrolling. It shows nothing itself.
+    ///
+    /// Its owner puts it in a view and adds to its `ground` this view, as wide as the scroll
+    /// view, and every other view from which a swipe on a touch screen moves the timeline.
+    /// Scroll events of a trackpad or a mouse are given to `scroll(with:)`.
+    ///
+    /// Until it has an owner the scroll view has this view's size; its owner changes its
+    /// size inside `resizeScrollView(_:)`.
+    let scrollView = TimelineScrollView()
     private let clipView = TimelineClipView()
     private let extent = ExtentView()
     private let track: TimelineTrackView
@@ -160,8 +170,9 @@ final class TimelineStripView: NSView {
         scrollView.horizontalScrollElasticity = .allowed
         scrollView.verticalScrollElasticity = .none
         scrollView.frame = bounds
-        scrollView.autoresizingMask = [.width, .height]
-        addSubview(scrollView)
+        // To VoiceOver the timeline is this view, a slider, and the views in the scroll view
+        // are its owner's: the scroll view is not a scroll area that holds them.
+        scrollView.setAccessibilityElement(false)
         track.frame = bounds
         track.autoresizingMask = [.width, .height]
         track.onPress = { [weak self] in
@@ -238,18 +249,28 @@ final class TimelineStripView: NSView {
         guard newSize != frame.size else { return super.setFrameSize(newSize) }
         updateGeometry(at: playheadOffset) {
             super.setFrameSize(newSize)
-            track.leadingInset = bounds.width / 2
+            if scrollView.superview == nil { scrollView.setFrameSize(newSize) }
+            track.leadingInset = scrollView.frame.width / 2
         }
     }
 
     private func updateGeometry() {
         // Half the visible width of empty track at each end lets both ends reach the playhead.
-        if track.leadingInset != bounds.width / 2 || extent.frame.height != bounds.height {
-            updateGeometry(at: playheadOffset) { track.leadingInset = bounds.width / 2 }
+        if track.leadingInset != scrollView.frame.width / 2 || extent.frame.height != bounds.height {
+            updateGeometry(at: playheadOffset) { track.leadingInset = scrollView.frame.width / 2 }
         }
     }
 
-    // The track covers the scroll view, so scrolling over it arrives here.
+    /// Runs a change of the scroll view's size by its owner, and keeps the moment shown.
+    /// A scroll view that grows wider before its content does moves back from the end.
+    func resizeScrollView(_ change: () -> Void) {
+        updateGeometry(at: playheadOffset) {
+            change()
+            track.leadingInset = scrollView.frame.width / 2
+        }
+    }
+
+    // A scroll event that reaches this view takes the same way as one from anywhere else.
     override func scrollWheel(with event: NSEvent) {
         scroll(with: event)
     }
@@ -281,7 +302,7 @@ final class TimelineStripView: NSView {
         guard !events.isEmpty else { return }
         let clip = scrollView.contentView
         var x = clip.bounds.minX
-        let maximum = max(track.contentWidth - bounds.width, 0)
+        let maximum = max(track.contentWidth - scrollView.frame.width, 0)
         var origin = playheadOffset
         var phases: [NSEvent] = []
         for event in events {
@@ -353,7 +374,7 @@ final class TimelineStripView: NSView {
     /// like the user's own scrolling.
     func scroll(byPoints points: CGFloat) {
         let clipView = scrollView.contentView
-        let maximumX = max(track.contentWidth - bounds.width, 0)
+        let maximumX = max(track.contentWidth - scrollView.frame.width, 0)
         // A key press is a step, not a movement: it lands across a pause without a glide.
         isStepping = true
         defer { isStepping = false }

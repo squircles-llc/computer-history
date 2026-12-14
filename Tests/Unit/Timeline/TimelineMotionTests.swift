@@ -22,7 +22,7 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let strip = TimelineStripView(frame: NSRect(x: 0, y: 0, width: 900, height: 44), motion: Self.motion(reducing: reducesMotion))
-        window.contentView?.addSubview(strip)
+        strip.place(in: window)
         strip.layout = TimelineLayout(windows: [frontWindow(
             id: 1, bundleID: "com.apple.finder", appName: "Finder", windowTitle: nil, url: nil, displayID: 1,
             startDate: start, endDate: start.addingTimeInterval(7200)

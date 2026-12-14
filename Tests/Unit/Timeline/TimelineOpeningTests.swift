@@ -17,8 +17,8 @@ import Testing
         /// The clock the overlay waits on, which moves only when the test moves it.
         let clock: TestClock
         var strip: TimelineStripView { controller.view.descendants(ofType: TimelineStripView.self)[0] }
-        var frameView: FrameView { controller.view.subviews.compactMap { $0 as? FrameView }[0] }
-        var edge: TimelineEdgeEffectView { controller.view.subviews.compactMap { $0 as? TimelineEdgeEffectView }[0] }
+        var frameView: FrameView { controller.view.descendants(ofType: FrameView.self)[0] }
+        var edge: TimelineEdgeEffectView { controller.view.descendants(ofType: TimelineEdgeEffectView.self)[0] }
         /// The appearance of each glass button that floats over the picture near the screen's
         /// bottom edge, the search panel's own aside.
         var buttonAppearances: [NSAppearance.Name?] {
@@ -116,6 +116,42 @@ import Testing
         // wait for one that never comes.
         while overlay.controller.currentFrame == nil { try await Task.sleep(for: .milliseconds(10)) }
         overlay.draw()
+    }
+
+    /// A finger on a touch screen reaches only the gesture recognizers of the view it lands on
+    /// and of that view's superviews. So that a swipe from anywhere scrolls the timeline and a
+    /// pinch zooms it, everything in the overlay but the search panel is inside the timeline's
+    /// scroll view, which has the pinch for touches only; a click still goes to the view under it.
+    @Test(.timeLimit(.minutes(1))) func everythingButTheSearchPanelIsInTheScrollViewThatTouchScrolls() async throws {
+        let overlay = try await makeOverlay()
+        defer { overlay.close() }
+        try await openAtAnOldMoment(overlay)
+        let view = overlay.controller.view
+        let scrollView = overlay.strip.scrollView
+        #expect(scrollView.frame == view.bounds)
+        #expect(overlay.strip.frame.width == scrollView.frame.width)
+        let beside = view.subviews.filter { $0 !== scrollView }
+        #expect(beside.count == 1)
+        #expect(beside.first is SearchPanelView)
+        func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+        #expect(overlay.strip.isDescendant(of: scrollView))
+        #expect(overlay.frameView.isDescendant(of: scrollView))
+        let button = try #require(descendants(of: view).compactMap { $0 as? ProgressButton }.first)
+        #expect(button.isDescendant(of: scrollView))
+        let hit = try #require(view.hitTest(button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: view.superview)))
+        #expect(hit === button || hit.isDescendant(of: button))
+
+        let pinches = scrollView.gestureRecognizers.compactMap { $0 as? NSMagnificationGestureRecognizer }.filter { $0.target === overlay.controller }
+        #expect(pinches.count == 1)
+        #expect(pinches.first?.allowedTouchTypes == .direct)
+
+        // The moment shown stays as the overlay changes size with its display.
+        let offset = overlay.strip.playheadOffset
+        view.setFrameSize(NSSize(width: 1440, height: 900))
+        view.layoutSubtreeIfNeeded()
+        #expect(scrollView.frame.width == 1440)
+        #expect(scrollView.ground.frame == view.bounds)
+        #expect(abs(overlay.strip.playheadOffset - offset) < 0.01)
     }
 
     /// The Highlight Text toggle, on, shows its progress indicator while the text of the
@@ -333,14 +369,14 @@ import Testing
         await overlay.controller.prepare(on: nil, opening: .moment(overlay.recordedAt.addingTimeInterval(-390)))
         let root = overlay.controller.view
         root.layoutSubtreeIfNeeded()
-        let tones = root.subviews.compactMap { $0 as? BackdropToneView }
+        let tones = root.descendants(ofType: BackdropToneView.self)
         func buttons(in view: NSView) -> [NSButton] { ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
         let glass = buttons(in: root).filter { $0.bezelStyle == .glass && !$0.isHiddenOrHasHiddenAncestor }
         let play = try #require(glass.first { $0.accessibilityLabel() == "Play" })
         let more = try #require(glass.first { $0.accessibilityLabel() == "More" })
         func tone(under button: NSButton) throws -> BackdropToneView {
             let frame = root.convert(button.bounds, from: button)
-            return try #require(tones.first { $0.frame.contains(frame) })
+            return try #require(tones.first { root.convert($0.bounds, from: $0).contains(frame) })
         }
         // Nothing is measured off screen: all start dark.
         #expect(overlay.buttonAppearances.allSatisfy { $0 == .darkAqua })

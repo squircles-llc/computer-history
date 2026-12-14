@@ -123,8 +123,18 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
             // Placed and told where its part lies in `layout()`.
             overlay.delegate = self
             addSubview(overlay)
+            leaveSwipes(in: overlay)
             textOverlays.append(overlay)
         }
+    }
+
+    /// Leaves a swipe on a touch screen that begins on text to the timeline's scroll view. The
+    /// text layer selects text with a pan recognizer of its own, which comes before the scroll
+    /// view's where the finger lands on text. The pointer still selects by dragging, and
+    /// taps stay the layer's.
+    private func leaveSwipes(in view: NSView) {
+        for case let pan as NSPanGestureRecognizer in view.gestureRecognizers { pan.allowedTouchTypes.remove(.direct) }
+        for subview in view.subviews { leaveSwipes(in: subview) }
     }
 
     @available(*, unavailable)
