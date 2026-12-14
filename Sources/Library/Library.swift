@@ -4108,14 +4108,17 @@ actor Library {
         var remaining = ranked[...]
         var pageSize = limit
         var found: [(entryID: Int64, moment: SearchMoment)] = []
-        while !remaining.isEmpty, found.count < limit {
+        // Two readings of one frame are one moment once the orders are merged, and take one place.
+        var counted: Set<SearchResult.ID> = []
+        while !remaining.isEmpty, counted.count < limit {
             try Task.checkCancellation()
             let page = remaining.prefix(pageSize)
             let shown = try moments(of: page.map(\.key), windows: windows, periods: periods)
             for reading in page {
                 guard let moment = shown[reading.key] else { continue }
                 found.append((entryIDs[reading.value.entry], moment))
-                if found.count == limit { break }
+                counted.insert(moment.id)
+                if counted.count == limit { break }
             }
             remaining = remaining.dropFirst(page.count)
             if pageSize < Self.orderLength { pageSize = min(pageSize * 2, Self.orderLength) }
@@ -4718,7 +4721,7 @@ actor Library {
         return try database.query(
             """
             SELECT \(Self.frameColumns) FROM json_each(?1) AS choice JOIN frame ON frame.id = choice.value
-            \(Self.frameJoins) ORDER BY frame.date DESC
+            \(Self.frameJoins) ORDER BY frame.date DESC, frame.id DESC
             """, [Self.jsonArray(ids)]
         ) {
             let frame = Self.frameReference($0)
@@ -4733,6 +4736,9 @@ actor Library {
         // other windows only for dates inside the requested periods.
         let during = Self.isInsideAny("shown.date", parameter: "?1")
         let allowed = latest.screen.map { "CASE WHEN \(during) THEN \($0) END" } ?? during
+        // An excluded window that stayed visible behind a whole visit blocks each of its
+        // frames. One lookup for the visit then stands for a lookup at every frame.
+        let covered = latest.blockedThroughout.map { " AND NOT \($0)" } ?? ""
         return try database.query(
             """
             SELECT \(Self.frameColumns) FROM \(spanIDs == nil ? "" : "json_each(?3) AS asked JOIN") span AS latest \(spanIDs == nil ? "" : "ON latest.id = asked.value")
@@ -4742,8 +4748,8 @@ actor Library {
                 ORDER BY shown.id DESC LIMIT 1
             )
             \(Self.frameJoins)
-            WHERE latest.kind = 'window' AND \(latest.span)
-            ORDER BY frame.date DESC LIMIT ?2
+            WHERE latest.kind = 'window' AND \(latest.span)\(covered)
+            ORDER BY frame.date DESC, frame.id DESC LIMIT ?2
             """,
             [Self.jsonPeriods(periods), limit] + (spanIDs.map { [Self.jsonArray($0)] } ?? []) + latest.bindings
         ) {

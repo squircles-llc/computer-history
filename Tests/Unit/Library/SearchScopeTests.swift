@@ -327,6 +327,43 @@ struct SearchScopeTests {
         #expect(try await library.search(recent).map(\.frame?.id) == [4])
     }
 
+    @Test func anAppSearchSkipsVisitsAnExcludedWindowCoveredAndKeepsTheRest() async throws {
+        let library = try await makeLibrary()
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        let behind = WindowValue(
+            bundleID: "Private", applicationName: "Private", title: nil, url: nil, displayID: 1, frame: nil, isFront: false
+        )
+        // The excluded window outlasts the first visit, covers the end of the second,
+        // ends with the third, and is still open behind the fourth, which is open too.
+        let visits: [(start: Double, end: Double?, frames: [Double], hidden: (Double, Double?))] = [
+            (0, 50, [10, 20], (0, 60)), (100, 150, [110, 120], (115, 160)), (200, 250, [210], (200, 250)), (300, nil, [310], (290, nil)),
+        ]
+        var frame: Int64 = 0
+        for (index, visit) in visits.enumerated() {
+            try await library.insert(frontWindow(
+                id: Int64(index + 1), bundleID: "editor", appName: "Editor", windowTitle: "Window \(index)", url: nil,
+                displayID: 1, startDate: date(visit.start), endDate: visit.end.map(date)
+            ))
+            for time in visit.frames {
+                frame += 1
+                try await library.insert(FrameRecord(id: frame, date: date(time), chunkID: 1, chunkIndex: Int(frame) - 1, windowSpanID: Int64(index + 1)))
+            }
+        }
+        try await library.sealChunk(id: 1, frameCount: Int(frame), byteCount: 1)
+        var query = SearchQuery(bundleIDs: ["editor"])
+        #expect(try await library.search(query).map(\.id) == [.frame(6), .frame(5), .frame(4), .frame(2)])
+        for visit in visits {
+            try await library.insert(SpanRecord(
+                kind: SpanRecord.windowKind, deviceID: device, startDate: date(visit.hidden.0), endDate: visit.hidden.1.map(date),
+                resolution: 0, identifier: nil, value: StateReading.encoded(behind), source: "test"
+            ))
+        }
+        #expect(try await library.search(query).map(\.id) == [.frame(6), .frame(5), .frame(4), .frame(2)])
+        query.excluded = ExcludedApps(["private"])
+        #expect(try await library.search(query).map(\.id) == [.frame(3)])
+        #expect(try await library.search(query, limit: 1).map(\.id) == [.frame(3)])
+    }
+
     @Test func aLimitCountsPlayableReadingsInTheirOriginalOrder() async throws {
         let library = try await makeLibrary()
         for chunk in Int64(2)...3 {

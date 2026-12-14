@@ -40,6 +40,9 @@ nonisolated struct WindowCondition: Sendable, Equatable {
     nonisolated struct SQL {
         let span: String
         let blockedSince: String?
+        /// Whether an excluded window was visible for as long as the span lasted,
+        /// which leaves none of the span's frames to test one by one.
+        let blockedThroughout: String?
         let bindings: [(any SQLiteBindable)?]
 
         var screen: String? { blockedSince.map { "\($0) IS NULL" } }
@@ -56,6 +59,7 @@ nonisolated struct WindowCondition: Sendable, Equatable {
         var conditions: [String] = []
         var bindings: [(any SQLiteBindable)?] = []
         var blockedSince: String?
+        var blockedThroughout: String?
         if !bundleIDs.isEmpty {
             conditions.append("json_extract(\(span).value, '$.bundleID') IN (SELECT value FROM json_each(?\(firstParameter + bindings.count)))")
             bindings.append(Self.jsonArray(bundleIDs))
@@ -69,6 +73,7 @@ nonisolated struct WindowCondition: Sendable, Equatable {
             if let date {
                 blockedSince = Self.excludedWindow(from: date, to: date, apps: apps)
             }
+            blockedThroughout = Self.excludedWindow(throughout: span, apps: apps)
             bindings.append(Self.jsonArray(excluded.identifiers))
         }
         if !hosts.isEmpty {
@@ -92,7 +97,7 @@ nonisolated struct WindowCondition: Sendable, Equatable {
             bindings.append(Self.jsonArray(self.hosts))
         }
         let sql = conditions.isEmpty ? "1" : conditions.map { "(\($0))" }.joined(separator: " AND ")
-        return SQL(span: sql, blockedSince: blockedSince, bindings: bindings)
+        return SQL(span: sql, blockedSince: blockedSince, blockedThroughout: blockedThroughout, bindings: bindings)
     }
 
     /// The earliest start of an excluded window visible during the given interval,
@@ -103,6 +108,19 @@ nonisolated struct WindowCondition: Sendable, Equatable {
         (SELECT MIN(visible.startDate) FROM spanTime AS edge CROSS JOIN span AS visible ON visible.id = edge.id
          WHERE edge.startDate <= \(end) AND edge.endDate >= \(start) AND visible.kind = 'window'
             AND visible.startDate <= \(end) AND (visible.endDate IS NULL OR visible.endDate > \(start))
+            AND lower(json_extract(visible.value, '$.bundleID')) IN (SELECT value FROM json_each(?\(apps))))
+        """
+    }
+
+    /// Whether one excluded window was visible from the start of the span named `span` until
+    /// after its end, so at every date inside it. The time tree keeps an open span's end
+    /// beyond any date, so only an excluded window that is still open covers an open span.
+    static func excludedWindow(throughout span: String, apps: Int) -> String {
+        """
+        EXISTS (SELECT 1 FROM spanTime AS edge CROSS JOIN span AS visible ON visible.id = edge.id
+         WHERE edge.startDate <= \(span).startDate AND edge.endDate >= COALESCE(\(span).endDate, 1e38) AND visible.kind = 'window'
+            AND visible.startDate <= \(span).startDate
+            AND (visible.endDate IS NULL OR (\(span).endDate IS NOT NULL AND visible.endDate > \(span).endDate))
             AND lower(json_extract(visible.value, '$.bundleID')) IN (SELECT value FROM json_each(?\(apps))))
         """
     }
