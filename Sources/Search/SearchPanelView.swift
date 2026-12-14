@@ -835,6 +835,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         super.viewDidChangeEffectiveAppearance()
         // A popover is a window of its own; it takes the panel's light or dark side.
         for place in popoverPlaces { place.setAppearance(effectiveAppearance) }
+        matchSuggestionsAppearance()
     }
 
     @objc private func collapseButtonPressed() {
@@ -1303,6 +1304,16 @@ extension SearchPanelView: NSTextSuggestionsDelegate {
                 return item
             })
         }))
+        matchSuggestionsAppearance()
+    }
+
+    /// The system's list of suggestions is a child window of the field's window, there as soon
+    /// as the response is given, and it takes the app's light or dark side. It takes the
+    /// panel's instead, as the field it belongs to has.
+    private func matchSuggestionsAppearance() {
+        for child in window?.childWindows ?? [] where child.className.hasSuffix("_NSSuggestionsMenuWindow") {
+            child.appearance = effectiveAppearance
+        }
     }
 
     /// The words typed stay as typed while the suggestions are gone through: a suggestion
