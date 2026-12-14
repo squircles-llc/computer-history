@@ -76,7 +76,7 @@ import Testing
             case .focus(let readsSelection, _): .focus(AccessibilityFocus(process: 10, selection: readsSelection ? "chosen" : nil))
             case .focusedWindow(let process): .focusedWindow(UInt(process) + 1)
             case .windowContent(_, let asksForTree): .windowContent(content, tree: asksForTree ? .taken : nil)
-            case .windowDocument: .windowDocument(url: "https://example.com/", document: nil, isWhole: true)
+            case .windowDocument: .windowDocument(url: "https://example.com/", document: nil)
             case .notifications: .notifications([.init(identifier: nil, frame: CGRect(x: 1, y: 2, width: 3, height: 4), area: .zero)])
             }
         }
@@ -87,7 +87,7 @@ import Testing
         #expect(await reader.focusedWindow(of: 41) == .answered(42))
         let read = await reader.windowContent(of: 10, asksForTree: true).answer
         #expect(read?.content == content && read?.tree == .taken)
-        #expect(await reader.windowDocument(of: 10).answer?.url == "https://example.com/")
+        #expect(await reader.windowDocument(of: 10, observation: 0).answer?.url == "https://example.com/")
         let banners = await Task.detached { reader.notifications(of: 10) }.value
         #expect(banners?.first?.frame == CGRect(x: 1, y: 2, width: 3, height: 4))
         // One process answered them all.
@@ -113,7 +113,7 @@ import Testing
         #expect(await reader.element(at: .zero) == .unanswered)
         #expect(await reader.focus(readsSelection: true) == .unanswered)
         #expect(await reader.focusedWindow(of: 10) == .unanswered)
-        #expect(await reader.windowDocument(of: 10).answer == nil)
+        #expect(await reader.windowDocument(of: 10, observation: 0).answer == nil)
         #expect(await reader.windowContent(of: 10, asksForTree: false).answer == nil)
         // The run goes on: only the one question had no answer.
         #expect(await reader.isPermitted())
@@ -425,7 +425,7 @@ import Testing
         let read = pipe.fileHandleForReading.fileDescriptor, write = pipe.fileHandleForWriting.fileDescriptor
         let questions: [AccessibilityQuestion] = [
             .permission, .element(x: 1.5, y: -2), .focus(readsSelection: true), .focus(readsSelection: false),
-            .focusedWindow(process: 1), .windowContent(process: 2, asksForTree: true), .windowDocument(process: 3), .notifications(process: 4),
+            .focusedWindow(process: 1), .windowContent(process: 2, asksForTree: true), .windowDocument(process: 3, observation: 7), .notifications(process: 4),
         ]
         for (number, question) in questions.enumerated() {
             #expect(AccessibilityChannel.write(AccessibilityChannel.Request(number: UInt64(number), question: question), to: write) == .sent)
@@ -438,7 +438,7 @@ import Testing
         let outcomes: [AccessibilityOutcome] = [
             .refused, .busy, .tooLong, .answer(.permitted), .answer(.element(nil)), .answer(.element(Self.element)),
             .answer(.focus(AccessibilityFocus(process: 3, subrole: AccessibilityFocus.secureTextFieldSubrole, isSelectionCut: true))), .answer(.focusedWindow(nil)), .answer(.windowContent(content, tree: .unanswered)),
-            .answer(.windowDocument(url: nil, document: "/tmp/a.txt", isWhole: false)), .answer(.notifications(nil)),
+            .answer(.windowDocument(url: nil, document: "/tmp/a.txt")), .answer(.notifications(nil)),
         ]
         for outcome in outcomes {
             #expect(AccessibilityChannel.write(AccessibilityChannel.Reply(number: 9, outcome: outcome), to: write) == .sent)

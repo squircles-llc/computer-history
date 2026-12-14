@@ -11,10 +11,8 @@ nonisolated final class WindowStateSource: StateSource {
     private let reader: AccessibilityReader
     private let excludedApps = Mutex(ExcludedApps.none)
 
-    /// What the front window was last found to show, reused while the same window keeps the
-    /// same title, and the number of the uninterrupted observation it is of: each exclusion
-    /// and each pause begins another. Only an answer is kept, never the lack of one.
-    private let content = Mutex<(observation: Int, cached: (windowID: CGWindowID, title: String?, url: String?, document: String?)?)>((0, nil))
+    /// The number of the uninterrupted observation. Each exclusion and each pause begins another.
+    private let observation = Mutex(0)
     /// The window that was in front the last time it was not one of this app's. This app's
     /// windows are never recorded, so while it is frontmost the screen still shows whatever
     /// was in use before.
@@ -32,8 +30,7 @@ nonisolated final class WindowStateSource: StateSource {
     }
 
     func stopListening() {
-        // A title and window number can stay the same across a change of document.
-        content.withLock { $0 = ($0.observation + 1, nil) }
+        observation.withLock { $0 += 1 }
         lastFrontWindowID.withLock { $0 = nil }
         applications.withLock { $0.removeAll() }
     }
@@ -78,10 +75,8 @@ nonisolated final class WindowStateSource: StateSource {
                 isFront: isFront
             )
             if isFront {
-                (value.url, value.document) = await content(
-                    of: id, title: title, bundleID: application.bundleID, isAllowed: Permission.isAccessibilityAllowed
-                ) { [reader] in
-                    await reader.windowDocument(of: pid)
+                (value.url, value.document) = await content(of: application.bundleID, isAllowed: Permission.isAccessibilityAllowed) { [reader] observation in
+                    await reader.windowDocument(of: pid, observation: observation)
                 }
             }
             readings.append(StateReading(kind: SpanRecord.windowKind, identifier: String(id), value: value, bundleID: application.bundleID))
@@ -90,35 +85,17 @@ nonisolated final class WindowStateSource: StateSource {
         return readings
     }
 
-    /// A cached address is valid only within one uninterrupted observation of the app, and
-    /// only while the app may ask and is answered: what was found before does not stand for
-    /// a time when nothing can be found.
+    /// What the front window shows now. Two tabs can have the same title, so the window is
+    /// asked at every read, and nothing found before stands for what is not found now.
     /// - Parameter isAllowed: Whether the app may use the Accessibility API.
     func content(
-        of id: CGWindowID, title: String?, bundleID: String, isAllowed: Bool = true,
-        read: () async -> Asked<(url: String?, document: String?, isWhole: Bool)>
+        of bundleID: String, isAllowed: Bool = true, read: (_ observation: Int) async -> Asked<(url: String?, document: String?)>
     ) async -> (url: String?, document: String?) {
-        guard !excludedApps.withLock({ $0.isExcluded(bundleID) }) else { return (nil, nil) }
-        guard isAllowed else {
-            content.withLock { $0.cached = nil }
-            return (nil, nil)
-        }
-        let (observation, cached) = content.withLock { ($0.observation, $0.cached) }
-        if let cached, cached.windowID == id, cached.title == title { return (cached.url, cached.document) }
-        // A question that had no answer is asked again at the next read.
-        guard case .answered(let found) = await read() else {
-            content.withLock { $0.cached = nil }
-            return (nil, nil)
-        }
+        guard isAllowed, !excludedApps.withLock({ $0.isExcluded(bundleID) }) else { return (nil, nil) }
+        let asked = observation.withLock { $0 }
         // What was read across an exclusion or a pause is of the observation before it.
-        let isCurrent = content.withLock { content in
-            guard content.observation == observation else { return false }
-            // A search for the page that did not come to its end is made again at the next
-            // read: that no page was found then does not say that there is none.
-            content.cached = found.url != nil || found.isWhole ? (id, title, found.url, found.document) : nil
-            return true
-        }
-        return isCurrent ? (found.url, found.document) : (nil, nil)
+        guard case .answered(let found) = await read(asked), observation.withLock({ $0 }) == asked else { return (nil, nil) }
+        return found
     }
 
     private func application(of pid: pid_t, fallbackName: String?) -> (bundleID: String, name: String) {

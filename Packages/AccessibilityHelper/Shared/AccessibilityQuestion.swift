@@ -21,7 +21,9 @@ nonisolated enum AccessibilityQuestion: Codable, Sendable, Equatable {
     /// first asked to build the tree of its content.
     case windowContent(process: pid_t, asksForTree: Bool)
     /// The file and the web page that the focused window of a process shows.
-    case windowDocument(process: pid_t)
+    /// - Parameter observation: The number of the asker's uninterrupted observation. Where
+    ///   a page was found is kept only within one.
+    case windowDocument(process: pid_t, observation: Int)
     /// The notifications a process shows.
     case notifications(process: pid_t)
 

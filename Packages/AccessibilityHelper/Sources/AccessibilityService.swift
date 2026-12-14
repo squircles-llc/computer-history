@@ -116,9 +116,9 @@ enum AccessibilityService {
             let tree = asksForTree ? askForTree(process) : nil
             let reader = AccessibilityTree()
             return .windowContent(reader.focusedWindow(ofProcess: process).map { WindowContentReader.read(from: $0, in: reader) }, tree: tree)
-        case .windowDocument(let process):
-            let content = document(ofFocusedWindowOf: process)
-            return .windowDocument(url: content.url, document: content.document, isWhole: content.isWhole)
+        case .windowDocument(let process, let observation):
+            let content = document(ofFocusedWindowOf: process, observation: observation)
+            return .windowDocument(url: content.url, document: content.document)
         case .notifications(let process):
             return .notifications(notifications(of: process))
         }

@@ -158,109 +158,60 @@ import Testing
         }
     }
 
-    @Test func theSameWindowNeedsANewAddressAfterAnExclusion() async {
+    /// Two tabs can have the same title: the window is asked at every read, and not while
+    /// its app is excluded.
+    @Test func theSameWindowIsAskedForItsAddressAtEveryRead() async {
         let source = WindowStateSource(reader: .none)
         let reads = Mutex(0)
         func address() async -> String? {
-            await source.content(of: 1, title: "Mail", bundleID: "macCatalyst.com.example.mail") {
-                .answered(("address-\(reads.withLock { $0 += 1; return $0 })", nil, true))
+            await source.content(of: "macCatalyst.com.example.mail") { _ in
+                .answered(("address-\(reads.withLock { $0 += 1; return $0 })", nil))
             }.url
         }
         #expect(await address() == "address-1")
-        #expect(await address() == "address-1")
+        #expect(await address() == "address-2")
         source.setExcludedApps(ExcludedApps(["com.example.Mail"], counterparts: { _ in [] }))
         #expect(await address() == nil)
-        #expect(reads.withLock { $0 } == 1)
+        #expect(reads.withLock { $0 } == 2)
         source.setExcludedApps(.none)
-        #expect(await address() == "address-2")
-        source.stopListening()
         #expect(await address() == "address-3")
     }
 
     /// An address that was being read while the app was excluded, or while the log paused,
-    /// is of the observation before, and is neither given nor kept.
-    @Test func anAddressReadAcrossAnExclusionIsNotKept() async {
+    /// is of the observation before, and is not given.
+    @Test func anAddressReadAcrossAnExclusionIsNotGiven() async {
         let source = WindowStateSource(reader: .none)
-        let read = await source.content(of: 1, title: "Mail", bundleID: "com.example.mail") {
+        let read = await source.content(of: "com.example.mail") { _ in
             source.setExcludedApps(ExcludedApps(["com.example.Mail"], counterparts: { _ in [] }))
             source.setExcludedApps(.none)
-            return .answered(("address-during", nil, true))
+            return .answered(("address-during", nil))
         }
         #expect(read.url == nil)
-        #expect(await source.content(of: 1, title: "Mail", bundleID: "com.example.mail") { .answered(("address-after", nil, true)) }.url == "address-after")
+        let paused = await source.content(of: "com.example.mail") { _ in
+            source.stopListening()
+            return .answered(("address-during", nil))
+        }
+        #expect(paused.url == nil)
+        #expect(await source.content(of: "com.example.mail") { _ in .answered(("address-after", nil)) }.url == "address-after")
     }
 
-    /// A question that had no answer is not kept as the window's address, and what was kept
-    /// before does not stand for it: the window is asked again at the next read.
-    @Test func noAnswerIsNotKeptAsTheAddress() async {
+    /// What was found before does not stand for a read that has no answer, that finds
+    /// nothing, or that the app may not make.
+    @Test func anEarlierAddressNeverStandsForTheLackOfOne() async {
         let source = WindowStateSource(reader: .none)
         let reads = Mutex(0)
-        func address(_ answer: Asked<(url: String?, document: String?, isWhole: Bool)>, isAllowed: Bool = true) async -> String? {
-            await source.content(of: 1, title: "Mail", bundleID: "com.example.mail", isAllowed: isAllowed) {
+        func content(_ answer: Asked<(url: String?, document: String?)>, isAllowed: Bool = true) async -> (url: String?, document: String?) {
+            await source.content(of: "com.example.mail", isAllowed: isAllowed) { _ in
                 reads.withLock { $0 += 1 }
                 return answer
-            }.url
-        }
-        #expect(await address(.unanswered) == nil)
-        #expect(await address(.answered(("address", nil, true))) == "address")
-        #expect(await address(.unanswered) == "address")
-        #expect(reads.withLock { $0 } == 2)
-        // A window that says it shows nothing is an answer, and is kept.
-        source.stopListening()
-        #expect(await address(.answered((nil, nil, true))) == nil)
-        #expect(await address(.answered(("later", nil, true))) == nil)
-        #expect(reads.withLock { $0 } == 3)
-    }
-
-    /// What was found while the app could ask is not given while it cannot, and is not kept
-    /// for the time after: the window is asked again.
-    @Test func anAddressDoesNotOutliveThePermission() async {
-        let source = WindowStateSource(reader: .none)
-        let reads = Mutex(0)
-        func address(isAllowed: Bool) async -> String? {
-            await source.content(of: 1, title: "Mail", bundleID: "com.example.mail", isAllowed: isAllowed) {
-                .answered(("address-\(reads.withLock { $0 += 1; return $0 })", nil, true))
-            }.url
-        }
-        #expect(await address(isAllowed: true) == "address-1")
-        #expect(await address(isAllowed: false) == nil)
-        #expect(reads.withLock { $0 } == 1)
-        #expect(await address(isAllowed: true) == "address-2")
-    }
-
-    /// A read of another window that had no answer leaves nothing kept: the window before
-    /// is asked again when it is back.
-    @Test func anAddressDoesNotOutliveAReadWithoutAnAnswer() async {
-        let source = WindowStateSource(reader: .none)
-        let reads = Mutex(0)
-        func address(of window: CGWindowID, _ answer: Asked<(url: String?, document: String?, isWhole: Bool)>) async -> String? {
-            await source.content(of: window, title: "Mail", bundleID: "com.example.mail") {
-                reads.withLock { $0 += 1 }
-                return answer
-            }.url
-        }
-        #expect(await address(of: 1, .answered(("first", nil, true))) == "first")
-        #expect(await address(of: 2, .unanswered) == nil)
-        #expect(await address(of: 1, .answered(("again", nil, true))) == "again")
-        #expect(reads.withLock { $0 } == 3)
-    }
-
-    /// A search for the page that did not come to its end is made again: that no page was
-    /// found does not say that the window has none. The document it found is given meanwhile.
-    @Test func aSearchThatDidNotEndIsNotKeptAsNoAddress() async {
-        let source = WindowStateSource(reader: .none)
-        let reads = Mutex(0)
-        func content(_ url: String?, isWhole: Bool) async -> (url: String?, document: String?) {
-            await source.content(of: 1, title: "Mail", bundleID: "com.example.mail") {
-                reads.withLock { $0 += 1 }
-                return .answered((url, "/tmp/a.txt", isWhole))
             }
         }
-        let first = await content(nil, isWhole: false)
-        #expect(first.url == nil && first.document == "/tmp/a.txt")
-        #expect(await content("https://example.com/", isWhole: true).url == "https://example.com/")
-        #expect(await content(nil, isWhole: true).url == "https://example.com/")
-        #expect(reads.withLock { $0 } == 2)
+        #expect(await content(.answered(("address", "/tmp/a.txt"))) == ("address", "/tmp/a.txt"))
+        #expect(await content(.unanswered) == (nil, nil))
+        #expect(await content(.answered((nil, "/tmp/a.txt"))) == (nil, "/tmp/a.txt"))
+        #expect(await content(.answered(("address", nil)), isAllowed: false) == (nil, nil))
+        #expect(reads.withLock { $0 } == 3)
+        #expect(await content(.answered(("later", nil))) == ("later", nil))
     }
 
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])

@@ -74,11 +74,11 @@ struct AccessibilityServiceTests {
         let release = Gate()
         let service = Service(limits: .init(long: 2, short: 1)) { question in
             if question.isLong { release.wait() }
-            return question.isLong ? .windowDocument(url: nil, document: nil, isWhole: true) : .permitted
+            return question.isLong ? .windowDocument(url: nil, document: nil) : .permitted
         }
-        service.ask(1, .windowDocument(process: 10))
+        service.ask(1, .windowDocument(process: 10, observation: 0))
         service.ask(2, .windowContent(process: 10, asksForTree: false))
-        service.ask(3, .windowDocument(process: 11))
+        service.ask(3, .windowDocument(process: 11, observation: 0))
         let third = service.reply()
         #expect(third?.number == 3 && third?.outcome == .busy)
         // The notifications, which an image waits for, are among the short questions.
@@ -90,7 +90,7 @@ struct AccessibilityServiceTests {
         #expect(Set([service.reply(), service.reply()].compactMap { $0?.number }) == [1, 2])
         // A place that was given back is taken again.
         release.open()
-        service.ask(5, .windowDocument(process: 10))
+        service.ask(5, .windowDocument(process: 10, observation: 0))
         #expect(service.reply()?.number == 5)
         close(service.questions)
         close(service.answers)

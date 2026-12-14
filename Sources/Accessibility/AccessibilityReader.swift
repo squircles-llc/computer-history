@@ -176,13 +176,12 @@ nonisolated final class AccessibilityReader: Sendable {
     }
 
     /// The file and the web page that the focused window of a process shows.
-    /// - Returns: `isWhole` is whether the search for the page came to its end: when it did
-    ///   not, a page that was not found may be there all the same.
-    func windowDocument(of process: pid_t) async -> Asked<(url: String?, document: String?, isWhole: Bool)> {
-        guard case .windowDocument(let url, let document, let isWhole) = await answer(to: .windowDocument(process: process), within: Self.limit) else {
+    /// - Parameter observation: The number of the uninterrupted observation the answer is for.
+    func windowDocument(of process: pid_t, observation: Int) async -> Asked<(url: String?, document: String?)> {
+        guard case .windowDocument(let url, let document) = await answer(to: .windowDocument(process: process, observation: observation), within: Self.limit) else {
             return .unanswered
         }
-        return .answered((url, document, isWhole))
+        return .answered((url, document))
     }
 
     /// The notifications a process shows; `nil` when they cannot be read in full. Waits for
