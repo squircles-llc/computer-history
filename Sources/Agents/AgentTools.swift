@@ -477,8 +477,15 @@ nonisolated struct AgentTools: Sendable {
         }
         let date = target.date
         let moment = try await library.moment(at: date)
-        let showsExcluded = moment.windows.contains { excluded.isExcluded($0.value.bundleID) }
-            || moment.frame.map { excluded.isExcluded($0.reference.bundleID) } == true
+        // A still can be older than the moment. What was on screen when it was taken decides for it.
+        var showsExcluded = moment.windows.contains { excluded.isExcluded($0.value.bundleID) }
+        if let frame = moment.frame?.reference, !showsExcluded {
+            if excluded.isExcluded(frame.bundleID) {
+                showsExcluded = true
+            } else {
+                showsExcluded = try await showsExcludedApp(at: frame.date, excluded)
+            }
+        }
         // What a link to anything but a time leads to could be of the excluded app.
         if showsExcluded, link.kind != "moment" { throw Refusal("Nothing in the library has this link any more.") }
         // The screen keeps its own link. A still can predate the text that led here.
@@ -562,7 +569,8 @@ nonisolated struct AgentTools: Sendable {
         // What the link names comes first, as in `moment`: a span or a passage of an excluded
         // app can lie at a time when the screen showed another app.
         let date = try await target(of: link, excluded).date
-        guard let frame = try await library.frame(at: date) else {
+        // The picture is the one `moment` describes at this time.
+        guard let frame = try await library.moment(at: date).frame?.reference else {
             throw Refusal("No screen was recorded at or near this moment.")
         }
         guard !excluded.isExcluded(frame.bundleID), try await !showsExcludedApp(at: frame.date, excluded) else {

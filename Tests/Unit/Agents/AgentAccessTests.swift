@@ -507,6 +507,27 @@ struct AgentAccessTests {
         #expect(try await agent.search(query) == initial)
     }
 
+    @Test(.timeLimit(.minutes(1))) func anOlderStillIsCheckedAtTheTimeItWasTaken() async throws {
+        let (library, location) = try await makeLibrary()
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "editor", appName: "Editor", windowTitle: nil, url: nil, displayID: 1, startDate: start, endDate: start + 10
+        ))
+        try await library.insert(FrameRecord(id: 1, date: start + 1, chunkID: 1, chunkIndex: 0, windowSpanID: 1))
+        try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "Osprey")]), forFrame: 1)
+        // The excluded window was behind the editor when the picture was taken, and closed before the moment asked for.
+        try await addExcludedWindow(in: library, from: start, to: start + 2)
+        let agent = tools(library, location, excluding: ["private"])
+        let link = JSONValue.string(LibraryLink.format(start + 3))
+        let opened = try answer(await agent.call("moment", arguments: ["link": link]))
+        #expect(opened["screen"]?["hidden"] != nil)
+        #expect(opened["screen"]?["text"] == nil)
+        #expect(await agent.call("moment_image", arguments: ["link": link])["isError"] == true)
+        agent.exclusions.set([])
+        let clear = try answer(await agent.call("moment", arguments: ["link": link]))
+        #expect(clear["screen"]?["time"]?.string == AgentTools.format(start + 1))
+        #expect(clear["screen"]?["hidden"] == nil)
+    }
+
     @Test(.timeLimit(.minutes(1))) func aPassageStartsAtItsFirstViewablePicture() async throws {
         let (library, location) = try await makeLibrary()
         // The earlier picture is in a movie that is still being written.
