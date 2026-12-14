@@ -15,8 +15,10 @@ final class InputEventMonitor: InputEventSource {
     private var typingSince: TimeInterval?
     private var choices = RecordingConfiguration()
     private let clipboard = ClipboardObserver(
-        changeCount: { NSPasteboard.general.changeCount }, read: InputEventMonitor.readClipboard, isOwnAppInFront: { NSApp.isActive }
+        changeCount: { NSPasteboard.general.changeCount }, read: InputEventMonitor.readClipboard, isOwnAppInFront: { NSApp.isActive },
+        frontApp: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
     )
+    private var frontAppObserver: (any NSObjectProtocol)?
     /// How often the clipboard is looked at: it announces nothing, so a change is found
     /// within this time of being made.
     private static let clipboardCheckInterval: TimeInterval = 1
@@ -76,10 +78,18 @@ final class InputEventMonitor: InputEventSource {
             clipboardTimer?.invalidate()
             clipboardTimer = nil
             clipboard.stop()
+            if let frontAppObserver { NSWorkspace.shared.notificationCenter.removeObserver(frontAppObserver) }
+            frontAppObserver = nil
             return
         }
-        clipboard.start(excluding: choices.excludedBundleIDs)
+        clipboard.start(excluding: choices.excludedApps)
         guard clipboardTimer == nil else { return }
+        // Each app that comes to the front between two looks may be the one that copied.
+        frontAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clipboard.frontAppChanged() }
+        }
         clipboardTimer = Timer.scheduledTimer(withTimeInterval: Self.clipboardCheckInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 let now = Date()
@@ -103,12 +113,12 @@ final class InputEventMonitor: InputEventSource {
         updateClipboard()
     }
 
-    private static func readClipboard() -> InputEvent? {
+    private static func readClipboard(madeIn apps: Set<String>) -> InputEvent? {
         let pasteboard = NSPasteboard.general
         let types = (pasteboard.types ?? []).map(\.rawValue)
         guard privateClipboardTypes.isDisjoint(with: types) else { return nil }
         let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return .clipboard(types: types, text: pasteboard.string(forType: .string), files: files)
+        return .clipboard(types: types, text: pasteboard.string(forType: .string), files: files, apps: apps)
     }
 
     /// What an event says the user did. A press is located where the event says it

@@ -862,6 +862,22 @@ import Testing
         #expect(!description.actions.contains { ($0.detail ?? "").contains("public.") || $0.text.contains("public.") })
     }
 
+    /// The pasteboard does not say who copied: a copy is of the one app that was in front
+    /// while it was made, names none when several were, and is left out when one of them
+    /// is excluded.
+    @Test(.timeLimit(.minutes(1))) func aCopyIsOfTheAppsInFrontWhileItWasMade() async throws {
+        let log = try await makeLog()
+        log.recorder.configure(isPaused: false, excludedBundleIDs: ["com.example.vault"], turnedOff: [])
+        let types = ["public.utf8-plain-text"]
+        await log.input.receive(.clipboard(types: types, text: "one", files: [], apps: ["com.example.notes"]), at: start)?.value
+        await log.input.receive(.clipboard(types: types, text: "several", files: [], apps: ["com.example.notes", "com.example.mail"]), at: start.addingTimeInterval(1))?.value
+        await log.input.receive(.clipboard(types: types, text: "secret", files: [], apps: ["com.example.Vault", "com.example.notes"]), at: start.addingTimeInterval(2))?.value
+        let events = try await log.events()
+        #expect(try events.map(text(of:)) == ["one", "several"])
+        #expect(events[0].value.contains(#""bundleID":"com.example.notes""#))
+        #expect(!events[1].value.contains("bundleID"))
+    }
+
     @Test(.timeLimit(.minutes(1))) func secretsAreReplacedBeforeStoring() async throws {
         let log = try await makeLog()
         await type("card 4242 4242 4242 4242 ok", into: log.input)

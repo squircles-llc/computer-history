@@ -471,8 +471,12 @@ actor InputEventRecorder {
                 role, characters: characters, name: name, keyCode: keyCode, modifiers: modifiers, front: front, keyboard: keyboard,
                 at: date, number: typed ?? 0, received: received
             )
-        case .clipboard(let types, let text, let files):
-            let bundleID = front
+        case .clipboard(let types, let text, let files, let apps):
+            // The pasteboard does not say who copied. A copy is of the one app that was in
+            // front while it was made; when several were, it names none, and it is not
+            // recorded when one of them is excluded and may have made it.
+            guard !apps.contains(where: received.excludedApps.isExcluded) else { return }
+            let bundleID = apps.isEmpty ? front : apps.count == 1 ? apps.first : nil
             guard !received.excludedApps.isExcluded(bundleID) else { return }
             let redacted = text.map(SecretRedactor.redact)
             let isTruncated = (redacted?.count ?? 0) > Self.maximumClipboardLength

@@ -17,8 +17,11 @@ nonisolated enum InputEvent: Sendable {
     /// process of a key is the listener's own. The recorder asks which element has the
     /// keyboard (`InputContext.keyboard`).
     case keyDown(characters: String, name: String, keyCode: UInt16, modifiers: [Modifier], isRepeat: Bool)
-    /// - Parameter files: The files copied, when what was copied is files.
-    case clipboard(types: [String], text: String?, files: [URL])
+    /// - Parameters:
+    ///   - files: The files copied, when what was copied is files.
+    ///   - apps: The apps that were in front while the copy was made, by bundle identifier,
+    ///     one of which made it; none when only the app in front now is known.
+    case clipboard(types: [String], text: String?, files: [URL], apps: Set<String> = [])
 
     /// Whether the event is recorded under the app in front when nothing else names its
     /// app: a press, a copy and a key. A release belongs to its press.
