@@ -89,12 +89,33 @@ actor InputEventRecorder {
         }
     }
 
+    /// What a key does in the record.
+    enum KeyRole: Sendable {
+        /// A key that does something: with Command or Control held, and Return, Tab and
+        /// Escape. It is recorded and ends the typing before it.
+        case command
+        /// What only ends the typing before it: a command key that repeats, an arrow or
+        /// function key, after which what is typed is elsewhere, and a character typed
+        /// while the system's secure input is on, which is a secret.
+        case endsTyping
+        /// A character, or Delete, which takes the last one away.
+        case typed
+        /// A key that neither types nor does something the record keeps.
+        case none
+
+        /// Whether the element that has the keyboard is asked about for the key.
+        var asksWhoHasTheKeyboard: Bool { self == .command || self == .typed }
+    }
+
+    static func role(characters: String, keyCode: UInt16, isCommand: Bool, isRepeat: Bool, isSecureInputOn: Bool) -> KeyRole {
+        if isCommand { return isRepeat ? .endsTyping : .command }
+        let scalar = characters.unicodeScalars.first
+        if scalar.map({ (0xF700...0xF8FF).contains($0.value) }) == true { return .endsTyping }
+        guard keyCode == UInt16(kVK_Delete) || scalar.map({ $0.value >= 0x20 && $0.value != 0x7F }) == true else { return .none }
+        return isSecureInputOn ? .endsTyping : .typed
+    }
+
     private struct Typing {
-        /// Whether the burst is kept. It is not when nothing told, at its start, whether a
-        /// password field had the keyboard: then no part of it is gathered or recorded, up
-        /// to the end that every burst has, so that the rest of a secret is not kept as
-        /// the start of another burst.
-        var isKept = true
         var text = ""
         var deletedBefore = 0
         let received: RecordingConfiguration
@@ -104,7 +125,7 @@ actor InputEventRecorder {
         /// front begins another burst.
         let front: String?
         /// The app the burst is recorded under: the app of the element that had the
-        /// keyboard when it began.
+        /// keyboard at each of its keys. A key under another app begins another burst.
         let bundleID: String?
     }
 
@@ -138,9 +159,17 @@ actor InputEventRecorder {
         // handled, and not in a later turn of the main thread: by then another app may be
         // in front.
         let front = event.belongsToAppInFront ? context.frontBundleID() : nil
-        let isSecureInputOn = if case .keyDown = event { context.isSecureInputOn() } else { false }
-        // An event over the limit is left out. The typing before it ends where the gap
-        // is, so that no text is written as if nothing was typed in between.
+        let role: KeyRole = if case .keyDown(let characters, _, let keyCode, _, let isRepeat) = event {
+            Self.role(
+                characters: characters, keyCode: keyCode, isCommand: event.recordingSwitch == nil, isRepeat: isRepeat,
+                isSecureInputOn: context.isSecureInputOn()
+            )
+        } else {
+            .none
+        }
+        // An event over the limit is left out. The typing and the press before it end
+        // where the gap is, so that no text is written as if nothing was typed in
+        // between, and no release is joined to a press it does not belong to.
         let (isTaken, beginsGap) = waiting.withLock { waiting in
             guard waiting.count < Self.maximumWaitingCount else {
                 defer { waiting.isOver = true }
@@ -152,14 +181,32 @@ actor InputEventRecorder {
         guard isTaken else {
             if beginsGap {
                 Self.logger.error("More than \(Self.maximumWaitingCount, privacy: .public) input events wait to be handled; events are left out until fewer wait.")
-                work.add { await self.finishBurst() }
+                work.add { await self.endUnfinishedInput() }
             }
             return nil
         }
+        // What is asked about the event is asked now, before anything waits: the events
+        // before it can take long to handle, and by then another element has the
+        // keyboard and another window is at the place. The answer is joined to the event
+        // when its turn comes, so the records keep the order of the events. A question
+        // has its own time limit from now, so the events that wait do not add theirs up.
+        let keyboard: Task<Asked<Excludable<KeyboardTarget>>, Never>? = role.asksWhoHasTheKeyboard
+            ? Task.detached(priority: .userInitiated) { [context] in await context.keyboard(received.excludedApps) } : nil
+        let element: Task<Excludable<InputElement?>, Never>? = if case .mouseDown(_, let location, _, _) = event {
+            Task.detached(priority: .userInitiated) { [context] in await context.element(location, received.excludedApps) }
+        } else {
+            nil
+        }
         return work.add {
-            await self.handle(event, at: date, received: received, front: front, isSecureInputOn: isSecureInputOn)
+            await self.handle(event, at: date, received: received, front: front, role: role, keyboard: keyboard, element: element)
             self.waiting.withLock { $0.count -= 1 }
         }
+    }
+
+    /// What was begun and not finished ends where events were left out.
+    private func endUnfinishedInput() {
+        finishBurst()
+        press = nil
     }
 
     private static let logger = Logger(subsystem: "Activity", category: "InputEventRecorder")
@@ -185,10 +232,16 @@ actor InputEventRecorder {
         work.add { await self.finishBurst() }
     }
 
-    /// - Parameter front: The app that was in front when the event was received, for an
-    ///   event that belongs to it.
-    ///   - isSecureInputOn: Whether the system's secure input was on when a key was received.
-    private func handle(_ event: InputEvent, at date: Date, received: RecordingConfiguration, front: String?, isSecureInputOn: Bool) async {
+    /// - Parameters:
+    ///   - front: The app that was in front when the event was received, for an event
+    ///     that belongs to it.
+    ///   - role: What a key does in the record.
+    ///   - keyboard: The answer to which element had the keyboard when a key was received.
+    ///   - element: The answer to what was under a press when it was received.
+    private func handle(
+        _ event: InputEvent, at date: Date, received: RecordingConfiguration, front: String?, role: KeyRole,
+        keyboard: Task<Asked<Excludable<KeyboardTarget>>, Never>?, element: Task<Excludable<InputElement?>, Never>?
+    ) async {
         let source = event.recordingSwitch
         guard log.configuration.allows(source, since: received) else { return }
         switch event {
@@ -198,7 +251,7 @@ actor InputEventRecorder {
             press = nil
             // Nothing is read of what an excluded app shows at the place, and its press is
             // not recorded.
-            guard case .value(let target) = await context.element(location, received.excludedApps) else { return }
+            guard case .value(let target) = await element?.value ?? .value(nil) else { return }
             // A click belongs to the app it lands in, which is not yet in front when the
             // click brings it forward.
             let bundleID = target?.bundleID ?? front
@@ -223,10 +276,10 @@ actor InputEventRecorder {
                 ),
                 bundleID: press.bundleID, at: date, under: received
             )
-        case .keyDown(let characters, let name, let keyCode, let modifiers, let isRepeat):
+        case .keyDown(let characters, let name, let keyCode, let modifiers, _):
             await keyDown(
-                characters: characters, name: name, keyCode: keyCode, modifiers: modifiers, isRepeat: isRepeat, isCommand: source == nil,
-                front: front, isSecureInputOn: isSecureInputOn, at: date, received: received
+                role, characters: characters, name: name, keyCode: keyCode, modifiers: modifiers, front: front, keyboard: keyboard,
+                at: date, received: received
             )
         case .clipboard(let types, let text, let files):
             let bundleID = front
@@ -251,7 +304,7 @@ actor InputEventRecorder {
         typingTimeout = nil
         guard let typing else { return }
         self.typing = nil
-        guard typing.isKept, !typing.text.isEmpty || typing.deletedBefore > 0 else { return }
+        guard !typing.text.isEmpty || typing.deletedBefore > 0 else { return }
         log.record(
             event: Self.typedTextKind, identifier: nil,
             value: TypedTextValue(
@@ -262,33 +315,65 @@ actor InputEventRecorder {
         )
     }
 
+    /// Whose a key is, from the answer to which element had the keyboard when it was received.
+    private enum KeyOwner {
+        /// The app the key is recorded under; `nil` when the element's process names none.
+        case app(String?)
+        /// An excluded app's, or this app's: nothing of the key is recorded.
+        case excluded
+        /// A password field of the app had the keyboard: what is typed is not kept.
+        case secret(String?)
+        /// There was no answer.
+        case unknown
+    }
+
+    /// A key belongs to the app of the element that has the keyboard: a panel that takes
+    /// keys without coming to the front is not the app in front, and it is asked about
+    /// also when the app in front is excluded. Only when no element is known is the key
+    /// of the app in front.
+    private static func owner(of answer: Asked<Excludable<KeyboardTarget>>, front: String?, excluded: ExcludedApps) -> KeyOwner {
+        switch answer {
+        case .unanswered: return .unknown
+        case .answered(.excluded): return .excluded
+        case .answered(.value(let target)):
+            let bundleID = target.app(orFront: front)
+            if excluded.isExcluded(bundleID) { return .excluded }
+            return target.isSecret ? .secret(bundleID) : .app(bundleID)
+        }
+    }
+
     private func keyDown(
-        characters: String, name: String, keyCode: UInt16, modifiers: [InputEvent.Modifier], isRepeat: Bool, isCommand: Bool,
-        front: String?, isSecureInputOn: Bool, at date: Date, received: RecordingConfiguration
+        _ role: KeyRole, characters: String, name: String, keyCode: UInt16, modifiers: [InputEvent.Modifier], front: String?,
+        keyboard: Task<Asked<Excludable<KeyboardTarget>>, Never>?, at date: Date, received: RecordingConfiguration
     ) async {
         // Keys received with another app in front end the typing before them: what
         // follows is typed there.
         if let typing, typing.front != front { finishBurst() }
-        if received.excludedApps.isExcluded(front) { return }
-        let scalar = characters.unicodeScalars.first
-        let isDelete = keyCode == UInt16(kVK_Delete)
-        // Keys that do something rather than type: with Command or Control held, and
-        // Return, Tab and Escape.
-        if isCommand {
+        switch role {
+        case .none: return
+        case .endsTyping:
             finishBurst()
-            guard !isRepeat else { return }
-            // A key belongs to the app of the element that has the keyboard: a panel that
-            // takes keys without coming to the front is not the app in front. When that
-            // is not known, the key is recorded under the app in front.
-            let bundleID: String?
-            switch await context.keyboard(received.excludedApps) {
-            case .answered(.excluded): return
-            case .answered(.value(let target)): bundleID = target.app(orFront: front)
-            case .unanswered: bundleID = front
-            }
+            return
+        case .command:
+            finishBurst()
+            let owner = Self.owner(of: await keyboard?.value ?? .unanswered, front: front, excluded: received.excludedApps)
             // The answer can be long in coming. A key does not wait through a pause for
             // recording to be on again.
-            guard log.configuration.allows(nil, since: received), !received.excludedApps.isExcluded(bundleID) else { return }
+            guard log.configuration.allows(nil, since: received) else { return }
+            let bundleID: String?
+            switch owner {
+            // A key that does something in a password field is not what is typed there.
+            case .app(let app), .secret(let app): bundleID = app
+            case .excluded: return
+            // Nothing tells whose the key is. It is recorded with no app: only what is
+            // known to be an excluded app's is left out. The app in front is not written
+            // as its app, because a panel of another app may have had the keyboard; but
+            // when the app in front is excluded, that is the one thing known, and the
+            // key is left out as its key.
+            case .unknown:
+                guard !received.excludedApps.isExcluded(front) else { return }
+                bundleID = nil
+            }
             log.record(
                 event: Self.keyPressKind, identifier: nil,
                 value: KeyPressValue(
@@ -298,39 +383,23 @@ actor InputEventRecorder {
                 bundleID: bundleID, at: date, under: received
             )
             return
+        case .typed: break
         }
-        // Arrows and function keys move about; what is typed after them is elsewhere.
-        let isFunctionKey = scalar.map { (0xF700...0xF8FF).contains($0.value) } ?? false
-        if isFunctionKey {
+        let owner = Self.owner(of: await keyboard?.value ?? .unanswered, front: front, excluded: received.excludedApps)
+        // The answer can be long in coming. A key does not wait through a pause or
+        // through typed text being off for recording to be on again.
+        guard log.configuration.allows(.typedText, since: received) else { return }
+        // Every key has its own answer. What is kept ends at a key of an excluded app, at
+        // a key typed into a password field, and at a key without an answer, which may be
+        // either; the key itself is not kept.
+        guard case .app(let bundleID) = owner else {
             finishBurst()
             return
         }
-        guard isDelete || scalar.map({ $0.value >= 0x20 && $0.value != 0x7F }) == true else { return }
-        // While the system's secure input is on, what is typed is a secret, also when it
-        // came on in the middle of typing: the key is not kept, and what was typed before
-        // it ends there.
-        if isSecureInputOn {
-            finishBurst()
-            return
-        }
-        if typing == nil {
-            let keyboard = await context.keyboard(received.excludedApps)
-            // The answer can be long in coming. A key does not wait through a pause or
-            // through typed text being off for recording to be on again.
-            guard log.configuration.allows(.typedText, since: received) else { return }
-            switch keyboard {
-            case .answered(.excluded): return
-            case .answered(.value(let target)):
-                let bundleID = target.app(orFront: front)
-                guard !target.isSecret, !received.excludedApps.isExcluded(bundleID) else { return }
-                typing = Typing(received: received, start: date, last: date, front: front, bundleID: bundleID)
-            // Whether a password field has the keyboard is not known.
-            case .unanswered: typing = Typing(isKept: false, received: received, start: date, last: date, front: front, bundleID: nil)
-            }
-        }
-        if typing?.isKept == false {
-            // Nothing of the burst is held; it ends as every burst does.
-        } else if isDelete {
+        // The keyboard went to another app without anything that ends typing.
+        if let typing, typing.bundleID != bundleID { finishBurst() }
+        if typing == nil { typing = Typing(received: received, start: date, last: date, front: front, bundleID: bundleID) }
+        if keyCode == UInt16(kVK_Delete) {
             if typing?.text.isEmpty == true { typing?.deletedBefore += 1 } else { typing?.text.removeLast() }
         } else {
             typing?.text += characters

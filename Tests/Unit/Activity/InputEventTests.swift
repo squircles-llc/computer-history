@@ -54,72 +54,166 @@ import Testing
         (try JSONSerialization.jsonObject(with: Data(event.value.utf8)) as? [String: Any])?["text"] as? String
     }
 
-    /// Keys belong to the app of the element that has the keyboard, also when that app is
-    /// not in front: a panel that takes keys without coming forward. Each record names
-    /// its app, an excluded app's keys are not kept, and a key is never recorded under
-    /// the recorder for want of an answer.
-    @Test(.timeLimit(.minutes(1))) func keysBelongToTheAppThatHasTheKeyboard() async throws {
+    private typealias Keyboard = Asked<Excludable<KeyboardTarget>>
+
+    private static func element(of app: String?) -> Keyboard { .answered(.value(KeyboardTarget(hasElement: true, bundleID: app))) }
+
+    /// What is answered to "which element has the keyboard", from now on.
+    private final class Answer: Sendable {
+        private let answer = Mutex(InputEventTests.element(of: "com.example.editor"))
+
+        func withLock(_ change: (inout Keyboard) -> Void) { answer.withLock { change(&$0) } }
+        var current: Keyboard { answer.withLock { $0 } }
+    }
+
+    /// A recorder of input whose answers a test sets while it runs.
+    private struct Routed {
+        let library: Library
+        let recorder: ActivityRecorder
+        let input: InputEventRecorder
+        let keyboard: Answer
+        /// Told each time that question is put.
+        let asked: AsyncStream<Void>
+
+        func values() async throws -> [[String: Any]] {
+            await input.endTyping().value
+            await recorder.drain()
+            return try await library.events(from: .distantPast, to: .distantFuture).map {
+                try #require(JSONSerialization.jsonObject(with: Data($0.value.utf8)) as? [String: Any])
+            }
+        }
+    }
+
+    /// - Parameter element: Answers what is under a press.
+    private func makeRouted(
+        front: String? = "com.example.editor", excluding excluded: Set<String> = ["com.example.vault"],
+        element: @escaping @Sendable () async -> Excludable<InputElement?> = { .value(nil) }
+    ) async throws -> Routed {
         let directory = TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let recorder = ActivityRecorder(library: library, sources: [], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1"), clock: TestClock()) { false }
         recorder.start()
-        recorder.configure(isPaused: false, excludedBundleIDs: ["com.example.vault"])
+        recorder.configure(isPaused: false, excludedBundleIDs: excluded)
         await recorder.drain()
-        let keyboard = Mutex<Asked<Excludable<KeyboardTarget>>>(.answered(.value(KeyboardTarget(hasElement: true, bundleID: "com.example.editor"))))
-        let given = Mutex<[ExcludedApps]>([])
+        let keyboard = Answer()
+        let (asked, told) = AsyncStream.makeStream(of: Void.self)
         let context = InputContext(
-            frontBundleID: { "com.example.editor" }, isSecureInputOn: { false },
-            keyboard: { excluded in
-                given.withLock { $0.append(excluded) }
-                return keyboard.withLock { $0 }
+            frontBundleID: { front }, isSecureInputOn: { false },
+            keyboard: { apps in
+                // Each question names the apps that were excluded when the key was received.
+                #expect(excluded.allSatisfy { apps.isExcluded($0) })
+                defer { told.yield() }
+                return keyboard.current
             },
-            element: { _, _ in .value(nil) }
+            element: { _, _ in await element() }
         )
-        let input = InputEventRecorder(log: recorder, context: context, clock: TestClock())
-        func key(_ character: String, code: Int = kVK_ANSI_A, modifiers: [InputEvent.Modifier] = [], at offset: TimeInterval) async {
-            await input.receive(.keyDown(characters: character, name: character, keyCode: UInt16(code), modifiers: modifiers, isRepeat: false), at: start.addingTimeInterval(offset))?.value
+        return Routed(library: library, recorder: recorder, input: InputEventRecorder(log: recorder, context: context, clock: TestClock()), keyboard: keyboard, asked: asked)
+    }
+
+    private static let shortcut = InputEvent.keyDown(characters: "c", name: "c", keyCode: UInt16(kVK_ANSI_C), modifiers: [.command], isRepeat: false)
+
+    /// Every typed key belongs to the app of the element that has the keyboard when it is
+    /// typed, also when that app is not in front: a panel that takes keys without coming
+    /// forward. Nothing ends the typing here but the keys' own answers: the text is cut
+    /// where the app changes, and what is kept ends at a key of an excluded app and at a
+    /// key without an answer.
+    @Test(.timeLimit(.minutes(1))) func typedTextIsCutWhereTheKeyboardGoesToAnotherApp() async throws {
+        let routed = try await makeRouted()
+        let answers: [(String, Keyboard)] = [
+            ("a", Self.element(of: "com.example.editor")), ("b", Self.element(of: "com.example.editor")),
+            // A panel of another app takes the keyboard while the editor stays in front.
+            ("l", Self.element(of: "com.example.launcher")), ("m", Self.element(of: "com.example.launcher")),
+            // The excluded app's panel: the accessibility process says so and reads nothing.
+            ("s", .answered(.excluded)),
+            ("n", Self.element(of: "com.example.launcher")),
+            // The app is also left out when only its name tells that it is excluded.
+            ("t", Self.element(of: "com.example.vault")),
+            // An element whose process names no app: the keys are kept, under no app.
+            ("u", Self.element(of: nil)), ("v", Self.element(of: nil)),
+            // No element is known to have the keyboard: the keys are of the app in front.
+            ("f", .answered(.value(KeyboardTarget()))),
+            // A password field takes the keyboard without a click or a key that ends typing.
+            ("p", .answered(.value(KeyboardTarget(isSecret: true, hasElement: true, bundleID: "com.example.editor")))),
+            ("g", Self.element(of: "com.example.editor")),
+            // No answer: the key may be a secret or an excluded app's. What is kept ends.
+            ("x", .unanswered),
+            ("h", Self.element(of: "com.example.editor")),
+        ]
+        for (index, (character, answer)) in answers.enumerated() {
+            routed.keyboard.withLock { $0 = answer }
+            await routed.input.receive(key(character), at: start.addingTimeInterval(Double(index) * 0.1))?.value
         }
-        func shortcut(at offset: TimeInterval) async { await key("c", code: kVK_ANSI_C, modifiers: [.command], at: offset) }
-        await key("a", at: 0)
-        await key("b", at: 0.1)
-        await shortcut(at: 0.2)
-        // A panel of another app takes the keyboard while the editor stays in front.
-        keyboard.withLock { $0 = .answered(.value(KeyboardTarget(hasElement: true, bundleID: "com.example.launcher"))) }
-        await key("l", at: 1)
-        await shortcut(at: 1.1)
-        // The excluded app's panel: the accessibility process says so and reads nothing.
-        keyboard.withLock { $0 = .answered(.excluded) }
-        await key("s", at: 2)
-        await shortcut(at: 2.1)
-        // The app is also left out when only its name tells that it is excluded.
-        keyboard.withLock { $0 = .answered(.value(KeyboardTarget(hasElement: true, bundleID: "com.example.vault"))) }
-        await key("t", at: 3)
-        await shortcut(at: 3.1)
-        // An element whose process names no app: the keys are kept, under no app.
-        keyboard.withLock { $0 = .answered(.value(KeyboardTarget(hasElement: true, bundleID: nil))) }
-        await key("u", at: 4)
-        await shortcut(at: 4.1)
-        // No element is known to have the keyboard: the keys are of the app in front.
-        keyboard.withLock { $0 = .answered(.value(KeyboardTarget())) }
-        await key("f", at: 5)
-        await shortcut(at: 5.1)
-        // No answer: typed text is not kept, and a key that types nothing is kept under
-        // the app in front.
-        keyboard.withLock { $0 = .unanswered }
-        await key("n", at: 6)
-        await shortcut(at: 6.1)
-        await input.endTyping().value
-        await recorder.drain()
-        let events = try await library.events(from: .distantPast, to: .distantFuture)
-        let values = try events.map { try #require(JSONSerialization.jsonObject(with: Data($0.value.utf8)) as? [String: Any]) }
-        #expect(values.map { ($0["text"] ?? $0["keys"]) as? String } == ["ab", "⌘C", "l", "⌘C", "u", "⌘C", "f", "⌘C", "⌘C"])
+        let values = try await routed.values()
+        #expect(values.map { $0["text"] as? String } == ["ab", "lm", "n", "uv", "f", "g", "h"])
         #expect(values.map { $0["bundleID"] as? String } == [
-            "com.example.editor", "com.example.editor", "com.example.launcher", "com.example.launcher", nil, nil,
-            "com.example.editor", "com.example.editor", "com.example.editor",
+            "com.example.editor", "com.example.launcher", "com.example.launcher", nil, "com.example.editor", "com.example.editor", "com.example.editor",
         ])
-        #expect(!events.contains { $0.value.contains(try! #require(Bundle.main.bundleIdentifier)) })
-        // Each question names the apps that were excluded when the key was received.
-        #expect(given.withLock { $0 }.allSatisfy { $0.isExcluded("com.example.vault") })
+    }
+
+    /// A key that does something is recorded under the app of the element that has the
+    /// keyboard. Without an answer it is recorded with no app, never under this app and
+    /// not under the app in front, which a panel's key is not.
+    @Test(.timeLimit(.minutes(1))) func aKeyPressBelongsToTheAppThatHasTheKeyboard() async throws {
+        let routed = try await makeRouted()
+        let answers: [Keyboard] = [
+            Self.element(of: "com.example.editor"), Self.element(of: "com.example.launcher"), .answered(.excluded), Self.element(of: "com.example.vault"),
+            Self.element(of: nil), .answered(.value(KeyboardTarget())),
+            .answered(.value(KeyboardTarget(isSecret: true, hasElement: true, bundleID: "com.example.editor"))), .unanswered,
+        ]
+        for (index, answer) in answers.enumerated() {
+            routed.keyboard.withLock { $0 = answer }
+            await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(Double(index)))?.value
+        }
+        let values = try await routed.values()
+        #expect(values.allSatisfy { $0["keys"] as? String == "⌘C" })
+        #expect(values.map { $0["bundleID"] as? String } == ["com.example.editor", "com.example.launcher", nil, "com.example.editor", "com.example.editor", nil])
+        #expect(!values.contains { $0["bundleID"] as? String == Bundle.main.bundleIdentifier })
+    }
+
+    /// The question about the keyboard is put when a key is received, not when its turn
+    /// comes. A press before it whose answer is slow holds the key back; meanwhile the
+    /// panel that was typed in goes away and the app under it has the keyboard. The keys
+    /// are the panel's all the same, and the records keep the order of the events.
+    @Test(.timeLimit(.minutes(1))) func aKeyIsAskedAboutWhenItIsReceived() async throws {
+        let held = TestSuspension()
+        let routed = try await makeRouted(element: {
+            await held.suspendOnce()
+            return .value(nil)
+        })
+        let press = try #require(await routed.input.receive(.mouseDown(button: .left, location: .zero, clickCount: 1, modifiers: []), at: start))
+        try await held.waitForArrival(during: press)
+        routed.keyboard.withLock { $0 = Self.element(of: "com.example.vault") }
+        let secret = await routed.input.receive(key("s"), at: start.addingTimeInterval(1))
+        let hidden = await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(2))
+        routed.keyboard.withLock { $0 = Self.element(of: "com.example.launcher") }
+        // The questions of the keys so far were put, though the press still waits.
+        var questions = routed.asked.makeAsyncIterator()
+        for _ in 0..<2 { await questions.next() }
+        let typed = await routed.input.receive(key("l"), at: start.addingTimeInterval(3))
+        let pressed = await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(4))
+        for _ in 0..<2 { await questions.next() }
+        // The panel is gone; the editor under it has the keyboard when the keys are handled.
+        routed.keyboard.withLock { $0 = Self.element(of: "com.example.editor") }
+        held.release()
+        for task in [press, secret, hidden, typed, pressed] { await task?.value }
+        let values = try await routed.values()
+        #expect(values.map { ($0["text"] ?? $0["keys"] ?? $0["button"]) as? String } == ["left", "l", "⌘C"])
+        #expect(values.map { $0["bundleID"] as? String } == ["com.example.editor", "com.example.launcher", "com.example.launcher"])
+    }
+
+    /// The app in front does not decide whose a key is while an element is known to have
+    /// the keyboard: an allowed panel over an excluded app keeps its keys. Only when no
+    /// element is known, or nothing is answered, is a key the excluded app's in front.
+    @Test(.timeLimit(.minutes(1))) func anAllowedPanelOverAnExcludedAppKeepsItsKeys() async throws {
+        let routed = try await makeRouted(front: "com.example.vault")
+        for (index, answer) in [Self.element(of: "com.example.launcher"), .answered(.value(KeyboardTarget())), .unanswered].enumerated() {
+            routed.keyboard.withLock { $0 = answer }
+            await routed.input.receive(key("l"), at: start.addingTimeInterval(Double(index)))?.value
+            await routed.input.receive(Self.shortcut, at: start.addingTimeInterval(Double(index) + 0.5))?.value
+        }
+        let values = try await routed.values()
+        #expect(values.map { ($0["text"] ?? $0["keys"]) as? String } == ["l", "⌘C"])
+        #expect(values.allSatisfy { $0["bundleID"] as? String == "com.example.launcher" })
     }
 
     @Test(.timeLimit(.minutes(1))) func nothingTypedIsKeptWhileEntryIsSecure() async throws {
@@ -146,67 +240,38 @@ import Testing
         await type("after", into: log.input, from: 2)
         await log.input.endTyping().value
         #expect(try await log.events().compactMap(text(of:)) == ["user", "after"])
-        #expect(asked.withLock { $0 } == 2)
+        // Each key that may be kept is asked about; a key typed while secure input is on is not.
+        #expect(asked.withLock { $0 } == 9)
     }
 
     /// The events that wait behind a question without an answer are limited: those over
-    /// the limit are left out, the typing ends at the gap, and events are taken again
-    /// once fewer wait.
+    /// the limit are left out, and events are taken again once fewer wait. The typing ends
+    /// at the gap, though nothing else ends it, and so does the press: a release after the
+    /// gap is not joined to a press before it.
     @Test(.timeLimit(.minutes(1))) func theEventsThatWaitAreLimited() async throws {
         let held = TestSuspension()
-        let directory = TemporaryFolder.current.appending(path: "InputEventTests-\(UUID().uuidString)")
-        let library = try Library(location: LibraryLocation(directory: directory))
-        let recorder = ActivityRecorder(library: library, sources: [], device: DeviceIdentity(identifier: "TEST-DEVICE", model: "Test1,1"), clock: TestClock()) { false }
-        recorder.start()
-        await recorder.drain()
-        let context = InputContext(
-            frontBundleID: { "com.example.editor" }, isSecureInputOn: { false },
-            keyboard: { _ in
-                await held.suspendOnce()
-                return .answered(.value(KeyboardTarget()))
-            },
-            element: { _, _ in .value(nil) }
-        )
-        let input = InputEventRecorder(log: recorder, context: context, clock: TestClock())
-        // The first key waits for its answer, and the keys behind it wait for the first.
-        let first = try #require(await input.receive(key("a"), at: start))
-        try await held.waitForArrival(during: first)
-        var taken = 1
-        for index in 1..<(InputEventRecorder.maximumWaitingCount + 50) {
-            if await input.receive(key("b"), at: start.addingTimeInterval(Double(index) * 0.001)) != nil { taken += 1 }
-        }
-        #expect(taken == InputEventRecorder.maximumWaitingCount)
-        held.release()
-        await first.value
-        await input.endTyping().value
-        await type("after", into: input, from: 10)
-        await input.endTyping().value
-        await recorder.drain()
-        let texts = try await library.events(from: .distantPast, to: .distantFuture).compactMap(text(of:))
-        #expect(texts == ["a" + String(repeating: "b", count: InputEventRecorder.maximumWaitingCount - 1), "after"])
-    }
-
-    /// When nothing tells whether a password field has the keyboard, no part of the burst
-    /// is kept, up to the end that every burst has: the rest of a secret whose first
-    /// character got no answer is not the start of another burst. The question is asked
-    /// once for the burst, so the keys behind the first do not each wait for an answer.
-    @Test(.timeLimit(.minutes(1))) func aBurstWithoutAnAnswerIsNotKeptToItsEnd() async throws {
-        let asked = Mutex(0)
-        let log = try await makeLog(keyboard: {
-            // Only the first question has no answer.
-            asked.withLock { $0 += 1; return $0 } == 1 ? .unanswered : .answered(.value(KeyboardTarget()))
+        let routed = try await makeRouted(element: {
+            await held.suspendOnce()
+            return .value(nil)
         })
-        await type("sk-abcdefghijklmnop", into: log.input)
-        #expect(asked.withLock { $0 } == 1)
-        // A key that does something ends the burst, as it ends any.
-        await log.input.receive(key("\r", code: kVK_Return), at: start.addingTimeInterval(5))?.value
-        await type("after", into: log.input, from: 6)
-        await log.input.endTyping().value
-        let events = try await log.events()
-        #expect(try events.compactMap(text(of:)) == ["after"])
-        #expect(!events.contains { $0.value.contains("abcdefghijklmnop") })
-        // The key that ended the burst asked whose it is, and so did the burst after it.
-        #expect(asked.withLock { $0 } == 3)
+        // The first press waits for its answer, and what comes behind it waits for the press.
+        let first = try #require(await routed.input.receive(.mouseDown(button: .right, location: .zero, clickCount: 1, modifiers: []), at: start))
+        try await held.waitForArrival(during: first)
+        var taken = [first]
+        // A press of the other button stays held: nothing releases it before the gap.
+        taken.append(try #require(await routed.input.receive(.mouseDown(button: .left, location: .zero, clickCount: 1, modifiers: []), at: start)))
+        for index in 2..<(InputEventRecorder.maximumWaitingCount + 50) {
+            if let task = await routed.input.receive(key("b"), at: start.addingTimeInterval(Double(index) * 0.001)) { taken.append(task) }
+        }
+        #expect(taken.count == InputEventRecorder.maximumWaitingCount)
+        held.release()
+        for task in taken { await task.value }
+        // Nothing ends the typing between the keys before the gap and those after it.
+        await type("after", into: routed.input, from: 10)
+        await routed.input.receive(.mouseUp(button: .left, location: CGPoint(x: 500, y: 500)), at: start.addingTimeInterval(20))?.value
+        let values = try await routed.values()
+        #expect(values.compactMap { $0["text"] as? String } == [String(repeating: "b", count: InputEventRecorder.maximumWaitingCount - 2), "after"])
+        #expect(!values.contains { $0["toX"] != nil })
     }
 
     /// A press and a copy are of the app that was in front in the turn of the main thread
