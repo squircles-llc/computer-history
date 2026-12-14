@@ -18,7 +18,9 @@ enum SystemSettingsRow {
     private static let interval: Duration = .milliseconds(200)
     private static let settling: Duration = .milliseconds(1500)
 
-    /// Opens `link`, then presses the row named `name` of the page it shows.
+    /// Opens `link`, then presses the row named `name` of the page it shows: the name in the
+    /// language System Settings shows itself in (`SystemSettingsNames`), which is not the
+    /// app's when the user gave either app a language of its own.
     static func open(_ link: URL, pressing name: String?, through reader: AccessibilityReader) {
         NSWorkspace.shared.open(link, configuration: NSWorkspace.OpenConfiguration()) { application, _ in
             guard let name, let process = application?.processIdentifier, Permission.isAccessibilityAllowed else { return }
@@ -38,6 +40,8 @@ enum SystemSettingsRow {
             }
             try? await clock.sleep(for: interval)
         }
-        if pressed == nil { logger.notice("The row of System Settings that leads to a list was not found, so the list was not opened.") }
+        // A row not found is a name the system no longer shows: the user is left on the page
+        // with the row, and the log says so.
+        if pressed == nil { logger.fault("The row \(name, privacy: .public) of System Settings was not found, so its list was not opened.") }
     }
 }

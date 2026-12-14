@@ -120,7 +120,7 @@ nonisolated enum Permission: String, CaseIterable, Sendable {
     }
 
     /// The list in System Settings, Privacy & Security, where the permission is given, by
-    /// the name System Settings itself shows; `nil` when it has none.
+    /// the name System Settings itself shows, in its language; `nil` when it has none.
     var settingsName: String? {
         SystemSettingsNames.privacyList(self)
     }

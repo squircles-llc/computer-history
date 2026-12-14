@@ -208,18 +208,43 @@ import UserNotifications
         // A pane whose table has no English takes its name from its Info.plist.
         #expect(SystemSettingsNames.storage != nil)
         #expect(Permission.allCases.allSatisfy { $0.settingsPlace == $0.settingsName })
-        // The rename of macOS 27.3, on a Mac that has it.
-        if ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)),
-           Locale.preferredLanguages.first?.hasPrefix("en") == true {
-            #expect(Permission.accessibility.settingsName == "System & App Protection Override")
-            #expect(Permission.screenRecording.settingsName == "Screen & System Audio Recording")
-            #expect(Permission.microphone.settingsName == "Microphone")
-            #expect(Permission.systemAudio.settingsName == "System Audio Recording Only")
-            #expect(SystemSettingsNames.privacyAndSecurity == "Privacy & Security")
-            #expect(Permission.notifications.settingsName == "Notifications")
-            #expect(SystemSettingsNames.systemSettings == "System Settings")
-            #expect(SystemSettingsNames.storage == "Storage")
+        // The rename of macOS 27.3, on a Mac that has it, in System Settings' English
+        // whatever the Mac's language is.
+        if ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)) {
+            let english = SystemSettingsNames.names(in: "en")
+            let lists: [Permission: String] = [
+                .accessibility: "System & App Protection Override", .screenRecording: "Screen & System Audio Recording",
+                .microphone: "Microphone", .systemAudio: "System Audio Recording Only", .fullDiskAccess: "Full Disk Access",
+                .contacts: "Contacts", .notifications: "Notifications",
+            ]
+            #expect(lists.count == Permission.allCases.count)
+            for (permission, name) in lists { #expect(english.lists[permission] == name) }
+            #expect(english.privacyAndSecurity == "Privacy & Security")
+            #expect(english.systemSettings == "System Settings")
+            #expect(english.storage == "Storage")
         }
+    }
+
+    /// The names are those of the language System Settings shows itself in, which may not
+    /// be the app's: the row the app presses for Full Disk Access is found by them.
+    @Test func theNamesAreInSystemSettingsLanguage() throws {
+        #expect(SystemSettingsNames.language(for: ["de-CH", "en"]) == "de")
+        #expect(SystemSettingsNames.language(for: ["he-IL"]) == "he")
+        // A language System Settings lacks gives way to the user's next.
+        #expect(SystemSettingsNames.language(for: ["ga", "fr-CA", "en"]) == "fr_CA")
+        let english = SystemSettingsNames.names(in: "en"), german = SystemSettingsNames.names(in: "de"), hebrew = SystemSettingsNames.names(in: "he")
+        for permission in Permission.allCases {
+            let source = SystemSettingsNames.source(of: permission)
+            #expect(german.lists[permission] == SystemString.lookUp(source, language: "de"))
+            #expect(hebrew.lists[permission] == SystemString.lookUp(source, language: "he"))
+        }
+        #expect(german.lists[.fullDiskAccess] != english.lists[.fullDiskAccess])
+        #expect(hebrew.privacyAndSecurity != english.privacyAndSecurity)
+        #expect(german.systemSettings != english.systemSettings)
+        // What the app shows and presses is in System Settings' language now.
+        let now = SystemSettingsNames.names(in: SystemSettingsNames.language(for: SystemSettingsNames.settingsLanguages))
+        #expect(Permission.fullDiskAccess.settingsName == now.lists[.fullDiskAccess] ?? nil)
+        #expect(SystemSettingsNames.systemSettings == now.systemSettings)
     }
 
     @Test(.timeLimit(.minutes(1))) func anUnansweredCheckIsNotLoggedAsARefusal() async {

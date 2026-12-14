@@ -1,4 +1,6 @@
 import AppKit
+import OSLog
+import Synchronization
 
 /// Words the app shares with macOS, taken from the system's own bundles in the language the
 /// app runs in, so that a button or a menu item reads as the system's does in every language
@@ -121,8 +123,29 @@ nonisolated enum SystemString: CaseIterable, Sendable {
     }
 
     /// The string in the language the app runs in: the system's, or the app's own where the
-    /// system has none in that language.
-    var text: String { Self.lookUp(source) ?? fallback }
+    /// system has none in that language. A string the system lacks in every language (a key
+    /// renamed or removed in another version of macOS) is a fault in the log, once.
+    var text: String {
+        if let value = Self.lookUp(source) { return value }
+        Self.noteIfMissing(source)
+        return fallback
+    }
+
+    private static let log = Logger(subsystem: "llc.squircles.computer-history", category: "SystemString")
+    private static let noted = Mutex<Set<String>>([])
+
+    /// Logs a fault, once for each source, when the system has the string in no language:
+    /// its bundle, table or key is gone. A language the system lacks is not a fault.
+    static func noteIfMissing(_ source: Source) {
+        guard !isPresent(source), noted.withLock({ $0.insert(source.description).inserted }) else { return }
+        log.fault("The system has no string at \(source.description, privacy: .public)")
+    }
+
+    /// Whether the system has the string in the bundle's development language.
+    static func isPresent(_ source: Source) -> Bool {
+        guard let bundle = source.bundle else { return false }
+        return string(source, in: bundle, localization: bundle.developmentLocalization ?? "en") != nil
+    }
 
     /// The language the app's interface is in: the first of the user's languages that the
     /// app has words for.
@@ -136,11 +159,22 @@ nonisolated enum SystemString: CaseIterable, Sendable {
         guard let bundle = source.bundle,
               let localization = Bundle.preferredLocalizations(from: bundle.localizations, forPreferences: [language]).first,
               isSameLanguage(localization, language) else { return nil }
+        return string(source, in: bundle, localization: localization)
+    }
+
+    /// The string of `bundle`'s localization `localization`, or `nil` when its table has no
+    /// such string. A bundle's `InfoPlist` table may leave out the bundle's development
+    /// language (System Settings' tables have no English), whose words are then the
+    /// Info.plist's own.
+    static func string(_ source: Source, in bundle: Bundle, localization: String) -> String? {
         // A bundle gives back the key, or the value given, when its table has no such string;
         // a value no string has tells that apart from a translation equal to its key.
         let absent = "\u{0}"
         let value = bundle.localizedString(forKey: source.key, value: absent, table: source.table, localizations: [Locale.Language(identifier: localization)])
-        return value == absent || value.isEmpty ? nil : value
+        if value != absent, !value.isEmpty { return value }
+        guard source.table == "InfoPlist", isSameLanguage(localization, bundle.developmentLocalization ?? "en"),
+              let own = bundle.infoDictionary?[source.key] as? String, !own.isEmpty else { return nil }
+        return own
     }
 
     /// Whether a bundle's localization is in the language asked for, in the same script:
