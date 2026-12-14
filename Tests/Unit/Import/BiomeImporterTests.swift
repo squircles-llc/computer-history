@@ -1821,6 +1821,14 @@ import Testing
         #expect(second.device.platform == nil)
         #expect(second.applications.isEmpty)
 
+        // An agent is told of a device without the reports of an excluded app: its moments,
+        // its count and its apps are of the other reports alone.
+        let allowed = try await setup.library.reportedDevices(excluding: ExcludedApps([" COM.Apple.SpringBoard", "com.example.b"], counterparts: { _ in [] }))
+        let shown = try #require(allowed.first { $0.device.syncIdentifier == phone })
+        #expect(shown.applications == ["com.example.a"])
+        #expect(shown.interval.end < at(30) && shown.recordCount < first.recordCount)
+        #expect(try await setup.library.reportedDevices(excluding: ExcludedApps(["com.example"], counterparts: { _ in [] })).contains { $0.device.syncIdentifier == tablet } == false)
+
         try await setup.library.setLabel("Work phone", forDevice: first.device.id)
         #expect(try await setup.library.devices().first { $0.id == first.device.id }?.label == "Work phone")
         try await setup.library.setLabel("", forDevice: first.device.id)

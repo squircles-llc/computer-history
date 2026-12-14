@@ -220,7 +220,7 @@ nonisolated struct AgentTools: Sendable {
             "description": """
             The devices of which the library holds records: this Mac, and the user's other devices whose activity macOS reported \
             (the apps in front, what played, Focus, notifications, messages and calls). Each has its identifier and that identifier's scope, \
-            the identifiers Apple's sync gave it (aliases), what the system says it is, the name the user gave it, and the period and apps of what is held. \
+            the identifiers Apple's sync gave it (aliases), what the system says it is, the name the user gave it, and the period, count and apps of what is held and not of an excluded app. \
             A span or event that macOS reported names its device the same way, with its source.
             """,
             "inputSchema": ["type": "object", "additionalProperties": false],
@@ -630,15 +630,14 @@ nonisolated struct AgentTools: Sendable {
     // MARK: devices
 
     func devices() async throws -> JSONValue {
-        let excluded = exclusions.apps
-        let reported = Dictionary(uniqueKeysWithValues: try await library.reportedDevices().map { ($0.device.id, $0) })
+        let reported = Dictionary(uniqueKeysWithValues: try await library.reportedDevices(excluding: exclusions.apps).map { ($0.device.id, $0) })
         return ["devices": .array(try await library.devices().map { device in
             var item = Self.describe(device).object ?? [:]
             if let reported = reported[device.id] {
                 item["first"] = .string(Self.format(reported.interval.start))
                 item["last"] = .string(Self.format(reported.interval.end))
                 item["reportedRecords"] = .number(Double(reported.recordCount))
-                item["apps"] = .array(reported.applications.filter { !excluded.isExcluded($0) }.map { .string($0) })
+                item["apps"] = .array(reported.applications.map { .string($0) })
             }
             return .object(item)
         })]

@@ -6093,7 +6093,12 @@ actor Library {
 
     /// The devices whose activity the system reported, each with the first and last moment of
     /// what is kept of it and the apps most often in front on it, most often first.
-    func reportedDevices() throws -> [ReportedDevice] {
+    /// - Parameter excluded: Apps whose reports are left out of the moments, the count and
+    ///   the apps. A device all of whose reports are theirs is not given.
+    func reportedDevices(excluding excluded: ExcludedApps = .none) throws -> [ReportedDevice] {
+        let apps = String(decoding: try JSONEncoder().encode(excluded.identifiers.sorted()), as: UTF8.self)
+        // What plays for another app is that app's.
+        let app = { (key: String) in "COALESCE(reportedIdentifier(json_extract(COALESCE(span.value, event.value), '$.\(key)')), '')" }
         let extents = try database.query(
             """
             SELECT segment.deviceID, MIN(first), MAX(last), SUM(records)
@@ -6101,20 +6106,24 @@ actor Library {
                 SELECT segmentID, COUNT(DISTINCT offset) AS records, MIN(COALESCE(span.startDate, event.date)) AS first,
                        MAX(COALESCE(span.endDate, span.startDate, event.date)) AS last
                 FROM importOrigin AS origin LEFT JOIN span ON span.id = origin.spanID LEFT JOIN event ON event.id = origin.eventID
+                WHERE \(app("bundleID")) NOT IN (SELECT value FROM json_each(?1))
+                    AND \(app("parentBundleID")) NOT IN (SELECT value FROM json_each(?1))
                 GROUP BY segmentID
             ) AS report ON report.segmentID = segment.id
             GROUP BY segment.deviceID
-            """
+            """,
+            [apps]
         ) { ($0.integer(0), $0.date(1), $0.date(2), Int($0.integer(3))) }
         let known = try devices()
         return try extents.compactMap { deviceID, first, last, count in
             guard let device = known.first(where: { $0.id == deviceID }) else { return nil }
             let applications = try database.query(
                 """
-                SELECT identifier FROM span WHERE kind = 'appFocus' AND deviceID = ? AND json_extract(value, '$.focusType') = 'App'
+                SELECT identifier FROM span WHERE kind = 'appFocus' AND deviceID = ?1 AND json_extract(value, '$.focusType') = 'App'
+                    AND COALESCE(reportedIdentifier(identifier), '') NOT IN (SELECT value FROM json_each(?2))
                 GROUP BY identifier ORDER BY COUNT(*) DESC, identifier LIMIT 3
                 """,
-                [deviceID]
+                [deviceID, apps]
             ) { $0.text(0) }
             return ReportedDevice(device: device, interval: DateInterval(start: first, end: max(first, last)), recordCount: count, applications: applications)
         }
