@@ -17,8 +17,11 @@ final class PauseView: NSView {
     private let beforeLayer = CALayer()
     private let afterLayer = CALayer()
     private let dimmingLayer = CALayer()
-    /// Holds the layers, under the caption.
+    /// The screen of the pause: the pictures with the caption over them. Its own space is
+    /// always the size of the whole view, so in Cinema Mode, where it is shown smaller,
+    /// everything on it is smaller by the same amount, as a recorded picture is.
     private let pictureView = NSView()
+    private let caption = NSStackView()
     private let theater = Theater()
     private let titleLabel = NSTextField(labelWithString: PauseView.noScreenRecordingTitle)
     static var noScreenRecordingTitle: String {
@@ -65,16 +68,11 @@ final class PauseView: NSView {
         titleLabel.textColor = .labelColor
         durationLabel.font = .preferredFont(forTextStyle: .body)
         durationLabel.textColor = .secondaryLabelColor
-        let caption = NSStackView(views: [titleLabel, durationLabel])
+        caption.setViews([titleLabel, durationLabel], in: .center)
         caption.orientation = .vertical
         caption.alignment = .centerX
         caption.spacing = 4
-        caption.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(caption)
-        NSLayoutConstraint.activate([
-            caption.centerXAnchor.constraint(equalTo: centerXAnchor),
-            caption.centerYAnchor.constraint(equalTo: pictureView.centerYAnchor),
-        ])
+        pictureView.addSubview(caption)
         update()
     }
 
@@ -111,6 +109,7 @@ final class PauseView: NSView {
         durationLabel.stringValue = seconds < 60
             ? elapsed.formatted(.units(allowed: [.seconds], width: .wide))
             : elapsed.formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 2))
+        needsLayout = true
     }
 
     /// Sets a notice about something that cannot be shown, over the blurred pictures of
@@ -120,6 +119,7 @@ final class PauseView: NSView {
         titleLabel.stringValue = title
         durationLabel.stringValue = detail
         durationLabel.isHidden = detail.isEmpty
+        needsLayout = true
         self.before = before
         self.after = after
         deepestDimming = 0.5
@@ -143,6 +143,11 @@ final class PauseView: NSView {
 
     override func layout() {
         pictureView.frame = pictureRect
+        pictureView.bounds = CGRect(origin: .zero, size: bounds.size)
+        let size = caption.fittingSize
+        caption.frame = backingAlignedRect(
+            CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height),
+            options: .alignAllEdgesNearest)
         super.layout()
         theater.light?.layout(screen: pictureView.frame, bounds: bounds)
         // Not `frame`, which for a layer that is scaled means its scaled size: the

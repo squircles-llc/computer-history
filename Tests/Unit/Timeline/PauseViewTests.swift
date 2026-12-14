@@ -26,7 +26,7 @@ import Testing
         let marker = start + 35_040
         let layout = TimelineLayout(windows: [], recorded: [start...start, marker...marker], now: start + 35_640)
         let view = PauseView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), motion: .test)
-        let caption = try #require(view.subviews.compactMap { $0 as? NSStackView }.first)
+        let caption = try #require(view.subviews.first?.subviews.compactMap { $0 as? NSStackView }.first)
         for cinema in [false, true] {
             view.configureTheater(enabled: cinema, controlsInset: 120, animated: false)
             for offset in [35_020.0, 35_040, 35_060] {
@@ -39,23 +39,38 @@ import Testing
         }
     }
 
-    @Test func aTheaterPauseKeepsItsCaptionAboveTheControlsAfterResizing() throws {
+    /// The caption is part of the pause's screen: in Cinema Mode it is smaller by as much
+    /// as the screen is, and it stays in the middle of it.
+    @Test func theCaptionScalesWithThePausesScreen() throws {
         let view = PauseView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), motion: .test)
-        view.configureTheater(enabled: true, controlsInset: 120, animated: false)
         view.show(before: nil, after: nil, duration: 300)
-        let caption = try #require(view.subviews.compactMap { $0 as? NSStackView }.first)
         let screen = try #require(view.subviews.first)
+        let caption = try #require(screen.subviews.compactMap { $0 as? NSStackView }.first)
+        view.layoutSubtreeIfNeeded()
+        let natural = caption.frame.size
+        #expect(natural.width > 100 && natural.height > 20)
+        #expect(caption.convert(caption.bounds, to: view).size == natural)
+        view.configureTheater(enabled: true, controlsInset: 120, animated: false)
         for width in [900, 1280] {
             view.setFrameSize(CGSize(width: width, height: 600))
             view.layoutSubtreeIfNeeded()
+            let scale = screen.frame.width / view.bounds.width
+            #expect(scale < 0.95)
+            #expect(abs(screen.frame.height / view.bounds.height - scale) < 0.001)
             #expect(screen.frame.minY > 120)
-            #expect(abs(screen.frame.midY - caption.frame.midY) < 1)
             #expect(screen.frame.midX == view.bounds.midX)
-            #expect(screen.frame.contains(caption.frame))
+            // Its frame is aligned to pixels, which are a different size in the smaller screen.
+            #expect(abs(caption.frame.width - natural.width) < 1.5 && abs(caption.frame.height - natural.height) < 1.5)
+            let shown = caption.convert(caption.bounds, to: view)
+            #expect(abs(shown.width - caption.frame.width * scale) < 0.01)
+            #expect(abs(shown.height - caption.frame.height * scale) < 0.01)
+            #expect(abs(shown.midX - screen.frame.midX) < 1)
+            #expect(abs(shown.midY - screen.frame.midY) < 1)
         }
         view.configureTheater(enabled: false, controlsInset: 120, animated: false)
         view.layoutSubtreeIfNeeded()
         #expect(screen.frame == view.bounds)
+        #expect(caption.convert(caption.bounds, to: view).size == natural)
     }
 
     @Test func theFloorFollowsTheBlendDriftAndDimmingAcrossAPause() throws {
@@ -65,7 +80,8 @@ import Testing
         view.show(before: before, after: after, duration: 3600)
         view.configureTheater(enabled: true, controlsInset: 120, animated: false)
         view.layoutSubtreeIfNeeded()
-        let pictures = try #require(view.subviews.first?.layer?.sublayers)
+        let screen = try #require(view.subviews.first)
+        let pictures = try #require(screen.layer?.sublayers?.filter { $0.delegate == nil })
         let room = try #require(view.layer?.sublayers?.first)
         let floor = try #require(room.sublayers?.first { $0.transform.m22 == -1 && $0.transform.m24 == 0 })
         let source = try #require(floor.sublayers?.first)
@@ -90,7 +106,9 @@ import Testing
             for (strip, picture) in [(source, pictures[0]), (overlay, pictures[1])] {
                 let edge = picture.frame.minY + strip.contentsRect.minY * picture.frame.height
                 #expect(abs(edge) < 0.001)
-                #expect(abs(strip.contentsRect.width * picture.frame.width - source.bounds.width) < 0.001)
+                // The pictures are laid out in the screen's own space, which is shown smaller.
+                let shown = picture.frame.width * screen.frame.width / screen.bounds.width
+                #expect(abs(strip.contentsRect.width * shown - source.bounds.width) < 0.001)
             }
         }
         view.show(before: nil, after: nil, duration: 600)
