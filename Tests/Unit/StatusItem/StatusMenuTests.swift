@@ -532,6 +532,26 @@ import Testing
         #expect(!StatusItemController.offersStorage(Self.recording(.couldNotSave(.diskFull), isRecordingEnabled: false)))
     }
 
+    /// Sound that cannot be saved is said under Audio, and gives the warning the screen gives.
+    @Test func soundThatCannotBeSavedGivesTheSameWarning() {
+        var recording = Self.recording(.capturing, macSound: true, microphone: true)
+        #expect(recording.failures.isEmpty)
+        for (reason, text) in [(StorageFailure.diskFull, "Not Enough Storage"), (nil, "Can’t Save Recordings")] as [(StorageFailure?, String)] {
+            recording.sound.storage = .notStoring(reason)
+            let status = StatusItemController.audioStatus(.on, recording: recording)
+            #expect(status.text == text && !status.isRecording)
+            #expect(!recording.recordsSound && recording.failures == [.couldNotSave(reason)])
+            #expect(StatusItemController.offersStorage(recording) == (reason == .diskFull))
+        }
+        // The same reason is said once.
+        recording.screen = .couldNotSave(nil)
+        #expect(recording.failures == [.couldNotSave(nil)])
+        // While Audio is off, nothing of it fails.
+        recording.sound.isOn = false
+        recording.screen = .capturing
+        #expect(recording.failures.isEmpty)
+    }
+
     /// Audio's subtitle names only the sources of sound recorded now, and a microphone the Mac
     /// does not have; its circle is filled while either source is recorded.
     @Test func audiosSubtitleNamesWhatIsRecorded() {

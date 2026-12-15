@@ -36,6 +36,9 @@ nonisolated enum SoundStateSource {
         guard status.isOn else {
             return [StateReading(kind: SpanRecord.unavailableKind, identifier: Self.soundIdentifier, value: Unavailable(reason: "turnedOff"))]
         }
+        guard status.storage == .storing else {
+            return [StateReading(kind: SpanRecord.unavailableKind, identifier: Self.soundIdentifier, value: Unavailable(reason: "captureFailed"))]
+        }
         var readings = status.microphones.map {
             StateReading(kind: Self.recordedMicrophoneKind, identifier: $0.uid, value: DeviceValue(name: $0.name, transport: $0.transport))
         }

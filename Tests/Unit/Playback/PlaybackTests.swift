@@ -396,7 +396,7 @@ import Testing
         let writer = try await SoundFileWriter(url: url)
         let tone = Self.tone(sampleCount: Self.rate)
         for _ in 0..<40 { try await writer.append(tone) }
-        _ = await writer.finish()
+        _ = try await writer.finish()
 
         let count = 3 * ProcessInfo.processInfo.activeProcessorCount
         let lengths = try await withThrowingTaskGroup(of: Int.self) { group in
@@ -415,7 +415,7 @@ import Testing
         let writer = try await SoundFileWriter(url: url)
         let tone = Self.tone(sampleCount: Self.rate)
         for _ in 0..<120 { try await writer.append(tone) }
-        _ = await writer.finish()
+        _ = try await writer.finish()
         let reading = Task { try await SoundFileReader.samples(in: url) }
         reading.cancel()
         await #expect(throws: CancellationError.self) { try await reading.value }

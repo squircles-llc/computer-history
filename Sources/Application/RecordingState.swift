@@ -21,10 +21,16 @@ nonisolated struct RecordingState: Equatable, Sendable {
     /// Whether images of the screen are taken now.
     var recordsScreen: Bool { screen == .capturing }
     /// Whether the sound the Mac plays is recorded now.
-    var recordsMacSound: Bool { sound.isOn && sound.isTappingMacSound && sound.systemSoundPermission == .allowed }
+    var recordsMacSound: Bool { sound.isOn && sound.isTappingMacSound && sound.systemSoundPermission == .allowed && sound.storage == .storing }
     /// Whether a microphone is recorded now.
-    var recordsMicrophone: Bool { sound.isOn && !sound.microphones.isEmpty }
+    var recordsMicrophone: Bool { sound.isOn && !sound.microphones.isEmpty && sound.storage == .storing }
     var recordsSound: Bool { recordsMacSound || recordsMicrophone }
+    /// What fails while it is wanted and allowed: the screen's recording, and the saving of sound.
+    var failures: [CaptureController.State] {
+        var failures = screen.isFailed ? [screen] : []
+        if sound.isOn, case .notStoring(let reason) = sound.storage, screen != .couldNotSave(reason) { failures.append(.couldNotSave(reason)) }
+        return failures
+    }
     /// Whether anything at all is recorded now.
     var recordsAnything: Bool { recordsScreen || recordsSound || isLogging }
 }

@@ -68,6 +68,16 @@ nonisolated enum SoundFileReader {
         return AudioFileGetProperty(file, kAudioFilePropertyAudioTrackCount, &size, &count) == noErr && count >= 3
     }
 
+    /// The size of a sound file; 0 when there is none.
+    static func byteCount(of url: URL) throws -> Int64 {
+        do {
+            guard let count = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64 else { throw ReadError.failed(nil) }
+            return count
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return 0
+        }
+    }
+
     /// An unreadable file may still hold audio. Only a known zero duration is empty.
     static func duration(of url: URL) async throws -> TimeInterval {
         let duration = try await AVURLAsset(url: url).load(.duration)

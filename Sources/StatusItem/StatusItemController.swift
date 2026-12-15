@@ -100,7 +100,15 @@ final class StatusItemController: NSObject {
         let missing = [(Permission.systemAudio, recording.sound.systemSoundPermission), (.microphone, recording.sound.microphonePermission)]
             .filter { !$0.1.isGranted }.map(\.0)
         guard missing.count < 2 else { return SourceStatus(isRecording: false, text: needsPermissionSubtitle, missing: missing) }
+        if recording.sound.isOn, case .notStoring(let reason) = recording.sound.storage { return SourceStatus(isRecording: false, text: notSavedSubtitle(reason)) }
         return SourceStatus(isRecording: recording.recordsSound, text: audioText(audio, recording: recording), partlyMissing: missing.first)
+    }
+
+    /// What the row of a source says while what it records cannot be saved.
+    private static func notSavedSubtitle(_ reason: StorageFailure?) -> String {
+        reason == .diskFull
+            ? String(localized: "Not Enough Storage", comment: "Under Screen or Audio in the app's menu: what is recorded cannot be saved because the disk is full.")
+            : String(localized: "Can’t Save Recordings", comment: "Under Screen or Audio in the app's menu: what is recorded cannot be saved.")
     }
 
     private static func audioText(_ audio: AudioRecording, recording: RecordingState) -> String {
@@ -155,8 +163,7 @@ final class StatusItemController: NSObject {
             case .checkingPermission: not(checkingSubtitle)
             case .needsPermission: needs(.screenRecording)
             case .couldNotStart: not(String(localized: "Can’t Record the Screen", comment: "Under Screen in the app's menu: recording the screen could not start, and is tried again."))
-            case .couldNotSave(.diskFull): not(String(localized: "Not Enough Storage", comment: "Under Screen in the app's menu: the pictures of the screen cannot be saved because the disk is full."))
-            case .couldNotSave: not(String(localized: "Can’t Save Recordings", comment: "Under Screen in the app's menu: the pictures of the screen cannot be saved."))
+            case .couldNotSave(let reason): not(notSavedSubtitle(reason))
             }
         case .windowText:
             guard isAllowed(.accessibility) else { return needs(.accessibility) }
@@ -255,7 +262,7 @@ final class StatusItemController: NSObject {
     /// What the icon shows: what is recorded as it is, not as it was asked for.
     var icon: StatusIcon {
         let recording = services.recording
-        return StatusIcon(recording, needsAttention: recording.screen == .needsPermission || recording.screen.isFailed || !missingPermissions.isEmpty)
+        return StatusIcon(recording, needsAttention: recording.screen == .needsPermission || !recording.failures.isEmpty || !missingPermissions.isEmpty)
     }
 
     private func updateIcon() {
@@ -264,7 +271,7 @@ final class StatusItemController: NSObject {
         statusItem?.button?.setAccessibilityLabel(icon.accessibilityDescription)
         // What needs the user, said in words.
         var problems = missingPermissions.map(\.consequence)
-        if let failure = Self.failureSentence(services.capture.state) { problems.insert(failure, at: 0) }
+        problems.insert(contentsOf: services.recording.failures.compactMap(Self.failureSentence), at: 0)
         statusItem?.button?.toolTip = problems.isEmpty ? nil : LocalizedText.sentences(problems)
     }
 
@@ -352,7 +359,7 @@ final class StatusItemController: NSObject {
         let isDiskFull = Self.offersStorage(services.recording)
         if isDiskFull {
             let item = add(String(localized: "Open \(SystemSettingsNames.storage ?? SystemSettingsNames.systemSettings)…", comment: "A command that opens a place in System Settings: where a permission is given, or Storage while the disk is full; in the app’s menu, an alert, the timeline or Settings. The placeholder is the name of that place in System Settings."), #selector(openStorage))
-            item.subtitle = Self.failureSentence(services.capture.state)
+            item.subtitle = Self.failureSentence(.couldNotSave(.diskFull))
         }
         if isDiskFull { items.append(.separator()) }
         add(String(localized: "Search \(LocalizedText.appName)…", comment: "An item of the app's menu that opens the timeline and its search. The placeholder is the app's name as translated for the Finder; where your language gives the name another form here, write that form instead of the placeholder."), #selector(openTimeline), shortcut: GlobalShortcut.timeline.shortcut)
@@ -379,10 +386,10 @@ final class StatusItemController: NSObject {
 
     /// Whether the menu offers Storage: what is recorded cannot be saved for want of space.
     static func offersStorage(_ recording: RecordingState) -> Bool {
-        recording.isRecordingEnabled && recording.screen == .couldNotSave(.diskFull)
+        recording.isRecordingEnabled && recording.failures.contains(.couldNotSave(.diskFull))
     }
 
-    /// What a failure of the screen's recording means, in a sentence: the icon's help tag,
+    /// What a failure of recording means, in a sentence: the icon's help tag,
     /// and the note under the item that opens Storage.
     static func failureSentence(_ state: CaptureController.State) -> String? {
         switch state {

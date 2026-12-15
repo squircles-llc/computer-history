@@ -187,12 +187,12 @@ struct RecordedMomentsTests {
         let kept = try await library.beginSound(.microphone, at: date(100))
         #expect(try await library.firstRecordedDate(onOrAfter: date(30)) == date(30))
         let revision = await library.timelineRevision
-        try await library.deleteEmptySound(empty)
+        try await library.endEmptySound(empty)
         #expect(await library.earliestRecordingChange(since: revision) != nil)
         #expect(try await library.firstRecordedDate(onOrAfter: date(30)) == date(100))
         #expect(try await library.recordedMoments(in: [date(50)...date(60)]).recorded.isEmpty)
         try await library.endSound(id: kept.id, at: date(120), byteCount: 10)
-        try await library.deleteEmptySound(kept)
+        try await library.endEmptySound(kept)
         #expect(try await library.recordedMoments(in: [date(0)...date(200)]).recorded == [date(100)...date(120)])
         #expect(try await library.firstRecordedDate(onOrAfter: date(125)) == nil)
     }

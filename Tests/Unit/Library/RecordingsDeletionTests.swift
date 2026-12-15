@@ -206,6 +206,8 @@ import Testing
         try await reopened.close()
     }
 
+    /// A sound that cannot be read is kept and ends, so that nothing takes it for one that is
+    /// still being recorded.
     @Test func anUnreadableSoundSurvivesRecoveryButAnEmptyOneDoesNot() async throws {
         let (library, _, _) = try await make()
         let unreadable = try await library.beginSound(.system, at: start)
@@ -214,8 +216,32 @@ import Testing
         try Data([1, 2, 3]).write(to: url)
         try Data().write(to: library.location.soundURL(relativePath: empty.relativePath))
         await SoundRecorder.endInterruptedSounds(in: library)
-        #expect(try await library.unendedSounds().map(\.id) == [unreadable.id])
+        #expect(try await library.unendedSounds().isEmpty)
+        let sounds = try await library.sounds(from: .distantPast, to: .distantFuture)
+        #expect(!sounds.contains { $0.id == empty.id })
+        let end = try #require(sounds.first { $0.id == unreadable.id }?.endDate)
+        #expect(end > start && end < start + 1)
         #expect(try Data(contentsOf: url) == Data([1, 2, 3]))
+        try await library.close()
+    }
+
+    /// What was said in a sound was transcribed while it was recorded. It stays when the file is
+    /// lost, or holds nothing, at the next launch.
+    @Test(arguments: [false, true]) func aTranscriptSurvivesTheLossOfItsSoundFile(isEmpty: Bool) async throws {
+        let (library, _, _) = try await make()
+        let device = try await library.deviceID(identifier: "TEST", model: "Test1,1")
+        let sound = try await library.beginSound(.microphone, at: start)
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let said = HeardSpeech(startDate: start + 10, endDate: start + 12, text: "harbor plans")
+        try await library.setSpeech(
+            [said], in: 0..<(30 * SoundTrack.sampleRate), of: sound, deviceID: device, provenance: testSpeechProvenance, source: "test"
+        )
+        if isEmpty { try Data().write(to: library.location.soundURL(relativePath: sound.relativePath)) }
+        await SoundRecorder.endInterruptedSounds(in: library)
+        #expect(try await library.unendedSounds().isEmpty)
+        let kept = try #require(try await library.sounds(from: start + 11, to: start + 12).first { $0.id == sound.id })
+        #expect(kept.endDate == start + 12)
+        #expect(try await library.spans(from: start, to: start + 30, kinds: [SpanRecord.speechKind]).count == 1)
         try await library.close()
     }
 
@@ -284,7 +310,7 @@ import Testing
         try await reopened.purge(before: .distantPast).requireComplete()
         #expect(!FileManager.default.fileExists(atPath: folder.path))
         let size = try await movie.finish()
-        let audioSize = await audio.finish()
+        let audioSize = try await audio.finish()
         #expect(size > 0 && audioSize > 0)
         try await reopened.sealChunk(id: 2, frameCount: 1, byteCount: size)
         try await reopened.endSound(id: sound.id, at: start.addingTimeInterval(2), byteCount: audioSize)

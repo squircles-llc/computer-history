@@ -234,6 +234,42 @@ struct AppRecordingsDeletionTests {
         try await library.close()
     }
 
+    /// A microphone's sound whose file is gone has nothing to cut. What was said while the app
+    /// used the microphone goes, and what was said before and after stays.
+    @Test(.timeLimit(.minutes(1))) func whatWasSaidOutsideTheAppsUseStaysWithoutASoundFile() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location)
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        let sound = try await library.beginSound(.microphone, at: start)
+        try await library.endSound(id: sound.id, at: start + 100, byteCount: 1)
+        try await library.storeTestSpeech(
+            [(10, "before"), (50, "during"), (80, "after")].map {
+                HeardSpeech(startDate: start + $0.0, endDate: start + $0.0 + 2, text: $0.1)
+            }, forSound: sound.id, deviceID: device
+        )
+        try await library.insert(SpanRecord(
+            kind: AudioStateSource.inputUseKind, deviceID: device, startDate: start + 40, endDate: start + 60, resolution: 0,
+            identifier: "1", value: #"{"bundleID":"first"}"#, source: "test"
+        ))
+        let deletion = await library.deleteRecordings(ofApps: ["first"])
+        #expect(deletion.isComplete)
+        #expect(try await found("during", in: library).isEmpty)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        let said = try database.query(
+            """
+            SELECT sound.startDate, sound.endDate FROM span JOIN sound ON sound.id = json_extract(span.value, '$.sound')
+            WHERE span.kind = 'speech' ORDER BY span.startDate
+            """
+        ) { [$0.date(0), $0.date(1)] }
+        #expect(said == [[start, start + 40], [start + 60, start + 100]])
+        #expect(try database.query("SELECT COUNT(*) FROM sound") { $0.integer(0) } == [2])
+        try await library.close()
+        // Both stay when the library is opened again and its files are compared with its rows.
+        let reopened = try Library(location: location)
+        #expect(try await reopened.sounds(from: start, to: start + 100).count == 2)
+        try await reopened.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func aMomentBelongsOnlyToTheWindowAndSoundBeginningThere() async throws {
         let library = try Library(location: makeLocation())
         try await window(1, app: "Before", display: 1, minutes: 0, in: library)

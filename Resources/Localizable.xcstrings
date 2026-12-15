@@ -35117,7 +35117,7 @@
       }
     },
     "Can’t Save Recordings" : {
-      "comment" : "Under Screen in the app's menu: the pictures of the screen cannot be saved.",
+      "comment" : "Under Screen or Audio in the app's menu: what is recorded cannot be saved.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -87183,7 +87183,7 @@
       }
     },
     "Not Enough Storage" : {
-      "comment" : "Under Screen in the app's menu: the pictures of the screen cannot be saved because the disk is full.",
+      "comment" : "Under Screen or Audio in the app's menu: what is recorded cannot be saved because the disk is full.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

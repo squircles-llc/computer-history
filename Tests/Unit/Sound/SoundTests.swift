@@ -145,7 +145,7 @@ import Testing
             let slice = Array(tone[(second * rate)..<((second + 1) * rate)])
             try await writer.append(second == 0 ? [Float](repeating: 0, count: rate) : slice)
         }
-        let byteCount = await writer.finish()
+        let byteCount = try await writer.finish()
         #expect(byteCount > 0)
         // 24 kbit/s for 3 s, with room for the container.
         #expect(byteCount < 15_000)
@@ -766,6 +766,66 @@ import Testing
         #expect(delivery.take(3, at: time(1280), frames: 512, rate: 44_100)?.skip == 0)
     }
 
+    /// What a recorder says of the saving of sound.
+    private final class StorageNotes: Sendable {
+        let states = Mutex<[CapturePipeline.Storage]>([])
+        var last: CapturePipeline.Storage? { states.withLock { $0.last } }
+
+        func recorder(_ library: Library, clock: TestClock) -> SoundRecorder {
+            SoundRecorder(library: library, clock: clock, hostTime: { 0 }, onStorageChange: { state in self.states.withLock { $0.append(state) } }) { _ in }
+        }
+    }
+
+    /// Until its end is stored, a sound counts as still being recorded.
+    @Test(.timeLimit(.minutes(1))) func anEndThatCouldNotBeStoredIsTriedAgain() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
+        let database = try SQLiteDatabase.beside(library)
+        try database.execute("CREATE TRIGGER refused BEFORE UPDATE OF endDate ON sound BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        let clock = TestClock()
+        let notes = StorageNotes()
+        let recorder = notes.recorder(library, clock: clock)
+        recorder.start()
+        _ = try await Self.feed(recorder, seconds: 2, from: 0) { source, time in source == Self.player ? Self.syllables(at: time) : 0 }
+        await recorder.stop()
+        #expect(try await library.unendedSounds().count == 1)
+        #expect(notes.last == .notStoring(nil))
+        // Each waits for the recorder to wait for its next attempt.
+        for _ in 0..<2 { await clock.advance(by: SoundRecorder.endingRetryInterval + .seconds(1)) }
+        try database.execute("DROP TRIGGER refused")
+        while notes.last != .storing {
+            clock.advance(to: clock.now.advanced(by: SoundRecorder.endingRetryInterval + .seconds(1)))
+            await Task.yield()
+        }
+        #expect(try await library.unendedSounds().isEmpty)
+        let sounds = try await library.sounds(from: .distantPast, to: .distantFuture)
+        let lengths = sounds.map { $0.endDate?.timeIntervalSince($0.startDate) ?? 0 }
+        #expect(lengths.count == 1 && lengths.allSatisfy { abs($0 - 2) < 0.01 }, "\(lengths)")
+        try await library.close()
+    }
+
+    /// A sound file that cannot be made leaves no sound, and is said until sound is saved again.
+    @Test(.timeLimit(.minutes(1))) func soundThatCannotBeWrittenIsSaidUntilSoundIsSaved() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)))
+        let folder = library.location.soundsDirectory
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        let notes = StorageNotes()
+        let recorder = notes.recorder(library, clock: TestClock())
+        recorder.start()
+        let end = try await Self.feed(recorder, seconds: 2, from: 0) { source, time in source == Self.player ? Self.syllables(at: time) : 0 }
+        await recorder.settle()
+        #expect(notes.last == .notStoring(.notPermitted))
+        #expect(try await library.sounds(from: .distantPast, to: .distantFuture).isEmpty)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        _ = try await Self.feed(recorder, seconds: 2, from: end) { source, time in source == Self.player ? Self.syllables(at: time) : 0 }
+        await recorder.settle()
+        #expect(notes.last == .storing)
+        #expect(try await library.sounds(from: .distantPast, to: .distantFuture).count == 1)
+        await recorder.stop()
+        try await library.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func sleepOpensANewRecordingAtTheTimeOfWake() async throws {
         let directory = TemporaryFolder.current.appending(path: "SoundTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
@@ -810,7 +870,7 @@ import Testing
         let writer = try await SoundFileWriter(url: url)
         let tone = (0..<(rate * 6)).map { Float(sin(Double($0) * 2 * .pi * 330 / Double(rate)) * 0.4 + sin(Double($0) * 0.0007) * 0.1) }
         try await writer.append(tone)
-        _ = await writer.finish()
+        _ = try await writer.finish()
         let original = try await SoundFileReader.samples(in: url)
 
         // A part from the start, one between two cuts, and one to the end.

@@ -29,6 +29,9 @@ final class AudioCaptureController {
     nonisolated static let microphoneCheckTolerance: Duration = .milliseconds(500)
 
     private(set) var status = SoundCaptureStatus()
+    /// Whether the recorder saves what it hears.
+    private var storage = CapturePipeline.Storage.storing
+    private var storageTask: Task<Void, Never>?
     private let preferences: Preferences
     private let permissions: PermissionMonitor
     private let sources: SoundSources
@@ -107,7 +110,17 @@ final class AudioCaptureController {
         tap = sources.makeSystemSoundInput()
         self.clock = clock
         lastClearLook = (sources.hostTime(), Date())
-        recorder = SoundRecorder(library: library, clock: clock, hostTime: sources.hostTime, settled: settled, onSoundWritten: onSoundWritten)
+        let (storageChanges, storageChange) = AsyncStream.makeStream(of: CapturePipeline.Storage.self, bufferingPolicy: .bufferingNewest(1))
+        recorder = SoundRecorder(
+            library: library, clock: clock, hostTime: sources.hostTime, settled: settled, onStorageChange: { storageChange.yield($0) },
+            onSoundWritten: onSoundWritten
+        )
+        storageTask = Task { [weak self] in
+            for await storage in storageChanges {
+                self?.storage = storage
+                self?.publishStatus()
+            }
+        }
         onStatusChange(status)
         let center = NotificationCenter.default
         // A permission given or taken away changes what can be recorded.
@@ -118,6 +131,7 @@ final class AudioCaptureController {
 
     isolated deinit {
         observers.forEach(NotificationCenter.default.removeObserver)
+        storageTask?.cancel()
     }
 
     var isSuspended = false {
@@ -388,7 +402,8 @@ final class AudioCaptureController {
         let current = SoundCaptureStatus(
             isOn: isRunning, isTappingMacSound: isTapping, hasMicrophone: hasMicrophone, microphones: microphones.values.map(\.device).sorted { $0.uid < $1.uid },
             microphonesLeftOutSince: microphonesLeftOutSince,
-            microphonePermission: permissions.state(of: .microphone), systemSoundPermission: permissions.state(of: .systemAudio)
+            microphonePermission: permissions.state(of: .microphone), systemSoundPermission: permissions.state(of: .systemAudio),
+            storage: storage
         )
         guard current != status else { return }
         status = current

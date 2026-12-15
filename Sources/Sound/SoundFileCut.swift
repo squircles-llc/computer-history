@@ -19,11 +19,14 @@ nonisolated enum SoundFileCut {
 
     enum Failure: Error, LocalizedError {
         case missingTrack
+        /// The file is gone, or its track holds no sound.
+        case noSound
         case writing((any Error)?)
 
         var errorDescription: String? {
             switch self {
             case .missingTrack: "The sound file does not hold the track."
+            case .noSound: "The sound file holds no sound."
             case .writing(let error): "A part of the sound file could not be written: \(error?.localizedDescription ?? "unknown error")"
             }
         }
@@ -55,6 +58,7 @@ nonisolated enum SoundFileCut {
     static func write(
         trackIndex: Int, of source: URL, ranges: [Range<Int>], to destinations: [URL]
     ) async throws -> [Part?] {
+        guard try SoundFileReader.byteCount(of: source) > 0 else { throw Failure.noSound }
         let asset = AVURLAsset(url: source)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         guard tracks.indices.contains(trackIndex) else { throw Failure.missingTrack }
@@ -63,6 +67,7 @@ nonisolated enum SoundFileCut {
         let duration = try await track.load(.timeRange).duration
         guard duration.isNumeric else { throw Failure.missingTrack }
         let length = Int(duration.convertScale(Int32(SoundTrack.sampleRate), method: .roundHalfAwayFromZero).value)
+        guard length > 0 else { throw Failure.noSound }
         nonisolated(unsafe) let reader = try AVAssetReader(asset: asset)
         let provider = reader.outputProvider(for: AVAssetReaderTrackOutput(track: track, outputSettings: nil))
         // Each part's writer, made at its first packet.

@@ -27,7 +27,7 @@ extension Library {
         for first in stride(from: 0, to: samples.count, by: SoundTrack.sampleRate) {
             try await writer.append(Array(samples[first..<min(first + SoundTrack.sampleRate, samples.count)]))
         }
-        let byteCount = await writer.finish()
+        let byteCount = try await writer.finish()
         let end = start.addingTimeInterval(Double(samples.count) / Double(SoundTrack.sampleRate))
         try endSound(id: sound.id, at: end, byteCount: byteCount)
         return SoundRecord(id: sound.id, track: track, relativePath: sound.relativePath, startDate: start, endDate: end)

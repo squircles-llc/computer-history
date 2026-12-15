@@ -59,8 +59,9 @@ nonisolated final class SoundFileWriter {
         sampleCount += samples.count
     }
 
-    /// Finishes the file and returns its size in bytes.
-    func finish() async -> Int64 {
+    /// Finishes the file and returns its size in bytes. When this throws, the file holds what
+    /// reached the disk before the failure.
+    func finish() async throws -> Int64 {
         if writer.status == .writing {
             // Ending the session waits until the encoders have given every packet (`AssetThread`).
             await AssetThread.writing.run {
@@ -69,6 +70,8 @@ nonisolated final class SoundFileWriter {
                 await writer.finishWriting()
             }
         }
-        return (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+        guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+        guard let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64 else { throw CocoaError(.fileReadUnknown) }
+        return size
     }
 }

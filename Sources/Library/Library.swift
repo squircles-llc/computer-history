@@ -5625,11 +5625,14 @@ actor Library {
         return sound
     }
 
-    /// Notes that a sound file is complete on disk.
+    /// Notes that a sound file is complete on disk. The sound ends no earlier than what was
+    /// said in it: the speech is kept also when the file holds less than was transcribed.
     func endSound(id: Int64, at endDate: Date, byteCount: Int64) throws {
-        try change {
-            try database.run("UPDATE sound SET endDate = MAX(?, startDate) WHERE id = ?", endDate, id)
+        let endDate = try change {
+            let end = max(endDate, try lastSpeech(inSound: id) ?? endDate)
+            try database.run("UPDATE sound SET endDate = MAX(?, startDate) WHERE id = ?", end, id)
             try database.run("UPDATE soundFile SET byteCount = ? WHERE id = (SELECT fileID FROM sound WHERE id = ?)", byteCount, id)
+            return end
         }
         if var reach = soundReach, let start = reach.open.removeValue(forKey: id) {
             reach.length = max(reach.length, endDate.timeIntervalSince(start))
@@ -5638,14 +5641,34 @@ actor Library {
         recordingChanged(from: endDate)
     }
 
-    /// Recovery can outlive a deletion. Only a still unfinished sound at the same
-    /// path can be the one whose file was empty.
-    func deleteEmptySound(_ sound: SoundRecord) throws {
+    /// The end of the last sentence transcribed from a sound.
+    private func lastSpeech(inSound id: Int64) throws -> Date? {
+        try database.query("SELECT MAX(endDate) FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ?", [id]) {
+            $0.isNull(0) ? nil : $0.date(0)
+        }.first ?? nil
+    }
+
+    /// Whether the sound still waits for its end. The end can come after a deletion, when
+    /// another sound can have the identifier: its file has another path.
+    private func isUnended(_ sound: SoundRecord) throws -> Bool {
+        try !database.query(
+            "SELECT 1 FROM \(Self.soundJoin) WHERE sound.id = ? AND soundFile.relativePath = ? AND sound.endDate IS NULL",
+            [sound.id, sound.relativePath], map: { _ in true }
+        ).isEmpty
+    }
+
+    /// Notes that the file of a sound is complete on disk, when the sound still waits for it.
+    func endSound(_ sound: SoundRecord, at endDate: Date, byteCount: Int64) throws {
+        guard try isUnended(sound) else { return }
+        try endSound(id: sound.id, at: endDate, byteCount: byteCount)
+    }
+
+    /// Ends a sound whose file is gone or holds no sound: it is deleted, unless something said
+    /// in it was transcribed. Then that is kept, and the sound ends with it.
+    func endEmptySound(_ sound: SoundRecord) throws {
         try change {
-            guard try database.query(
-                "SELECT 1 FROM \(Self.soundJoin) WHERE sound.id = ? AND soundFile.relativePath = ? AND sound.endDate IS NULL",
-                [sound.id, sound.relativePath], map: { _ in true }
-            ).first == true else { return }
+            guard try isUnended(sound) else { return }
+            if try lastSpeech(inSound: sound.id) != nil { return try endSound(id: sound.id, at: sound.startDate, byteCount: 0) }
             try deleteSounds(ids: [sound.id])
             try deleteOrphanedRows()
         }
@@ -7833,7 +7856,8 @@ actor Library {
     }
 
     /// Writes the parts of a sound of the microphones that lie outside the stretches when one
-    /// of the apps used a microphone to new files, and puts them in its place.
+    /// of the apps used a microphone to new files, and puts them in its place. Of a sound whose
+    /// file is gone or holds no sound, what was said in those parts is kept.
     private func cutMicrophone(_ sound: SoundRecord, apps: String) async throws {
         guard let endDate = sound.endDate else { return }
         let rate = Double(SoundTrack.sampleRate)
@@ -7881,9 +7905,14 @@ actor Library {
         defer { filesBeingWritten.subtract(paths) }
         let source = location.soundURL(relativePath: sound.relativePath)
         // The actor is free while the files are written: recording and transcription go on.
-        let written = try await SoundFileCut.write(
-            trackIndex: sound.trackIndex, of: source, ranges: kept, to: parts.map { location.soundURL(relativePath: $0.relativePath) }
-        )
+        let written: [SoundFileCut.Part?]
+        do {
+            written = try await SoundFileCut.write(
+                trackIndex: sound.trackIndex, of: source, ranges: kept, to: parts.map { location.soundURL(relativePath: $0.relativePath) }
+            )
+        } catch SoundFileCut.Failure.noSound {
+            return try keepSpeech(of: sound, in: zip(parts.map(\.relativePath), kept).map { ($0, $1.clamped(to: 0..<length)) })
+        }
         var copies: [Int64: SoundFileCut.Part] = [:]
         for (other, file) in rewrites {
             copies[other.id] = try await SoundFileCut.write(
@@ -7916,6 +7945,36 @@ actor Library {
                 guard let copy = copies[other.id] else { throw SoundChangedError() }
                 let fileID = try store(file, size: copy.byteCount)
                 try database.run("UPDATE sound SET fileID = ?, trackIndex = 0 WHERE id = ?", fileID, other.id)
+            }
+            try deleteSounds(ids: [sound.id])
+        }
+    }
+
+    /// Puts in place of a sound without a file that can be read a sound for each of `parts` in
+    /// which something was said, with that speech, and deletes the rest. The path of each part's
+    /// file is of none: there is nothing to write to it.
+    private func keepSpeech(of sound: SoundRecord, in parts: [(relativePath: String, range: Range<Int>)]) throws {
+        let rate = Double(SoundTrack.sampleRate)
+        try change {
+            guard !isClosed else { throw LibraryClosedError() }
+            let current = try database.query("SELECT \(Self.soundColumns) FROM \(Self.soundJoin) WHERE sound.id = ?", [sound.id], map: Self.soundRecord)
+            guard current == [sound] else { throw SoundChangedError() }
+            for (relativePath, range) in parts {
+                let start = sound.startDate.addingTimeInterval(Double(range.lowerBound) / rate)
+                let end = sound.startDate.addingTimeInterval(Double(range.upperBound) / rate)
+                let said = try database.query(
+                    "SELECT id FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') = ? AND startDate >= ? AND endDate <= ?",
+                    [sound.id, start, end]
+                ) { $0.integer(0) }
+                guard !said.isEmpty else { continue }
+                try database.run("INSERT INTO soundFile (relativePath, byteCount) VALUES (?, 0)", relativePath)
+                try database.run(
+                    "INSERT INTO sound (fileID, trackIndex, track, startDate, endDate, textState) VALUES (last_insert_rowid(), 0, ?, ?, ?, ?)",
+                    SoundTrack.microphone.kind, start, end, TextState.unreadable.rawValue
+                )
+                try database.run(
+                    "UPDATE span SET value = json_set(value, '$.sound', last_insert_rowid()) WHERE id IN (SELECT value FROM json_each(?))", Self.jsonArray(said)
+                )
             }
             try deleteSounds(ids: [sound.id])
         }

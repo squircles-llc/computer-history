@@ -15,4 +15,6 @@ nonisolated struct SoundCaptureStatus: Sendable, Equatable {
     var microphonesLeftOutSince: Date?
     var microphonePermission = PermissionState.notDecided
     var systemSoundPermission = PermissionState.notDecided
+    /// Whether what is heard is saved, and why not.
+    var storage = CapturePipeline.Storage.storing
 }
