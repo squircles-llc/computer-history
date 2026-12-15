@@ -8,7 +8,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     private let dimmingLayer = CAShapeLayer()
     private let outlineLayer = CAShapeLayer()
     /// The text layers, one for each part of the picture whose text is read alone
-    /// (`textParts`), each as large as the view and centred on its part (`overlayFrame(ofPart:)`).
+    /// (`textParts`), each at least as large as the view and centred on its part (`overlayFrame(ofPart:atLeast:)`).
     private var textOverlays: [ImageAnalysisOverlayView] = []
     /// The parts of the picture shown whose text is read and selected alone, as unit
     /// rectangles with a top-left origin: the zones of `RecognitionTiles`. The system's
@@ -386,25 +386,28 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
         dimmingLayer.frame = bounds
         outlineLayer.frame = bounds
         for (index, overlay) in textOverlays.enumerated() {
-            overlay.frame = overlayFrame(ofPart: index)
+            overlay.frame = overlayFrame(ofPart: index, atLeast: overlay.frame.size)
             overlay.setContentsRectNeedsUpdate()
         }
         updateHighlights()
     }
 
-    /// Where a part's text layer lies: as large as the view, centred on the part. VisionKit
+    /// Where a part's text layer lies: as large as the view, or as it was in a larger one
+    /// (`size`), centred on the part. VisionKit
     /// places the highlights of the text where `contentsRect(for:)` says, with the origin at
     /// the top left, but the selection as if that rectangle were centred in the layer: in a
     /// layer that covered the view, the selection of a part off its centre lay beside the
     /// part's text and highlights. A layer as small as its part would be centred too, but it
-    /// shrinks past the views VisionKit places inside it and their constraints conflict.
-    private func overlayFrame(ofPart index: Int) -> CGRect {
+    /// shrinks past the views VisionKit places inside it and their constraints conflict, as
+    /// they do in a layer that shrinks with the view when its display gets smaller.
+    private func overlayFrame(ofPart index: Int, atLeast size: CGSize) -> CGRect {
         let part = viewRect(ofPart: index)
-        return CGRect(x: part.midX - bounds.width / 2, y: part.midY - bounds.height / 2, width: bounds.width, height: bounds.height)
+        let width = max(bounds.width, size.width), height = max(bounds.height, size.height)
+        return CGRect(x: part.midX - width / 2, y: part.midY - height / 2, width: width, height: height)
     }
 
     /// Where the overlay's part of the picture lies in it, in unit coordinates of the overlay:
-    /// in its middle (`overlayFrame(ofPart:)`).
+    /// in its middle (`overlayFrame(ofPart:atLeast:)`).
     func contentsRect(for overlayView: ImageAnalysisOverlayView) -> CGRect {
         guard let index = textOverlays.firstIndex(of: overlayView), overlayView.bounds.width > 0, overlayView.bounds.height > 0 else {
             return CGRect(x: 0, y: 0, width: 1, height: 1)

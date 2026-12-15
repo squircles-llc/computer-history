@@ -69,6 +69,27 @@ import VisionKit
         #expect(pans.allSatisfy { $0.isEnabled && !$0.allowedTouchTypes.contains(.direct) })
     }
 
+    /// The views VisionKit places in a text layer conflict in one that shrinks past them. When
+    /// the display gets smaller, the layer stays as large, and the picture stays in its middle.
+    @Test func theTextLayerStaysAsLargeWhenTheViewShrinks() throws {
+        let view = FrameView(frame: NSRect(x: 0, y: 0, width: 1600, height: 1000), clock: ContinuousClock()) { _ in nil }
+        view.show(picture("Shrunk"))
+        view.layoutSubtreeIfNeeded()
+        let layer = try #require(view.subviews.compactMap { $0 as? ImageAnalysisOverlayView }.first)
+        func shownRect() -> CGRect {
+            let rect = view.contentsRect(for: layer)
+            return CGRect(
+                x: layer.frame.minX + rect.minX * layer.frame.width, y: layer.frame.maxY - rect.maxY * layer.frame.height,
+                width: rect.width * layer.frame.width, height: rect.height * layer.frame.height
+            )
+        }
+        view.setFrameSize(NSSize(width: 1000, height: 600))
+        view.layoutSubtreeIfNeeded()
+        #expect(layer.frame.size == CGSize(width: 1600, height: 1000))
+        #expect(abs(shownRect().midX - 500) < 0.01 && abs(shownRect().midY - 300) < 0.01)
+        #expect(shownRect().width <= 1000.01 && shownRect().height <= 600.01)
+    }
+
     /// VisionKit needs a reading with text to lay out a highlight. The choice is kept
     /// while a picture is being read, even when its reading finds no text.
     @Test(.timeLimit(.minutes(1))) func anEmptyTextLayerIsNeverAskedToHighlight() async throws {
