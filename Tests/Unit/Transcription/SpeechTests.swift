@@ -720,6 +720,37 @@ import os
         #expect(spans.count == 2)
     }
 
+    /// Models that cannot be loaded end the work that waits. They are tried again after a
+    /// pause that grows, and at once when others are installed.
+    @Test(.timeLimit(.minutes(1))) func modelsThatCannotBeLoadedAreTriedAgainAfterAPause() async throws {
+        let (library, location) = try makeLibrary()
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let speech = [Float](repeating: 0.3, count: 5 * SoundTrack.sampleRate)
+        for second in [0.0, 100] {
+            _ = try await library.recordTestSound(.application("com.example.call"), at: start.addingTimeInterval(second), samples: speech)
+        }
+        let clock = TestClock()
+        let loads = OSAllocatedUnfairLock(initialState: 0)
+        let isWhole = OSAllocatedUnfairLock(initialState: false)
+        let indexer = SpeechIndexer(library: library, clock: clock) { _ in
+            loads.withLock { $0 += 1 }
+            guard isWhole.withLock({ $0 }) else { throw CocoaError(.fileReadCorruptFile) }
+            return SpeechIndexer.Engines(transcriber: LevelTranscriber(), echoCanceller: EchoCancellationTests.MarkingCanceller())
+        }
+        indexer.setModel((location.directory, testSpeechProvenance))
+        for (pause, count) in [(0, 1), (3, 1), (1, 2), (7, 2), (1, 3)] {
+            clock.pass(.seconds(pause))
+            #expect(await !indexer.readWaitingSounds(shouldDefer: { false }))
+            #expect(loads.withLock { $0 } == count)
+        }
+        isWhole.withLock { $0 = true }
+        #expect(await !indexer.readWaitingSounds(shouldDefer: { false }))
+        indexer.setModel((location.directory, testSpeechProvenance))
+        #expect(await indexer.readWaitingSounds(shouldDefer: { false }))
+        #expect(loads.withLock { $0 } == 4)
+        #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
+    }
+
     /// Runs the real models through the app's own path over a manifest of recordings. Each is
     /// stored as the recorder stores its sounds, the microphones' and what the Mac played, a
     /// second at a time, and the indexer

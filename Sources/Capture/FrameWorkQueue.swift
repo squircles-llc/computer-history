@@ -2,7 +2,8 @@ import Foundation
 import Synchronization
 import os
 
-/// The delay between attempts after repeated failures. An open search retries once.
+/// The delay between attempts after repeated failures, of frames and of loading the
+/// transcription model. An open search retries a frame once.
 nonisolated struct FrameRetry: Sendable {
     static let initialDelay = Duration.seconds(4)
     private(set) var delay = Duration.zero

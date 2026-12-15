@@ -64,8 +64,10 @@ actor SpeechIndexer {
         /// The model failed on it, or did not finish in time, or the canceller failed on its
         /// sound.
         case failed
-        /// It was not tried: the work was asked to stop, or the models could not be loaded.
+        /// It was not tried: the work was asked to stop.
         case deferred
+        /// It was not tried: the models could not be loaded, which every sound would meet.
+        case notLoaded
         /// A window of the microphones waits for what the Mac played over its time to be
         /// settled and transcribed.
         case waiting
@@ -77,7 +79,7 @@ actor SpeechIndexer {
         case finished
         /// It stopped before its next window for a sound just written, and goes on after it.
         case gaveWay
-        /// It was asked to stop, or a window failed.
+        /// It was asked to stop, a window failed, or the models could not be loaded.
         case stopped
     }
 
@@ -130,6 +132,11 @@ actor SpeechIndexer {
     private var recorded: Set<Int64> = []
     private var installed: (directory: URL, provenance: Provenance)?
     private var engines: Engines?
+    /// Why the engines could not be loaded, until when they are not tried again, and how long
+    /// the next pause is.
+    private var loadFailure: (error: any Error, until: Duration)?
+    private var loadRetry = FrameRetry()
+    private let elapsed: () -> Duration
     /// The readings of sounds not finished, kept between the times more of them is on disk or a
     /// window is tried again, with where each track was transcribed to before.
     private var readings: [Int64: Reading] = [:]
@@ -157,9 +164,11 @@ actor SpeechIndexer {
 
     /// - Parameter settled: Up to when the recorder's tracks are settled.
     init(
-        library: Library, clock: any Clock<Duration>, settled: SettledSound = SettledSound(),
+        library: Library, clock: some Clock<Duration>, settled: SettledSound = SettledSound(),
         loadEngines: @escaping EnginesLoader = SpeechIndexer.loadStandardEngines
     ) {
+        let start = clock.now
+        elapsed = { start.duration(to: clock.now) }
         self.library = library
         self.settled = settled
         self.clock = clock
@@ -243,6 +252,8 @@ actor SpeechIndexer {
         case .setModel(let installed):
             self.installed = installed
             engines = nil
+            loadFailure = nil
+            loadRetry = FrameRetry()
             readings = [:]
             waitingForPlayback = []
         case .readRecordedSounds:
@@ -304,6 +315,8 @@ actor SpeechIndexer {
                     return .finished
                 case .deferred:
                     return shouldDefer() ? .stopped : .gaveWay
+                case .notLoaded:
+                    return .stopped
                 }
             }
             after = (last.track == .microphone, last.id)
@@ -328,7 +341,7 @@ actor SpeechIndexer {
                 case .done, .failed, .waiting: continue
                 // Speech that the library no longer keeps (its models changed meanwhile) is not
                 // stored; what is not read now is read with the sounds that wait.
-                case .notKept, .deferred: return
+                case .notKept, .deferred, .notLoaded: return
                 }
             }
             after = (last.track == .microphone, last.id)
@@ -336,13 +349,24 @@ actor SpeechIndexer {
     }
 
     /// The engines, loaded if they are not. Each call counts as work that keeps them loaded.
+    /// Engines that could not be loaded are tried again after a pause, however many ask.
     private func loadedEngines() async throws -> Engines {
         generation += 1
         if let engines { return engines }
         guard let installed else { throw CancellationError() }
-        let loaded = try await loadEngines(installed.directory)
-        engines = loaded
-        return loaded
+        if let loadFailure, elapsed() < loadFailure.until { throw loadFailure.error }
+        do {
+            let loaded = try await loadEngines(installed.directory)
+            engines = loaded
+            loadFailure = nil
+            loadRetry = FrameRetry()
+            return loaded
+        } catch {
+            Self.logger.error("Could not load the transcription model: \(error.localizedDescription)")
+            loadRetry.advance()
+            loadFailure = (error, elapsed() + loadRetry.delay)
+            throw error
+        }
     }
 
     private func scheduleLettingGo() {
@@ -397,9 +421,8 @@ actor SpeechIndexer {
                     do {
                         engines = try await loadedEngines()
                     } catch {
-                        Self.logger.error("Could not load the transcription model: \(error.localizedDescription)")
                         if deletion == self.deletion { readings[sound.id] = current }
-                        return .deferred
+                        return .notLoaded
                     }
                     let window: SoundReading.Window
                     if let failed = current.failed {
@@ -425,7 +448,7 @@ actor SpeechIndexer {
                     switch try await store(window, of: sound, with: engines, provenance: provenance) {
                     case .done:
                         current.failed = nil
-                    case .notKept, .deferred, .waiting:
+                    case .notKept, .deferred, .notLoaded, .waiting:
                         // A sound deleted meanwhile is done with; otherwise the models changed.
                         return try await library.soundAwaitingText(id: sound.id) == nil ? .done : .notKept
                     case .failed:
