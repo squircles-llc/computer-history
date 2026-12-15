@@ -6,7 +6,7 @@ import UserNotifications
 /// The permissions the app asks for: how they are named, how a change is noticed, and
 /// the pane in Settings that shows them. Images go to the preview folder when one is
 /// given (`TEST_RUNNER_PREVIEW_DIRECTORY`).
-@MainActor @Suite(.temporaryFolder) struct PermissionTests {
+@MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1)), .endsInTime) struct PermissionTests {
     @Test(.timeLimit(.minutes(1))) func launchDoesNotWaitForeverForOnePermission() async throws {
         let clock = TestClock()
         let held = TestSuspension()
@@ -289,7 +289,7 @@ import UserNotifications
 
     /// Asking costs the system's permission service time, so only the monitor asks, when the
     /// answer can have changed, and the rest of the app reads what it last heard.
-    @Test(.timeLimit(.minutes(1))) func theSystemIsAskedOnlyByTheMonitorAndOftenOnlyWhileSystemSettingsRun() async {
+    @Test(.timeLimit(.minutes(1))) func theSystemIsAskedOnlyByTheMonitorAndOftenOnlyWhileSystemSettingsRun() async throws {
         var askCount = 0
         var areSettingsOpen = false
         var granted = Set(Permission.allCases)
@@ -304,11 +304,11 @@ import UserNotifications
         let clock = TestClock()
         let monitor = await PermissionMonitor(system: system, workspace: workspace, clock: clock)
         /// Moves the time on to the next tick and waits for what it asks.
-        func tick(after duration: Duration, asks count: Int) async {
+        func tick(after duration: Duration, asks count: Int) async throws {
             // What sleeps is not waited for here, and nothing is due before the last second.
             clock.advance(to: clock.now.advanced(by: duration - .seconds(1)))
             await clock.advance(by: .seconds(1))
-            while askCount < count { await Task.yield() }
+            try await wait(until: "the tick has asked about every permission") { askCount >= count }
             await monitor.settle()
         }
         #expect(askCount == Permission.allCases.count)
@@ -331,8 +331,8 @@ import UserNotifications
         #expect(monitor.checkInterval == PermissionMonitor.intervalWhileSettingsAreOpen)
         #expect(monitor.missing == [.accessibility] && states.isGranted(.accessibility) == false)
         // Every two seconds while it runs, counted from when it launched.
-        await tick(after: .seconds(2), asks: 3 * Permission.allCases.count)
-        await tick(after: .seconds(2), asks: 4 * Permission.allCases.count)
+        try await tick(after: .seconds(2), asks: 3 * Permission.allCases.count)
+        try await tick(after: .seconds(2), asks: 4 * Permission.allCases.count)
         #expect(askCount == 4 * Permission.allCases.count)
 
         // It quits: what was changed last is asked about, and the timer slows again.
@@ -344,7 +344,7 @@ import UserNotifications
         #expect(monitor.checkInterval == PermissionMonitor.interval)
         #expect(askCount == 5 * Permission.allCases.count)
         // From then on once a minute.
-        await tick(after: .seconds(60), asks: 6 * Permission.allCases.count)
+        try await tick(after: .seconds(60), asks: 6 * Permission.allCases.count)
         #expect(askCount == 6 * Permission.allCases.count)
     }
 
@@ -435,7 +435,7 @@ import UserNotifications
         #expect(row.valueText == "Not Asked" && button.title == "Allow…" && !button.isHidden)
         #expect(row.noteText == Permission.notifications.purpose)
         button.sendAction(button.action, to: button.target)
-        while record.asked.isEmpty { await Task.yield() }
+        try await wait(until: "the request has been made") { !record.asked.isEmpty }
         #expect(record.asked == [.notifications] && record.opened.isEmpty)
 
         // Allowed but not shown: given, and the row says what the user does not see.
@@ -452,7 +452,7 @@ import UserNotifications
         #expect(row.valueText == "Not Allowed" && !button.isHidden && row.noteText == Permission.notifications.purpose)
         #expect(!controller.menu.items.contains { $0.title.hasPrefix("Allow") } && !controller.icon.needsAttention)
         button.sendAction(button.action, to: button.target)
-        while record.opened.isEmpty { await Task.yield() }
+        try await wait(until: "the list in System Settings has been opened") { !record.opened.isEmpty }
         #expect(record.opened == [.notifications] && record.asked == [.notifications])
         for (appearanceName, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             decisions[.notifications] = .limited

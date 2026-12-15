@@ -6,18 +6,59 @@ import Testing
 
 /// The app's side of its accessibility process, with a process of the test's own that gives
 /// generated answers: no request is made of any app.
-@Suite(.timeLimit(.minutes(1))) struct AccessibilityReaderTests {
+@Suite(.timeLimit(.minutes(1)), .endsInTime) struct AccessibilityReaderTests {
     /// A process that runs in this one: a thread that reads the questions and writes what
     /// the test answers. The questions come over a pipe as the real process has it. The
     /// answers go over a socket, which lets this side see when the app's side closed its end.
     private final class Service: Sendable {
         let starts = Mutex(0)
         let ends = Mutex(0)
-        /// Signaled once for each start, when the app closed both of its ends.
-        let closed = DispatchSemaphore(value: 0)
+        /// The starts of which the app closed both of its ends.
+        let closed = Mutex(0)
+        /// For each start by its number, how far its thread has come, and its four
+        /// descriptors in the order of the process's end of the questions, the app's end
+        /// of them, the app's end of the answers and the process's end of them, each
+        /// with what it named when it was made.
+        private let progress = Mutex<[Int: (stage: String, ends: [(number: Int32, object: String)])]>([:])
 
-        /// Waits until the app closed both of its ends of one more start.
-        func waitUntilClosed() { closed.wait() }
+        /// What a descriptor names now: the kind and the system's own number of the open
+        /// pipe or socket. The same number can come to name another object when something
+        /// in the process closes a descriptor that is not its own.
+        private static func object(of descriptor: Int32) -> String {
+            var socket = socket_fdinfo()
+            if proc_pidfdinfo(getpid(), descriptor, PROC_PIDFDSOCKETINFO, &socket, Int32(MemoryLayout<socket_fdinfo>.size)) > 0 {
+                return "socket \(String(socket.psi.soi_so, radix: 16))"
+            }
+            var pipe = pipe_fdinfo()
+            if proc_pidfdinfo(getpid(), descriptor, PROC_PIDFDPIPEINFO, &pipe, Int32(MemoryLayout<pipe_fdinfo>.size)) > 0 {
+                return "pipe \(String(pipe.pipeinfo.pipe_handle, radix: 16))"
+            }
+            return fcntl(descriptor, F_GETFD) == -1 ? "closed" : "another kind of file"
+        }
+
+        /// Where each start stands, for a wait that did not end: how far its thread came,
+        /// and whether each descriptor still names what it named.
+        private var state: String {
+            progress.withLock { $0 }.sorted { $0.key < $1.key }.map { number, start in
+                let ends = zip(["process reads questions", "app writes questions", "app reads answers", "process writes answers"], start.ends).map { name, end in
+                    let now = Self.object(of: end.number)
+                    return "\(name): \(end.number), was \(end.object), is \(now == end.object ? "the same" : now)"
+                }
+                return "start \(number) \(start.stage); " + ends.joined(separator: "; ")
+            }.joined(separator: ". ")
+        }
+
+        /// Waits until the process was started and the app closed both of its ends of every start.
+        func waitUntilClosed(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            do {
+                try await wait(until: "the app has closed both pipes of each process it started") {
+                    starts.withLock { $0 } > 0 && closed.withLock { $0 } == starts.withLock { $0 }
+                }
+            } catch {
+                Issue.record("The pipes when the wait ended: \(state)", sourceLocation: sourceLocation)
+                throw error
+            }
+        }
         let questions = Mutex<[AccessibilityQuestion]>([])
         /// What the process answers; `nil` answers nothing.
         let outcome: @Sendable (AccessibilityQuestion) -> AccessibilityOutcome?
@@ -38,6 +79,9 @@ import Testing
                 let number = starts.withLock { $0 += 1; return $0 }
                 var toService: [Int32] = [0, 0], fromService: [Int32] = [0, 0]
                 precondition(pipe(&toService) == 0 && socketpair(AF_UNIX, SOCK_STREAM, 0, &fromService) == 0)
+                let made = (toService + fromService).map { (number: $0, object: Self.object(of: $0)) }
+                progress.withLock { $0[number] = ("reads the questions", made) }
+                let comes: @Sendable (String) -> Void = { [self] stage in progress.withLock { $0[number]?.stage = stage } }
                 let (input, output) = (toService[0], fromService[1])
                 _ = fcntl(output, F_SETNOSIGPIPE, 1)
                 startThread { [self] in
@@ -50,13 +94,16 @@ import Testing
                     }
                     // The process goes away: its answers end. The app then closes where it
                     // wrote the questions, and where it read the answers.
-                    shutdown(output, SHUT_WR)
+                    let isShutDown = shutdown(output, SHUT_WR) == 0
+                    comes("has ended its answers\(isShutDown ? "" : " (error \(errno))") and waits for the app to close the questions")
                     var byte: UInt8 = 0
                     while read(input, &byte, 1) > 0 {}
+                    comes("waits for the app to close the answers")
                     while read(output, &byte, 1) > 0 {}
+                    comes("closes its ends")
                     close(input)
                     close(output)
-                    closed.signal()
+                    closed.withLock { $0 += 1 }
                 }
                 return AccessibilityRun.Started(name: "test \(number)", questions: toService[1], answers: fromService[0]) { [self] in
                     ends.withLock { $0 += 1 }
@@ -130,19 +177,6 @@ import Testing
         #expect(await AccessibilityReader(launch: nothing.launch, clock: time.clock) { true }.focusedWindow(of: 10) == .answered(nil))
     }
 
-    /// Waits until `condition` is true: for work that is done on another thread, as a run
-    /// is started on its own queue. The wait has no time of its own; the limit of the
-    /// suite ends a wait for what never comes.
-    private static func wait(until condition: () -> Bool) async {
-        while !condition() { try? await Task.sleep(for: .milliseconds(5)) }
-    }
-
-    /// Waits until the reader says that its process may ask other apps: a run that was
-    /// started after another has to answer the reader first.
-    private static func waitUntilPermitted(_ reader: AccessibilityReader) async {
-        while await !reader.isPermitted() { try? await Task.sleep(for: .milliseconds(5)) }
-    }
-
     /// A process that does not answer in time is ended, and what waited for it gets no
     /// answer. From then on nothing waits for the process: every question has no answer at
     /// once, until another run has answered a question of the reader's own.
@@ -152,7 +186,7 @@ import Testing
         let reader = AccessibilityReader(launch: service.launch, clock: time.clock) { true }
         async let first = reader.isPermitted()
         // The process is up and has the question, and the question's time is over.
-        await Self.wait { service.questions.withLock { $0.count } == 1 }
+        try await wait(until: "the process has the question") { service.questions.withLock { $0.count } == 1 }
         time.advance(by: AccessibilityReader.limit)
         #expect(await first == false)
         // The run has ended by the time its question gets no answer, so a question asked
@@ -160,7 +194,8 @@ import Testing
         #expect(service.ends.withLock { $0 } == 1)
         #expect(await reader.focus(readsSelection: false) == .unanswered)
         // Neither is another process started for it, or waited for. The time stands
-        // still: a question that waited for anything would not return.
+        // still: a question that waited for anything would return only when the test's
+        // clock lets it go at the limit of a wait, with an issue.
         let asked = service.questions.withLock { $0.count }
         let waiting = time.waiting
         for _ in 0..<10 {
@@ -181,8 +216,9 @@ import Testing
         #expect(await reader.isPermitted() == false)
         // A run was made: it waits for the start of its process.
         try #require(time.waiting > waiting)
-        await Self.wait { service.starts.withLock { $0 } == 2 }
-        await Self.waitUntilPermitted(reader)
+        try await wait(until: "the process is started") { service.starts.withLock { $0 } == 2 }
+        // A run that was started after another has to answer the reader first.
+        try await wait(until: "the process has answered the reader") { await reader.isPermitted() }
         #expect(service.starts.withLock { $0 } == 2)
     }
 
@@ -192,14 +228,14 @@ import Testing
         let service = Service { _ in nil }
         let reader = AccessibilityReader(launch: service.launch, clock: time.clock) { true }
         async let first = reader.isPermitted()
-        await Self.wait { service.questions.withLock { $0.count } == 1 }
+        try await wait(until: "the process has the question") { service.questions.withLock { $0.count } == 1 }
         time.advance(by: AccessibilityReader.limit)
         #expect(await first == false)
         #expect(service.ends.withLock { $0 } == 1)
         time.advance(to: time.now + AccessibilityReader.startInterval)
         // The question that begins the run, and each one after it, has no answer at once.
         for _ in 0..<3 { #expect(await reader.focus(readsSelection: false) == .unanswered) }
-        await Self.wait { service.questions.withLock { $0.count } == 2 }
+        try await wait(until: "the process has the question") { service.questions.withLock { $0.count } == 2 }
         // The time of the reader's question is over.
         time.advance(by: AccessibilityReader.limit)
         #expect(service.ends.withLock { $0 } == 2)
@@ -215,7 +251,7 @@ import Testing
         let service = Service { _ in nil }
         let reader = AccessibilityReader(launch: service.launch, clock: time.clock) { true }
         async let first = reader.isPermitted()
-        await Self.wait { service.questions.withLock { $0.count } == 1 }
+        try await wait(until: "the process has the question") { service.questions.withLock { $0.count } == 1 }
         time.advance(by: AccessibilityReader.limit)
         #expect(await first == false)
         for (number, seconds) in [1, 2, 4, 8, 16, 32, 60, 60].enumerated() {
@@ -230,7 +266,7 @@ import Testing
             // A run was made: it waits for the start of its process. That process comes
             // up and has the reader's question.
             try #require(time.waiting > waiting)
-            await Self.wait { service.questions.withLock { $0.count } == number + 2 }
+            try await wait(until: "the process has the question") { service.questions.withLock { $0.count } == number + 2 }
             #expect(service.starts.withLock { $0 } == number + 2)
             time.advance(by: AccessibilityReader.limit)
         }
@@ -244,24 +280,25 @@ import Testing
         let reader = AccessibilityReader(launch: service.launch, clock: time.clock) { true }
         // Two runs have no answer: the third start is two seconds after the second run.
         async let first = reader.isPermitted()
-        await Self.wait { service.questions.withLock { $0.count } == 1 }
+        try await wait(until: "the process has the question") { service.questions.withLock { $0.count } == 1 }
         time.advance(by: AccessibilityReader.limit)
         #expect(await first == false)
         time.advance(by: .seconds(1))
         #expect(await reader.isPermitted() == false)
-        await Self.wait { service.questions.withLock { $0.count } == 2 }
+        try await wait(until: "the process has the question") { service.questions.withLock { $0.count } == 2 }
         time.advance(by: AccessibilityReader.limit)
         // The third run answers.
         hangs.withLock { $0 = false }
         time.advance(by: .seconds(2))
         #expect(await reader.isPermitted() == false)
-        await Self.waitUntilPermitted(reader)
+        // A run that was started after another has to answer the reader first.
+        try await wait(until: "the process has answered the reader") { await reader.isPermitted() }
         #expect(service.starts.withLock { $0 } == 3)
         // Then its process answers nothing more, and the run is ended.
         hangs.withLock { $0 = true }
         let asked = service.questions.withLock { $0.count }
         async let last = reader.isPermitted()
-        await Self.wait { service.questions.withLock { $0.count } == asked + 1 }
+        try await wait(until: "the process has the question") { service.questions.withLock { $0.count } == asked + 1 }
         time.advance(by: AccessibilityReader.limit)
         #expect(await last == false)
         // The next start is one second later, not four.
@@ -274,7 +311,7 @@ import Testing
         #expect(await reader.isPermitted() == false)
         // A run was made: it waits for the start of its process.
         try #require(time.waiting > waiting)
-        await Self.wait { service.starts.withLock { $0 } == 4 }
+        try await wait(until: "the process is started") { service.starts.withLock { $0 } == 4 }
     }
 
     /// A question's time counts from when it is asked: a process that does not come up is
@@ -282,6 +319,8 @@ import Testing
     /// returned no other is begun, and when it comes up after all it is ended.
     @Test func theTimeLimitIncludesTheStartOfTheProcess() async throws {
         let release = DispatchSemaphore(value: 0)
+        // The start that waits is let go when the test ends, however it ends.
+        defer { release.signal() }
         let service = Service(answer: { _ in .permitted })
         let ended = Mutex(0)
         let begun = Mutex(0)
@@ -301,7 +340,7 @@ import Testing
         async let other = reader.focusedWindow(of: 10)
         async let permitted = reader.isPermitted()
         // The start of the run and both questions wait for their time, which is the same.
-        await Self.wait { time.waiting == 3 }
+        try await wait(until: "the questions wait for their time") { time.waiting == 3 }
         let over = time.now + AccessibilityReader.limit
         time.advance(to: over - .milliseconds(1))
         #expect(time.waiting == 3)
@@ -316,7 +355,7 @@ import Testing
         #expect(time.waiting == waiting && begun.withLock { $0 } == 1)
         release.signal()
         // The process that started too late is ended, and both pipes to it are closed.
-        service.waitUntilClosed()
+        try await service.waitUntilClosed()
         #expect(ended.withLock { $0 } == 1)
     }
 
@@ -330,6 +369,8 @@ import Testing
             if case .notifications = question { .notifications([]) } else { .permitted }
         })
         let release = DispatchSemaphore(value: 0)
+        // The start that waits is let go when the test ends, however it ends.
+        defer { release.signal() }
         let slow = AccessibilityReader.Launch {
             release.wait()
             return try service.launch.start()
@@ -337,7 +378,7 @@ import Testing
         let reader = AccessibilityReader(launch: slow, clock: time.clock) { true }
         let first = Task.detached { reader.notifications(of: 10) }
         // The start of the run, the question, and the image that waits for its answer.
-        await Self.wait { time.waiting == 3 }
+        try await wait(until: "the questions wait for their time") { time.waiting == 3 }
         let over = time.now + AccessibilityReader.notificationLimit
         time.advance(to: over - .milliseconds(1))
         #expect(time.waiting == 3)
@@ -348,7 +389,7 @@ import Testing
         #expect(await reader.focus(readsSelection: false) == .unanswered)
         #expect(reader.notifications(of: 10) == nil)
         release.signal()
-        while reader.notifications(of: 10) == nil { try await Task.sleep(for: .milliseconds(5)) }
+        try await wait(until: "the process has read the notifications") { reader.notifications(of: 10) != nil }
         #expect(reader.notifications(of: 10) == [])
         #expect(service.starts.withLock { $0 } == 1 && service.ends.withLock { $0 } == 0)
         // The process was given the reader's question before any other, and no question
@@ -370,17 +411,20 @@ import Testing
             }
         })
         let release = DispatchSemaphore(value: 0)
+        // The start that waits is let go when the test ends, however it ends.
+        defer { release.signal() }
         let slow = AccessibilityReader.Launch {
             release.wait()
             return try service.launch.start()
         }
         let reader = AccessibilityReader(launch: slow, clock: time.clock) { true }
-        // The time stands still: a question that waited for the process would not return.
+        // The time stands still: a question that waited for the process would return only
+        // when the test's clock lets it go at the limit of a wait, with an issue.
         #expect(await reader.focus(readsSelection: false) == .unanswered)
         #expect(await reader.element(at: .zero) == .unanswered)
         #expect(await reader.focus(readsSelection: false) == .unanswered)
         release.signal()
-        while await reader.focus(readsSelection: false) == .unanswered { try await Task.sleep(for: .milliseconds(5)) }
+        try await wait(until: "the process has answered a question of the moment") { await reader.focus(readsSelection: false) != .unanswered }
         #expect(await reader.focus(readsSelection: false) == .answered(.value(AccessibilityFocus(process: 10))))
         #expect(await reader.element(at: .zero) == .answered(.value(Self.element)))
         // The questions asked before the process had answered were never given to it.
@@ -430,10 +474,10 @@ import Testing
             #expect(outcome == .answer(.permitted))
             other.end()
         }
-        await Self.wait { ends.withLock { $0 } == 2 }
-        while failed != nil || started != nil { try await Task.sleep(for: .milliseconds(5)) }
+        try await wait(until: "both runs have ended") { ends.withLock { $0 } == 2 }
+        try await wait(until: "both runs are freed") { failed == nil && started == nil }
         #expect(failed == nil && started == nil)
-        service.waitUntilClosed()
+        try await service.waitUntilClosed()
     }
 
     /// A process that does not answer the question about the notifications is ended when
@@ -443,11 +487,11 @@ import Testing
         let reader = AccessibilityReader(launch: service.launch, clock: time.clock) { true }
         // The process is up before the question, so its start is not what takes the time.
         async let first = reader.isPermitted()
-        await Self.wait { service.questions.withLock { !$0.isEmpty } }
+        try await wait(until: "the process has the question") { service.questions.withLock { !$0.isEmpty } }
         let banners = Task.detached { reader.notifications(of: 10) }
         // The start of the run and the first question, then this question and the image
         // that waits for its answer.
-        await Self.wait { time.waiting == 4 }
+        try await wait(until: "the questions wait for their time") { time.waiting == 4 }
         // A question about an element has two seconds; this one has less than half a second.
         let over = time.now + AccessibilityReader.notificationLimit
         time.advance(to: over - .milliseconds(1))
@@ -456,7 +500,8 @@ import Testing
         #expect(await banners.value == nil)
         #expect(await first == false)
         #expect(service.ends.withLock { $0 } == 1)
-        // The time stands still: an image that waited would not return.
+        // The time stands still: an image that waited would return only when the test's
+        // clock lets it go at the limit of a wait, with an issue.
         #expect(reader.notifications(of: 10) == nil)
     }
 
@@ -472,13 +517,13 @@ import Testing
         }
         let reader = AccessibilityReader(launch: launch, clock: time.clock) { true }
         async let permitted = reader.isPermitted()
-        await Self.wait { processes.withLock { !$0.isEmpty } }
+        try await wait(until: "the process is started") { processes.withLock { !$0.isEmpty } }
         time.advance(by: AccessibilityReader.limit)
         #expect(await permitted == false)
         let process = try #require(processes.withLock { $0 }.first)
         #expect(process > 0)
         // The system has taken the ended process back: its number names nothing.
-        while kill(process, 0) == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        try await wait(until: "the process is gone") { kill(process, 0) != 0 }
         #expect(kill(process, 0) == -1 && errno == ESRCH)
     }
 
@@ -515,14 +560,14 @@ import Testing
             }
             #expect(answers.withLock { $0 } == 300)
             #expect(service.starts.withLock { $0 } == 1)
-            service.waitUntilClosed()
+            try await service.waitUntilClosed()
         }
     }
 
     /// As many questions wait for one run as may, and one more has no answer at once:
     /// one for each of the 256 events that may wait in the recorder of input, and 64 for
     /// what else is read. The process of the test never answers.
-    @Test func aQuestionBeyondWhatMayWaitIsNotAsked() async {
+    @Test func aQuestionBeyondWhatMayWaitIsNotAsked() async throws {
         #expect(InputEventRecorder.maximumWaitingCount == 256 && AccessibilityRun.maximumWaiting == 320)
         let service = Service { _ in nil }
         let run = AccessibilityRun(start: service.launch.start, first: { _, _ in }, clock: time.clock)
@@ -537,7 +582,7 @@ import Testing
         }
         // The questions that waited have no answer when the run ends.
         run.end()
-        await Self.wait { answered.withLock { $0.count } == 321 }
+        try await wait(until: "every question has its answer") { answered.withLock { $0.count } == 321 }
     }
 
     /// A real process that ends at once, one that cannot be started, and one that answers

@@ -11,7 +11,7 @@ import Testing
 /// the asking thread, and the system decides whether it does, not the caller. So the app
 /// makes no such request about other apps at all, and holds no code that could: the tool
 /// inside it, built apart from it, makes them.
-@Suite(.serialized) struct AccessibilityBoundaryTests {
+@Suite(.serialized, .timeLimit(.minutes(2)), .endsInTime) struct AccessibilityBoundaryTests {
     /// Where the app's own sources use the Accessibility API as a client, with the reason
     /// each may. There is no other place, in any folder.
     private static let allowed: [String: Set<String>] = [
@@ -300,7 +300,7 @@ import Testing
         #expect(await context.element(.zero, []) { false }.value == .unanswered)
         // A process that has not answered yet is given the reader's own question, and none
         // about the moment.
-        while asked.all.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        try await wait(until: "the process has a question") { !asked.all.isEmpty }
         #expect(asked.all == [.permission])
         let count = asked.all.count
         let refused = InputContext.real(reader: silent, isAccessibilityAllowed: { false }, isSecureInputOn: { false })

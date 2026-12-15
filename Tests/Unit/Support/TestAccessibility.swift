@@ -1,5 +1,6 @@
 import Foundation
 import Synchronization
+import Testing
 @testable import App
 
 extension AccessibilityReader {
@@ -12,6 +13,10 @@ extension AccessibilityReader {
 /// A time for the reader of other apps that passes only when a test moves it, so that
 /// whether a question's time is over, or the time to the next start of the process, does
 /// not depend on how busy the Mac is. While a test does not move it, no time is over.
+///
+/// What waits for a time that the test never brings would wait for ever, and a test that
+/// waits for it would hold the whole run. So what has waited for `TestWait.limit` of real
+/// time is called, as if its time had come, and an issue is recorded: the test ends, and fails.
 nonisolated final class TestAccessibilityClock: Sendable {
     private struct Timer {
         let id: Int
@@ -40,6 +45,8 @@ nonisolated final class TestAccessibilityClock: Sendable {
             now: { [self] in now },
             after: { [self] time, work in _ = add(time, work) },
             waits: { [self] signal, time in
+                // The signal of the time comes when the test brings the time, and at the
+                // latest when the limit of every wait of a test is over.
                 let id = add(time) { signal.signal() }
                 signal.wait()
                 // The time was over if its own signal was given.
@@ -84,7 +91,23 @@ nonisolated final class TestAccessibilityClock: Sendable {
             if !isDue { state.timers.append(Timer(id: state.nextID, time: time, work: work)) }
             return (state.nextID, isDue)
         }
-        if isDue { DispatchQueue.global(qos: .userInitiated).async(execute: work) }
+        if isDue {
+            DispatchQueue.global(qos: .userInitiated).async(execute: work)
+        } else {
+            let limit = DispatchTimeInterval.seconds(Int(TestWait.limit.components.seconds))
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + limit) { [weak self] in self?.letGo(id) }
+        }
         return id
+    }
+
+    /// Calls what still waits for its time when the limit of a wait is over, and records that.
+    private func letGo(_ id: Int) {
+        let timer = state.withLock { state -> Timer? in
+            guard let index = state.timers.firstIndex(where: { $0.id == id }) else { return nil }
+            return state.timers.remove(at: index)
+        }
+        guard let timer else { return }
+        Issue.record("The test did not bring a time on its clock within \(TestWait.limit) of real time. What waited for that time is let go, so that the test ends.")
+        timer.work()
     }
 }
