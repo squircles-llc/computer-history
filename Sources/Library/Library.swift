@@ -115,9 +115,13 @@ actor Library {
     nonisolated let waitingChunks = Mutex(WaitingChunks())
     /// The attempt to seal them that is under way.
     private var sealing: Task<Void, Never>?
-    private let sealRetryInterval: Duration
+    /// How long a finished movie or sound that could not be stored as such is not tried again.
+    nonisolated let retryInterval: Duration
     /// When the last commit of changes succeeded, by which the disk is known to work.
-    private var lastSaved: ContinuousClock.Instant?
+    private(set) var lastSaved: ContinuousClock.Instant?
+    /// The sounds of earlier runs that could not be ended at launch. The recorder takes them
+    /// and tries again.
+    private var soundsLeftUnended: [SoundRecord] = []
     private var sweepDue = true
     struct LibraryClosedError: LocalizedError {
         var errorDescription: String? { "The library was closed." }
@@ -130,8 +134,9 @@ actor Library {
     /// seconds when it stops without notice. Chromium's history database commits at the
     /// same interval.
     static let standardCommitInterval: Duration = .seconds(10)
-    /// How long after finished chunks could not be sealed they are tried again at the earliest.
-    static let standardSealRetryInterval: Duration = .seconds(10)
+    /// How long after finished chunks could not be sealed, or sounds ended, they are tried again
+    /// at the earliest.
+    static let standardRetryInterval: Duration = .seconds(10)
     /// The log of writes is moved into the database file once it holds this many pages:
     /// SQLite's own default.
     private static let checkpointPageCount = 1_000
@@ -164,17 +169,18 @@ actor Library {
     /// - Parameter device: The Mac the library is on, for rows a migration writes.
     /// - Parameter commitInterval: How long a change waits for its commit; `nil` to leave every
     ///   commit to the caller of `commit()`.
-    /// - Parameter sealRetryInterval: How long a chunk that could not be sealed is not tried again.
+    /// - Parameter retryInterval: How long a chunk that could not be sealed, or a sound that
+    ///   could not be ended, is not tried again.
     init(
         location: LibraryLocation, device: DeviceIdentity = .current, commitInterval: Duration? = Library.standardCommitInterval,
-        sealRetryInterval: Duration = Library.standardSealRetryInterval,
+        retryInterval: Duration = Library.standardRetryInterval,
         indexAfterDeletion: @escaping @Sendable (Library, WordIndexRewrites) async throws -> Void = { try await $0.removeDeletedWords(rewriting: $1) },
         duringWordIndexMerge: (@Sendable () async -> Void)? = nil
     ) throws {
         self.indexAfterDeletion = indexAfterDeletion
         self.location = location
         self.commitInterval = commitInterval
-        self.sealRetryInterval = sealRetryInterval
+        self.retryInterval = retryInterval
         try FileManager.default.createDirectory(at: location.directory, withIntermediateDirectories: true)
         lock = try LibraryLock(directory: location.directory)
         // Hold the same lock across both connections so no other build can
@@ -2233,7 +2239,7 @@ actor Library {
     }
 
     /// Seals the chunks that wait for it, also from earlier runs. One that could not be sealed
-    /// is not tried again for `sealRetryInterval`, however many ask.
+    /// is not tried again for `retryInterval`, however many ask.
     func sealFinishedChunks() async {
         while let sealing { await sealing.value }
         guard waitingChunks.withLock({ $0.canBeTried }) else { return }
@@ -2279,7 +2285,7 @@ actor Library {
                     waiting.chunks[id]?.failure = error
                     waiting.chunks[id]?.failureCount += 1
                     for other in stopsEveryChange ? Array(waiting.chunks.keys) : [id] {
-                        waiting.chunks[other]?.retryDate = .now + sealRetryInterval
+                        waiting.chunks[other]?.retryDate = .now + retryInterval
                     }
                 }
                 if stopsEveryChange { return }
@@ -2289,7 +2295,7 @@ actor Library {
 
     private func couldNotMeasure(chunk id: Int64, _ error: any Error) {
         let isSetAside = waitingChunks.withLock { waiting in
-            guard waiting.chunks[id]?.couldNotBeMeasured(error, at: .now, lastSaved: lastSaved, pause: sealRetryInterval) == true else { return false }
+            guard waiting.chunks[id]?.couldNotBeMeasured(error, at: .now, lastSaved: lastSaved, pause: retryInterval) == true else { return false }
             waiting.chunks[id] = nil
             waiting.setAside.insert(id)
             return true
@@ -5657,8 +5663,16 @@ actor Library {
         ).isEmpty
     }
 
+    /// Ends a sound whose file is no longer written, when it still waits for that.
+    func end(_ sound: SoundRecord, holding content: SoundContent) throws {
+        switch content {
+        case .sound(let duration, let byteCount): try endSound(sound, at: sound.startDate.addingTimeInterval(duration), byteCount: byteCount)
+        case .nothing: try endEmptySound(sound)
+        }
+    }
+
     /// Notes that the file of a sound is complete on disk, when the sound still waits for it.
-    func endSound(_ sound: SoundRecord, at endDate: Date, byteCount: Int64) throws {
+    private func endSound(_ sound: SoundRecord, at endDate: Date, byteCount: Int64) throws {
         guard try isUnended(sound) else { return }
         try endSound(id: sound.id, at: endDate, byteCount: byteCount)
     }
@@ -5716,6 +5730,16 @@ actor Library {
     func unendedSounds() throws -> [SoundRecord] {
         try database.query("SELECT \(Self.soundColumns) FROM \(Self.soundJoin) WHERE sound.endDate IS NULL ORDER BY sound.id", map: Self.soundRecord)
             .compactMap { $0 }
+    }
+
+    /// Leaves a sound of an earlier run to the recorder: it could not be ended at launch.
+    func leaveUnended(_ sound: SoundRecord) {
+        soundsLeftUnended.append(sound)
+    }
+
+    func takeSoundsLeftUnended() -> [SoundRecord] {
+        defer { soundsLeftUnended = [] }
+        return soundsLeftUnended
     }
 
     /// The oldest sounds not yet transcribed to their end, whether complete or still being

@@ -15,6 +15,13 @@ nonisolated struct SoundRecord: Sendable, Equatable {
     var endDate: Date?
 }
 
+/// What the file of a finished sound holds.
+nonisolated enum SoundContent: Sendable, Equatable {
+    case sound(duration: TimeInterval, byteCount: Int64)
+    /// The file is gone, or no sound of it reached the disk.
+    case nothing
+}
+
 /// One stretch of speech heard in a sound, with what was said.
 nonisolated struct HeardSpeech: Sendable, Equatable {
     let startDate: Date

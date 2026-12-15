@@ -197,6 +197,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let services, let state = states[name] else { return false }
                 services.capture.show(state)
                 return true
+            },
+            setSoundFailure: { [services] name in
+                let states: [String: CapturePipeline.Storage] = ["save": .notStoring(nil), "full": .notStoring(.diskFull), "none": .storing]
+                guard let services, let state = states[name] else { return false }
+                services.audio.show(state)
+                return true
             }
         )
         #endif

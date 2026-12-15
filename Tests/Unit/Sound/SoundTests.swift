@@ -790,16 +790,52 @@ import Testing
         #expect(try await library.unendedSounds().count == 1)
         #expect(notes.last == .notStoring(nil))
         // Each waits for the recorder to wait for its next attempt.
-        for _ in 0..<2 { await clock.advance(by: SoundRecorder.endingRetryInterval + .seconds(1)) }
+        for _ in 0..<2 { await clock.advance(by: library.retryInterval + .seconds(1)) }
         try database.execute("DROP TRIGGER refused")
         while notes.last != .storing {
-            clock.advance(to: clock.now.advanced(by: SoundRecorder.endingRetryInterval + .seconds(1)))
+            clock.advance(to: clock.now.advanced(by: library.retryInterval + .seconds(1)))
             await Task.yield()
         }
         #expect(try await library.unendedSounds().isEmpty)
         let sounds = try await library.sounds(from: .distantPast, to: .distantFuture)
         let lengths = sounds.map { $0.endDate?.timeIntervalSince($0.startDate) ?? 0 }
         #expect(lengths.count == 1 && lengths.allSatisfy { abs($0 - 2) < 0.01 }, "\(lengths)")
+        try await library.close()
+    }
+
+    /// One bad sector fails each attempt to read a sound of an earlier run. The disk works, as
+    /// the library's changes show, so the fault is the file's: the sound ends by the file's size
+    /// and stays. Nothing warns meanwhile, since it says nothing about what is recorded now.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aSoundWhoseFileAlwaysFailsToBeReadEnds(isOfTheDisk: Bool) async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString)), retryInterval: .zero)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let sound = try await library.beginSound(.microphone, at: start)
+        let url = library.location.soundURL(relativePath: sound.relativePath)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let size = SoundFileWriter.bitRate / 8 * 20
+        try Data(repeating: 1, count: size).write(to: url)
+        // The launch cannot read it either, and leaves it to the recorder.
+        await SoundRecorder.endInterruptedSounds(in: library)
+        #expect(try await library.unendedSounds().map(\.id) == [sound.id])
+        let failure: any Error = isOfTheDisk ? CocoaError(.fileReadUnknown, userInfo: [NSUnderlyingErrorKey: POSIXError(.EIO)]) : SoundFileReader.ReadError.failed(nil)
+        let attempts = Mutex(0)
+        let notes = StorageNotes()
+        let recorder = SoundRecorder(
+            library: library, clock: TestClock(), hostTime: { 0 }, onStorageChange: { state in notes.states.withLock { $0.append(state) } },
+            measure: { _ in
+                attempts.withLock { $0 += 1 }
+                // Something else is saved between two attempts.
+                _ = try await library.endSound(id: library.beginSound(.system, at: start).id, at: start + 1, byteCount: 1)
+                throw failure
+            }
+        ) { _ in }
+        while try await !library.unendedSounds().isEmpty { await Task.yield() }
+        await recorder.settle()
+        #expect(attempts.withLock { $0 } == (isOfTheDisk ? 4 : 3))
+        let ended = try #require(try await library.sounds(from: .distantPast, to: .distantFuture).first { $0.id == sound.id })
+        #expect(ended.endDate == start + 20)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        #expect(notes.states.withLock { $0.isEmpty })
         try await library.close()
     }
 

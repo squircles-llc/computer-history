@@ -11,9 +11,9 @@ import Testing
 
     enum Work: CaseIterable { case age, all, app, marker, entries }
 
-    private func makeLibrary(commitInterval: Duration? = nil, sealRetryInterval: Duration = .zero) async throws -> (Library, SQLiteDatabase) {
+    private func makeLibrary(commitInterval: Duration? = nil, retryInterval: Duration = .zero) async throws -> (Library, SQLiteDatabase) {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "GatheredChanges-\(UUID().uuidString)"))
-        let library = try Library(location: location, commitInterval: commitInterval, sealRetryInterval: sealRetryInterval)
+        let library = try Library(location: location, commitInterval: commitInterval, retryInterval: retryInterval)
         let database = try SQLiteDatabase.beside(library)
         // A row of this table can be written, and then the transaction cannot be committed.
         try database.execute("CREATE TABLE uncommittable (chunkID INTEGER REFERENCES chunk(id) DEFERRABLE INITIALLY DEFERRED)")
@@ -267,7 +267,7 @@ import Testing
 
     /// However many wait for the frames of finished movies, what failed is not tried again at once.
     @Test func thoseWhoWaitDoNotRepeatAFailedSeal() async throws {
-        let (library, database) = try await makeLibrary(sealRetryInterval: .seconds(3600))
+        let (library, database) = try await makeLibrary(retryInterval: .seconds(3600))
         let recorder = try await makeRecorder(for: library)
         try await library.commit()
         try database.execute("CREATE TRIGGER stop BEFORE UPDATE OF isSealed ON chunk BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END")
@@ -294,7 +294,7 @@ import Testing
         await first.stop()
         try await earlier.close()
 
-        let library = try Library(location: earlier.location, commitInterval: nil, sealRetryInterval: .zero)
+        let library = try Library(location: earlier.location, commitInterval: nil, retryInterval: .zero)
         await library.sealFinishedChunks()
         let recorder = try await makeRecorder(for: library)
         #expect(recorder.pipeline.unreadableFrom == start)
@@ -325,7 +325,7 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: movie.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: movie.path) }
 
-        let library = try Library(location: earlier.location, commitInterval: nil, sealRetryInterval: .zero)
+        let library = try Library(location: earlier.location, commitInterval: nil, retryInterval: .zero)
         await library.sealFinishedChunks()
         #expect(try count("frame", in: database) == 1)
         #expect(try library.unsealedChunks().count == 1)
@@ -386,7 +386,7 @@ import Testing
         #expect(try library.unsealedChunks().map(\.id) == [1])
         try await library.close()
 
-        let launched = try Library(location: library.location, commitInterval: nil, sealRetryInterval: .zero)
+        let launched = try Library(location: library.location, commitInterval: nil, retryInterval: .zero)
         #expect(launched.waitingChunks.withLock { Array($0.chunks.keys) } == [1])
         for _ in 1...3 {
             await launched.sealFinishedChunks()
@@ -425,7 +425,7 @@ import Testing
     /// One movie that can never be sealed holds up none of the others. Only what stops every
     /// change ends an attempt.
     @Test(arguments: [false, true]) func aMovieThatCannotBeSealedHoldsUpNoOther(isEveryChangeStopped: Bool) async throws {
-        let (library, database) = try await makeLibrary(sealRetryInterval: .seconds(3600))
+        let (library, database) = try await makeLibrary(retryInterval: .seconds(3600))
         for id: Int64 in 1...3 {
             try await library.insert(chunk(id))
             try await library.insert(FrameRecord(id: id, date: chunk(id).startDate, chunkID: id, chunkIndex: 0, windowSpanID: nil))
@@ -448,7 +448,7 @@ import Testing
         try await library.close()
 
         // At the next launch those of the earlier run are all tried.
-        let next = try Library(location: library.location, commitInterval: nil, sealRetryInterval: .seconds(3600))
+        let next = try Library(location: library.location, commitInterval: nil, retryInterval: .seconds(3600))
         for id: Int64 in 1...3 { next.waitingChunks.withLock { $0.chunks[id]?.content = (1, 10) } }
         if isEveryChangeStopped { try database.execute("BEGIN IMMEDIATE") }
         await next.sealFinishedChunks()

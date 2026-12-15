@@ -1,6 +1,34 @@
 import CoreGraphics
 import Foundation
 
+/// The attempts to measure a finished file, a movie or a sound, that failed. They tell a file
+/// that cannot be read from a disk that fails.
+nonisolated struct MeasuringAttempts {
+    private var unreadable: (count: Int, since: ContinuousClock.Instant)?
+    private var last: ContinuousClock.Instant?
+
+    /// The file could not be measured. The cause can pass, so it takes at least three attempts
+    /// over six pauses. An error of the disk is not the file's, unless the library saved
+    /// something since the attempt before: then the disk works.
+    /// - Returns: Whether the file is taken for one that cannot be read.
+    mutating func failed(
+        _ error: any Error, at now: ContinuousClock.Instant, lastSaved: ContinuousClock.Instant?, pause: Duration
+    ) -> Bool {
+        let diskWorks = lastSaved.flatMap { saved in last.map { $0 < saved } } ?? false
+        last = now
+        guard diskWorks || !Self.isOfTheDisk(error) else { return false }
+        unreadable = ((unreadable?.count ?? 0) + 1, unreadable?.since ?? now)
+        return unreadable.map { $0.count >= 3 && now - $0.since >= pause * 6 } ?? false
+    }
+
+    /// Whether the disk failed or is gone, which every file on it would meet.
+    private static func isOfTheDisk(_ error: any Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSPOSIXErrorDomain, [EIO, ENXIO, ENODEV].contains(Int32(error.code)) { return true }
+        return (error.userInfo[NSUnderlyingErrorKey] as? NSError).map(isOfTheDisk) ?? false
+    }
+}
+
 /// The chunks whose movies are finished and that are not sealed, as anyone can ask without
 /// waiting for the library.
 nonisolated struct WaitingChunks {
@@ -17,9 +45,7 @@ nonisolated struct WaitingChunks {
         var failure: (any Error)?
         var failureCount = 0
         var retryDate: ContinuousClock.Instant?
-        /// The attempts to measure the movie that failed because of the movie.
-        private var unreadable: (count: Int, since: ContinuousClock.Instant)?
-        private var lastUnmeasured: ContinuousClock.Instant?
+        private var measuring = MeasuringAttempts()
 
         var canBeTried: Bool { retryDate.map { $0 <= .now } ?? true }
 
@@ -30,9 +56,7 @@ nonisolated struct WaitingChunks {
             self.isFromEarlierRun = isFromEarlierRun
         }
 
-        /// The movie could not be measured. The cause can pass, so the chunk waits for at least
-        /// three attempts over six pauses. An error of the disk is not the movie's, unless the
-        /// library saved something since the attempt before: then the disk works.
+        /// The movie could not be measured (`MeasuringAttempts`).
         /// - Returns: Whether the movie is taken for one that cannot be read.
         mutating func couldNotBeMeasured(
             _ error: any Error, at now: ContinuousClock.Instant, lastSaved: ContinuousClock.Instant?, pause: Duration
@@ -40,18 +64,7 @@ nonisolated struct WaitingChunks {
             if !isFromEarlierRun { failure = error }
             failureCount += 1
             retryDate = now + pause
-            let diskWorks = lastSaved.flatMap { saved in lastUnmeasured.map { $0 < saved } } ?? false
-            lastUnmeasured = now
-            guard diskWorks || !Self.isOfTheDisk(error) else { return false }
-            unreadable = ((unreadable?.count ?? 0) + 1, unreadable?.since ?? now)
-            return unreadable.map { $0.count >= 3 && now - $0.since >= pause * 6 } ?? false
-        }
-
-        /// Whether the disk failed or is gone, which every file on it would meet.
-        static func isOfTheDisk(_ error: any Error) -> Bool {
-            let error = error as NSError
-            if error.domain == NSPOSIXErrorDomain, [EIO, ENXIO, ENODEV].contains(Int32(error.code)) { return true }
-            return (error.userInfo[NSUnderlyingErrorKey] as? NSError).map(isOfTheDisk) ?? false
+            return measuring.failed(error, at: now, lastSaved: lastSaved, pause: pause)
         }
     }
 

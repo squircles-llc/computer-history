@@ -40,6 +40,7 @@ actor SoundRecorder {
         case settle(hostTime: UInt64)
         case tick(hostTime: UInt64)
         case storeEndings
+        case takeSoundsOfEarlierRuns
         case stop
     }
 
@@ -64,9 +65,11 @@ actor SoundRecorder {
     private struct Ending {
         let record: SoundRecord
         /// What the file holds; `nil` when its writer failed and cannot say.
-        let content: (duration: TimeInterval, byteCount: Int64)?
+        var content: SoundContent?
         let losses: Int
-        /// Why the last attempt to store the end failed.
+        var isFromEarlierRun = false
+        var attempts = MeasuringAttempts()
+        /// Why the last attempt to store the end failed, for the warning.
         var failure: (any Error)?
     }
 
@@ -115,8 +118,7 @@ actor SoundRecorder {
     /// recorded, and the microphones' speech waits for it.
     private var endings: [Ending] = []
     private var endingsRetry: Task<Void, Never>?
-    /// How long after the end of a sound could not be stored it is tried again.
-    static let endingRetryInterval: Duration = .seconds(10)
+    private let measure: @Sendable (URL) async throws -> SoundContent
     /// How many times sound could not be written, and whether none is known to be saved since.
     private var losses = 0
     private var lossReason: StorageFailure?
@@ -137,15 +139,18 @@ actor SoundRecorder {
             return AVAudioTime.seconds(forHostTime: mach_continuous_time() - awake)
         },
         onStorageChange: @escaping @Sendable (CapturePipeline.Storage) -> Void = { _ in },
+        measure: @escaping @Sendable (URL) async throws -> SoundContent = { try await SoundRecorder.measure($0) },
         onSoundWritten: @escaping @Sendable (Int64) -> Void
     ) {
         self.library = library
+        self.measure = measure
         self.settled = settled
         self.clock = clock
         self.hostTime = hostTime
         self.sleepTime = sleepTime
         self.onStorageChange = onStorageChange
         self.onSoundWritten = onSoundWritten
+        send(.takeSoundsOfEarlierRuns)
     }
 
     /// Has a command performed after those sent before; await the task to wait for it.
@@ -274,6 +279,11 @@ actor SoundRecorder {
             var until = AVAudioTime.seconds(forHostTime: hostTime) - Self.latency
             if let microphoneCheckedThrough { until = min(until, AVAudioTime.seconds(forHostTime: microphoneCheckedThrough)) }
             await closeSeconds(before: Int((until - origin.hostSeconds).rounded(.down)))
+        case .takeSoundsOfEarlierRuns:
+            let left = await library.takeSoundsLeftUnended()
+            guard !left.isEmpty else { return }
+            endings += left.map { Ending(record: $0, content: nil, losses: losses, isFromEarlierRun: true) }
+            await storeEndings()
         case .storeEndings:
             endingsRetry = nil
             await storeEndings()
@@ -554,10 +564,10 @@ actor SoundRecorder {
     private func finishFile(of track: SoundTrack) async {
         guard let file = tracks[track]?.file else { return }
         tracks[track]?.file = nil
-        var content: (duration: TimeInterval, byteCount: Int64)?
+        var content: SoundContent?
         do {
             let byteCount = try await file.writer.finish()
-            content = (TimeInterval(file.writer.sampleCount) / TimeInterval(SoundTrack.sampleRate), byteCount)
+            content = .sound(duration: TimeInterval(file.writer.sampleCount) / TimeInterval(SoundTrack.sampleRate), byteCount: byteCount)
         } catch {
             logger.error("Could not finish a sound file: \(error.localizedDescription)")
             lost(error)
@@ -572,23 +582,42 @@ actor SoundRecorder {
         var waiting: [Ending] = []
         for var ending in endings {
             do {
-                try await Self.end(ending.record, holding: ending.content, in: library)
+                let content = if let known = ending.content { known } else { try await content(of: &ending) }
+                ending.content = content
+                try await library.end(ending.record, holding: content)
                 onSoundWritten(ending.record.id)
-                if ending.content != nil { saved(begunAt: ending.losses) }
+                saved(begunAt: ending.losses)
             } catch {
                 logger.error("Could not store the end of sound \(ending.record.id): \(String(describing: error))")
-                ending.failure = error
+                // That a file of an earlier run cannot be read says nothing about what is recorded now.
+                if ending.content != nil || !ending.isFromEarlierRun { ending.failure = error }
                 waiting.append(ending)
             }
         }
         endings = waiting
         if !waiting.isEmpty, endingsRetry == nil {
-            endingsRetry = Task { [weak self, clock] in
-                try? await clock.sleep(for: Self.endingRetryInterval, tolerance: .seconds(1))
+            endingsRetry = Task { [weak self, clock, interval = library.retryInterval] in
+                try? await clock.sleep(for: interval, tolerance: .seconds(1))
                 self?.send(.storeEndings)
             }
         }
         tellStorage()
+    }
+
+    /// What the file of a sound holds. A damaged file is kept, and its sound is as long as that
+    /// many bytes usually hold: without an end it would count as being recorded for ever.
+    private func content(of ending: inout Ending) async throws -> SoundContent {
+        let id = ending.record.id
+        let url = library.location.soundURL(relativePath: ending.record.relativePath)
+        do {
+            return try await measure(url)
+        } catch {
+            let lastSaved = await library.lastSaved
+            guard ending.attempts.failed(error, at: .now, lastSaved: lastSaved, pause: library.retryInterval) else { throw error }
+            logger.error("Sound \(id) cannot be read and ends by the size of its file: \(String(describing: error))")
+            let byteCount = (try? SoundFileReader.byteCount(of: url)) ?? 0
+            return .sound(duration: TimeInterval(byteCount * 8) / TimeInterval(SoundFileWriter.bitRate), byteCount: byteCount)
+        }
     }
 
     private func lost(_ error: any Error) {
@@ -615,27 +644,12 @@ actor SoundRecorder {
         onStorageChange(current)
     }
 
-    /// Stores the end of a sound whose file is no longer written.
-    /// - Parameter content: What the file holds; `nil` to keep what reached the disk, and to
-    ///   delete the sound when nothing did and nothing of it was transcribed.
-    private static func end(_ sound: SoundRecord, holding content: (duration: TimeInterval, byteCount: Int64)?, in library: Library) async throws {
-        func store(_ duration: TimeInterval, _ byteCount: Int64) async throws {
-            try await library.endSound(sound, at: sound.startDate.addingTimeInterval(duration), byteCount: byteCount)
-        }
-        if let content { return try await store(content.duration, content.byteCount) }
-        let url = library.location.soundURL(relativePath: sound.relativePath)
+    /// What reached the disk of a sound whose file is no longer written.
+    static func measure(_ url: URL) async throws -> SoundContent {
         let byteCount = try SoundFileReader.byteCount(of: url)
-        guard byteCount > 0 else { return try await library.endEmptySound(sound) }
-        let duration: TimeInterval
-        do {
-            duration = try await SoundFileReader.duration(of: url)
-        } catch where !WaitingChunks.Chunk.isOfTheDisk(error) && !(error is CancellationError) {
-            // The file is damaged, or the app stopped before its header was written. It is kept,
-            // and the sound is as long as that many bytes usually hold: without an end it would
-            // count as being recorded for ever.
-            return try await store(TimeInterval(byteCount * 8) / TimeInterval(SoundFileWriter.bitRate), byteCount)
-        }
-        if duration > 0 { try await store(duration, byteCount) } else { try await library.endEmptySound(sound) }
+        guard byteCount > 0 else { return .nothing }
+        let duration = try await SoundFileReader.duration(of: url)
+        return duration > 0 ? .sound(duration: duration, byteCount: byteCount) : .nothing
     }
 
     /// Ends the sounds whose files were being written when the app last stopped, keeping
@@ -645,9 +659,10 @@ actor SoundRecorder {
         do {
             for sound in try await library.unendedSounds() {
                 do {
-                    try await end(sound, holding: nil, in: library)
+                    try await library.end(sound, holding: measure(library.location.soundURL(relativePath: sound.relativePath)))
                 } catch {
                     logger.error("Could not recover sound \(sound.id): \(String(describing: error))")
+                    await library.leaveUnended(sound)
                 }
             }
         } catch {

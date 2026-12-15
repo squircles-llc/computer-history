@@ -61,6 +61,9 @@ final class Stage {
         /// Has screen capture stand in a state of failure, `start`, `save` or `full`, as if it
         /// had met it; false for a name that is none.
         var setCaptureFailure: (String) -> Bool
+        /// Has the sound recorder say that it cannot save, `save` or `full`, or that it saves
+        /// again, `none`; false for a name that is none.
+        var setSoundFailure: (String) -> Bool
     }
 
     var actions: Actions?
@@ -346,6 +349,7 @@ final class Stage {
     recording <on|off>    turn the Recording switch on or off; the stage's recorders read nothing, so nothing is recorded
     source <name> <on|off>  turn a source's switch on or off: audio, screen, windowText, typedText, clipboard, nowPlaying or reportedActivity; nothing is recorded either way
     capture <start|save|full>  have screen capture stand failed as it would: not started, not saving, or the disk full
+    sound <save|full|none>  have the sound recorder say that it cannot save, that the disk is full, or that it saves
     apps <excluded|notsuggested> [<bundle identifier> …]  a list of apps of Settings: these apps, or none
     model <search|pictures|ranking|transcription> <absent|failed|starting|downloading|paused|cellular|waiting|preparing|installed>  what a model's store says of it; nothing is downloaded or deleted
     readiness <checking|working|missing|done|library>  what Settings reads of the indexes: nothing counted, work left, models missing, nothing left, or the library's own counts
@@ -514,6 +518,9 @@ final class Stage {
             return "ok"
         case "capture":
             guard actions?.setCaptureFailure(rest.trimmingCharacters(in: .whitespaces)) == true else { return "capture <start|save|full>" }
+            return "ok"
+        case "sound":
+            guard actions?.setSoundFailure(rest.trimmingCharacters(in: .whitespaces)) == true else { return "sound <save|full|none>" }
             return "ok"
         case "readiness":
             guard actions?.setReadiness(rest.trimmingCharacters(in: .whitespaces)) == true else { return "readiness <checking|working|missing|done|library>" }

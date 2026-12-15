@@ -206,8 +206,7 @@ import Testing
         try await reopened.close()
     }
 
-    /// A sound that cannot be read is kept and ends, so that nothing takes it for one that is
-    /// still being recorded.
+    /// A sound that cannot be read is left to the recorder, which tries again.
     @Test func anUnreadableSoundSurvivesRecoveryButAnEmptyOneDoesNot() async throws {
         let (library, _, _) = try await make()
         let unreadable = try await library.beginSound(.system, at: start)
@@ -216,11 +215,8 @@ import Testing
         try Data([1, 2, 3]).write(to: url)
         try Data().write(to: library.location.soundURL(relativePath: empty.relativePath))
         await SoundRecorder.endInterruptedSounds(in: library)
-        #expect(try await library.unendedSounds().isEmpty)
-        let sounds = try await library.sounds(from: .distantPast, to: .distantFuture)
-        #expect(!sounds.contains { $0.id == empty.id })
-        let end = try #require(sounds.first { $0.id == unreadable.id }?.endDate)
-        #expect(end > start && end < start + 1)
+        #expect(try await library.unendedSounds().map(\.id) == [unreadable.id])
+        #expect(await library.takeSoundsLeftUnended().map(\.id) == [unreadable.id])
         #expect(try Data(contentsOf: url) == Data([1, 2, 3]))
         try await library.close()
     }

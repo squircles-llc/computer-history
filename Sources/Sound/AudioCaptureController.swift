@@ -129,6 +129,14 @@ final class AudioCaptureController {
         })
     }
 
+    #if DEBUG || TESTABLE_BUILD
+    /// Lets the stage show a failure as the recorder reports it.
+    func show(_ storage: CapturePipeline.Storage) {
+        self.storage = storage
+        publishStatus()
+    }
+    #endif
+
     isolated deinit {
         observers.forEach(NotificationCenter.default.removeObserver)
         storageTask?.cancel()
