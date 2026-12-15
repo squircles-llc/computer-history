@@ -21,6 +21,8 @@ import OSLog
 actor WordIndex {
     /// The engine reported a failure.
     nonisolated struct Failure: Error {}
+    /// The files hold what no index of entries does.
+    nonisolated struct Damaged: Error {}
     /// Another process has the index open.
     nonisolated struct InUse: Error {}
     /// The index is as it should be, and a file that it no longer names could not be removed.
@@ -176,12 +178,22 @@ actor WordIndex {
     /// may hold entries that were queued, or name segments otherwise than its files do, and
     /// neither may come into a later commit. The folder goes only when it is damaged.
     private func giveUp(_ engine: Engine, after error: any Error) async {
-        giveUp(engine, removingFolder: error is Failure ? await isDamaged(engine) : false)
+        giveUp(engine, removingFolder: await isDamaged(engine, after: error))
     }
 
-    /// After a failure, whether the files are the cause.
-    private func isDamaged(_ engine: Engine) async -> Bool {
-        (try? await engine.use { word_index_is_damaged($0) }) ?? false
+    /// After an error, whether the files are the cause.
+    private func isDamaged(_ engine: Engine, after error: any Error) async -> Bool {
+        switch error {
+        case is Damaged: true
+        case is Failure: (try? await engine.use { word_index_is_damaged($0) }) ?? false
+        default: false
+        }
+    }
+
+    /// The identifier of an entry as the library has it. The engine's have one bit more.
+    private static func entryID(_ identifier: UInt64) throws -> Int64 {
+        guard let entryID = Int64(exactly: identifier) else { throw Damaged() }
+        return entryID
     }
 
     /// The entries that hold every one of the words, best first by BM25: a rare word counts
@@ -203,7 +215,7 @@ actor WordIndex {
                 word_index_search(index, words, words.count, true, allowed, allowed.count, &found, limit)
             } ?? word_index_search(index, words, words.count, true, nil, 0, &found, limit)
             guard count >= 0 else { throw Failure() }
-            return found.prefix(Int(count)).map(Int64.init)
+            return try found.prefix(Int(count)).map(Self.entryID)
         }
     }
 
@@ -217,7 +229,7 @@ actor WordIndex {
             var found = [UInt64](repeating: 0, count: among.count)
             let count = word_index_holding(index, word, word.count, asPrefix, among, among.count, &found)
             guard count >= 0 else { throw Failure() }
-            return Set(found.prefix(Int(count)).map(Int64.init))
+            return Set(try found.prefix(Int(count)).map(Self.entryID))
         }
     }
 
@@ -241,7 +253,13 @@ actor WordIndex {
         let previous = update
         let task = Task {
             _ = await previous?.result
-            return try await self.catchUp(with: library)
+            do {
+                return try await self.catchUp(with: library)
+            } catch {
+                // Most who ask for this go on without it.
+                if !(error is GivenUp) { self.logger.error("The word index could not be brought up to date: \(String(describing: error))") }
+                throw error
+            }
         }
         update = task
         return try await task.value
@@ -287,7 +305,9 @@ actor WordIndex {
                 logger.error("A file that the word index replaced could not be removed")
                 throw error
             } catch {
-                // The files say what is left to do, to the next index opened on them.
+                // The files say what is left to do, to the next index opened on them. Nobody may
+                // wait for these merges.
+                if !(error is GivenUp) { logger.error("The word index could not be merged: \(String(describing: error))") }
                 if error is Failure { mergesAgainAt = .now + Self.mergePause }
                 await giveUp(engine, after: error)
                 throw error
@@ -435,7 +455,7 @@ actor WordIndex {
             guard count >= 0 else { throw Failure() }
             var found = [UInt64](repeating: 0, count: Int(count))
             guard word_index_identifiers(index, &found, found.count) == count else { throw Failure() }
-            return found.map(Int64.init)
+            return try found.map(Self.entryID)
         }
     }
 
@@ -494,9 +514,9 @@ actor WordIndex {
     private func read<T: Sendable>(_ engine: Engine, _ use: @escaping @Sendable (OpaquePointer) throws -> T) async throws -> T {
         do {
             return try await engine.use(use)
-        } catch let failure as Failure {
-            if await isDamaged(engine) { giveUp(engine, removingFolder: true) }
-            throw failure
+        } catch {
+            if await isDamaged(engine, after: error) { giveUp(engine, removingFolder: true) }
+            throw error
         }
     }
 }

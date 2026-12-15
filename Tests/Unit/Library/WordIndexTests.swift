@@ -356,8 +356,10 @@ struct WordIndexTests {
     }
 
     /// The app ends while a deletion is committed: the marks of the removed entries are in a
-    /// file, and the index does not name it yet. The same deletion is made again after.
-    @Test(.timeLimit(.minutes(1))) func aDeletionInterruptedInItsCommitIsMadeAgain() async throws {
+    /// file, and the index does not name it yet. The same deletion is made again after, also
+    /// when that file cannot be removed and the engine would give its name again.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aDeletionInterruptedInItsCommitIsMadeAgain(staysInTheFolder: Bool) async throws {
         let location = makeLocation(), twin = makeLocation()
         do {
             let library = try Library(location: location)
@@ -368,6 +370,7 @@ struct WordIndexTests {
         }
         // The same deletion in a copy of the library writes the file that the commit writes.
         try FileManager.default.copyItem(at: location.directory, to: twin.directory)
+        let stuck: URL
         do {
             let (ends, end) = AsyncStream.makeStream(of: Void.self)
             // The marks are read before the rewrite can take them away.
@@ -376,19 +379,94 @@ struct WordIndexTests {
             })
             try await library.purge(before: start.addingTimeInterval(300)).requireComplete()
             let marks = try #require(try segmentFiles(in: twin).first { $0.pathExtension == "del" })
-            let (name, data) = (marks.lastPathComponent, try Data(contentsOf: marks))
+            let data = try Data(contentsOf: marks)
+            stuck = location.wordIndexDirectory.appending(path: marks.lastPathComponent)
             end.finish()
             try await library.close()
-            try data.write(to: location.wordIndexDirectory.appending(path: name))
+            try data.write(to: stuck)
         }
+        try FileManager.default.setAttributes([.immutable: staysInTheFolder], ofItemAtPath: stuck.path)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: stuck.path) }
         let making = try making(of: location)
         let library = try Library(location: location)
-        try await library.purge(before: start.addingTimeInterval(300)).requireComplete()
+        let deletion = await library.purge(before: start.addingTimeInterval(300))
+        #expect(deletion.commit == .complete && deletion.problems.count == (staysInTheFolder ? 1 : 0))
+        #expect(deletion.problems.allSatisfy { if case .wordIndexNotUpdated(_ as WordIndex.FilesLeft) = $0 { true } else { false } })
+        #expect(FileManager.default.fileExists(atPath: stuck.path) == staysInTheFolder)
         #expect(try self.making(of: location) == making)
         #expect(try !location.wordIndexFilesHold("zyzzyva"))
         #expect(try await found("quokka", in: library) == [2])
+        // A second deletion, while the file is still there.
+        try await recordMovie(3, in: library, minutes: 20, lines: ["harbor"])
+        _ = await library.purge(before: start.addingTimeInterval(900))
+        #expect(try await found("harbor", in: library) == [3])
+        #expect(try !location.wordIndexFilesHold("quokka"))
+        if staysInTheFolder { try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: stuck.path) }
+        try await library.purge(before: start.addingTimeInterval(900)).requireComplete()
+        #expect(!FileManager.default.fileExists(atPath: stuck.path))
         try await library.close()
-        #expect(try await identifiers(in: location) == [2])
+        #expect(try await identifiers(in: location) == [3])
+    }
+
+    /// On a volume that takes no account of letter case, a file of the index whose name is in
+    /// other letters is still that file, and one that the index does not name still goes.
+    @Test(.timeLimit(.minutes(1)), .enabled(if: namesIgnoreCase)) func namesInOtherLettersAreTheSameFiles() async throws {
+        let location = makeLocation()
+        do {
+            let library = try Library(location: location)
+            try await recordMovie(1, in: library, minutes: 1, lines: ["zyzzyva"])
+            try await recordMovie(2, in: library, minutes: 10, lines: ["quokka"])
+            try await library.indexWords()
+            try await library.close()
+        }
+        let folder = location.wordIndexDirectory
+        let file = try #require(try segmentFiles(in: location).first { $0.pathExtension == "term" })
+        let other = folder.appending(path: UUID().uuidString.replacing("-", with: "") + ".TERM")
+        try FileManager.default.copyItem(at: file, to: other)
+        let parts = file.lastPathComponent.split(separator: ".")
+        #expect(rename(file.path, folder.appending(path: parts[0].uppercased() + "." + parts[1]).path) == 0)
+        let making = try making(of: location)
+        let library = try Library(location: location)
+        try await library.indexWords()
+        #expect(try self.making(of: location) == making)
+        #expect(FileManager.default.fileExists(atPath: file.path) && !FileManager.default.fileExists(atPath: other.path))
+        #expect(try await found("quokka", in: library) == [2])
+        #expect(try self.making(of: location) == making)
+        try await library.purge(before: start.addingTimeInterval(300)).requireComplete()
+        #expect(try !location.wordIndexFilesHold("zyzzyva"))
+        try await library.close()
+    }
+
+    private static let namesIgnoreCase = (try? FileManager.default.temporaryDirectory
+        .resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) == false
+
+    /// The engine's identifiers have one bit more than the library's. One that no entry can
+    /// have is damage, and the index is made again.
+    @Test(.timeLimit(.minutes(1)), arguments: [UInt64(Int64.max) + 1, .max])
+    func anIdentifierNoEntryCanHaveIsDamage(_ identifier: UInt64) async throws {
+        let location = makeLocation()
+        do {
+            let library = try Library(location: location)
+            try await recordMovie(1, in: library, minutes: 1, lines: ["quokka"])
+            try await library.indexWords()
+            try await library.close()
+        }
+        let path = location.wordIndexDirectory.path(percentEncoded: false)
+        try await Self.thread.run {
+            var opening = WordIndexOpening.failed
+            let index = try #require(word_index_open(path, &opening))
+            defer { word_index_close(index) }
+            let words = Array("quokka".utf8)
+            #expect(word_index_add(index, identifier, words, words.count) == 0 && word_index_commit(index) == 0)
+        }
+        let making = try making(of: location)
+        let library = try Library(location: location)
+        // The search that finds the damage may fail.
+        _ = try? await found("quokka", in: library)
+        #expect(try await found("quokka", in: library) == [1])
+        #expect(try self.making(of: location) != making)
+        try await library.close()
+        #expect(try await identifiers(in: location) == [1])
     }
 
     /// A deletion can take away a whole segment while it is merged with others by size.

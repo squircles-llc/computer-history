@@ -7300,10 +7300,11 @@ actor Library {
         return RecordingsDeletion(commit: .complete, deleted: deleted, remaining: .zero, problems: problems)
     }
 
-    /// Moves the log of writes into the database's file and leaves the log empty. A deletion writes zeros over its rows in the file, but the log holds the pages
-    /// as they were written before, with the text that was deleted, and a checkpoint that
-    /// only moves the pages leaves them there. It fails while another program reads the
-    /// database; the next deletion or the next opening then empties the log.
+    /// Moves the log of writes into the database's file and leaves the log empty. A deletion
+    /// writes zeros over its rows in the file, but the log holds the pages as they were
+    /// written before, with the text that was deleted, and a checkpoint that only moves the
+    /// pages leaves them there. It fails with `CheckpointNotCompleteError` while another
+    /// program reads the database; the next deletion or the next opening then empties the log.
     private func emptyLog() throws {
         guard try database.checkpoint(.truncate) else { throw CheckpointNotCompleteError() }
     }
@@ -7462,7 +7463,13 @@ actor Library {
             problems.append(error)
         }
         if !problems.contains(where: { $0.isFileRemoval }) { problems += removeUnnamedFiles() }
-        do { try emptyLog() } catch { logger.notice("The log of writes was not emptied after a deletion: \(String(describing: error))") }
+        do {
+            try emptyLog()
+        } catch is CheckpointNotCompleteError {
+            logger.notice("The log of writes is being read and was not emptied after a deletion")
+        } catch {
+            problems.append(.spaceNotReclaimed(error: error))
+        }
         do { try await indexAfterDeletion(self) } catch { problems.append(.wordIndexNotUpdated(error: error)) }
         var remaining: RecordingsDeletion.Counts?
         do {

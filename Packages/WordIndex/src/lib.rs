@@ -19,6 +19,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::io::ErrorKind;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -92,6 +93,8 @@ pub struct WordIndex {
     prefix: Field,
     /// Whether a file that the index does not name could not be removed as it was opened.
     holds_unnamed_files: bool,
+    /// The generations of the marks that were in the folder as it was opened.
+    generations: HashSet<u64>,
 }
 
 /// Whether a character is written in Chinese, Japanese or Korean script: Han, kana or
@@ -406,8 +409,19 @@ impl WordIndex {
         // not name was left by a process that stopped while it wrote, merged or removed files.
         // One that stays, as when it may not be removed, says nothing of the index.
         let holds_unnamed_files = !remove_unnamed_files(&index, directory)?;
+        let generations = marks_generations(directory);
         let reader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
-        Ok(WordIndex { directory: directory.to_path_buf(), index, writer: Mutex::new(writer), reader, identifier, text, prefix, holds_unnamed_files })
+        Ok(WordIndex {
+            directory: directory.to_path_buf(),
+            index,
+            writer: Mutex::new(writer),
+            reader,
+            identifier,
+            text,
+            prefix,
+            holds_unnamed_files,
+            generations,
+        })
     }
 
     fn writer(&self) -> std::sync::MutexGuard<'_, IndexWriter> {
@@ -416,7 +430,14 @@ impl WordIndex {
     }
 
     fn commit(&self) -> tantivy::Result<()> {
-        self.writer().commit()?;
+        let mut writer = self.writer();
+        // A commit has the number after the last one given out, and writes the marks of removed
+        // entries to files of that generation, never over a file that exists. A commit that was
+        // broken off can have left one that cannot be removed. Running no operations takes a
+        // number and does nothing else.
+        while self.generations.contains(&(writer.run([])? + 1)) {}
+        writer.commit()?;
+        drop(writer);
         self.reader.reload()
     }
 
@@ -631,9 +652,10 @@ fn required_files(index: &Index) -> tantivy::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// Whether a file's name is one the engine gives to a part of a segment: the segment's
-/// identifier, then the part, for marks of removed entries with their generation.
+/// Whether a file's name is one the engine gives to a part of a segment, in any letter case:
+/// the segment's identifier, then the part, for marks of removed entries with their generation.
 fn is_segment_file(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
     let Some((segment, part)) = name.split_once('.') else { return false };
     let is_marks = |generation: &str| !generation.is_empty() && generation.bytes().all(|byte| byte.is_ascii_digit());
     segment.len() == 32
@@ -642,11 +664,36 @@ fn is_segment_file(name: &str) -> bool {
             || part.strip_suffix(".del").is_some_and(is_marks))
 }
 
+/// The generations of the files of marks in a folder.
+fn marks_generations(directory: &Path) -> HashSet<u64> {
+    let files = std::fs::read_dir(directory).into_iter().flatten().flatten();
+    files
+        .filter_map(|file| {
+            let name = file.file_name().to_string_lossy().to_ascii_lowercase();
+            name.strip_suffix(".del")?.split_once('.')?.1.parse().ok()
+        })
+        .collect()
+}
+
+/// What a file is on its volume, whatever letter case its name is asked for in. `None` when
+/// there is no such file.
+fn identity(file: &Path) -> std::io::Result<Option<(u64, u64)>> {
+    match std::fs::symlink_metadata(file) {
+        Ok(found) => Ok(Some((found.dev(), found.ino()))),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Removes every file of a segment that the committed index does not name. The engine does
 /// this only for the files on a list of its own, which a stopped process or a folder put
-/// back from a copy can leave without them. Returns whether all of them are gone.
+/// back from a copy can leave without them. The volume says which files are the named ones: on
+/// most volumes a name in other letters is the same file. Returns whether all of them are gone.
 fn remove_unnamed_files(index: &Index, directory: &Path) -> tantivy::Result<bool> {
-    let named = named_files(index)?;
+    let mut named = HashSet::new();
+    for file in named_files(index)? {
+        named.extend(identity(&directory.join(file))?);
+    }
     let Ok(files) = std::fs::read_dir(directory) else { return Ok(false) };
     let mut are_gone = true;
     for file in files {
@@ -654,13 +701,15 @@ fn remove_unnamed_files(index: &Index, directory: &Path) -> tantivy::Result<bool
             are_gone = false;
             continue;
         };
-        let name = file.file_name();
-        if is_segment_file(&name.to_string_lossy()) && !named.contains(Path::new(&name)) {
-            match std::fs::remove_file(directory.join(&name)) {
-                Err(error) if error.kind() != ErrorKind::NotFound => are_gone = false,
-                _ => {}
-            }
+        if !is_segment_file(&file.file_name().to_string_lossy()) {
+            continue;
         }
+        let path = file.path();
+        let removal = match identity(&path) {
+            Ok(Some(found)) if !named.contains(&found) => std::fs::remove_file(&path),
+            found => found.map(|_| ()),
+        };
+        are_gone &= removal.is_ok() || identity(&path).is_ok_and(|found| found.is_none());
     }
     Ok(are_gone)
 }
@@ -675,7 +724,7 @@ fn files_hold(directory: &Path, term: &str) -> tantivy::Result<bool> {
     let fields = [schema.get_field("text")?, schema.get_field("prefix")?];
     for file in std::fs::read_dir(directory)? {
         let name = PathBuf::from(file?.file_name());
-        if name.extension().is_none_or(|extension| extension != "term") {
+        if name.extension().is_none_or(|extension| !extension.eq_ignore_ascii_case("term")) {
             continue;
         }
         let dictionaries = CompositeFile::open(&index.directory().open_read(&name)?)?;
