@@ -4934,12 +4934,14 @@ actor Library {
                     // Ask for the picture as a moment does, so that the match opens on it.
                     // Where a moment shows none, the text still leads to the nearest picture.
                     guard date >= first, let frame = try recordedPicture(at: date) ?? self.frame(at: date) else { break }
+                    // The nearest picture can be later than the moment. When an excluded app is on
+                    // it, go on before the moment, not before the picture.
                     if let blocked = try excludedWindow(from: frame.date, to: frame.date, excluding: excluded) {
-                        through = Self.lastMoment(before: blocked)
+                        through = Self.lastMoment(before: min(blocked, date))
                         continue
                     }
                     if excluded.contains(frame.bundleID.lowercased()) {
-                        through = Self.lastMoment(before: frame.date)
+                        through = Self.lastMoment(before: min(frame.date, date))
                         continue
                     }
                     return (frame, date)
