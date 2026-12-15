@@ -366,6 +366,26 @@ import Testing
         #expect(abs(track.offset(atX: track.bounds.midX) - tickOffset) <= (scale.momentTickStep ?? 0) / 2)
     }
 
+    /// A scroll beyond the stretch laid out has the content laid out again. The tick left is
+    /// raised as after any other step, and settles: without the display link it stayed as tall
+    /// as the playhead tick beside it until the next scroll.
+    @Test func aTickLeftByAScrollThatLaysTheContentOutAgainSettles() throws {
+        let (strip, window) = makeStripWithGap()
+        defer { window.close() }
+        let track = try #require(strip.descendants(ofType: TimelineTrackView.self).first)
+        strip.playheadOffset = 3720
+        window.contentView?.displayIfNeeded()
+        track.layoutContentIfNeeded()
+        #expect(track.wakeLink == nil)
+        let content = try #require(track.subviews.first)
+        let arrival = track.offset(atX: track.bounds.midX) * TimeInterval(strip.pointsPerSecond) + Double(content.frame.width)
+        track.scroll(to: CGFloat(arrival), .continuous)
+        track.layoutContentIfNeeded()
+        #expect(track.wakeLink != nil)
+        let settled = track.raisedTicks(at: CACurrentMediaTime() + TimelineTickWake.duration)
+        #expect(settled.map(\.isPlayheadTick) == [true])
+    }
+
     /// A click in a pause goes to the nearest recording: the end of the one before or the
     /// start of the one after, whichever is closer to the click.
     @Test func aClickInAPauseGoesToTheNearestRecording() throws {

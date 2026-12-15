@@ -90,7 +90,7 @@ final class TimelineTrackView: NSView {
     /// The raised ticks the playhead leaves behind as it moves (see `TimelineTickWake`).
     private var wake = TimelineTickWake()
     /// Redraws the raised ticks while they settle.
-    private var wakeLink: CADisplayLink?
+    private(set) var wakeLink: CADisplayLink?
     /// Where a press began and how far the timeline was scrolled then.
     private var dragOrigin: (pointerX: CGFloat, scrollX: CGFloat)?
     private var isDragging = false
@@ -365,8 +365,7 @@ final class TimelineTrackView: NSView {
         scaleView.needsDisplay = true
         layoutBars()
         placeIcons()
-        showRaisedTicks()
-        followMiddle()
+        followMiddle(redrawing: true)
     }
 
     private var pixel: CGFloat { 1 / (window?.backingScaleFactor ?? 1) }
@@ -593,11 +592,14 @@ final class TimelineTrackView: NSView {
     /// Tells the wake where the moment shown is, and has the raised ticks drawn again when
     /// it has come to another tick. The tick it left then settles: for that long a display
     /// link keeps the raised ticks drawn.
-    private func followMiddle() {
+    /// - Parameter redrawing: Whether to draw them on the same tick too, for content that was
+    ///   laid out again. The wake is told first in any case: ticks drawn before it would hide
+    ///   from it that the moment has come to another tick, and the tick left would stay raised.
+    private func followMiddle(redrawing: Bool = false) {
         let time = CACurrentMediaTime()
         let middle = middle
         if motion.reducesMotion() { wake.reset() } else { wake.move(to: middle, at: time) }
-        guard scale.momentTick(for: middle, on: layout) != shownPlayheadTick else { return }
+        guard redrawing || scale.momentTick(for: middle, on: layout) != shownPlayheadTick else { return }
         // After a jump nothing settles: the wake holds only the moment arrived at.
         if wake.isActive(at: time) {
             settlingEnd = time + TimelineTickWake.duration
