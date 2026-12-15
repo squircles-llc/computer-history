@@ -207,18 +207,21 @@ actor WordIndex {
     /// comes first. When no entry holds every word, the entries that hold any of them, in
     /// the same order (a conjunctive query with a disjunctive fallback). The last word
     /// stands for every word that begins with it, so results appear while it is typed.
-    /// - Parameter among: When given, only these entries are ranked, and the entries that
-    ///   hold any word are given only when none of these holds every word.
-    func entries(rankedBy terms: [String], limit: Int, among: IdentifierSet? = nil, in library: Library) async throws -> [Int64] {
+    /// - Parameters:
+    ///   - among: When given, only these entries are ranked, and the entries that
+    ///     hold any word are given only when none of these holds every word.
+    ///   - recency: When given, it says which of two entries of equal scores is the newer.
+    func entries(rankedBy terms: [String], limit: Int, among: IdentifierSet? = nil, recency: Recency? = nil, in library: Library) async throws -> [Int64] {
         let engine = try await engineToAnswer(from: library)
         let words = Array(terms.joined(separator: " ").utf8)
         guard among?.isEmpty != true else { return [] }
         let allowed = among?.words
         return try await read(engine) { index in
+            let recent = recency?.values ?? []
             var found = [UInt64](repeating: 0, count: limit)
             let count = allowed.map { allowed in
-                word_index_search(index, words, words.count, true, allowed, allowed.count, &found, limit)
-            } ?? word_index_search(index, words, words.count, true, nil, 0, &found, limit)
+                word_index_search(index, words, words.count, true, allowed, allowed.count, recent, recent.count, &found, limit)
+            } ?? word_index_search(index, words, words.count, true, nil, 0, recent, recent.count, &found, limit)
             guard count >= 0 else { throw Failure() }
             return try found.prefix(Int(count)).map(Self.entryID)
         }

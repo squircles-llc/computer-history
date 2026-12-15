@@ -980,7 +980,7 @@ struct MomentDescription: Equatable {
         case RecordingSwitch.turnedOffReason where identifier == SoundStateSource.soundIdentifier:
             String(localized: "Audio was off", comment: "Why sound was not recorded at a moment: the user had turned Audio off.")
         case RecordingSwitch.turnedOffReason: String(localized: "Turned off", comment: "Why something was not recorded at a moment: the user had turned it off, in the app's menu or Settings.")
-        case "excludedApp": String(localized: "An excluded app was using a microphone", comment: "Why the microphone was not recorded at a moment: an app the user excluded from recording used it.")
+        case SoundStateSource.excludedAppReason: String(localized: "An excluded app was using a microphone", comment: "Why the microphone was not recorded at a moment: an app the user excluded from recording used it.")
         case "noInputDevice": String(localized: "No microphone", comment: "Why the microphone was not recorded at a moment: the Mac had none.")
         case "captureFailed": String(localized: "Could not be captured", comment: "Why something was not recorded at a moment: recording it failed.")
         case "formatChanged", NowPlayingSource.notAnsweringReason:

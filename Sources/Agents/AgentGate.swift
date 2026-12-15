@@ -1,6 +1,6 @@
 import Foundation
 
-/// The last check of what the tools give an agent while apps are excluded.
+/// The last check of what the tools give an agent.
 ///
 /// The library's queries choose among the permitted rows alone (`PermittedRows`). The gate
 /// judges each item once more, by another way: in Swift, and by the records of the excluded
@@ -24,14 +24,15 @@ nonisolated struct AgentGate: Sendable {
         func part<Part: Sendable>(_ part: (Item) -> Part) -> Passed<Part> { Passed<Part>(part(item)) }
     }
 
-    /// The spans that may be given: those that name no excluded app (`RecordedApp`) and, of
-    /// what was said, those that no excluded app can have said.
+    /// The spans that may be given: those that name no excluded app and do not say when one
+    /// was left out (`RecordedApp`) and, of what was said, those that no excluded app can have said.
     func pass(_ spans: [SpanRecord], in library: isolated Library) throws -> [Passed<SpanRecord>] {
         try pass(spans, of: { $0 }, in: library)
     }
 
     /// The items that may be given, each judged by the span it is of.
     func pass<Item: Sendable>(_ items: [Item], of span: (Item) -> SpanRecord, in library: isolated Library) throws -> [Passed<Item>] {
+        let items = items.filter { !RecordedApp.tellsOfExclusion(kind: span($0).kind, value: span($0).value) }
         guard excluded != .none else { return items.map(Passed.init) }
         let named = items.filter { item in
             let span = span(item)

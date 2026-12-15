@@ -309,6 +309,66 @@ nonisolated struct SearchScope: Sendable {
     let entries: IdentifierSet
     /// The pictures that frames of those windows showed in the stretches; `nil` when not asked for.
     let pictures: IdentifierSet?
+    /// When the readings and the entries were last shown inside, for an agent. The rows of
+    /// both are numbered as they were first stored, which an excluded app can have caused.
+    let lastShown: (readings: Recency, entries: Recency)?
+}
+
+/// For each of a library's readings or entries, when it was last shown, as a number that is
+/// higher the later that was. Of two that were shown at one time, a picture's text comes
+/// before a window's, what played and what was said, and a later place in a text before
+/// an earlier one.
+nonisolated struct Recency: Sendable {
+    /// The numbers, at the identifiers; zero for none. They are in blocks, since a library has
+    /// millions, and one array of them would be copied whole each time it has to grow.
+    private var blocks: [[UInt64]] = []
+    private static let blockSize = 4_096
+    private static let emptyBlock = [UInt64](repeating: 0, count: blockSize)
+
+    /// All the numbers in one, as the word index reads them.
+    var values: [UInt64] {
+        var values: [UInt64] = []
+        values.reserveCapacity(blocks.count * Self.blockSize)
+        for block in blocks { values += block }
+        return values
+    }
+
+    /// What a place in the text of a shown reading adds to the reading's number.
+    private static let places: UInt64 = 1 << 20
+
+    enum Place: UInt64 {
+        case speech, nowPlaying, window, picture
+
+        init(ofSpan kind: String) {
+            self = switch kind {
+            case SpanRecord.speechKind: .speech
+            case SpanRecord.nowPlayingKind: .nowPlaying
+            default: .window
+            }
+        }
+    }
+
+    static func number(at time: Double, in place: Place) -> UInt64 {
+        // Milliseconds since 1970 take 42 bits until the year 2109.
+        let milliseconds = UInt64(min(max(time, 0) * 1_000, Double((1 << 42) - 1)))
+        return (milliseconds * 4 + place.rawValue) * places
+    }
+
+    static func number(_ reading: UInt64, atPosition position: Int64) -> UInt64 {
+        reading + min(UInt64(max(position, 0)), places - 1)
+    }
+
+    subscript(identifier: Int64) -> UInt64 {
+        let (block, index) = Int(identifier).quotientAndRemainder(dividingBy: Self.blockSize)
+        return identifier >= 0 && block < blocks.count ? blocks[block][index] : 0
+    }
+
+    mutating func raise(_ identifier: Int64, to number: UInt64) {
+        guard identifier >= 0 else { return }
+        let (block, index) = Int(identifier).quotientAndRemainder(dividingBy: Self.blockSize)
+        while block >= blocks.count { blocks.append(Self.emptyBlock) }
+        if blocks[block][index] < number { blocks[block][index] = number }
+    }
 }
 
 /// An entry that the semantic index found close in meaning to a query.

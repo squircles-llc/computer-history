@@ -554,10 +554,10 @@ struct WordIndexTests {
         try await library.close()
     }
 
-    /// While a merge is under way, a search and a recording are done, and both are done
-    /// before the merge is let go on. The engine writes so many words again that it is itself
-    /// at work meanwhile, and not only the app that waits for it.
-    @Test(.timeLimit(.minutes(1))) func searchingAndRecordingGoOnDuringAMerge() async throws {
+    /// While the library waits for a merge, a search and a recording are done. The wait is held
+    /// by `duringWordIndexMerge`, which is called once the engine began to write. The engine
+    /// itself can be done before them: the test does not show that they go on beside its work.
+    @Test(.timeLimit(.minutes(1))) func searchingAndRecordingGoOnWhileTheLibraryWaitsForAMerge() async throws {
         let location = makeLocation()
         let (merges, merge) = AsyncStream.makeStream(of: Void.self)
         let (ends, end) = AsyncStream.makeStream(of: Void.self)

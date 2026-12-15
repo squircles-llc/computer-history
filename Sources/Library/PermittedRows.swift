@@ -1,17 +1,19 @@
 import Foundation
 import SQLite3
+import Synchronization
 
 nonisolated extension Library {
     /// The excluded apps whose records are kept from whoever asks: from an agent, for the
-    /// whole of its call. `nil` for the user and for the app's own work, which read every row.
+    /// whole of its call. `nil` for the user and for the app's own work, which read every row
+    /// and write. An agent for whom no app is excluded has an empty set, and only reads.
     ///
     /// It goes with the task, so each query that a call leads to has it, in whatever actor.
     /// The library's own changes and the upkeep of the indexes set it aside.
     @TaskLocal static var hiddenApps: ExcludedApps?
 }
 
-/// What an agent's statements read of the library while apps are excluded: the same tables
-/// without the rows that are of an excluded app.
+/// What an agent's statements read of the library: the same tables without the rows that are
+/// of an excluded app or that say when one was left out (`RecordedApp.tellsOfExclusion`).
 ///
 /// The text of a query is the same for the user and for an agent. For an agent the
 /// definitions below go in front of it, as a `WITH` clause. In SQLite such a name stands for
@@ -63,26 +65,46 @@ nonisolated final class PermittedRows {
         }
     }
 
+    /// Who is hidden, and when that hides something else than their own rows: what one answer
+    /// is permitted. It is never changed. Another takes its place once it is whole, so what
+    /// was gathered for other apps, or of which a part could not be read, is never gone by.
+    final class Permission {
+        let apps: ExcludedApps
+        /// When a window of an excluded app was on screen: no picture of then is given.
+        fileprivate(set) var screenTime = Stretches()
+        /// The windows of excluded apps, by the rows of their spans.
+        fileprivate(set) var windows = IdentifierSet()
+        /// When an excluded app used a microphone or played sound, with the full uncertainty of
+        /// each end. The tracks that hold every app together can have what it said.
+        fileprivate(set) var soundTime = Stretches()
+        /// Whether an app of the records is excluded, by its identifier as recorded. The
+        /// answers depend on the apps alone.
+        private var known: [String: Bool] = [:]
+
+        fileprivate init(apps: ExcludedApps) { self.apps = apps }
+
+        fileprivate func isExcluded(_ identifier: String?) -> Bool {
+            guard let identifier, apps != .none else { return false }
+            if let answer = known[identifier] { return answer }
+            let answer = apps.isExcluded(identifier)
+            known[identifier] = answer
+            return answer
+        }
+    }
+
     private unowned let database: SQLiteDatabase
-    /// The apps that the times were gathered for.
-    private var apps: ExcludedApps?
-    private var isCurrent = false
-    /// When a window of an excluded app was on screen: no picture of then is given.
-    private var screenTime = Stretches()
-    /// The windows of excluded apps, by the rows of their spans.
-    private var windows = IdentifierSet()
-    /// When an excluded app used a microphone or played sound, with the full uncertainty of
-    /// each end. The tracks that hold every app together can have what it said.
-    private var soundTime = Stretches()
-    /// Whether an app of the records is excluded, by its identifier as recorded.
-    private var known: [String: Bool] = [:]
+    /// Counts the changes after which an answer may hold what may not be given any more.
+    private let revision: AnswerRevision
+    /// What was gathered last; `nil` when that does not hold any more.
+    private var gathered: Permission?
+    /// What is being gathered, by which the statements for it judge.
+    private var gathering: Permission?
     private var statements: [String: String] = [:]
-    /// How many times the times were gathered.
-    private var gatherings = 0
 
     /// The library's connection must outlive this object.
-    init(database: SQLiteDatabase) throws {
+    init(database: SQLiteDatabase, revision: AnswerRevision) throws {
         self.database = database
+        self.revision = revision
         try database.define(function: "isOfExcludedApp", argumentCount: 5) { [unowned self] call in
             let names = RecordedApp.names(kind: call.text(0) ?? "", identifier: call.text(1), bundleID: call.text(2), others: [call.text(3), call.text(4)])
             call.answer(names.contains(where: isExcluded) ? 1 : 0)
@@ -91,24 +113,28 @@ nonisolated final class PermittedRows {
             call.answer(isExcluded(call.text(0)) ? 1 : 0)
         }
         try database.define(function: "screenHeldExcludedApp", argumentCount: 1) { [unowned self] call in
-            call.answer(screenTime.holding(call.double(0)) == nil ? 0 : 1)
+            call.answer(gathered?.screenTime.holding(call.double(0)) == nil ? 0 : 1)
         }
         try database.define(function: "isWindowOfExcludedApp", argumentCount: 1) { [unowned self] call in
-            call.answer(!call.isNull(0) && windows.contains(call.integer(0)) ? 1 : 0)
+            call.answer(!call.isNull(0) && gathered?.windows.contains(call.integer(0)) == true ? 1 : 0)
         }
         try database.define(function: "soundHeldExcludedApp", argumentCount: 2) { [unowned self] call in
-            call.answer(soundTime.meets(from: call.double(0), to: call.isNull(1) ? .infinity : call.double(1)) ? 1 : 0)
+            call.answer(gathered?.soundTime.meets(from: call.double(0), to: call.isNull(1) ? .infinity : call.double(1)) == true ? 1 : 0)
         }
         try database.define(function: "beforeHiddenPictures", argumentCount: 1) { [unowned self] call in
             let time = call.double(0)
-            call.answer(double: screenTime.holding(time)?.start.nextDown ?? time)
+            call.answer(double: gathered?.screenTime.holding(time)?.start.nextDown ?? time)
         }
         try database.define(function: "afterHiddenPictures", argumentCount: 1) { [unowned self] call in
             let time = call.double(0)
-            call.answer(double: screenTime.holding(time)?.end.nextDown ?? time)
+            call.answer(double: gathered?.screenTime.holding(time)?.end.nextDown ?? time)
         }
         try database.define(function: "excludedTimesChanged", argumentCount: 0) { [unowned self] call in
-            isCurrent = false
+            forgetTimes()
+            call.answerNull()
+        }
+        try database.define(function: "permissionTaken", argumentCount: 0) { [unowned self] call in
+            self.revision.advance()
             call.answerNull()
         }
         for (name, rows) in [
@@ -145,28 +171,48 @@ nonisolated final class PermittedRows {
             CREATE TEMP TRIGGER passageText_delete AFTER DELETE ON main.readingPassage WHEN OLD.entryID IS NOT NULL BEGIN SELECT noteEntry(OLD.entryID); END;
             """
         )
+        // A record that is changed into one that is hidden.
+        for rule in Self.rules {
+            try database.execute(
+                """
+                CREATE TEMP TRIGGER \(rule.table)_hidden AFTER UPDATE OF \(rule.columns) ON main.\(rule.table)
+                WHEN \(rule.hides("NEW")) AND NOT (\(rule.hides("OLD"))) BEGIN SELECT permissionTaken(); END
+                """
+            )
+        }
+        // SQLite opens the tree of times with statements of its own, which read its tables
+        // directly. It is opened here, and stays open.
+        _ = try database.query("SELECT id FROM spanTime LIMIT 1") { _ in }
         database.authorize(Self.allows)
     }
 
-    private func isExcluded(_ identifier: String?) -> Bool {
-        guard let apps, let identifier else { return false }
-        if let answer = known[identifier] { return answer }
-        let answer = apps.isExcluded(identifier)
-        known[identifier] = answer
-        return answer
-    }
+    private func isExcluded(_ identifier: String?) -> Bool { (gathering ?? gathered)?.isExcluded(identifier) ?? false }
 
     // MARK: Definitions
 
     /// The kinds of span whose times hide something else than their own row.
     private static let timedKinds = "'\(SpanRecord.windowKind)', '\(AudioStateSource.inputUseKind)', '\(AudioStateSource.outputUseKind)'"
 
-    private static func isPermitted(span row: String) -> String {
-        """
-        NOT \(RecordedApp.sql(mentionedIn: row)) AND NOT (\(row).kind = '\(SpanRecord.speechKind)'
-            AND \(row).identifier IN ('\(SoundTrack.microphone.kind)', '\(SoundTrack.mixed.kind)') AND soundHeldExcludedApp(\(row).startDate, \(row).endDate))
-        """
+    /// A table that says of what app a row is, the columns it says that by, and the SQL that
+    /// holds for a row that is hidden.
+    private struct Rule: Sendable {
+        let table: String
+        let columns: String
+        let hides: @Sendable (_ row: String) -> String
     }
+
+    private static let rules = [
+        Rule(table: "span", columns: "kind, identifier, value, startDate, endDate") { row in
+            """
+            (\(RecordedApp.sql(mentionedIn: row)) OR \(RecordedApp.sql(tellingOfExclusion: row)) OR (\(row).kind = '\(SpanRecord.speechKind)'
+                AND \(row).identifier IN ('\(SoundTrack.microphone.kind)', '\(SoundTrack.mixed.kind)') AND soundHeldExcludedApp(\(row).startDate, \(row).endDate)))
+            """
+        },
+        Rule(table: "event", columns: "kind, identifier, value") { RecordedApp.sql($0) },
+        Rule(table: "frame", columns: "date, windowSpanID") { "(screenHeldExcludedApp(\($0).date) OR isWindowOfExcludedApp(\($0).windowSpanID))" },
+        Rule(table: "sound", columns: "bundleID") { "isExcludedApp(\($0).bundleID)" },
+        Rule(table: "conversation", columns: "app") { "isExcludedApp(\($0).app)" },
+    ]
 
     /// A row about a span or an event, which `spanID` or `eventID` names, goes with it.
     private static func rows(ofRecordsIn table: String) -> String {
@@ -178,21 +224,17 @@ nonisolated final class PermittedRows {
     }
 
     /// The permitted rows of each table that says of what app its rows are.
-    private static let definitions: [(name: String, rows: String)] = [
-        ("span", "SELECT * FROM main.span AS item WHERE \(isPermitted(span: "item"))"),
-        ("event", "SELECT * FROM main.event AS item WHERE NOT \(RecordedApp.sql("item"))"),
-        (
-            "frame",
-            "SELECT * FROM main.frame AS item WHERE NOT screenHeldExcludedApp(item.date) AND NOT isWindowOfExcludedApp(item.windowSpanID)"
-        ),
-        ("sound", "SELECT * FROM main.sound AS item WHERE NOT isExcludedApp(item.bundleID)"),
-        ("conversation", "SELECT * FROM main.conversation AS item WHERE NOT isExcludedApp(item.app)"),
+    private static let definitions: [(name: String, rows: String)] = rules.map { rule in
+        (rule.table, "SELECT * FROM main.\(rule.table) AS item WHERE NOT \(rule.hides("item"))")
+    } + [
         ("interaction", rows(ofRecordsIn: "interaction")),
         ("interactionParticipant", rows(ofRecordsIn: "interactionParticipant")),
         ("importOrigin", rows(ofRecordsIn: "importOrigin")),
-    ] + indexed.map { index, table in
+    ] + indexed.flatMap { index, table in
         // A name of a `WITH` clause has no index to name, so the index is named inside.
-        (name(of: index), "SELECT * FROM main.\(table) AS item INDEXED BY \(index) WHERE \(isPermitted(span: "item"))")
+        rules.filter { $0.table == table }.map { rule in
+            (name(of: index), "SELECT * FROM main.\(table) AS item INDEXED BY \(index) WHERE NOT \(rule.hides("item"))")
+        }
     }
 
     /// The indexes that queries name, each with its table.
@@ -247,9 +289,7 @@ nonisolated final class PermittedRows {
             // SQLite names a definition too when the statement takes none of its columns.
             // It then gives no database, and a name without one is never the table itself.
             return defined.contains(table) && step.second == "" && step.database == nil
-        default:
-            // The tree of times compiles statements of its own when SQLite first opens it.
-            return step.first?.hasPrefix("spanTime_") == true
+        default: return false
         }
     }
 
@@ -289,72 +329,81 @@ nonisolated final class PermittedRows {
 
     // MARK: Times
 
-    /// Gathers the times again when they are next needed: what they were
-    /// read from was undone. So was some of the changed text.
+    /// Forgets everything that was read from changes that are undone.
     func forget() {
-        isCurrent = false
+        forgetTimes()
         changedText = nil
     }
 
-    /// Whether the library holds anything of the apps hidden from whoever asks.
-    func hidesAnything() throws -> Bool {
-        guard let apps = Library.hiddenApps else { return false }
-        try bringUpToDate(for: apps)
-        return !screenTime.isEmpty || !soundTime.isEmpty || known.values.contains(true)
+    /// Records were deleted. An answer may hold some of them still, and what was worked out
+    /// of the text may say when they were shown.
+    func recordsWereDeleted() {
+        revision.advance()
+        changedText = nil
     }
 
-    /// What tells the permitted rows of one answer from those of another: which apps are
-    /// hidden, and how many times the times were gathered.
-    struct Permission: Equatable {
-        let hiddenApps: ExcludedApps
-        let gatherings: Int
+    private func forgetTimes() {
+        gathered = nil
+        revision.advance()
     }
 
-    /// `nil` for who reads every row.
+    /// What whoever asks is permitted. `nil` for who reads every row.
     func permission() throws -> Permission? {
         guard let apps = Library.hiddenApps else { return nil }
         try bringUpToDate(for: apps)
-        return Permission(hiddenApps: apps, gatherings: gatherings)
+        return gathered
     }
 
     private func bringUpToDate(for apps: ExcludedApps) throws {
-        guard !isCurrent || self.apps != apps else { return }
+        guard gathered?.apps != apps else { return }
+        let permission = Permission(apps: apps)
+        guard apps != .none else { return gathered = permission }
+        gathering = permission
+        defer { gathering = nil }
         try Library.$hiddenApps.withValue(nil) {
-            if self.apps != apps {
-                self.apps = apps
-                known = [:]
-            }
-            for app in try Set(database.query(Library.recordedApplications(in: "span")) { $0.text(0) }) { _ = isExcluded(app) }
-            let names = StateReading.encoded(known.filter(\.value).map(\.key).sorted())
+            let names = try database.query(Library.recordedApplications(in: "span")) { $0.text(0) }.filter { (name: String) in permission.isExcluded(name) }
             // Deleting old recordings takes along, up to a time, what says when an excluded app was
             // on screen or used sound. A picture or a sentence from just before it can stay, and no
             // recorded end is less certain than a checkpoint of the log, so nothing vouches for
             // those until that much later.
             let deleted = try database.query("SELECT MAX(endDate) FROM deletedPeriod") { $0.isNull(0) ? nil : $0.double(0) }.first ?? nil
-            func stretches(_ condition: String, margin: String, rows: inout IdentifierSet) throws -> Stretches {
+            func stretches(_ condition: String, margin: String, row: (Int64) -> Void = { _ in }) throws -> Stretches {
                 var stretches = Stretches()
                 if let deleted { stretches.add(from: -.infinity, to: deleted + ActivityRecorder.checkpointInterval) }
                 _ = try database.query(
                     """
                     SELECT startDate - \(margin) AS start, endDate + \(margin), id FROM span WHERE \(condition) ORDER BY start
-                    """, [names]
+                    """, [StateReading.encoded(names.sorted())]
                 ) {
                     stretches.add(from: $0.double(0), to: $0.isNull(1) ? .infinity : $0.double(1))
-                    rows.insert($0.integer(2))
+                    row($0.integer(2))
                 }
                 return stretches
             }
             let named = "json_extract(value, '$.bundleID') IN (SELECT value FROM json_each(?1))"
-            windows = IdentifierSet()
-            screenTime = try stretches("\(named) AND kind = '\(SpanRecord.windowKind)'", margin: "0", rows: &windows)
+            permission.screenTime = try stretches("\(named) AND kind = '\(SpanRecord.windowKind)'", margin: "0") { permission.windows.insert($0) }
             // A process that names no app of its own is of the app it names by its identifier.
-            var uses = IdentifierSet()
-            soundTime = try stretches(
+            permission.soundTime = try stretches(
                 "kind IN ('\(AudioStateSource.inputUseKind)', '\(AudioStateSource.outputUseKind)') AND (\(named) OR \(RecordedApp.sql("span")))",
-                margin: "resolution", rows: &uses
+                margin: "resolution"
             )
-            gatherings += 1
-            isCurrent = true
         }
+        gathered = permission
+    }
+}
+
+/// Counts the changes after which an answer that was made before may hold what may not be
+/// given any more: a record was deleted, or a later record hides an earlier one. A new
+/// record that hides nothing earlier does not count.
+nonisolated final class AnswerRevision: Sendable {
+    private let state = Mutex(0)
+
+    var current: Int { state.withLock { $0 } }
+
+    func advance() { state.withLock { $0 += 1 } }
+
+    /// Only an immediate transfer belongs inside: a change of the library waits for it.
+    func ifCurrent<T: Sendable>(_ revision: Int, _ transfer: () -> T?) -> T? {
+        state.withLock { $0 == revision ? transfer() : nil }
     }
 }

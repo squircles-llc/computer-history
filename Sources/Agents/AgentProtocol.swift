@@ -151,11 +151,11 @@ nonisolated struct AgentProtocol: Sendable {
     /// last write. Other replies carry no tool data and need no such check.
     enum Reply: Sendable {
         case fixed(Data)
-        case tool(Data, revision: Int, id: JSONValue, stateless: Bool)
+        case tool(Data, revision: AgentTools.Revision, id: JSONValue, stateless: Bool)
     }
 
     /// The answer to a message; `nil` when it needs none.
-    func reply(to message: AgentMessage, in session: AgentSession, revision: Int) async -> Reply? {
+    func reply(to message: AgentMessage, in session: AgentSession, revision: AgentTools.Revision) async -> Reply? {
         guard let id = message.id else { return nil }
         let meta = message.params?["_meta"]
         if Self.isStateless(message), let version = meta?[Self.versionKey] {
@@ -204,7 +204,7 @@ nonisolated struct AgentProtocol: Sendable {
         return version
     }
 
-    private func answer(_ method: String, _ params: JSONValue?, id: JSONValue, stateless: Bool, revision: Int) async -> Reply {
+    private func answer(_ method: String, _ params: JSONValue?, id: JSONValue, stateless: Bool, revision: AgentTools.Revision) async -> Reply {
         let result: [String: JSONValue]
         switch method {
         case "server/discover" where stateless:
@@ -236,12 +236,12 @@ nonisolated struct AgentProtocol: Sendable {
         return .fixed(data)
     }
 
-    func encoded(_ reply: Reply, at revision: Int) -> Data {
+    func encoded(_ reply: Reply, at revision: AgentTools.Revision) -> Data {
         switch reply {
         case .fixed(let data): return data
         case .tool(let data, let original, let id, let stateless):
             guard original != revision else { return data }
-            return encode(AgentTools.exclusionsChanged, method: "tools/call", id: id, stateless: stateless)
+            return encode(AgentTools.changedMeanwhile, method: "tools/call", id: id, stateless: stateless)
         }
     }
 

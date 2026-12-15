@@ -234,7 +234,7 @@ nonisolated final class AgentConnection: Sendable {
     }
 
     private func receive(_ line: Data) {
-        let revision = protocolHandler.tools.exclusions.revision
+        let revision = protocolHandler.tools.revision
         let received = protocolHandler.read(line, in: session)
         let batch = received.isBatch ? UUID() : nil
         if let batch {
@@ -302,15 +302,14 @@ nonisolated final class AgentConnection: Sendable {
 
     /// A batch can wait for another task, and even a single reply can wait for
     /// room on the socket. Recheck at each transfer, without holding up Settings.
-    /// The send closure runs under the exclusions lock. It must not wait or read
-    /// the exclusions. No complete batch can follow a truncated line.
+    /// The send closure runs under the locks of the revision. It must not wait or read
+    /// the revision. No complete batch can follow a truncated line.
     static func write(
         _ replies: [AgentProtocol.Reply], asBatch: Bool, using handler: AgentProtocol,
         send: (UnsafeRawBufferPointer) -> UnixSocket.Transfer, wait: () -> Bool
     ) -> Bool {
-        let exclusions = handler.tools.exclusions
         while true {
-            let revision = exclusions.revision
+            let revision = handler.tools.revision
             var line = Data()
             var needsCheck = false
             if asBatch { line.append(UInt8(ascii: "[")) }
@@ -325,7 +324,7 @@ nonisolated final class AgentConnection: Sendable {
                 var offset = 0
                 while offset < buffer.count {
                     let part = UnsafeRawBufferPointer(rebasing: buffer[offset...])
-                    let transfer = needsCheck ? exclusions.ifCurrent(revision) { send(part) } : send(part)
+                    let transfer = needsCheck ? handler.tools.ifCurrent(revision) { send(part) } : send(part)
                     switch transfer {
                     case .sent(let count):
                         guard count > 0 else { return false }

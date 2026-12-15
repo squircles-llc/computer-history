@@ -86,13 +86,13 @@ import Testing
         let reads = Mutex(0)
         let handler = AgentProtocol(tools: try await makeTools { _ in reads.withLock { $0 += 1 } })
         let exclusions = handler.tools.exclusions
-        let first = try #require(await handler.reply(to: request("first"), in: AgentSession(), revision: exclusions.revision))
+        let first = try #require(await handler.reply(to: request("first"), in: AgentSession(), revision: handler.tools.revision))
         let sent = try deliver([first], using: handler) { exclusions.set(["other"]) }
         checkRefusal(sent, id: "first")
         let readsBeforeRetry = reads.withLock { $0 }
         #expect(readsBeforeRetry == 1)
 
-        let retry = try #require(await handler.reply(to: request("again"), in: AgentSession(), revision: exclusions.revision))
+        let retry = try #require(await handler.reply(to: request("again"), in: AgentSession(), revision: handler.tools.revision))
         let response = try deliver([retry], using: handler)
         #expect(response["id"] == "again")
         #expect(response["result"]?["isError"] == false)
@@ -136,7 +136,7 @@ import Testing
         #expect(reply["id"] == id)
         #expect(reply["jsonrpc"] == "2.0")
         #expect(reply["result"]?["isError"] == true)
-        #expect(reply["result"]?["content"] == AgentTools.exclusionsChanged["content"])
+        #expect(reply["result"]?["content"] == AgentTools.changedMeanwhile["content"])
         #expect(reply["result"]?["ttlMs"] == nil)
         #expect(reply["result"]?["cacheScope"] == nil)
         let text = String(decoding: reply.encoded(), as: UTF8.self)
@@ -147,7 +147,7 @@ import Testing
     @Test func theListChangedBeforeTheTaskStarted() async throws {
         let handler = AgentProtocol(tools: try await makeTools())
         let exclusions = handler.tools.exclusions
-        let original = exclusions.revision
+        let original = handler.tools.revision
         exclusions.set(["chat"])
         exclusions.set([])
         let pending = try #require(await handler.reply(to: request(), in: AgentSession(), revision: original))
@@ -161,14 +161,14 @@ import Testing
     func anUnsentResultCanWaitForTheReader(restore: Bool) async throws {
         let handler = AgentProtocol(tools: try await makeTools())
         let exclusions = handler.tools.exclusions
-        let pending = try #require(await handler.reply(to: request(), in: AgentSession(), revision: exclusions.revision))
+        let pending = try #require(await handler.reply(to: request(), in: AgentSession(), revision: handler.tools.revision))
         let sent = try deliver([pending], using: handler) {
             exclusions.set(["Chat"])
             if restore { exclusions.set([]) }
         }
         checkRefusal(sent, id: .integer(9_007_199_254_740_993))
         #expect(sent["result"]?["resultType"] == "complete")
-        let retry = try #require(await handler.reply(to: request(), in: AgentSession(), revision: exclusions.revision))
+        let retry = try #require(await handler.reply(to: request(), in: AgentSession(), revision: handler.tools.revision))
         let retried = try deliver([retry], using: handler) { exclusions.set(restore ? [] : ["Chat"]) }
         #expect(retried["result"]?["isError"] == false)
         #expect(retried["result"]?["content"]?.array?.first?["text"]?.string?.contains("Sage") == restore)
@@ -179,7 +179,7 @@ import Testing
         let session = AgentSession()
         session.handshakeVersion.withLock { $0 = AgentProtocol.batchVersion }
         let exclusions = handler.tools.exclusions
-        let original = exclusions.revision
+        let original = handler.tools.revision
         let early = try #require(await handler.reply(to: request("early", stateless: false), in: session, revision: original))
         let ping = try #require(await handler.reply(to: AgentMessage(id: "p", method: "ping"), in: session, revision: original))
         let invalid = AgentMessage(id: 3, method: "tools/call", params: [:])
@@ -210,8 +210,8 @@ import Testing
         session.handshakeVersion.withLock { $0 = AgentProtocol.batchVersion }
         let exclusions = handler.tools.exclusions
         let message = withTool ? request(1, stateless: false) : AgentMessage(id: 1, method: "ping")
-        let reply = try #require(await handler.reply(to: message, in: session, revision: exclusions.revision))
-        let ping = try #require(await handler.reply(to: AgentMessage(id: 2, method: "ping"), in: session, revision: exclusions.revision))
+        let reply = try #require(await handler.reply(to: message, in: session, revision: handler.tools.revision))
+        let ping = try #require(await handler.reply(to: AgentMessage(id: 2, method: "ping"), in: session, revision: handler.tools.revision))
         var bytes = Data()
         var changed = false
         // A batch is one line. Even a prefix containing only a ping cannot
@@ -246,8 +246,8 @@ import Testing
         let exclusions = handler.tools.exclusions
         let session = AgentSession()
         session.handshakeVersion.withLock { $0 = AgentProtocol.batchVersion }
-        let tool = try #require(await handler.reply(to: request("9007199254740993", stateless: false), in: session, revision: exclusions.revision))
-        let ping = try #require(await handler.reply(to: AgentMessage(id: "p", method: "ping"), in: session, revision: exclusions.revision))
+        let tool = try #require(await handler.reply(to: request("9007199254740993", stateless: false), in: session, revision: handler.tools.revision))
+        let ping = try #require(await handler.reply(to: AgentMessage(id: "p", method: "ping"), in: session, revision: handler.tools.revision))
         var bytes = Data()
         var waits = 0
         var attempts = 0
@@ -278,7 +278,7 @@ import Testing
 
     @Test func aFailedTransferEndsTheLine() async throws {
         let handler = AgentProtocol(tools: try await makeTools())
-        let pending = try #require(await handler.reply(to: request(), in: AgentSession(), revision: handler.tools.exclusions.revision))
+        let pending = try #require(await handler.reply(to: request(), in: AgentSession(), revision: handler.tools.revision))
         for result in [UnixSocket.Transfer.failed, .blocked, .sent(0)] {
             let complete = AgentConnection.write([pending], asBatch: false, using: handler, send: { _ in result }, wait: { false })
             #expect(!complete)

@@ -24,10 +24,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use tantivy::collector::sort_key::{SortBySimilarityScore, SortByStaticFastValue};
-use tantivy::collector::{DocSetCollector, FilterCollector, TopDocs};
+use tantivy::collector::sort_key::{NaturalComparator, SortBySimilarityScore};
+use tantivy::collector::{DocSetCollector, FilterCollector, SegmentSortKeyComputer, SortKeyComputer, TopDocs};
 use tantivy::directory::error::{LockError, OpenReadError};
 use tantivy::directory::{CompositeFile, Directory, MmapDirectory};
+use tantivy::fastfield::Column;
 use tantivy::index::{SegmentComponent, SegmentId};
 use tantivy::merge_policy::{LogMergePolicy, MergePolicy, NoMergePolicy};
 use tantivy::query::{BooleanQuery, ConstScoreQuery, Occur, Query, RegexQuery, TermQuery, TermSetQuery};
@@ -35,7 +36,8 @@ use tantivy::schema::{Field, IndexRecordOption, Schema, TextFieldIndexing, TextO
 use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, TextAnalyzer, Token, TokenFilter, TokenStream, Tokenizer};
 use tantivy::termdict::TermDictionary;
 use tantivy::{
-    doc, DocAddress, FutureResult, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Searcher, SegmentMeta, TantivyError, Term,
+    doc, DocAddress, DocId, FutureResult, Index, IndexReader, IndexWriter, ReloadPolicy, Score, Searcher, SegmentMeta, SegmentReader, TantivyError,
+    Term,
 };
 
 /// The design of the index: what its documents are, its fields and how text becomes
@@ -568,30 +570,35 @@ impl WordIndex {
 
     /// The entries that hold every one of the words, best first; when none does, the
     /// entries that hold any of them (a conjunctive query with a disjunctive fallback).
-    /// Among equal scores the newer entry (the higher identifier) comes first. The
-    /// collector orders by both, so that the entries kept at the limit are the same
+    /// Among equal scores the entry with the higher number in `recency` comes first, which
+    /// holds one for each identifier, and then the newer entry (the higher identifier). The
+    /// collector orders by all of them, so that the entries kept at the limit are the same
     /// whatever order the segments are read in.
     /// With `among`, a set of identifiers as bits (identifier `i` is bit `i % 64` of word
     /// `i / 64`), only those entries are ranked, and the fallback is taken when none of
     /// them holds every word; the test of a bit costs the same however many entries the
     /// set holds.
-    fn search(&self, words: &str, prefix: bool, limit: usize, among: Option<Arc<Vec<u64>>>) -> tantivy::Result<Vec<u64>> {
+    fn search(
+        &self, words: &str, prefix: bool, limit: usize, among: Option<Arc<Vec<u64>>>, recency: Arc<Vec<u64>>,
+    ) -> tantivy::Result<Vec<u64>> {
         let words = query_words(words, prefix);
         if words.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        let found = self.ranked(&words, Occur::Must, limit, among.clone())?;
+        let found = self.ranked(&words, Occur::Must, limit, among.clone(), recency.clone())?;
         // With one word, every and any are the same entries.
         if !found.is_empty() || words.every.len() == 1 {
             return Ok(found);
         }
-        self.ranked(&words, Occur::Should, limit, among)
+        self.ranked(&words, Occur::Should, limit, among, recency)
     }
 
     /// The entries that hold the words, every one (`Occur::Must`) or any (`Occur::Should`),
-    /// best first by BM25 and then the higher identifier. The other forms of the words
+    /// best first by BM25, then by `recency`, then the higher identifier. The other forms of the words
     /// count in the score of an entry that holds them, and are asked of none.
-    fn ranked(&self, words: &QueryWords, occur: Occur, limit: usize, among: Option<Arc<Vec<u64>>>) -> tantivy::Result<Vec<u64>> {
+    fn ranked(
+        &self, words: &QueryWords, occur: Occur, limit: usize, among: Option<Arc<Vec<u64>>>, recency: Arc<Vec<u64>>,
+    ) -> tantivy::Result<Vec<u64>> {
         let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
         for (word, typed) in &words.every {
             clauses.push((occur, self.term_query(word, *typed)));
@@ -599,7 +606,7 @@ impl WordIndex {
         for (word, typed) in &words.other {
             clauses.push((Occur::Should, self.term_query(word, *typed)));
         }
-        let order = (SortBySimilarityScore, (SortByStaticFastValue::<u64>::for_field("identifier"), Order::Desc));
+        let order = (SortBySimilarityScore, SortByRecency { recency });
         let best = TopDocs::with_limit(limit).order_by(order);
         let query = BooleanQuery::new(clauses);
         let searcher = self.reader.searcher();
@@ -612,7 +619,7 @@ impl WordIndex {
                 searcher.search(&query, &FilterCollector::new("identifier".to_string(), allowed, best))?
             }
         };
-        Ok(found.into_iter().filter_map(|((_, identifier), _)| identifier).collect())
+        Ok(found.into_iter().map(|((_, (_, identifier)), _)| identifier).collect())
     }
 
     fn holding(&self, word: &str, prefix: bool, among: &[u64]) -> tantivy::Result<Vec<u64>> {
@@ -627,6 +634,41 @@ impl WordIndex {
         let searcher = self.reader.searcher();
         let found = searcher.search(&BooleanQuery::new(clauses), &DocSetCollector)?;
         self.identifiers_of(&searcher, found.into_iter())
+    }
+}
+
+/// Orders entries by the number `recency` holds for each, and then by identifier.
+struct SortByRecency {
+    recency: Arc<Vec<u64>>,
+}
+
+struct SegmentRecency {
+    identifiers: Column<u64>,
+    recency: Arc<Vec<u64>>,
+}
+
+impl SortKeyComputer for SortByRecency {
+    type SortKey = (u64, u64);
+    type Child = SegmentRecency;
+    type Comparator = NaturalComparator;
+
+    fn segment_sort_key_computer(&self, segment: &SegmentReader) -> tantivy::Result<Self::Child> {
+        Ok(SegmentRecency { identifiers: segment.fast_fields().u64("identifier")?, recency: self.recency.clone() })
+    }
+}
+
+impl SegmentSortKeyComputer for SegmentRecency {
+    type SortKey = (u64, u64);
+    type SegmentSortKey = (u64, u64);
+    type SegmentComparator = NaturalComparator;
+
+    fn segment_sort_key(&mut self, entry: DocId, _score: Score) -> Self::SegmentSortKey {
+        let identifier = self.identifiers.first(entry).unwrap_or(0);
+        (self.recency.get(identifier as usize).copied().unwrap_or(0), identifier)
+    }
+
+    fn convert_segment_sort_key(&self, key: Self::SegmentSortKey) -> Self::SortKey {
+        key
     }
 }
 
@@ -933,17 +975,19 @@ pub unsafe extern "C" fn word_index_identifiers(index: *mut WordIndex, identifie
 
 /// # Safety
 /// `index` is open; `words` points to `length` bytes; `among` is null or points to
-/// `among_count` words; `identifiers` has room for `capacity` identifiers.
+/// `among_count` words; `recency` is null or points to `recency_count` numbers;
+/// `identifiers` has room for `capacity` identifiers.
 #[no_mangle]
 pub unsafe extern "C" fn word_index_search(
     index: *mut WordIndex, words: *const u8, length: usize, prefix: bool, among: *const u64, among_count: usize,
-    identifiers: *mut u64, capacity: usize,
+    recency: *const u64, recency_count: usize, identifiers: *mut u64, capacity: usize,
 ) -> i64 {
     let index = &*index;
     let words = text(words, length);
-    // Copied once, so the filter, which may run on the engine's threads, owns what it reads.
+    // Copied once, so the engine's threads own what they read.
     let among = (!among.is_null()).then(|| Arc::new(std::slice::from_raw_parts(among, among_count).to_vec()));
-    guarded(-1, || Ok(give(&index.search(&words, prefix, capacity, among)?, identifiers, capacity)))
+    let recency = Arc::new(if recency.is_null() { Vec::new() } else { std::slice::from_raw_parts(recency, recency_count).to_vec() });
+    guarded(-1, || Ok(give(&index.search(&words, prefix, capacity, among, recency)?, identifiers, capacity)))
 }
 
 /// # Safety

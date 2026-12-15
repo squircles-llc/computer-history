@@ -40,6 +40,22 @@ nonisolated enum RecordedApp {
         return "(\(sql(row)) OR \(row).kind IN (\(kinds)) AND isExcludedApp(\(row).identifier))"
     }
 
+    /// Whether a span is there only because an app was excluded, and so says when one was at
+    /// work: that a microphone was not recorded while one used it, or that an app is excluded.
+    static func tellsOfExclusion(kind: String, value: String) -> Bool {
+        if kind == SpanRecord.exclusionKind { return true }
+        guard kind == SpanRecord.unavailableKind, let value = try? JSONDecoder().decode(JSONValue.self, from: Data(value.utf8)) else { return false }
+        return value["reason"]?.string == SoundStateSource.excludedAppReason
+    }
+
+    /// The SQL that holds when `row`, a span, is there only because an app was excluded.
+    static func sql(tellingOfExclusion row: String) -> String {
+        """
+        (\(row).kind = '\(SpanRecord.exclusionKind)' OR (\(row).kind = '\(SpanRecord.unavailableKind)'
+            AND json_extract(\(row).value, '$.reason') IS '\(SoundStateSource.excludedAppReason)'))
+        """
+    }
+
     /// Whether a record of the kind says anything of an excluded app: it is of one, or it is a
     /// use of sound by a process of one, which worked for another app.
     static func mentionsExcluded(kind: String, identifier: String?, value: String, by excluded: ExcludedApps) -> Bool {

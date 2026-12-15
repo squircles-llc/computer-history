@@ -149,7 +149,7 @@ struct ExcludedAppAnswersTests {
         #expect(try await starts(tools(library, excluding: [])).times.count == 4)
         let closed = tools(library, excluding: [Self.vault])
         #expect(try await starts(closed).times == [10, 32].map { AgentTools.format(date($0)) })
-        #expect(try await starts(closed, limit: 1).rest == "1 more items; ask for a shorter period or a higher limit.")
+        #expect(try await starts(closed, limit: 1).rest == "There are more items; ask for a shorter period or a higher limit.")
     }
 
     /// The track of another app holds that app alone.
@@ -408,10 +408,10 @@ struct ExcludedAppAnswersTests {
             }
         }
         for link in links("only-hidden.test") { #expect(await open.call("moment", arguments: ["link": link])["isError"] == false) }
-        // The other app's visit is still found, at its own moment.
+        // The other app's visit is still found, at its own last moment.
         for link in links("shared.test") {
             let moment = try answer(await closed.call("moment", arguments: ["link": link]))
-            #expect(moment["time"]?.string == AgentTools.format(date(0)))
+            #expect(moment["time"]?.string == AgentTools.format(date(37)))
         }
     }
 

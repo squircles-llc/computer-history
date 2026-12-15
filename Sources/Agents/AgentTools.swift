@@ -42,9 +42,9 @@ nonisolated final class AgentExclusions: Sendable {
 ///
 /// Every answer is JSON in a text block, with times in ISO 8601 in this Mac's time zone and
 /// a link (`LibraryLink`) for each moment, span, passage and app it names, so that an
-/// agent can keep it and come back to it with `moment`. While apps are excluded, each call
-/// reads the library without their records (`Library.hiddenApps`), so that an answer is as if
-/// they had not been recorded.
+/// agent can keep it and come back to it with `moment`. Each call reads the library as an
+/// agent (`Library.hiddenApps`): it cannot write, and it is given nothing of the excluded
+/// apps, so that an answer is as if they had not been recorded.
 nonisolated struct AgentTools: Sendable {
     let library: Library
     let people: PeopleDirectory
@@ -250,19 +250,31 @@ nonisolated struct AgentTools: Sendable {
 
     // MARK: Calls
 
-    static let exclusionsChanged: [String: JSONValue] = [
-        "content": [["type": "text", "text": "The list of excluded apps changed. Ask again."]],
+    static let changedMeanwhile: [String: JSONValue] = [
+        "content": [["type": "text", "text": "The excluded apps or the recordings changed. Ask again."]],
         "isError": true,
     ]
+
+    /// What an answer may hold when it is made: it may not be sent once this is another.
+    struct Revision: Sendable, Equatable {
+        fileprivate let exclusions: Int
+        fileprivate let records: Int
+    }
+
+    var revision: Revision { Revision(exclusions: exclusions.revision, records: library.answerRevision.current) }
+
+    /// Does a transfer only while the revision holds, and keeps it until the transfer is done.
+    func ifCurrent<T: Sendable>(_ revision: Revision, _ transfer: () -> T) -> T? {
+        exclusions.ifCurrent(revision.exclusions) { library.answerRevision.ifCurrent(revision.records, transfer) } ?? nil
+    }
 
     /// The result of a call, as the protocol's `CallToolResult`.
     func call(_ name: String, arguments: [String: JSONValue]) async -> [String: JSONValue] {
         // Check the result for direct callers too. The connection keeps its
         // own earlier revision until it has written the complete reply.
-        let revision = exclusions.revision
-        let excluded = exclusions.apps
-        let answer = await Library.$hiddenApps.withValue(excluded == .none ? nil : excluded) { await perform(name, arguments: arguments) }
-        return exclusions.revision == revision ? answer : Self.exclusionsChanged
+        let revision = revision
+        let answer = await Library.$hiddenApps.withValue(exclusions.apps) { await perform(name, arguments: arguments) }
+        return self.revision == revision ? answer : Self.changedMeanwhile
     }
 
     private func perform(_ name: String, arguments: [String: JSONValue]) async -> [String: JSONValue] {
@@ -421,6 +433,9 @@ nonisolated struct AgentTools: Sendable {
 
     // MARK: timeline
 
+    /// How much of a period is read while the library is held.
+    private static let timelinePart: TimeInterval = 6 * 3_600
+
     private func timeline(_ arguments: [String: JSONValue]) async throws -> JSONValue {
         guard let period = try Self.period(arguments), arguments["from"] != nil, arguments["to"] != nil else {
             throw Refusal("Give the period as from and to.")
@@ -429,31 +444,44 @@ nonisolated struct AgentTools: Sendable {
         let limit = Self.integer(arguments["limit"], default: 500, in: 1...2000)
         let gate = AgentGate()
         let devices = try await deviceRecords()
-        let (spans, events) = try await library.read { library in
-            let wanted = try library.spans(from: period.start, to: period.end).compactMap { span -> (span: SpanRecord, window: WindowValue?)? in
-                let window = span.kind == SpanRecord.windowKind ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
-                let isWanted = switch span.kind {
-                case SpanRecord.windowKind: include.contains("windows") && window?.isFront == true
-                case SpanRecord.unavailableKind: include.contains("notRecorded")
-                case SpanRecord.speechKind: include.contains("speech")
-                default: include.contains("states")
+        // The period is read a part at a time, with the library free between two parts, and no
+        // further than the limit.
+        var items: [(date: Date, item: JSONValue)] = []
+        var start: Date? = period.start
+        while let from = start, items.count <= limit {
+            let end = min(period.end, from.addingTimeInterval(Self.timelinePart))
+            let (spans, events, next) = try await library.read { library in
+                let wanted = try library.spans(from: from, to: end).compactMap { span -> (span: SpanRecord, window: WindowValue?)? in
+                    // What began before this part was in an earlier one, or is in the first.
+                    guard from == period.start || span.startDate > from else { return nil }
+                    let window = span.kind == SpanRecord.windowKind ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
+                    let isWanted = switch span.kind {
+                    case SpanRecord.windowKind: include.contains("windows") && window?.isFront == true
+                    case SpanRecord.unavailableKind: include.contains("notRecorded")
+                    case SpanRecord.speechKind: include.contains("speech")
+                    default: include.contains("states")
+                    }
+                    return isWanted ? (span, window) : nil
                 }
-                return isWanted ? (span, window) : nil
+                let events = include.contains("events") ? try library.events(from: from, to: end).filter { from == period.start || $0.date > from } : []
+                return (
+                    try gate.pass(wanted, of: \.span, in: library), gate.pass(events),
+                    // Past a time of which nothing is held in one step.
+                    end < period.end ? try library.firstActivity(after: end) : nil
+                )
             }
-            return (
-                try gate.pass(wanted, of: \.span, in: library),
-                include.contains("events") ? gate.pass(try library.events(from: period.start, to: period.end)) : []
-            )
+            var found = spans.map { (date: $0.item.span.startDate, item: describe($0.part(\.span), window: $0.item.window, devices: devices)) }
+            found += events.map { ($0.item.date, Self.describe($0, devices: devices)) }
+            items += found.sorted { $0.date < $1.date }
+            start = next.flatMap { $0 <= period.end ? max(end, $0.addingTimeInterval(-1)) : nil }
+            if start != nil { try await Library.pauseBetweenParts() }
         }
-        var items = spans.map { (date: $0.item.span.startDate, item: describe($0.part(\.span), window: $0.item.window, devices: devices)) }
-        items += events.map { ($0.item.date, Self.describe($0, devices: devices)) }
-        items.sort { $0.date < $1.date }
         var answer: [String: JSONValue] = [
             "from": .string(Self.format(period.start)), "to": .string(Self.format(period.end)),
             "items": .array(items.prefix(limit).map(\.item)),
         ]
         if items.count > limit {
-            answer["truncated"] = .string("\(items.count - limit) more items; ask for a shorter period or a higher limit.")
+            answer["truncated"] = "There are more items; ask for a shorter period or a higher limit."
         }
         return .object(answer)
     }

@@ -1247,8 +1247,8 @@ struct AgentAccessTests {
     }
 
     private func reply(_ handler: AgentProtocol, _ message: AgentMessage, in session: AgentSession = AgentSession()) async throws -> JSONValue {
-        let answer = try #require(await handler.reply(to: message, in: session, revision: handler.tools.exclusions.revision))
-        let data = handler.encoded(answer, at: handler.tools.exclusions.revision)
+        let answer = try #require(await handler.reply(to: message, in: session, revision: handler.tools.revision))
+        let data = handler.encoded(answer, at: handler.tools.revision)
         #expect(!data.contains(UInt8(ascii: "\n")))
         return try JSONDecoder().decode(JSONValue.self, from: data)
     }
@@ -1278,7 +1278,7 @@ struct AgentAccessTests {
         #expect(try await reply(handler, request("resources/list"))["error"]?["code"] == -32601)
         #expect(try await reply(handler, request("tools/call", params: ["name": "erase"]))["error"]?["code"] == -32602)
         // A notification is not answered.
-        #expect(await handler.reply(to: AgentMessage(id: nil, method: "notifications/initialized"), in: AgentSession(), revision: 0) == nil)
+        #expect(await handler.reply(to: AgentMessage(id: nil, method: "notifications/initialized"), in: AgentSession(), revision: handler.tools.revision) == nil)
         // A version of the handshake's era named in _meta needs the handshake.
         #expect(try await reply(handler, request("tools/list", version: "2025-11-25"))["error"]?["code"] == -32602)
     }
@@ -1449,7 +1449,8 @@ struct AgentAccessTests {
         let (library, location) = try await makeLibrary()
         let excluded = ExcludedApps(["com.example.call"])
         let query = SearchQuery(text: "planets")
-        #expect(try await Library.$hiddenApps.withValue(excluded) { try await library.scope(of: query, periods: nil, withPictures: true) } == nil)
+        let scope = try #require(try await Library.$hiddenApps.withValue(excluded) { try await library.scope(of: query, periods: nil, withPictures: true) })
+        #expect(scope.windows.isEmpty && scope.periods == nil)
         try await library.insert(FrameRecord(id: 1, date: start, chunkID: 1, chunkIndex: 1, windowSpanID: nil))
         let reading = TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "planets")])
         try await library.setReading(reading, forFrame: 1)

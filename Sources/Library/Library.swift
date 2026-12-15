@@ -14,6 +14,8 @@ import zlib
 actor Library {
     nonisolated let location: LibraryLocation
     nonisolated let importRevision = ImportRevision()
+    /// Changes when an answer given to an agent may hold what may not be given any more.
+    nonisolated let answerRevision = AnswerRevision()
     private let database: SQLiteDatabase
     /// The values that are kept in blocks: the passages' text and the readings' layouts.
     private let blocks: ValueBlocks
@@ -27,7 +29,8 @@ actor Library {
     private let readingScope = ReadingScope()
     /// The most recent period filter. Keep the frame bits too, so a late reading or
     /// picture can invalidate the filter without looking up the frame's date.
-    private var periodFilter: (period: DateInterval, frames: IdentifierSet, scope: SearchScope, permission: PermittedRows.Permission?)?
+    private var periodFilter: (period: DateInterval, frames: IdentifierSet, scope: SearchScope)?
+    /// The text an agent's searches of the whole library are kept to.
     private var permittedText: PermittedText?
 
     private final class ReadingScope: @unchecked Sendable {
@@ -241,7 +244,7 @@ actor Library {
         try Self.defineReportedIdentifier(in: database)
         try Self.defineSoundUseOfApps(in: database)
         try SearchStretches.defineFunctions(in: database)
-        let permittedRows = try PermittedRows(database: database)
+        let permittedRows = try PermittedRows(database: database, revision: answerRevision)
         self.permittedRows = permittedRows
         database.statement = { [unowned permittedRows] in try permittedRows.statement(for: $0) }
         hashes = Hashes(database: database)
@@ -2412,7 +2415,10 @@ actor Library {
             guard try framesToKeep(inChunk: id, holding: frameCount) == kept else { throw ChunkChangedError() }
             // Rows of pictures that did not reach the disk.
             try database.run("DELETE FROM frame WHERE chunkID = ? AND chunkIndex >= ?", id, frameCount)
-            if database.changedRowCount > 0 { try noteOrphanedRows() }
+            if database.changedRowCount > 0 {
+                permittedRows.recordsWereDeleted()
+                try noteOrphanedRows()
+            }
         }
         waitingChunks.withLock {
             $0.chunks[id]?.relativePath = written.relativePath
@@ -4076,8 +4082,12 @@ actor Library {
             ).map { SearchMoment(frame: $0.frame, date: $0.date) }
             named = try interactions(with: query.handles, windows: query.windows, period: query.period, limit: limit)
         } else if terms.isEmpty {
-            moments = try latestFrameOfEachWindow(windows: query.windows, periods: periods, limit: limit)
-                .map { SearchMoment(frame: $0.frame, date: $0.date) }
+            let frames = if Self.hiddenApps != nil, query.windows.isEmpty, let period = periods?.first, periods?.count == 1 {
+                try await latestFrameOfEachWindow(in: period, limit: limit)
+            } else {
+                try latestFrameOfEachWindow(windows: query.windows, periods: periods, limit: limit)
+            }
+            moments = frames.map { SearchMoment(frame: $0.frame, date: $0.date) }
         } else {
             // The queries' vectors are made while the scope is worked out; the orders wait for it.
             // The closures are `@concurrent`, so that they start off the library's actor, which
@@ -4087,11 +4097,11 @@ actor Library {
             async let byMeaning = related?(Self.orderLength, inside) ?? []
             async let byPicture = pictures?(Self.orderLength, inside) ?? []
             let scope = try await working.value
-            let byWords = try await wordIndex.entries(rankedBy: terms, limit: Self.orderLength, among: scope?.entries, in: self)
-            let order = Self.order(of: [byWords, try await byMeaning.map(\.entryID)])
+            let byWords = try await wordIndex.entries(rankedBy: terms, limit: Self.orderLength, among: scope?.entries, recency: scope?.lastShown?.entries, in: self)
+            let order = Self.order(of: [byWords, Self.byScore(try await byMeaning, lastShown: scope?.lastShown?.entries)])
             let entryVotes = Dictionary(uniqueKeysWithValues: order.map { ($0.identifier, $0.votes) })
             let readings = try rankedMoments(
-                showing: order.map(\.identifier), among: scope?.readings, windows: query.windows, periods: periods, limit: limit
+                showing: order.map(\.identifier), in: scope, windows: query.windows, periods: periods, limit: limit
             )
             // Whether an entry holds the words is asked of the word index for every entry shown,
             // not read from the word order's first entries alone, which a cut-off leaves out, and
@@ -4259,7 +4269,7 @@ actor Library {
         var nameOfEntry: [Int64: PersonName] = [:]
         for name in names {
             let words = SearchQuery(text: name.name).terms
-            var entries = try await wordIndex.entries(rankedBy: words + terms, limit: Self.orderLength, among: scope?.entries, in: self)
+            var entries = try await wordIndex.entries(rankedBy: words + terms, limit: Self.orderLength, among: scope?.entries, recency: scope?.lastShown?.entries, in: self)
             for word in words where !entries.isEmpty {
                 let holding = try await wordIndex.entries(holding: word, asPrefix: false, among: entries, in: self)
                 entries = entries.filter(holding.contains)
@@ -4268,7 +4278,7 @@ actor Library {
             for entry in entries where nameOfEntry[entry] == nil { nameOfEntry[entry] = name }
         }
         let order = Self.order(of: orders).map(\.identifier)
-        let readings = try rankedMoments(showing: order, among: scope?.readings, windows: query.windows, periods: periods, limit: limit)
+        let readings = try rankedMoments(showing: order, in: scope, windows: query.windows, periods: periods, limit: limit)
         return readings.compactMap { reading in nameOfEntry[reading.entryID].map { (reading.moment, $0) } }
     }
 
@@ -4345,6 +4355,13 @@ actor Library {
         return arrivals.map { ($0, votes[$0] ?? 0) }.sorted { $0.votes > $1.votes }
     }
 
+    /// The entries found by meaning, best first. Entries with the same text are equally close.
+    /// - Parameter lastShown: When given, it says which of two such entries comes first.
+    nonisolated private static func byScore(_ related: [RelatedEntry], lastShown: Recency?) -> [Int64] {
+        guard let lastShown else { return related.map(\.entryID) }
+        return related.sorted { $0.score != $1.score ? $0.score > $1.score : lastShown[$0.entryID] > lastShown[$1.entryID] }.map(\.entryID)
+    }
+
     /// The vote of one order for what stands at `position` in it, counted from zero.
     nonisolated static func vote(at position: Int) -> Double {
         1 / Double(fusionOffset + position + 1)
@@ -4407,14 +4424,16 @@ actor Library {
     /// which it stood in front before those in which it stood behind. Each further reading
     /// of the same entry stands one place lower, so that the next entries are reached
     /// before the hundredth moment of the first.
-    /// - Parameter scope: When given, only these readings count, and only they take places.
+    /// - Parameter scope: When given, only its readings count, and only they take places. The
+    ///   latest reading is the one shown last in it, when it says so, and else the one that
+    ///   was first stored last.
     /// - Returns: The first viewable moments in reading order, each with its best entry.
     private func rankedMoments(
-        showing entryIDs: [Int64], among scope: IdentifierSet?, windows: WindowCondition, periods: [DateInterval]?, limit: Int
+        showing entryIDs: [Int64], in scope: SearchScope?, windows: WindowCondition, periods: [DateInterval]?, limit: Int
     ) throws -> [(entryID: Int64, moment: SearchMoment)] {
         guard !entryIDs.isEmpty, limit > 0 else { return [] }
         // Every reading of every entry, by the entry's place, then in front before behind, then the latest.
-        let uses = try database.query(
+        var uses = try database.query(
             """
             \(EntryUseIndex.eachPart { "SELECT hit.key AS place, use.readingID AS readingID, use.isBehind AS isBehind FROM json_each(?1) AS hit JOIN \($0) AS use ON use.entryID = hit.value" })
             UNION ALL
@@ -4423,18 +4442,27 @@ actor Library {
             ORDER BY place, isBehind, readingID DESC
             """,
             [Self.jsonArray(entryIDs)]
-        ) { (entry: Int($0.integer(0)), reading: $0.integer(1)) }
+        ) { (entry: Int($0.integer(0)), reading: $0.integer(1), isBehind: $0.integer(2)) }
+        if let scope { uses = uses.filter { scope.readings.contains($0.reading) } }
+        let lastShown = scope?.lastShown?.readings
+        func isLater(_ reading: Int64, than other: Int64) -> Bool {
+            if let lastShown, lastShown[reading] != lastShown[other] { return lastShown[reading] > lastShown[other] }
+            return reading > other
+        }
+        if lastShown != nil {
+            uses.sort { ($0.entry, $0.isBehind) != ($1.entry, $1.isBehind) ? ($0.entry, $0.isBehind) < ($1.entry, $1.isBehind) : isLater($0.reading, than: $1.reading) }
+        }
         var best: [Int64: (place: Int, entry: Int)] = [:]
         var entry = -1
         var further = 0
-        for use in uses where scope?.contains(use.reading) != false {
+        for use in uses {
             further = use.entry == entry ? further + 1 : 0
             entry = use.entry
             let place = use.entry + further
             let held = best[use.reading] ?? (place, use.entry)
             best[use.reading] = (min(held.place, place), min(held.entry, use.entry))
         }
-        let ranked = best.sorted { $0.value.place != $1.value.place ? $0.value.place < $1.value.place : $0.key > $1.key }
+        let ranked = best.sorted { $0.value.place != $1.value.place ? $0.value.place < $1.value.place : isLater($0.key, than: $1.key) }
         // Readings in an unfinished movie can fill a page before any can be viewed.
         // Keep the same order and resolve each reading once. Grow small pages after
         // misses so a long run of unavailable readings takes few round trips.
@@ -4484,12 +4512,17 @@ actor Library {
     /// description is by itself), and the pictures those the frames show, each read the
     /// cheaper way (`values(of:in:whereKeyIsIn:)`). One stretch alone that holds every frame and
     /// the start of every span leaves nothing out, and is no scope.
+    ///
+    /// An agent has scopes of its own, of the permitted rows (`permittedScope(in:periods:withPictures:)`).
     /// - Parameter periods: The stretches of time, in order and apart; `nil` for all time.
     func scope(of query: SearchQuery, periods: [DateInterval]?, withPictures: Bool) async throws -> SearchScope? {
         let windows = query.windows
+        if let apps = Self.hiddenApps {
+            if !windows.isEmpty || periods != nil { return try await permittedScope(in: windows, periods: periods, withPictures: withPictures) }
+            // Text that only an excluded app showed would take places in the agent's orders.
+            return apps == .none ? nil : try await scopeOfPermittedText(withPictures: withPictures)
+        }
         guard !windows.isEmpty || periods != nil else {
-            // Text that only an excluded app showed would take places in an agent's orders.
-            if try permittedRows.hidesAnything() { return try await scopeOfPermittedText(withPictures: withPictures) }
             periodFilter = nil
             return nil
         }
@@ -4499,13 +4532,13 @@ actor Library {
         // with no end yet can enter a future period as the clock advances.
         let now = Date()
         let started = period.map { $0.start.timeIntervalSince1970 < now.timeIntervalSince1970 } ?? false
-        let permission = try permittedRows.permission()
-        if started, let filter = periodFilter, filter.period == period, filter.permission == permission,
+        if started, let filter = periodFilter, filter.period == period,
            filter.scope.windows.hasSameBindings(as: windows) {
             if (filter.scope.pictures != nil) == withPictures { return filter.scope }
             let scope = SearchScope(
                 windows: windows, periods: periods, readings: filter.scope.readings, entries: filter.scope.entries,
-                pictures: withPictures ? try values(of: "pictureID", in: "framePicture", whereKeyIsIn: filter.frames, key: "frameID") : nil
+                pictures: withPictures ? try values(of: "pictureID", in: "framePicture", whereKeyIsIn: filter.frames, key: "frameID") : nil,
+                lastShown: nil
             )
             if withPictures { periodFilter?.scope = scope }
             return scope
@@ -4519,7 +4552,7 @@ actor Library {
                 """
             ) { row in row.isNull(0) || row.isNull(1) ? nil : (first: row.date(0), last: row.date(1)) }
             if let reach = reach.first ?? nil, period.start <= reach.first, period.end >= reach.last {
-                return try await scopeOfPermittedText(withPictures: withPictures)
+                return nil
             }
         }
         // ?1 is the stretches (`SearchStretches`), ?2 the present (the end of a span still open),
@@ -4576,16 +4609,44 @@ actor Library {
         let entries = try self.entries(shownBy: readings)
         let scope = SearchScope(
             windows: windows, periods: periods, readings: readings, entries: entries,
-            pictures: withPictures ? try values(of: "pictureID", in: "framePicture", whereKeyIsIn: frames, key: "frameID") : nil
+            pictures: withPictures ? try values(of: "pictureID", in: "framePicture", whereKeyIsIn: frames, key: "frameID") : nil,
+            lastShown: nil
         )
-        if started, let period { periodFilter = (period, frames, scope, permission) }
+        if started, let period { periodFilter = (period, frames, scope) }
         return scope
     }
 
-    /// What the permitted rows of the whole library show, for an agent's search while
-    /// something is hidden. Working it out reads every row. So it is done in parts, each a
+    /// What some permitted rows show, as it is gathered for an agent's search.
+    private struct ShownText {
+        var readings = IdentifierSet()
+        var entries = IdentifierSet()
+        var pictures = IdentifierSet()
+        var lastShown = (readings: Recency(), entries: Recency())
+
+        mutating func add(reading: Int64, at time: Double, in place: Recency.Place) {
+            readings.insert(reading)
+            lastShown.readings.raise(reading, to: Recency.number(at: time, in: place))
+        }
+
+        /// Takes in a use of an entry, when its reading is among these.
+        mutating func add(entry: Int64, ofReading reading: Int64, position: Int64) {
+            guard readings.contains(reading) else { return }
+            entries.insert(entry)
+            lastShown.entries.raise(entry, to: Recency.number(lastShown.readings[reading], atPosition: position))
+        }
+
+        func scope(in windows: WindowCondition = WindowCondition(), periods: [DateInterval]? = nil, withPictures: Bool) -> SearchScope {
+            SearchScope(
+                windows: windows, periods: periods, readings: readings, entries: entries, pictures: withPictures ? pictures : nil, lastShown: lastShown
+            )
+        }
+    }
+
+    /// What the permitted rows of the whole library show, for an agent's search while apps
+    /// are excluded. Working it out reads every row. So it is done in parts, each a
     /// stretch of a table by its key, and kept for the next search. What changes meanwhile
-    /// and afterwards is noted (`PermittedRows.ChangedText`) and corrected alone.
+    /// and afterwards is noted (`PermittedRows.ChangedText`) and corrected alone, except that
+    /// a text keeps its time when it is no longer shown then: that only decides between equals.
     private struct PermittedText {
         enum Table { case frame, span, readingPassage }
 
@@ -4593,9 +4654,7 @@ actor Library {
         /// The tables not yet read to their end, and the last key read of the first of them.
         var tables: [Table] = [.frame, .span, .readingPassage]
         var last = Int64.min
-        var readings = IdentifierSet()
-        var entries = IdentifierSet()
-        var pictures = IdentifierSet()
+        var text = ShownText()
     }
 
     /// The permitted text did not stay the same long enough to be worked out.
@@ -4603,31 +4662,28 @@ actor Library {
         var errorDescription: String? { "The excluded apps or the recordings changed meanwhile. Try again." }
     }
 
-    /// How many rows are read while the library is held: a few tens of milliseconds at most.
-    static let permittedTextPartSize = 8_000
+    /// How many rows of a table are read for an agent while the library is held, hidden or
+    /// not: a few tens of milliseconds at most.
+    static let permittedPartSize = 8_000
 
-    /// - Parameter pause: Lets the library go between two parts. A sleep does, for every
-    ///   other task that waits for the library. `Task.yield()` would let only those go
-    ///   first that are no less urgent.
+    /// Lets the library go between two parts of a long reading. A sleep does, for every other
+    /// task that waits for the library. `Task.yield()` would let only those go first that
+    /// are no less urgent.
+    static let pauseBetweenParts: @Sendable () async throws -> Void = { try await Task.sleep(for: .milliseconds(1)) }
+
     func scopeOfPermittedText(
-        withPictures: Bool, partSize: Int = permittedTextPartSize,
-        pause: @Sendable () async throws -> Void = { try await Task.sleep(for: .milliseconds(1)) }
+        withPictures: Bool, partSize: Int = permittedPartSize, pause: @Sendable () async throws -> Void = pauseBetweenParts
     ) async throws -> SearchScope? {
         var beginnings = 0
-        while try permittedRows.hidesAnything(), let permission = try permittedRows.permission() {
-            if permittedText?.permission != permission || permittedRows.changedText == nil {
+        while let permission = try permittedRows.permission() {
+            if permittedText?.permission !== permission || permittedRows.changedText == nil {
                 beginnings += 1
                 guard beginnings <= 5 else { throw PermittedTextChangedError() }
                 permittedText = PermittedText(permission: permission)
                 permittedRows.beginNotingText()
                 // Gathering the times was a part of its own.
-                try await pause()
-                continue
-            }
-            if let text = try readPartOfPermittedText(size: partSize) {
-                return SearchScope(
-                    windows: WindowCondition(), periods: nil, readings: text.readings, entries: text.entries, pictures: withPictures ? text.pictures : nil
-                )
+            } else if let text = try readPartOfPermittedText(size: partSize) {
+                return text.scope(withPictures: withPictures)
             }
             try await pause()
         }
@@ -4635,73 +4691,66 @@ actor Library {
     }
 
     /// Reads the next part, or corrects some of what changed, where each row costs several
-    /// look-ups. Returns the text once nothing
-    /// is left to do. Several searches can take turns at it.
-    private func readPartOfPermittedText(size: Int) throws -> PermittedText? {
-        guard var text = permittedText else { return nil }
+    /// look-ups. Returns the text once nothing is left to do. Several searches can take turns
+    /// at it.
+    private func readPartOfPermittedText(size: Int) throws -> ShownText? {
+        guard var work = permittedText else { return nil }
         // A part that fails leaves nothing to go on from.
         permittedText = nil
-        if let table = text.tables.first {
+        if let table = work.tables.first {
             let (name, key) = switch table {
             case .frame: ("frame", "id")
             case .span: ("span", "id")
             case .readingPassage: ("readingPassage", "readingID")
             }
-            // A part is of a number of rows, hidden or not, so that a long hidden time is
-            // not read in one. All the passages of a reading are in one part.
-            let end = try Self.$hiddenApps.withValue(nil) {
-                try database.query("SELECT \(key) FROM \(name) WHERE \(key) > ?1 ORDER BY \(key) LIMIT 1 OFFSET ?2", [text.last, size - 1]) { $0.integer(0) }.first
-            }
-            let part = [text.last, end ?? .max]
+            // All the passages of a reading are in one part.
+            let end = try endOfPart("SELECT \(key) FROM \(name) WHERE \(key) > ?1 ORDER BY \(key)", [work.last], size: size) { $0.integer(0) }
+            let part = [work.last, end ?? .max]
             switch table {
             case .frame:
                 var frames = IdentifierSet()
-                _ = try database.query("SELECT id, readingID FROM frame WHERE id > ?1 AND id <= ?2", part) { row in
+                _ = try database.query("SELECT id, date, readingID FROM frame WHERE id > ?1 AND id <= ?2", part) { row in
                     frames.insert(row.integer(0))
-                    if let reading = row.optionalInteger(1) { text.readings.insert(reading) }
+                    if let reading = row.optionalInteger(2) { work.text.add(reading: reading, at: row.double(1), in: .picture) }
                 }
                 _ = try database.query("SELECT frameID, pictureID FROM framePicture WHERE frameID > ?1 AND frameID <= ?2", part) { row in
-                    if frames.contains(row.integer(0)) { text.pictures.insert(row.integer(1)) }
+                    if frames.contains(row.integer(0)) { work.text.pictures.insert(row.integer(1)) }
                 }
             case .span:
-                _ = try database.query("SELECT json_extract(value, '$.reading') FROM span WHERE id > ?1 AND id <= ?2", part) { row in
-                    if let reading = row.optionalInteger(0) { text.readings.insert(reading) }
+                _ = try database.query("SELECT json_extract(value, '$.reading'), startDate, kind FROM span WHERE id > ?1 AND id <= ?2", part) { row in
+                    if let reading = row.optionalInteger(0) { work.text.add(reading: reading, at: row.double(1), in: .init(ofSpan: row.text(2))) }
                 }
             case .readingPassage:
                 _ = try database.query(
                     """
-                    SELECT readingID, entryID FROM readingPassage WHERE readingID > ?1 AND readingID <= ?2 AND entryID IS NOT NULL
+                    SELECT readingID, entryID, position FROM readingPassage WHERE readingID > ?1 AND readingID <= ?2 AND entryID IS NOT NULL
                     UNION ALL
-                    SELECT descriptionID, id FROM entry WHERE descriptionID > ?1 AND descriptionID <= ?2 AND passageID IS NULL
+                    SELECT descriptionID, id, 0 FROM entry WHERE descriptionID > ?1 AND descriptionID <= ?2 AND passageID IS NULL
                     """, part
-                ) { row in
-                    if text.readings.contains(row.integer(0)) { text.entries.insert(row.integer(1)) }
-                }
+                ) { work.text.add(entry: $0.integer(1), ofReading: $0.integer(0), position: $0.integer(2)) }
             }
-            text.last = end ?? .min
-            if end == nil { text.tables.removeFirst() }
+            work.last = end ?? .min
+            if end == nil { work.tables.removeFirst() }
         } else {
-            try correct(&text, by: permittedRows.takeChangedText(atMost: max(1, size / 8)))
+            try correct(&work.text, by: permittedRows.takeChangedText(atMost: max(1, size / 8)))
         }
-        permittedText = text
-        return text.tables.isEmpty && permittedRows.changedText?.count == 0 ? text : nil
+        permittedText = work
+        return work.tables.isEmpty && permittedRows.changedText?.count == 0 ? work.text : nil
     }
 
-    private func correct(_ text: inout PermittedText, by changed: PermittedRows.ChangedText) throws {
+    /// The last key of a part of `size` rows; `nil` when fewer are left. It counts rows that
+    /// are hidden too, so that a long hidden time is not read in one, and nothing but the key
+    /// comes of them.
+    /// - Parameter keys: The SQL for the keys, in order.
+    private func endOfPart<Key>(_ keys: String, _ bindings: [(any SQLiteBindable)?], size: Int, map: (SQLiteRow) -> Key) throws -> Key? {
+        try Self.$hiddenApps.withValue(nil) { try database.query("\(keys) LIMIT 1 OFFSET \(size - 1)", bindings, map: map).first }
+    }
+
+    private func correct(_ text: inout ShownText, by changed: PermittedRows.ChangedText) throws {
         func identifiers(_ asked: Set<Int64>, where condition: String) throws -> Set<Int64> {
             guard !asked.isEmpty else { return [] }
             return Set(try database.query(
                 "SELECT asked.value FROM json_each(?1) AS asked WHERE \(condition)", [Self.jsonArray(Array(asked))]
-            ) { $0.integer(0) })
-        }
-        func entries(shownBy readings: [Int64]) throws -> Set<Int64> {
-            guard !readings.isEmpty else { return [] }
-            return Set(try database.query(
-                """
-                SELECT use.entryID FROM json_each(?1) AS asked JOIN readingPassage AS use ON use.readingID = asked.value WHERE use.entryID IS NOT NULL
-                UNION ALL
-                SELECT entry.id FROM json_each(?1) AS asked JOIN entry ON entry.descriptionID = asked.value WHERE entry.passageID IS NULL
-                """, [Self.jsonArray(readings)]
             ) { $0.integer(0) })
         }
         // What is shown nowhere any more.
@@ -4716,24 +4765,26 @@ actor Library {
             """)
         for picture in changed.pictures.subtracting(shownPictures) { text.pictures.remove(picture) }
         // What is shown now.
-        var added = try database.query(
-            "SELECT frame.readingID FROM json_each(?1) AS asked JOIN frame ON frame.id = asked.value WHERE frame.readingID IS NOT NULL",
-            [Self.jsonArray(Array(changed.frames))]
-        ) { $0.integer(0) }
-        added += try database.query(
-            "SELECT json_extract(span.value, '$.reading') FROM json_each(?1) AS asked JOIN span ON span.id = asked.value",
-            [Self.jsonArray(Array(changed.spans))]
-        ) { $0.optionalInteger(0) }.compactMap(\.self)
-        for reading in added { text.readings.insert(reading) }
-        for entry in try entries(shownBy: added) { text.entries.insert(entry) }
+        var added: [Int64] = []
         _ = try database.query(
-            """
-            SELECT framePicture.pictureID FROM json_each(?1) AS asked JOIN frame ON frame.id = asked.value
-            JOIN framePicture ON framePicture.frameID = frame.id
-            """, [Self.jsonArray(Array(changed.frames))]
-        ) { text.pictures.insert($0.integer(0)) }
+            "SELECT frame.readingID, frame.date FROM json_each(?1) AS asked JOIN frame ON frame.id = asked.value WHERE frame.readingID IS NOT NULL",
+            [Self.jsonArray(Array(changed.frames))]
+        ) { row in
+            added.append(row.integer(0))
+            text.add(reading: row.integer(0), at: row.double(1), in: .picture)
+        }
+        _ = try database.query(
+            "SELECT json_extract(span.value, '$.reading'), span.startDate, span.kind FROM json_each(?1) AS asked JOIN span ON span.id = asked.value",
+            [Self.jsonArray(Array(changed.spans))]
+        ) { row in
+            guard let reading = row.optionalInteger(0) else { return }
+            added.append(reading)
+            text.add(reading: reading, at: row.double(1), in: .init(ofSpan: row.text(2)))
+        }
+        for use in try uses(ofReadings: added) { text.add(entry: use.entry, ofReading: use.reading, position: use.position) }
+        for picture in try pictures(ofFrames: Array(changed.frames)) { text.pictures.insert(picture) }
         // An entry that lost a reading stays while another reading shows it.
-        let doubted = try changed.entries.union(entries(shownBy: Array(gone)))
+        let doubted = try changed.entries.union(uses(ofReadings: Array(gone)).map(\.entry))
         readingScope.readings = text.readings
         defer { readingScope.readings = IdentifierSet() }
         let uses = EntryUseIndex.parts.map { "EXISTS (SELECT 1 FROM \($0) AS use WHERE use.entryID = asked.value AND readingIsInScope(use.readingID))" }
@@ -4742,6 +4793,140 @@ actor Library {
                 OR EXISTS (SELECT 1 FROM entry WHERE entry.id = asked.value AND entry.passageID IS NULL AND readingIsInScope(entry.descriptionID))
             """)
         for entry in doubted { if kept.contains(entry) { text.entries.insert(entry) } else { text.entries.remove(entry) } }
+    }
+
+    /// The entries that some readings show, each with its place in the text of the reading.
+    private func uses(ofReadings readings: [Int64]) throws -> [(reading: Int64, entry: Int64, position: Int64)] {
+        guard !readings.isEmpty else { return [] }
+        return try database.query(
+            """
+            SELECT use.readingID, use.entryID, use.position FROM json_each(?1) AS asked JOIN readingPassage AS use ON use.readingID = asked.value
+            WHERE use.entryID IS NOT NULL
+            UNION ALL
+            SELECT entry.descriptionID, entry.id, 0 FROM json_each(?1) AS asked JOIN entry ON entry.descriptionID = asked.value WHERE entry.passageID IS NULL
+            """, [Self.jsonArray(readings)]
+        ) { ($0.integer(0), $0.integer(1), $0.integer(2)) }
+    }
+
+    /// The pictures that some frames show. Of a frame that is hidden, none.
+    private func pictures(ofFrames frames: [Int64]) throws -> [Int64] {
+        guard !frames.isEmpty else { return [] }
+        return try database.query(
+            """
+            SELECT framePicture.pictureID FROM json_each(?1) AS asked JOIN frame ON frame.id = asked.value
+            JOIN framePicture ON framePicture.frameID = frame.id
+            """, [Self.jsonArray(frames)]
+        ) { $0.integer(0) }
+    }
+
+    /// The scope of an agent's search with apps, sites or stretches of time: what the same
+    /// rows give the user (`scope(of:periods:withPictures:)`), read in parts. It is not kept,
+    /// since an agent does not search letter by letter. What is recorded between two parts
+    /// can be missing. What changes so that it may not be given has the answer refused
+    /// (`AnswerRevision`).
+    func permittedScope(
+        in windows: WindowCondition, periods: [DateInterval]?, withPictures: Bool, partSize: Int = permittedPartSize,
+        pause: @Sendable () async throws -> Void = pauseBetweenParts
+    ) async throws -> SearchScope {
+        var text = ShownText()
+        var frames: [Int64] = []
+        let now = Date().timeIntervalSince1970
+        if windows.isEmpty {
+            // The stretches with a person can be thousands, each with little in it.
+            var began = ContinuousClock.now
+            for period in periods ?? [] {
+                let (start, end) = (period.start.timeIntervalSince1970, period.end.timeIntervalSince1970)
+                var last = start.nextDown
+                while true {
+                    let next = try endOfPart("SELECT date FROM frame WHERE date > ?1 AND date <= ?2 ORDER BY date", [last, end], size: partSize) { $0.double(0) }
+                    _ = try database.query("SELECT id, date, readingID FROM frame WHERE date > ?1 AND date <= ?2", [last, next ?? end]) { row in
+                        if withPictures { frames.append(row.integer(0)) }
+                        if let reading = row.optionalInteger(2) { text.add(reading: reading, at: row.double(1), in: .picture) }
+                    }
+                    if began.duration(to: .now) > .milliseconds(10) {
+                        try await pause()
+                        began = .now
+                    }
+                    guard let next else { break }
+                    last = next
+                }
+                func add(_ row: SQLiteRow) {
+                    guard let reading = row.optionalInteger(0) else { return }
+                    text.add(reading: reading, at: row.double(1), in: .init(ofSpan: row.text(2)))
+                }
+                // What held as the period began, and what began in it.
+                _ = try database.query(
+                    """
+                    SELECT json_extract(span.value, '$.reading'), span.startDate, span.kind FROM spanTime CROSS JOIN span ON span.id = spanTime.id
+                    WHERE spanTime.startDate <= ?1 AND spanTime.endDate >= ?1 AND span.startDate <= ?1 AND COALESCE(span.endDate, ?2) > ?1
+                    """, [start, now], map: add
+                )
+                last = start
+                while true {
+                    let next = try endOfPart("SELECT startDate FROM span WHERE startDate > ?1 AND startDate <= ?2 ORDER BY startDate", [last, end], size: partSize) { $0.double(0) }
+                    _ = try database.query(
+                        """
+                        SELECT json_extract(value, '$.reading'), startDate, kind FROM span WHERE startDate > ?1 AND startDate <= ?2
+                            AND COALESCE(endDate, ?3) > ?4
+                        """, [last, next ?? end, now, start], map: add
+                    )
+                    if began.duration(to: .now) > .milliseconds(10) {
+                        try await pause()
+                        began = .now
+                    }
+                    guard let next else { break }
+                    last = next
+                }
+            }
+        } else {
+            // The indexes of spans by app and of frames by window lead to them.
+            let stretches = SearchStretches.packed(periods), end = periods?.last?.end ?? .distantFuture
+            var kinds = [SpanRecord.windowKind, WindowContentSource.kind]
+            // What an app played is the app's as its windows are (`SpeechValue.bundleID`).
+            if windows.includesSpeech { kinds.append(SpanRecord.speechKind) }
+            let held = windows.sql(span: "held", firstParameter: 4)
+            var windowIDs: [Int64] = []
+            for kind in kinds {
+                _ = try database.query(
+                    """
+                    SELECT held.id, json_extract(held.value, '$.reading'), held.startDate FROM span AS held
+                    WHERE held.kind = '\(kind)' AND \(held.sql) AND held.startDate <= ?3
+                        AND \(SearchStretches.meets("held.startDate", "COALESCE(held.endDate, ?2)", in: "?1"))
+                    """, [stretches, now, end] + held.bindings
+                ) { row in
+                    if kind == SpanRecord.windowKind { windowIDs.append(row.integer(0)) }
+                    if let reading = row.optionalInteger(1) { text.add(reading: reading, at: row.double(2), in: .init(ofSpan: kind)) }
+                }
+                try await pause()
+            }
+            for part in Self.parts(of: windowIDs, size: partSize / 80) {
+                _ = try database.query(
+                    """
+                    SELECT frame.id, frame.date, frame.readingID
+                    FROM json_each(?3) AS asked CROSS JOIN span AS held ON held.id = asked.value CROSS JOIN frame ON frame.windowSpanID = held.id
+                    WHERE \(SearchStretches.holds("frame.date", in: "?1", with: ("held.startDate", "COALESCE(held.endDate, ?2)")))
+                    """, [stretches, now, Self.jsonArray(Array(part))]
+                ) { row in
+                    if withPictures { frames.append(row.integer(0)) }
+                    if let reading = row.optionalInteger(2) { text.add(reading: reading, at: row.double(1), in: .picture) }
+                }
+                try await pause()
+            }
+        }
+        for part in Self.parts(of: text.readings.identifiers, size: partSize / 8) {
+            for use in try uses(ofReadings: Array(part)) { text.add(entry: use.entry, ofReading: use.reading, position: use.position) }
+            try await pause()
+        }
+        for part in Self.parts(of: frames, size: partSize / 4) {
+            for picture in try pictures(ofFrames: Array(part)) { text.pictures.insert(picture) }
+            try await pause()
+        }
+        return text.scope(in: windows, periods: periods, withPictures: withPictures)
+    }
+
+    private static func parts(of identifiers: [Int64], size: Int) -> [ArraySlice<Int64>] {
+        let size = max(1, size)
+        return stride(from: 0, to: identifiers.count, by: size).map { identifiers[$0..<min($0 + size, identifiers.count)] }
     }
 
     /// The entries that the readings show: the entry of each passage they hold, and the entry
@@ -5169,6 +5354,40 @@ actor Library {
             let frame = Self.frameReference($0)
             return (frame, frame.date)
         }
+    }
+
+    /// The same for every window of one period, for an agent. From the end of the period
+    /// back, the frames lead to the windows, a part of them at a time, until enough are found.
+    /// - Parameter partSize: How many frames are read while the library is held, hidden or not.
+    func latestFrameOfEachWindow(
+        in period: DateInterval, limit: Int, partSize: Int = permittedPartSize / 4, pause: @Sendable () async throws -> Void = pauseBetweenParts
+    ) async throws -> [(frame: FrameReference, date: Date)] {
+        guard limit > 0 else { return [] }
+        var found: [Candidate] = [], seen = Set<Int64>()
+        let start = period.start.timeIntervalSince1970
+        var end = period.end.timeIntervalSince1970
+        while true {
+            try Task.checkCancellation()
+            // Past a hidden time in one step.
+            end = try database.query("SELECT \(Self.lookingBack(from: "?1"))", [end]) { $0.double(0) }.first ?? end
+            guard end >= start else { break }
+            let first = try endOfPart("SELECT date FROM frame WHERE date >= ?1 AND date <= ?2 ORDER BY date DESC", [start, end], size: partSize) { $0.double(0) }
+            let windows = try database.query(
+                """
+                SELECT DISTINCT shown.windowSpanID FROM \(Self.viewableFrames) JOIN span AS latest ON latest.id = shown.windowSpanID AND latest.kind = 'window'
+                WHERE shown.date >= ?1 AND shown.date <= ?2
+                """, [first ?? start, end]
+            ) { $0.integer(0) }.filter { seen.insert($0).inserted }
+            found += try latestFrameOfEachWindow(windows: WindowCondition(), periods: [period], limit: windows.count, among: windows)
+            guard let first else { break }
+            // Every frame of a window not found yet is from before this part. The latest
+            // stored of a window's frames need not be the latest taken.
+            let date = Date(timeIntervalSince1970: first)
+            if found.count(where: { $0.date > date }) >= limit { break }
+            end = first.nextDown
+            try await pause()
+        }
+        return Array(found.sorted { $0.date != $1.date ? $0.date > $1.date : $0.frame.id > $1.frame.id }.prefix(limit))
     }
 
     /// The latest active window text.
@@ -5780,7 +5999,11 @@ actor Library {
         try database.run(
             "DELETE FROM span WHERE kind = 'speech' AND json_extract(value, '$.sound') IN (SELECT value FROM json_each(?))", identifiers
         )
-        if database.changedRowCount > 0 { try noteOrphanedRows() }
+        // An empty sound is deleted in the course of recording, and nothing was given of it.
+        if database.changedRowCount > 0 {
+            permittedRows.recordsWereDeleted()
+            try noteOrphanedRows()
+        }
         try database.run("DELETE FROM sound WHERE id IN (SELECT value FROM json_each(?))", identifiers)
         for (fileID, relativePath) in files where try database.query("SELECT 1 FROM sound WHERE fileID = ?", [fileID], map: { _ in true }).isEmpty {
             try database.run("DELETE FROM soundFile WHERE id = ?", fileID)
@@ -7270,8 +7493,8 @@ actor Library {
         ).first
     }
 
-    /// The last moment a window in front matched, newest window first: its last frame, or
-    /// the frame shown just before it ended.
+    /// The last moment a window in front matched, newest window first: its last frame, or,
+    /// when it has none, the last moment it held.
     /// - Parameters:
     ///   - condition: What the window spans must meet, in SQL, with one parameter.
     ///   - matches: What the window must also meet, for what SQL can only narrow.
@@ -7287,10 +7510,9 @@ actor Library {
             if let matches {
                 guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8)), matches(window) else { continue }
             }
-            if let frame = try lastFrame(ofWindowSpan: id) { return frame.date }
-            let last = endDate.map(Self.lastMoment(before:)) ?? Date()
-            if let frame = try frame(at: last), frame.date <= last { return frame.date }
-            return last
+            // Without a picture of its own it keeps its own time. The picture on screen then can
+            // be of something else.
+            return try lastFrame(ofWindowSpan: id)?.date ?? endDate.map(Self.lastMoment(before:)) ?? Date()
         }
         return nil
     }
@@ -7325,6 +7547,19 @@ actor Library {
                 identifier: row.optionalText(4), value: row.text(5), source: row.text(6)
             )
         }
+    }
+
+    /// When the next span or event begins.
+    func firstActivity(after date: Date) throws -> Date? {
+        try database.query(
+            """
+            SELECT MIN(first) FROM (
+                SELECT * FROM (SELECT startDate AS first FROM span WHERE startDate > ?1 ORDER BY startDate LIMIT 1)
+                UNION ALL
+                SELECT * FROM (SELECT date FROM event WHERE date > ?1 ORDER BY date LIMIT 1)
+            )
+            """, [date]
+        ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
     }
 
     // MARK: Moments
@@ -8227,6 +8462,7 @@ actor Library {
                 }
                 try database.run("UPDATE frame SET windowSpanID = NULL, readingID = ? WHERE id = ?", moved, frameID)
             }
+            if !detached.isEmpty { permittedRows.recordsWereDeleted() }
             return detached.count
         }
         // What names no app is told by the apps' windows in front, so it goes before them.
@@ -8234,11 +8470,13 @@ actor Library {
             try database.run(
                 "DELETE FROM event WHERE id > ?3 AND id <= ?4 AND \(Self.isTyping(before: "?2")) AND \(Self.isEvent(ofApps: "?1"))", apps, moment, after, through
             )
+            if database.changedRowCount > 0 { permittedRows.recordsWereDeleted() }
             return database.changedRowCount
         }
         // A marker goes with the moments it marked.
         deleted.markers = try change {
             try database.run("DELETE FROM marker WHERE date < ?2 AND \(Self.isMarker(ofApps: "?1"))", apps, moment)
+            if database.changedRowCount > 0 { permittedRows.recordsWereDeleted() }
             return database.changedRowCount
         }
         /// Deletes the spans that `condition` chooses that ended by the moment, and cuts at it those that held across it.
@@ -8251,6 +8489,7 @@ actor Library {
                 )
                 let gone = database.changedRowCount
                 try database.run("UPDATE span SET startDate = ?2 WHERE \(chosen) AND (endDate IS NULL OR endDate > ?2)", apps, moment, after, through)
+                if gone > 0 || database.changedRowCount > 0 { permittedRows.recordsWereDeleted() }
                 return gone
             }
         }
@@ -8892,6 +9131,7 @@ actor Library {
             try change {
                 recordingChanged()
                 guard try chunkOfApps(chunk.id, apps: apps, before: moment) == chunk else { throw ChunkChangedError() }
+                permittedRows.recordsWereDeleted()
                 try database.run("DELETE FROM frame WHERE chunkID = ?", chunk.id)
                 try database.run("DELETE FROM chunk WHERE id = ?", chunk.id)
                 try noteRemoval(ofFileAt: path)
@@ -8902,6 +9142,7 @@ actor Library {
         _ = try await rewriteMovie(ofChunk: chunk.id, at: chunk.relativePath, width: chunk.width, height: chunk.height, keeping: kept) {
             recordingChanged()
             guard try chunkOfApps(chunk.id, apps: apps, before: moment) == chunk else { throw ChunkChangedError() }
+            permittedRows.recordsWereDeleted()
             try database.run("DELETE FROM frame WHERE id IN (SELECT value FROM json_each(?))", Self.jsonArray(Array(chunk.deleted)))
             try noteOrphanedRows()
         }

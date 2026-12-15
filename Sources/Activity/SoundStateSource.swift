@@ -6,6 +6,8 @@ nonisolated enum SoundStateSource {
     static let recordedMicrophoneKind = "recordedMicrophone"
     /// What the identifier of an `unavailable` span names.
     static let soundIdentifier = "sound"
+    /// Why a microphone is not recorded while an excluded app uses one.
+    static let excludedAppReason = "excludedApp"
     /// The symbol of recorded sound, the Mac's and the microphones', wherever its name is shown
     /// with one; a symbol with layers, so that it is drawn as the others are.
     static let symbolName = "waveform.and.mic"
@@ -45,7 +47,7 @@ nonisolated enum SoundStateSource {
         if let since = status.microphonesLeftOutSince {
             // The excluded app is not named: excluded apps do not appear in the log.
             readings.append(StateReading(
-                kind: SpanRecord.unavailableKind, identifier: Permission.microphone.identifier, value: Unavailable(reason: "excludedApp"), began: since
+                kind: SpanRecord.unavailableKind, identifier: Permission.microphone.identifier, value: Unavailable(reason: Self.excludedAppReason), began: since
             ))
         } else if status.microphones.isEmpty {
             let reason = status.hasMicrophone.map { $0 ? "captureFailed" : "noInputDevice" }

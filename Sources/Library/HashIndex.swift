@@ -40,7 +40,10 @@ nonisolated final class HashIndex {
 
     /// The last row whose hash is in the table by hash.
     private func moved() throws -> Int64 {
-        try database.query("SELECT value FROM property WHERE name = ?", [property], map: { Int64($0.text(0)) ?? 0 }).first ?? 0
+        // It says only how the index is kept, so it is read for an agent's call too.
+        try Library.$hiddenApps.withValue(nil) {
+            try database.query("SELECT value FROM property WHERE name = ?", [property], map: { Int64($0.text(0)) ?? 0 }).first ?? 0
+        }
     }
 
     private func loaded() throws -> [Data: Int64] {

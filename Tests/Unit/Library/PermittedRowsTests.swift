@@ -229,7 +229,7 @@ import Testing
             atSite.hosts = ["com.example.editor.test"]
             inPeriod.period = DateInterval(start: date(300), end: date(420))
             for query in [SearchQuery(text: text), inApp, atSite, inPeriod] {
-                let found = moments(try await whole.search(query, hiding: Self.apps)), wanted = moments(try await given.search(query))
+                let found = moments(try await whole.search(query, hiding: Self.apps)), wanted = moments(try await given.search(query, hiding: Self.apps))
                 #expect(found == wanted, "\(query)")
                 for limit in [1, 3] {
                     let first = try await whole.search(query, limit: limit, hiding: Self.apps)
@@ -290,14 +290,16 @@ import Testing
             ("timeline", ["from": .string(LibraryLink.format(date(0))), "to": .string(LibraryLink.format(date(60))), "include": ["speech", "events", "states"]]),
             ("apps", [:]), ("people", [:]), ("devices", [:]), ("moment", ["link": "test-links://app/com.example.Editor"]),
         ] as [(String, [String: JSONValue])] {
-            _ = await closed.call(tool, arguments: arguments)
+            let answer = await closed.call(tool, arguments: arguments)
+            // Nobody has this address.
+            #expect(answer["isError"] == false || arguments["people"] != nil, "\(tool) \(answer)")
         }
         let ruled = /\b(?:FROM|JOIN)\s+(?:main\.)?(?:span|event|frame|sound|conversation|interaction|interactionParticipant|importOrigin)\b/
         let new = try await library.preparedStatements().subtracting(before).filter { $0.contains(ruled) }
         #expect(!new.isEmpty)
         // The gate reads the excluded app's own records, to judge by them. Where a part of a
         // table ends is a count of its keys alone.
-        let ends = /^SELECT (id|readingID) FROM \w+ WHERE \1 > \?1 ORDER BY \1 LIMIT 1 OFFSET \?2$/
+        let ends = /^SELECT (id|readingID|date|startDate) FROM \w+ WHERE \1 [^()]* ORDER BY \1( DESC)? LIMIT 1 OFFSET \d+$/
         for sql in new where !sql.contains("AS NOT MATERIALIZED") && sql.wholeMatch(of: ends) == nil {
             #expect(sql.contains("FROM span") && (sql.contains("kind IN") || sql.contains("$.bundleID")), "\(sql)")
         }
