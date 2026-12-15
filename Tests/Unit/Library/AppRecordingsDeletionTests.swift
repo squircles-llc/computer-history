@@ -301,8 +301,6 @@ struct AppRecordingsDeletionTests {
         try await library.close()
     }
 
-    /// A chunk that capture is still writing keeps its frames, and the windows they show, and
-    /// says so; the rest goes.
     /// The apps' windows and uses are read once and an index finds what was recorded in their
     /// time. Comparing every recording with every window takes minutes in a large library.
     @Test func whatTheAppsShowedIsFoundByTheTimeOfTheirWindows() async throws {
@@ -328,6 +326,8 @@ struct AppRecordingsDeletionTests {
         try await library.close()
     }
 
+    /// A chunk that capture is still writing keeps its frames, and the windows they show, and
+    /// says so; the rest goes.
     @Test(.timeLimit(.minutes(1))) func aChunkBeingWrittenIsLeftAndReported() async throws {
         let location = makeLocation()
         let library = try Library(location: location)
