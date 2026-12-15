@@ -321,7 +321,8 @@ struct SearchEntryTests {
         #expect(try database.query("SELECT name FROM artwork") { $0.text(0) } == ["unused"])
         #expect(try await found("voyage", in: library).isEmpty)
 
-        try await library.deleteOrphanedRowsIfNoted()
+        // The next deletion's runner takes them away.
+        _ = await library.purge(before: .distantPast)
         let kept = ["com.example.calendar", "com.example.editor"]
         #expect(try await library.applicationAppearances().keys.sorted() == kept)
         #expect(try await library.storeApplications().keys.sorted() == kept)

@@ -61,13 +61,14 @@ struct PictureStorageTests {
         let result = deletingApp
             ? await deleting.deleteRecordings(ofApps: ["notes"])
             : await deleting.purge(before: start.addingTimeInterval(1800))
-        #expect(result.commit == .complete && result.deleted.frames == 1)
-        #expect(result.awaitsPictureCleanup)
+        #expect(result.deleted.frames == 1 && result.problem == .pictureDataNotRemoved)
         try await deleting.close()
         try FileManager.default.moveItem(at: saved, to: state)
         let reopened = try Library(location: location)
         await reopened.sealFinishedChunks()
-        try await reopened.deleteOrphanedRowsIfNoted()
+        // The pass of retention at launch goes on with the requests and finishes what is left.
+        _ = await reopened.runDeletions()
+        _ = await reopened.purge(before: .distantPast)
         #expect(try Data(contentsOf: folder.appending(path: "identifiers")).count == 16)
         try await reopened.preparePictures(for: provenance, ranges: .exact(dimension: 2))
         #expect(try await pictures(in: reopened).count == 1)

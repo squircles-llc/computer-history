@@ -249,8 +249,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { [importer = services.importer] in await importer.start() }
         Task { await services.askForContactsOnceThereArePeople() }
 
-        // Old recordings are removed at launch and then a few times a day.
-        services.startRetention()
+        // Old recordings are removed at launch and then a few times a day. A deletion that
+        // quitting cut off goes on first, and what it could not do is told.
+        let firstPass = services.startRetention()
+        Task { [foreground] in
+            await firstPass.value
+            await SettingsCatalog.tellDeletionProblems(services: services, strings: .app, ask: { foreground.runModal($0) })
+        }
         retentionTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { _ = self?.services.applyRetention() }
         }
@@ -401,11 +406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stage?.later { [foreground] in _ = foreground.runModal(LibraryOpenAlert(error, folder: LibraryLocation.standard.directory).make()) }
         case "pictureCleanup" where words.count == 1:
             guard let window = settingsWindowController.window, window.isVisible else { return "pictureCleanup, with Settings open" }
-            let deletion = RecordingsDeletion(
-                commit: .complete, deleted: .init(frames: 1), remaining: .zero,
-                problems: [.pictureVectorsNotRemoved(error: CocoaError(.fileWriteNoPermission))]
-            )
-            let alert = SettingsCatalog.deletionAlert(for: deletion, forApps: true, strings: .app)
+            let alert = SettingsCatalog.deletionAlert(for: [.pictureDataNotRemoved], someDeleted: true, strings: .app)
             Task { [services] in _ = await services!.settingsSystem.ask(alert, window) }
         case "excluded":
             // The offer to delete what was recorded of an app just excluded, on Settings' window,

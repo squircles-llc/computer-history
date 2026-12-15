@@ -30,8 +30,7 @@ import Testing
             CREATE TRIGGER stop BEFORE DELETE ON storeApplication BEGIN SELECT RAISE(\(action), 'stopped'); END;
             """)
         let failure = await library.deleteAll()
-        #expect(failure.commit == .none && failure.deleted == .zero)
-        #expect(failure.problems.contains { if case .recordsNotDeleted = $0 { true } else { false } })
+        #expect(failure.problem == .notDeleted && failure.deleted == .zero)
         #expect(try database.query("SELECT path FROM fileToRemove") { $0.text(0) }.isEmpty)
         #expect(try await library.frame(id: 1) != nil)
         for file in [movie, audio] { #expect(FileManager.default.fileExists(atPath: file.path)) }
@@ -39,7 +38,7 @@ import Testing
         let retry = await library.deleteAll()
         try retry.requireComplete()
         let deleted = retry.deleted
-        #expect(deleted.frames == 1 && deleted.chunks == 1 && deleted.sounds == 1 && deleted.applications == 1)
+        #expect(deleted.frames == 1 && deleted.chunks == 1 && deleted.sounds == 1)
         #expect(try await library.storeApplications().isEmpty)
         for file in [movie, audio] { #expect(!FileManager.default.fileExists(atPath: file.path)) }
         #expect(try database.query("PRAGMA freelist_count") { $0.integer(0) } == [0])
@@ -47,24 +46,22 @@ import Testing
         try await library.close()
     }
 
-    /// A reader holding the old snapshot stops the checkpoint after the row commit.
-    @Test(arguments: [false, true]) func aBlockedCheckpointLeavesBothFilesListedUntilAnEmptyPass(all: Bool) async throws {
+    /// A reader that holds the old snapshot keeps neither the files nor the deletion from
+    /// finishing: the commit that stopped naming the files is on the disk before they go. The
+    /// log of writes is emptied once the reader is gone.
+    @Test(arguments: [false, true]) func aReaderThatStaysKeepsNoFile(all: Bool) async throws {
         let (library, movie, audio) = try await make()
         let reader = try SQLiteDatabase(url: library.location.databaseURL)
         try reader.execute("BEGIN; SELECT id FROM chunk")
         let cutoff = start.addingTimeInterval(2)
-        let failure = all ? await library.deleteAll() : await library.purge(before: cutoff)
-        #expect(failure.commit == .complete && failure.deleted.frames == 1 && failure.deleted.sounds == 1 && failure.remaining == .zero)
-        #expect(failure.problems.filter { if case .checkpointBlocked(count: 2) = $0 { true } else { false } }.count == 1)
-        #expect(failure.problems.count == 1)
-        try reader.execute("ROLLBACK")
-        #expect(try reader.query("SELECT path FROM fileToRemove") { $0.text(0) }.count == 2)
-        #expect(try await library.frame(id: 1) == nil)
-        for file in [movie, audio] { #expect(FileManager.default.fileExists(atPath: file.path)) }
-        let retry = await library.purge(before: cutoff)
-        #expect(retry.isComplete && retry.deleted == .zero)
-        #expect(try reader.query("SELECT path FROM fileToRemove") { $0.text(0) }.isEmpty)
+        let deletion = all ? await library.deleteAll() : await library.purge(before: cutoff)
+        try deletion.requireComplete()
+        #expect(deletion.deleted.frames == 1 && deletion.deleted.sounds == 1)
         for file in [movie, audio] { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+        #expect(try reader.query("SELECT COUNT(*) FROM chunk") { $0.integer(0) } == [1])
+        try reader.execute("ROLLBACK")
+        #expect(try reader.query("SELECT path FROM fileToRemove") { $0.text(0) }.isEmpty)
+        #expect(try reader.query("SELECT COUNT(*) FROM deletion") { $0.integer(0) } == [0])
         try await library.close()
     }
 
@@ -135,8 +132,8 @@ import Testing
             INSERT INTO storeApplication (bundleID, storefront, askedDate, expiryDate, name)
                 VALUES ('com.example.notes', 'us', 0, 1, 'Notes');
             """)
-        let result = await library.purge(before: .distantPast)
-        #expect(result.isComplete && result.deleted == RecordingsDeletion.Counts(applications: 1))
+        let result = await library.purge(before: start.addingTimeInterval(120))
+        #expect(result.isComplete && result.deleted.frames == 1)
         #expect(try await library.storeApplications().isEmpty)
         try await library.close()
     }
@@ -147,17 +144,20 @@ import Testing
         let folder = library.location.chunkURL(relativePath: "folder")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         try database.execute("""
-            INSERT INTO fileToRemove VALUES ('Chunks/folder');
+            INSERT INTO fileToRemove (path) VALUES ('Chunks/folder');
             CREATE TRIGGER stop BEFORE DELETE ON fileToRemove BEGIN SELECT RAISE(ABORT, 'stopped'); END
             """)
         let failure = await library.deleteAll()
-        #expect(failure.problems.contains { if case .filesNotRemoved(1, _) = $0 { true } else { false } })
-        #expect(failure.problems.contains { if case .journalNotUpdated = $0 { true } else { false } })
+        #expect(failure.problem == .filesNotRemoved && failure.deleted.frames == 1)
         for file in [movie, audio] { #expect(!FileManager.default.fileExists(atPath: file.path)) }
         try database.execute("DROP TRIGGER stop")
         try FileManager.default.removeItem(at: folder)
-        try await library.finishDeletingRecordings(deleted: failure.deleted).requireComplete()
+        // The same request goes on, with nothing more to clear.
+        let again = await library.runDeletions()
+        #expect(again.count == 1)
+        try #require(again.values.first).requireComplete()
         #expect(try database.query("SELECT path FROM fileToRemove") { $0.text(0) }.isEmpty)
+        #expect(try database.query("SELECT COUNT(*) FROM deletion") { $0.integer(0) } == [0])
         try await library.close()
     }
 
@@ -166,11 +166,10 @@ import Testing
         let other = WordIndex(directory: library.location.wordIndexDirectory)
         try await other.bringUpToDate(with: library)
         let failure = await library.deleteAll()
-        #expect(failure.deleted.frames == 1 && failure.remaining == .zero)
-        #expect(failure.problems.contains { if case .wordIndexNotUpdated = $0 { true } else { false } })
+        #expect(failure.deleted.frames == 1 && failure.problem == .searchIndexNotUpdated)
         for file in [movie, audio] { #expect(!FileManager.default.fileExists(atPath: file.path)) }
         await other.close()
-        try await library.finishDeletingRecordings(deleted: failure.deleted).requireComplete()
+        try #require(await library.runDeletions().values.first).requireComplete()
         try await library.close()
     }
 
@@ -189,14 +188,13 @@ import Testing
         try await library.endSound(id: sound.id, at: start.addingTimeInterval(2), byteCount: await audio.finish())
         let reader = try SQLiteDatabase(url: location.databaseURL)
         try reader.execute("BEGIN; SELECT id FROM chunk")
-        let deletion = await library.deleteAll()
-        #expect(deletion.commit == .complete && !deletion.isComplete)
+        try await library.deleteAll().requireComplete()
         let next = try await library.beginSound(.system, at: start)
         let nextPath = location.chunkRelativePath(id: 1, startDate: start)
         try await library.insert(ChunkRecord(id: 1, relativePath: nextPath, displayID: 1, width: 128, height: 128, startDate: start))
         #expect(next.id == sound.id && next.relativePath != sound.relativePath && nextPath != path)
         try reader.execute("ROLLBACK")
-        #expect(try reader.query("SELECT path FROM fileToRemove") { $0.text(0) }.count == 2)
+        #expect(try reader.query("SELECT path FROM fileToRemove") { $0.text(0) }.isEmpty)
         try await library.close()
         let reopened = try await Library.open(at: { location }, device: { DeviceIdentity(identifier: "TEST", model: "Test1,1") })
         #expect(try await reopened.sounds(from: .distantPast, to: .distantFuture).isEmpty)
@@ -246,7 +244,7 @@ import Testing
         let database = try SQLiteDatabase(url: library.location.databaseURL)
         let later = start.addingTimeInterval(20)
         try await library.insert(ChunkRecord(id: 2, relativePath: "one.mov", displayID: 1, width: 10, height: 10, startDate: later))
-        try database.execute("INSERT INTO fileToRemove SELECT 'Sounds/' || relativePath FROM soundFile")
+        try database.execute("INSERT INTO fileToRemove (path) SELECT 'Sounds/' || relativePath FROM soundFile")
         try await library.purge(before: start.addingTimeInterval(0.5)).requireComplete()
         try await library.purge(before: start.addingTimeInterval(0.5)).requireComplete()
         #expect(try await library.frame(id: 1) == nil)
@@ -271,7 +269,7 @@ import Testing
         try manager.moveItem(at: location.soundsDirectory, to: old)
         try manager.createSymbolicLink(atPath: location.soundsDirectory.path, withDestinationPath: outside.path)
         let database = try SQLiteDatabase(url: location.databaseURL)
-        try database.execute("INSERT INTO fileToRemove VALUES ('Chunks/day/keep.mov'), ('Chunks/link.mov'), ('Sounds/keep.mov')")
+        try database.execute("INSERT INTO fileToRemove (path) VALUES ('Chunks/day/keep.mov'), ('Chunks/link.mov'), ('Sounds/keep.mov')")
         let reopened = try Library(location: location)
         try await reopened.purge(before: .distantPast).requireComplete()
         for name in [link, leaf, location.soundsDirectory] {
@@ -281,7 +279,9 @@ import Testing
         try await reopened.close()
     }
 
-    @Test func aBusyOpeningCheckpointDefersTheWalkUntilTheNextPass() async throws {
+    /// A file that no row names is only listed at opening, while the log of writes is being
+    /// read; the next deletion removes it, and none that is being written.
+    @Test func aFileThatNoRowNamesAtOpeningGoesWithTheNextDeletion() async throws {
         let (library, _, _) = try await make()
         let location = library.location
         try await library.close()
@@ -304,7 +304,7 @@ import Testing
         let audio = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
         try await audio.append([Float](repeating: 0.25, count: SoundTrack.sampleRate * 2))
         try await reopened.purge(before: .distantPast).requireComplete()
-        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(!FileManager.default.fileExists(atPath: lost.path))
         let size = try await movie.finish()
         let audioSize = try await audio.finish()
         #expect(size > 0 && audioSize > 0)
@@ -313,7 +313,7 @@ import Testing
         try await reopened.close()
     }
 
-    @Test func openingRemovesOnlyUnreferencedMoviesAndSoundsEvenWithoutAList() async throws {
+    @Test func openingListsOnlyUnreferencedMoviesAndSoundsEvenWithoutAList() async throws {
         let (library, movie, audio) = try await make()
         let location = library.location
         try await library.close()
@@ -326,11 +326,174 @@ import Testing
         try FileManager.default.createDirectory(at: lostInDay.deletingLastPathComponent(), withIntermediateDirectories: true)
         for file in lost + [other, lostInDay] { try Data([2]).write(to: file) }
         let reopened = try Library(location: location)
+        try await reopened.purge(before: .distantPast).requireComplete()
         for file in lost + [lostInDay] { #expect(!FileManager.default.fileExists(atPath: file.path)) }
         for file in [movie, audio, other] { #expect(FileManager.default.fileExists(atPath: file.path)) }
-        // Folders left with no file go; the folders of files that stay are kept.
-        #expect(!FileManager.default.fileExists(atPath: location.chunksDirectory.appending(path: "2026-01").path))
+        // Folders found with no file go; the folders of files that stay are kept.
+        #expect(!FileManager.default.fileExists(atPath: emptied.path))
         #expect(FileManager.default.fileExists(atPath: audio.deletingLastPathComponent().path))
         try await reopened.close()
+    }
+
+    // MARK: The runner
+
+    /// Records a window of the app "excluded" in front, a sealed movie with one frame of it,
+    /// and a sound of the app, and returns the files.
+    private func recordApp(in library: Library) async throws -> [URL] {
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "excluded", appName: "Excluded", windowTitle: "window", url: nil, displayID: 1,
+            startDate: start, endDate: start.addingTimeInterval(60)
+        ))
+        let path = library.location.chunkRelativePath(id: 1, startDate: start)
+        try await library.insert(ChunkRecord(id: 1, relativePath: path, displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.insert(FrameRecord(id: 1, date: start.addingTimeInterval(1), chunkID: 1, chunkIndex: 0, windowSpanID: 1))
+        try await library.sealChunk(id: 1, frameCount: 1, byteCount: 1)
+        let sound = try await library.beginSound(.application("excluded"), at: start)
+        try await library.endSound(id: sound.id, at: start.addingTimeInterval(1), byteCount: 1)
+        let files = [library.location.chunkURL(relativePath: path), library.location.soundURL(relativePath: sound.relativePath)]
+        for file in files {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([1]).write(to: file)
+        }
+        try await library.commit()
+        return files
+    }
+
+    private func open(_ location: LibraryLocation) async throws -> Library {
+        try await Library.open(at: { location }, device: { DeviceIdentity(identifier: "TEST", model: "Test1,1") })
+    }
+
+    /// Where the app can end in a deletion.
+    enum End: CaseIterable {
+        /// The request is stored and nothing else is done.
+        case beforeTheRows
+        /// The rows are gone and the list of files cannot be shortened.
+        case amongTheFiles
+        /// Everything but the word index and the space is done.
+        case beforeTheWordIndex
+    }
+
+    /// The app ends after each step of a deletion. The next opening goes on with the same
+    /// request: the records of all recordings are cleared before anything records again, and
+    /// the first pass of the runner finishes the rest.
+    @Test(arguments: Kind.allCases.filter { $0 != .age }, End.allCases) func theAppEndsAfterEachStep(_ kind: Kind, _ end: End) async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+        let library = try Library(location: location, indexAfterDeletion: { library, rewrites in
+            if end == .beforeTheWordIndex { await library.endDeletions() } else { try await library.removeDeletedWords(rewriting: rewrites) }
+        })
+        let files = try await recordApp(in: library)
+        let apps: Set<String>? = kind == .all ? nil : ["excluded"]
+        switch end {
+        case .beforeTheRows:
+            _ = try await library.requestDeletion(ofApps: apps)
+        case .amongTheFiles:
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try database.execute("CREATE TRIGGER stop BEFORE DELETE ON fileToRemove BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+            let deletion = kind == .all ? await library.deleteAll() : await library.deleteRecordings(ofApps: ["excluded"])
+            #expect(deletion.problem == .filesNotRemoved)
+            try database.execute("DROP TRIGGER stop")
+        case .beforeTheWordIndex:
+            _ = kind == .all ? await library.deleteAll() : await library.deleteRecordings(ofApps: ["excluded"])
+        }
+        try await library.close()
+
+        let reopened = try await open(location)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        // A request for all recordings is cleared by the opening itself.
+        if kind == .all { #expect(try await reopened.frame(id: 1) == nil) }
+        let results = await reopened.runDeletions()
+        #expect(results.count == 1)
+        try #require(results.values.first).requireComplete()
+        #expect(try await reopened.frame(id: 1) == nil)
+        #expect(try await !reopened.holdsRecordings(ofApps: ["excluded"]))
+        for file in files { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+        #expect(try database.query("SELECT (SELECT COUNT(*) FROM deletion) + (SELECT COUNT(*) FROM fileToRemove)") { $0.integer(0) } == [0])
+        try await reopened.close()
+    }
+
+    /// Clearing the records of all recordings fails at the opening that goes on with the
+    /// request: recording may begin, nothing is deleted, and the request tells it once and is
+    /// not tried again.
+    @Test func clearingThatFailsAtOpeningIsToldOnce() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+        let library = try Library(location: location)
+        let files = try await recordApp(in: library)
+        _ = try await library.requestDeletion(ofApps: nil)
+        try await library.close()
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try database.execute("CREATE TRIGGER stop BEFORE DELETE ON frame BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+
+        let reopened = try await open(location)
+        #expect(try await reopened.frame(id: 1) != nil)
+        #expect(await reopened.runDeletions().isEmpty)
+        #expect(try await reopened.tellDeletionProblems() == [.notDeleted])
+        #expect(try await reopened.tellDeletionProblems().isEmpty)
+        try database.execute("DROP TRIGGER stop")
+        #expect(await reopened.runDeletions().isEmpty)
+        #expect(try await reopened.frame(id: 1) != nil)
+        for file in files { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        try await reopened.close()
+    }
+
+    /// The activity log could not commit what it held: the records of the apps stay, as the
+    /// log would write them again, and the request says so. Try Again deletes them.
+    @Test func theRecordsOfAppsWaitForTheActivityLog() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+        let library = try Library(location: location)
+        _ = try await recordApp(in: library)
+        let id = try await library.requestDeletion(ofApps: ["excluded"])
+        let held = await library.runDeletions(mayDeleteRecordsOfApps: false)
+        #expect(held[id]?.problem == .recordsNotDeleted && held[id]?.deleted == .zero)
+        #expect(try await library.holdsRecordings(ofApps: ["excluded"]))
+        try await library.retryDeletions()
+        try #require(await library.runDeletions()[id]).requireComplete()
+        #expect(try await !library.holdsRecordings(ofApps: ["excluded"]))
+        try await library.close()
+    }
+
+    /// Several requests that left something are told in one alert, each reason once, and not
+    /// again until Try Again.
+    @MainActor @Test func severalProblemsAreToldInOneAlert() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+        let library = try Library(location: location)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try database.execute("CREATE TRIGGER stop BEFORE DELETE ON fileToRemove BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+        _ = try await recordApp(in: library)
+        #expect(await library.deleteRecordings(ofApps: ["excluded"]).problem == .filesNotRemoved)
+        _ = try await recordApp(in: library)
+        #expect(await library.deleteAll().problem == .filesNotRemoved)
+        let problems = try await library.tellDeletionProblems()
+        #expect(problems == [.filesNotRemoved, .filesNotRemoved])
+        let alert = SettingsCatalog.deletionAlert(for: problems, someDeleted: true, strings: .app)
+        #expect(alert.messageText == "Some Recordings Couldn’t Be Deleted")
+        #expect(alert.informativeText == "Some recording files couldn’t be removed.")
+        #expect(alert.buttons.map(\.title) == ["OK", "Try Again"])
+        // Told once; the same problem in a later pass is not told again.
+        _ = await library.runDeletions()
+        #expect(try await library.tellDeletionProblems().isEmpty)
+        try database.execute("DROP TRIGGER stop")
+        try await library.retryDeletions()
+        #expect(await library.runDeletions().values.allSatisfy(\.isComplete))
+        #expect(try database.query("SELECT COUNT(*) FROM deletion") { $0.integer(0) } == [0])
+        try await library.close()
+    }
+
+    /// The log of writes is cut short before it is emptied after an app's deletion: the read
+    /// error is told, and not taken for a reader that holds the log. Another program's write
+    /// first makes the library read the pages again.
+    @Test func aReadErrorWhileTheLogIsEmptiedIsTold() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+        let log = URL(filePath: location.databaseURL.path + "-wal")
+        let library = try Library(location: location, indexAfterDeletion: { _, _ in
+            let other = try SQLiteDatabase(url: location.databaseURL)
+            try other.execute("INSERT OR REPLACE INTO property (name, value) VALUES ('written', 'elsewhere')")
+            let handle = try FileHandle(forWritingTo: log)
+            try handle.truncate(atOffset: 4_096)
+            try handle.close()
+        })
+        _ = try await recordApp(in: library)
+        let deletion = await library.deleteRecordings(ofApps: ["excluded"])
+        #expect(!deletion.isComplete && deletion.deleted.frames == 1)
+        try? await library.close()
     }
 }

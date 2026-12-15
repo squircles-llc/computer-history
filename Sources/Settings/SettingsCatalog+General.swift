@@ -115,15 +115,15 @@ extension SettingsCatalog {
     /// said, with the offer to try again.
     static func offerToDeleteRecordings(of bundleIDs: [String], services: AppServices, apps: AppCatalog, strings s: SettingsStrings, window: NSWindow) async {
         // What was recorded of the apps before they were excluded is written first, so that
-        // the count holds it: events and states the log still holds, and frames being saved.
+        // the question finds it: events and states the log still holds, and frames being saved.
         await services.activity.settle()
         await services.audio.settle()
         await services.capture.sealForViewing()
         // An app taken off the list meanwhile (Undo) is recorded again, and is not offered.
         let bundleIDs = Self.stillExcluded(bundleIDs, preferences: services.preferences)
         guard !bundleIDs.isEmpty else { return }
-        // A count that fails offers all the same: the deletion says what it could not do.
-        if let count = try? await services.library.recordingsCount(ofApps: Set(bundleIDs)), count == .zero { return }
+        // A question that fails offers all the same: the deletion says what it could not do.
+        if (try? await services.library.holdsRecordings(ofApps: Set(bundleIDs))) == false { return }
         await askToDeleteRecordings(of: bundleIDs, services: services, apps: apps, strings: s, window: window)
     }
 
@@ -168,38 +168,58 @@ extension SettingsCatalog {
         // while the alert was open is kept.
         let bundleIDs = Self.stillExcluded(bundleIDs, preferences: services.preferences)
         guard !bundleIDs.isEmpty else { return }
+        let deletion = await services.deleteRecordings(ofApps: Set(bundleIDs))
+        await tellDeletionProblems(
+            after: deletion, retrying: { await services.deleteRecordings(ofApps: Set(bundleIDs)) }, services: services, strings: s, ask: { await ask($0, window) }
+        )
+    }
+
+    /// Tells, in one alert, why recordings that the user asked to delete are left: of this
+    /// deletion and of every earlier request not told yet. "Try Again" runs them again; a
+    /// deletion that deleted nothing is asked for again (`retrying`).
+    static func tellDeletionProblems(
+        after deletion: RecordingsDeletion = RecordingsDeletion(), retrying: @escaping () async -> RecordingsDeletion = { RecordingsDeletion() },
+        services: AppServices, strings s: SettingsStrings, ask: @MainActor (NSAlert) async -> NSApplication.ModalResponse
+    ) async {
+        var deletion = deletion
         while true {
-            let deletion = await services.deleteRecordings(ofApps: Set(bundleIDs))
-            guard !deletion.isComplete else { return }
-            let problem = deletionAlert(for: deletion, forApps: true, strings: s)
-            guard await ask(problem, window) == .alertSecondButtonReturn, !deletion.awaitsPictureCleanup else { return }
+            let told = (try? await services.library.tellDeletionProblems()) ?? []
+            let problems = deletion.problems + told
+            guard !problems.isEmpty else { return }
+            let alert = deletionAlert(for: problems, someDeleted: deletion.deleted != .zero, strings: s)
+            guard await ask(alert) == .alertSecondButtonReturn else { return }
+            if deletion.problem == .notDeleted {
+                deletion = await retrying()
+            } else {
+                await services.retryDeletions()
+                deletion = RecordingsDeletion()
+            }
         }
     }
 
-    static func deletionAlert(for deletion: RecordingsDeletion, forApps: Bool, strings s: SettingsStrings) -> NSAlert {
-        let problem = NSAlert()
-        problem.alertStyle = .warning
-        problem.addButton(withTitle: s(.ok))
-        if forApps && deletion.awaitsPictureCleanup {
-            problem.messageText = LocalizedText.sentences(reasons(deletion.problems, strings: s))
-            return problem
+    static func deletionAlert(for problems: [RecordingsDeletion.Problem], someDeleted: Bool, strings s: SettingsStrings) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: s(.ok))
+        // Only the data that finds pictures is left, which the library tries again to remove.
+        if problems.allSatisfy({ $0 == .pictureDataNotRemoved }) {
+            alert.messageText = LocalizedText.sentences(reasons(problems, strings: s))
+            return alert
         }
-        problem.messageText = deletion.deleted != .zero
-            ? s(.init("Some Recordings Couldn’t Be Deleted", comment: "In Settings, General: the title of the alert when deleting recordings succeeded only in part."))
-            : s(.init("The Recordings Couldn’t Be Deleted", comment: "In Settings, General: the title of the alert when no recordings could be deleted."))
-        problem.informativeText = LocalizedText.sentences(reasons(deletion.problems, forApps: forApps, someDeleted: deletion.deleted != .zero, strings: s))
-        problem.addButton(withTitle: s(.init("settings.excludedApps.tryAgain", defaultValue: "Try Again", comment: "In Settings, General: the button that retries deleting recordings after a failure.")))
-        return problem
+        alert.messageText = problems.contains(.notDeleted) && !someDeleted
+            ? s(.init("The Recordings Couldn’t Be Deleted", comment: "In Settings, General: the title of the alert when no recordings could be deleted."))
+            : s(.init("Some Recordings Couldn’t Be Deleted", comment: "In Settings, General: the title of the alert when deleting recordings succeeded only in part."))
+        alert.informativeText = LocalizedText.sentences(reasons(problems, strings: s))
+        alert.addButton(withTitle: s(.init("settings.excludedApps.tryAgain", defaultValue: "Try Again", comment: "In Settings, General: the button that retries deleting recordings after a failure.")))
+        return alert
     }
 
     /// What an alert says of a failure whose cause the user can do nothing about; the log has the cause.
     static let unexpectedError = LocalizedStringResource("An unexpected error occurred.", comment: "In Settings: in an alert, when an operation failed for a reason the user can do nothing about.")
 
-    /// Why recordings are still there, a sentence each, each said once. When part of the
-    /// recordings of apps went, the first sentence says that the rest is still there; when
-    /// none went, the alert's title says so.
-    static func reasons(_ problems: [RecordingsDeletion.Problem], forApps: Bool = true, someDeleted: Bool = false, strings s: SettingsStrings) -> [String] {
-        var reasons = forApps && someDeleted ? [s(.init("Some of what was recorded in the apps is still in the library.", comment: "In Settings, General: the first sentence of the alert shown when part of the earlier recordings of apps just excluded couldn’t be deleted."))] : []
+    /// Why recordings are still there, a sentence each, each said once.
+    static func reasons(_ problems: [RecordingsDeletion.Problem], strings s: SettingsStrings) -> [String] {
+        var reasons: [String] = []
         for problem in problems {
             let reason = switch problem {
             case .chunksBeingWritten:
@@ -208,19 +228,17 @@ extension SettingsCatalog {
                 s(.init("Sound that was still being recorded is deleted when you try again.", comment: "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because sound was still being recorded."))
             case .statesStillHold:
                 s(.init("Activity that hasn’t ended yet is deleted when you try again after it ends.", comment: "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because some of their activity (an open window, something still playing) has not ended yet."))
-            case .checkpointBlocked, .filesNotRemoved, .journalNotUpdated:
+            case .filesNotRemoved:
                 s(.init("Some recording files couldn’t be removed.", comment: "In Settings, General: the alert when files remain on disk after deleting recordings."))
             case .spaceNotReclaimed:
                 s(.init("Some disk space couldn’t be freed up.", comment: "In Settings, General: the alert when the library couldn’t return space to the disk after deleting recordings."))
-            case .wordIndexNotUpdated, .entryVectorsNotRemoved:
+            case .searchIndexNotUpdated:
                 s(.init("The search index couldn’t be updated.", comment: "In Settings, General: the alert when removing deleted text from the search index failed."))
-            case .recordsNotDeleted where !forApps:
+            case .notDeleted:
                 s(.init("The recordings are still in the library.", comment: "In Settings, General: the alert when Delete All Recordings failed before removing any records."))
-            case .pictureVectorsNotRemoved:
+            case .pictureDataNotRemoved:
                 s(.init("Some picture data couldn’t be removed.", comment: "In Settings, General: the alert when the data used to search pictures remains after deleting recordings."))
-            case .soundNotDeleted(let error):
-                error.localizedDescription
-            case .chunksNotRewritten, .recordsNotDeleted, .remainderNotCounted:
+            case .recordsNotDeleted:
                 s(Self.unexpectedError)
             }
             if !reasons.contains(reason) { reasons.append(reason) }
@@ -322,11 +340,9 @@ extension SettingsCatalog {
         alert.buttons.first?.hasDestructiveAction = true
         let ask = services.settingsSystem.ask
         guard await ask(alert, window) == .alertFirstButtonReturn else { return }
-        var deletion = await services.deleteAllRecordings()
-        while !deletion.isComplete {
-            let problem = deletionAlert(for: deletion, forApps: false, strings: s)
-            guard await ask(problem, window) == .alertSecondButtonReturn else { return }
-            deletion = await services.deleteAllRecordings(retrying: deletion)
-        }
+        let deletion = await services.deleteAllRecordings()
+        await tellDeletionProblems(
+            after: deletion, retrying: { await services.deleteAllRecordings() }, services: services, strings: s, ask: { await ask($0, window) }
+        )
     }
 }

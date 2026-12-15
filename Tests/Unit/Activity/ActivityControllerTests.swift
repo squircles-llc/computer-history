@@ -236,8 +236,7 @@ import Testing
         held.release()
         await services.activity.settle()
 
-        let count = try await services.library.recordingsCount(ofApps: ["editor"])
-        #expect(count.events == 1)
+        #expect(try await services.library.holdsRecordings(ofApps: ["editor"]))
         let events = try await services.library.events(from: .distantPast, to: .distantFuture)
         #expect(events.count == 1)
         #expect(events.first?.value.contains(#""text":"a""#) == true)

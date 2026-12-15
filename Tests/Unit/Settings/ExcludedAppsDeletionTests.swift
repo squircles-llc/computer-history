@@ -48,8 +48,8 @@ import Testing
         return (services, pane, window, try #require(pane.groupViews.compactMap(\.apps).first))
     }
 
-    private func notesCount(_ services: AppServices) async throws -> RecordingsDeletion.Counts {
-        try await services.library.recordingsCount(ofApps: ["com.example.notes"])
+    private func holdsNotes(_ services: AppServices) async throws -> Bool {
+        try await services.library.holdsRecordings(ofApps: ["com.example.notes"])
     }
 
     @Test func addingAnAppWithRecordingsOffersToDeleteThemAndKeepsThemByDefault() async throws {
@@ -71,7 +71,7 @@ import Testing
         // Keeping is the default button, the one Return presses; deleting is marked destructive.
         #expect(offer.buttons.map(\.title) == ["Keep", "Delete"] && offer.buttons[0].keyEquivalent == "\r" && offer.buttons[1].hasDestructiveAction)
         try await services.library.commit()
-        #expect(try await notesCount(services).events == 1)
+        #expect(try await holdsNotes(services))
         #expect(services.preferences.excludedBundleIDs == ["com.example.notes"])
     }
 
@@ -83,7 +83,7 @@ import Testing
         services.preferences.excludedBundleIDs = ["com.example.notes"]
         await SettingsCatalog.offerToDeleteRecordings(of: ["com.example.notes"], services: services, apps: apps, strings: .app, window: window)
         #expect(answers.alerts.count == 1)
-        #expect(try await notesCount(services) == .zero)
+        #expect(try await !holdsNotes(services))
     }
 
     @Test func anAppWithNothingRecordedOrNoLongerExcludedIsNotOffered() async throws {
@@ -117,29 +117,20 @@ import Testing
         try await services.library.close()
         await SettingsCatalog.offerToDeleteRecordings(of: ["com.example.notes"], services: services, apps: apps, strings: .app, window: window)
         #expect(answers.alerts.map(\.messageText) == ["Delete earlier recordings of “Notes”?", "The Recordings Couldn’t Be Deleted", "The Recordings Couldn’t Be Deleted"])
-        #expect(answers.alerts.last?.informativeText == "An unexpected error occurred.")
+        #expect(answers.alerts.last?.informativeText == "The recordings are still in the library.")
         #expect(answers.alerts.last?.buttons.map(\.title) == ["OK", "Try Again"])
     }
 
     @Test func onlyDeferredPictureCleanupRemainsAfterTheAppsRowsAreGone() {
-        let deletion = RecordingsDeletion(
-            commit: .complete, deleted: .init(frames: 1), remaining: .zero,
-            problems: [.pictureVectorsNotRemoved(error: CocoaError(.fileWriteNoPermission))]
-        )
-        let alert = SettingsCatalog.deletionAlert(for: deletion, forApps: true, strings: .app)
+        let alert = SettingsCatalog.deletionAlert(for: [.pictureDataNotRemoved, .pictureDataNotRemoved], someDeleted: true, strings: .app)
         #expect(alert.buttons.map(\.title) == ["OK"])
         #expect(alert.messageText == "Some picture data couldn’t be removed.")
         #expect(alert.informativeText.isEmpty)
     }
 
     @Test func whatCouldNotBeDeletedIsSaidOnceForEachReason() {
-        struct Failure: LocalizedError { var errorDescription: String? { "The disk is full." } }
-        let reasons = SettingsCatalog.reasons(
-            [.statesStillHold(spanCount: 1), .recordsNotDeleted(error: Failure()), .pictureVectorsNotRemoved(error: Failure()), .statesStillHold(spanCount: 2)],
-            someDeleted: true, strings: .app
-        )
+        let reasons = SettingsCatalog.reasons([.statesStillHold, .recordsNotDeleted, .pictureDataNotRemoved, .statesStillHold], strings: .app)
         #expect(reasons == [
-            "Some of what was recorded in the apps is still in the library.",
             "Activity that hasn’t ended yet is deleted when you try again after it ends.",
             "An unexpected error occurred.",
             "Some picture data couldn’t be removed.",

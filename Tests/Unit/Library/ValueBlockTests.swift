@@ -136,8 +136,9 @@ struct ValueBlockTests {
         try await library.sealChunk(id: 1, frameCount: 30, byteCount: 1)
         try await library.sealChunk(id: 2, frameCount: 31, byteCount: 1)
         #expect(try database.query("SELECT COUNT(*) FROM readingLayoutBlock") { $0.integer(0) }.first ?? 0 >= 1)
-        // The purge deletes the old readings and takes their layouts out of the blocks, then
-        // the passages; there it reads a layout that stays, and is stopped.
+        // The purge deletes the old frames in a turn of its own. A later turn deletes their
+        // readings and takes their layouts out of the blocks, then the passages; there it
+        // reads a layout that stays, and is stopped.
         try database.execute(
             """
             CREATE TRIGGER stop AFTER DELETE ON passage BEGIN
@@ -146,7 +147,9 @@ struct ValueBlockTests {
             """
         )
         await #expect(throws: (any Error).self) { try await library.purge(before: start.addingTimeInterval(500)).requireComplete() }
-        for screen in 1...60 { #expect(try await stored(Int64(screen), in: library) == content(screen).reading) }
+        for screen in 1...60 {
+            #expect(try await stored(Int64(screen), in: library) == (screen.isMultiple(of: 2) ? content(screen).reading : nil))
+        }
 
         // The library's transaction is ended, so that the trigger can be dropped.
         try await library.commit()

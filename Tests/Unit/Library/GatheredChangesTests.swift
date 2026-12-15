@@ -48,9 +48,11 @@ import Testing
         try await library.insert(EventRecord(kind: "test", deviceID: device, date: date, identifier: nil, value: "{}", source: "Tests"))
         #expect(commit.outcome == .gathering)
         switch work {
-        case .age: #expect(await library.purge(before: start.addingTimeInterval(120)).commit == .none)
-        case .all: #expect(await library.deleteAll().commit == .none)
-        case .app: #expect(await library.deleteRecordings(ofApps: ["excluded"]).commit == .none)
+        case .age: #expect(await library.purge(before: start.addingTimeInterval(120)).problem == .recordsNotDeleted)
+        case .all: #expect(await library.deleteAll().problem == .notDeleted)
+        case .app:
+            let deletion = await library.deleteRecordings(ofApps: ["excluded"])
+            #expect(deletion.problem == .recordsNotDeleted && deletion.deleted == .zero)
         case .marker: await #expect(throws: SQLiteError.self) { try await library.addMarker(at: date) }
         case .entries: await #expect(throws: SQLiteError.self) { try await library.finishedEntryRemoval("token") }
         }
@@ -147,7 +149,7 @@ import Testing
         switch loss {
         case .ownCommit: break
         case .forcedCommit: await #expect(throws: SQLiteError.self) { try await library.entryMarks() }
-        case .otherWork: #expect(await library.purge(before: start.addingTimeInterval(-60)).commit == .none)
+        case .otherWork: #expect(await library.purge(before: start.addingTimeInterval(-60)).problem == .recordsNotDeleted)
         case .otherChange:
             await #expect(throws: SQLiteError.self) {
                 try await library.insert(EventRecord(kind: "test", deviceID: device, date: start, identifier: nil, value: "{}", source: "Tests"))
@@ -554,7 +556,7 @@ import Testing
         await library.finish(chunk(1), holding: (3, 10))
         let storage = FrameStorage(library: library)
         #expect(storage.state == .notStoring(nil))
-        #expect(await library.deleteAll().commit == .complete)
+        #expect(await library.deleteAll().problem != .notDeleted)
         #expect(storage.state == .storing)
         #expect(library.waitingChunks.withLock { $0.earliest } == .distantFuture)
         try await library.close()

@@ -293,7 +293,7 @@ struct ExcludedAppAnswersTests {
         #expect(try answer(await closed.call("moment", arguments: shown))["passage"]?["first"]?.string == AgentTools.format(date(0)))
 
         let deletion = await library.purge(before: date(43))
-        #expect(deletion.commit == .complete && deletion.deleted.spans > 0)
+        #expect(deletion.isComplete && deletion.deleted.spans > 0)
         #expect(try await library.spans(from: date(0), to: date(200), kinds: [AudioStateSource.outputUseKind]).isEmpty)
         func moment(_ tools: AgentTools, _ seconds: Double) async throws -> JSONValue {
             try answer(await tools.call("moment", arguments: ["link": .string(LibraryLink.format(date(seconds)))]))

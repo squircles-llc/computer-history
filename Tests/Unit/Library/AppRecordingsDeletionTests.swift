@@ -112,14 +112,14 @@ struct AppRecordingsDeletionTests {
         #expect(try await !found("alpha", in: library).isEmpty)
         #expect(try location.wordIndexFilesHold("alpha"))
         try await library.addMarker(at: start.addingTimeInterval(5))
-        // What would be deleted is counted beforehand, under any letter case.
-        #expect(try await library.recordingsCount(ofApps: ["EXCLUDED"]) == RecordingsDeletion.Counts(frames: 4, spans: 3, events: 1, chunks: 1, markers: 1))
+        // That there is something to delete is found beforehand, under any letter case.
+        #expect(try await library.holdsRecordings(ofApps: ["EXCLUDED"]))
 
         let deletion = await library.deleteRecordings(ofApps: ["excluded"])
 
         #expect(deletion.isComplete)
         #expect(deletion.deleted == RecordingsDeletion.Counts(frames: 4, spans: 3, events: 1, chunks: 1, markers: 1))
-        #expect(deletion.remaining == .zero)
+        #expect(try await !library.holdsRecordings(ofApps: ["EXCLUDED"]))
         // The kept frames are in a new file, at places 0 and 1, and the old file is gone.
         let database = try SQLiteDatabase(url: location.databaseURL)
         let rows = try database.query("SELECT id, chunkID, chunkIndex, windowSpanID FROM frame ORDER BY id") {
@@ -156,18 +156,18 @@ struct AppRecordingsDeletionTests {
         try await library.close()
     }
 
-    /// A window behind is kept only by a frame that stays, so the count before deleting
-    /// apps whose windows share a display says what the deletion takes.
-    @Test(.timeLimit(.minutes(1))) func theCountSaysWhatTheDeletionTakesOfWindowsBehind() async throws {
+    /// A window behind is kept only by a frame that stays, so deleting apps whose windows share
+    /// a display takes both windows with the frame.
+    @Test(.timeLimit(.minutes(1))) func theDeletionTakesTheWindowsBehindWithTheirFrame() async throws {
         let location = makeLocation()
         let library = try Library(location: location)
         try await window(1, app: "first", display: 1, minutes: 0, in: library)
         try await window(2, app: "second", display: 1, minutes: 0, in: library)
         try await chunk(1, display: 1, frames: [(1, 20, 1, "first in front")], in: library, location: location)
-        let count = try await library.recordingsCount(ofApps: ["first", "second"])
-        #expect(count == RecordingsDeletion.Counts(frames: 1, spans: 2, events: 0, chunks: 1))
+        #expect(try await library.holdsRecordings(ofApps: ["first", "second"]))
+        let count = RecordingsDeletion.Counts(frames: 1, spans: 2, events: 0, chunks: 1)
         let deletion = await library.deleteRecordings(ofApps: ["first", "second"])
-        #expect(deletion.isComplete && deletion.deleted == count)
+        #expect(deletion.isComplete && deletion.deleted == count, "\(deletion)")
         try await library.close()
     }
 
@@ -180,10 +180,10 @@ struct AppRecordingsDeletionTests {
         try await window(2, app: "first", display: 1, minutes: 0, in: library)
         try await chunk(1, display: 1, frames: [(1, 20, 1, "omega behind"), (2, 60, nil, "no window known")], in: library, location: location)
         try await chunk(2, display: 2, frames: [(3, 100, 1, "second display")], in: library, location: location)
-        let count = try await library.recordingsCount(ofApps: ["first"])
-        #expect(count == RecordingsDeletion.Counts(frames: 2, spans: 1, events: 0, chunks: 1))
+        #expect(try await library.holdsRecordings(ofApps: ["first"]))
+        let count = RecordingsDeletion.Counts(frames: 2, spans: 1, events: 0, chunks: 1)
         let deletion = await library.deleteRecordings(ofApps: ["first"])
-        #expect(deletion.isComplete && deletion.deleted == count)
+        #expect(deletion.isComplete && deletion.deleted == count, "\(deletion)")
         let database = try SQLiteDatabase(url: location.databaseURL)
         #expect(try database.query("SELECT id FROM frame") { $0.integer(0) } == [3])
         #expect(try await found("omega", in: library).isEmpty)
@@ -203,10 +203,10 @@ struct AppRecordingsDeletionTests {
         ))
         try await chunk(1, display: 2, frames: [(1, 20, 1, "omega beside")], in: library, location: location)
         try await chunk(2, display: 3, frames: [(2, 100, nil, "third display")], in: library, location: location)
-        let count = try await library.recordingsCount(ofApps: ["first"])
-        #expect(count == RecordingsDeletion.Counts(frames: 1, spans: 1, events: 0, chunks: 1))
+        #expect(try await library.holdsRecordings(ofApps: ["first"]))
+        let count = RecordingsDeletion.Counts(frames: 1, spans: 1, events: 0, chunks: 1)
         let deletion = await library.deleteRecordings(ofApps: ["first"])
-        #expect(deletion.isComplete && deletion.deleted == count)
+        #expect(deletion.isComplete && deletion.deleted == count, "\(deletion)")
         let database = try SQLiteDatabase(url: location.databaseURL)
         #expect(try database.query("SELECT id FROM frame") { $0.integer(0) } == [2])
         #expect(try database.query("SELECT id FROM span WHERE kind = 'window'") { $0.integer(0) } == [1])
@@ -302,12 +302,7 @@ struct AppRecordingsDeletionTests {
         let deletion = await library.deleteRecordings(ofApps: ["com.example.vault"])
 
         #expect(deletion.deleted == RecordingsDeletion.Counts(frames: 0, spans: 1, events: 4))
-        #expect(deletion.remaining == RecordingsDeletion.Counts(frames: 0, spans: 1, events: 0))
-        guard case .statesStillHold(let count) = try #require(deletion.problems.first), deletion.problems.count == 1 else {
-            Issue.record("Expected one state still holding, got \(deletion.problems)")
-            return
-        }
-        #expect(count == 1)
+        #expect(deletion.problem == .statesStillHold)
         try await library.commit()
         let database = try SQLiteDatabase(url: location.databaseURL)
         #expect(try database.query("SELECT value FROM event") { $0.text(0) } == [#"{"text":"typed elsewhere"}"#])
@@ -357,12 +352,7 @@ struct AppRecordingsDeletionTests {
 
         #expect(!deletion.isComplete)
         #expect(deletion.deleted == RecordingsDeletion.Counts(frames: 1, spans: 1, events: 1, chunks: 1))
-        #expect(deletion.remaining == RecordingsDeletion.Counts(frames: 2, spans: 1, events: 0, chunks: 1))
-        guard case .chunksBeingWritten(let chunks, let frameCount) = try #require(deletion.problems.first), deletion.problems.count == 1 else {
-            Issue.record("Expected one chunk being written, got \(deletion.problems)")
-            return
-        }
-        #expect(chunks == 1 && frameCount == 2)
+        #expect(deletion.problem == .chunksBeingWritten)
         #expect(try await text(ofFrame: 2, in: library) == ["alpha two"])
         try await library.close()
     }
@@ -381,8 +371,8 @@ struct AppRecordingsDeletionTests {
         let deletion = await library.deleteRecordings(ofApps: ["excluded"])
         #expect(FileManager.default.fileExists(atPath: file.path) == holdsAnother)
         #expect(deletion.deleted.frames == (holdsAnother ? 0 : 2))
-        #expect(!deletion.problems.contains { if case .chunksBeingWritten = $0 { true } else { false } })
-        #expect(deletion.problems.contains { if case .chunksNotRewritten = $0 { true } else { false } } == holdsAnother)
+        #expect(deletion.problem != .chunksBeingWritten)
+        #expect((deletion.problem == .recordsNotDeleted) == holdsAnother)
         try await library.close()
     }
 
@@ -396,11 +386,7 @@ struct AppRecordingsDeletionTests {
 
         let deletion = await library.deleteRecordings(ofApps: ["excluded"])
 
-        guard case .chunksNotRewritten(1, 1, _) = try #require(deletion.problems.first), deletion.problems.count == 1 else {
-            Issue.record("Expected one chunk not written again, got \(deletion.problems)")
-            return
-        }
-        #expect(deletion.remaining == RecordingsDeletion.Counts(frames: 1, spans: 1, events: 0))
+        #expect(deletion.problem == .recordsNotDeleted && deletion.deleted.frames == 0)
         #expect(try Data(contentsOf: url) == Data("not a movie".utf8))
         #expect(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path(percentEncoded: false)) == [url.lastPathComponent])
         let database = try SQLiteDatabase(url: location.databaseURL)
@@ -410,7 +396,9 @@ struct AppRecordingsDeletionTests {
         try await library.close()
     }
 
-    @Test(.timeLimit(.minutes(1))) func anUncommittedReplacementWaitsForTheCheckpointToo() async throws {
+    /// A new movie whose rows could not be committed goes at once, even while another program
+    /// reads the library: no row ever named it.
+    @Test(.timeLimit(.minutes(1))) func anUncommittedReplacementGoesAtOnce() async throws {
         let location = makeLocation()
         let library = try Library(location: location)
         try await window(1, app: "excluded", display: 1, minutes: 0, in: library)
@@ -423,20 +411,17 @@ struct AppRecordingsDeletionTests {
             BEGIN; SELECT id FROM chunk
             """)
         let result = await library.deleteRecordings(ofApps: ["excluded"])
-        #expect(result.problems.contains { if case .chunksNotRewritten = $0 { true } else { false } })
-        #expect(result.problems.contains { if case .checkpointBlocked = $0 { true } else { false } })
+        #expect(result.problem == .recordsNotDeleted)
         try database.execute("ROLLBACK; DROP TRIGGER stop")
-        let path = try #require(try database.query("SELECT path FROM fileToRemove") { $0.text(0) }.first)
-        let replacement = location.directory.appending(path: path)
-        #expect(replacement != original && FileManager.default.fileExists(atPath: replacement.path))
-        try await library.purge(before: .distantPast).requireComplete()
-        #expect(!FileManager.default.fileExists(atPath: replacement.path))
-        #expect(FileManager.default.fileExists(atPath: original.path))
+        #expect(try database.query("SELECT path FROM fileToRemove") { $0.text(0) }.isEmpty)
+        let folder = original.deletingLastPathComponent().path(percentEncoded: false)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder) == [original.lastPathComponent])
         try await library.close()
     }
 
-    /// A file listed to remove when the app stopped is removed when the library is next opened.
-    @Test(.timeLimit(.minutes(1))) func aFileListedToRemoveGoesWhenTheLibraryIsOpened() async throws {
+    /// A file listed to remove when the app stopped is removed by the first deletion after the
+    /// library is next opened: the pass of retention at launch.
+    @Test(.timeLimit(.minutes(1))) func aFileListedToRemoveGoesAfterTheLibraryIsOpened() async throws {
         let location = makeLocation()
         try await Library(location: location).close()
         let file = location.chunkURL(relativePath: "2026-12/11/9-left.mov")
@@ -449,6 +434,7 @@ struct AppRecordingsDeletionTests {
         )
 
         let library = try Library(location: location)
+        try await library.purge(before: .distantPast).requireComplete()
 
         #expect(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
         #expect(try database.query("SELECT COUNT(*) FROM fileToRemove") { $0.integer(0) } == [0])
@@ -475,6 +461,64 @@ struct AppRecordingsDeletionTests {
         try await library.setTextState(.unreadable, forFrames: [2], readFrom: try #require(try await library.frame(id: 2)).chunkRelativePath)
         try await library.commit()
         #expect(try database.query("SELECT textState FROM frame WHERE id = 2") { $0.integer(0) } == [TextState.unreadable.rawValue])
+        try await library.close()
+    }
+
+    /// A microphone use that ends while its sound is cut. Whenever the end comes, before the
+    /// cut is put in place or after, nothing that the microphones recorded while the app used
+    /// one stays: the cut looks at the uses again in the change that puts it in place.
+    @Test(.timeLimit(.minutes(1)), arguments: 0..<4) func aMicrophoneUseThatEndsWhileItsSoundIsCutLeavesNothingOfIt(_ delay: Int) async throws {
+        let location = makeLocation()
+        let library = try Library(location: location)
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        _ = try await library.recordTestSound(.microphone, at: start, samples: [Float](repeating: 0.25, count: 60 * SoundTrack.sampleRate))
+        let use = StateReading(kind: AudioStateSource.inputUseKind, identifier: "1", value: ["bundleID": "first"])
+        let span = SpanRecord(
+            kind: use.kind, deviceID: device, startDate: start + 20, endDate: nil, resolution: 0, identifier: use.identifier, value: use.value, source: "test"
+        )
+        let open = try await library.recordActivity(.init(starts: [(use, span, false)]), deviceID: device, open: [:], after: nil)
+        try await library.commit()
+        async let deletion = library.deleteRecordings(ofApps: ["first"])
+        for _ in 0..<delay { await Task.yield() }
+        _ = try await library.recordActivity(.init(ends: [(use, start + 30, 0)]), deviceID: device, open: open.ids, after: open.commit)
+        try await library.commit()
+        #expect(await deletion.problem == nil)
+        let kept = try await library.sounds(from: start, to: start + 60).filter { $0.track == .microphone }
+        #expect(!kept.isEmpty)
+        for sound in kept {
+            let end = try #require(sound.endDate)
+            #expect(end <= start + 20.01 || sound.startDate >= start + 29.99, "\(sound.startDate.timeIntervalSince(start))–\(end.timeIntervalSince(start))")
+        }
+        try await library.close()
+    }
+
+    /// A movie that holds a picture no row names (written before the app stopped) is written
+    /// again with only the pictures of the frames that stay.
+    @Test(.timeLimit(.minutes(1))) func aMovieWithMorePicturesThanRowsKeepsOnlyTheFramesThatStay() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location)
+        try await window(1, app: "excluded", display: 1, minutes: 0, in: library)
+        try await window(2, app: "kept", display: 1, minutes: 1, in: library)
+        let record = ChunkRecord(
+            id: 1, relativePath: location.chunkRelativePath(id: 1, startDate: start), displayID: 1, width: width, height: height, startDate: start
+        )
+        try await library.insert(record)
+        let writer = try await ChunkWriter(url: location.chunkURL(relativePath: record.relativePath), width: width, height: height)
+        for grey in [20, 60, 100] { _ = try await writer.append(frame(grey: grey)) }
+        try await library.insert(FrameRecord(id: 1, date: start + 10, chunkID: 1, chunkIndex: 0, windowSpanID: 1))
+        try await library.insert(FrameRecord(id: 2, date: start + 70, chunkID: 1, chunkIndex: 2, windowSpanID: 2))
+        try await library.sealChunk(id: 1, frameCount: 3, byteCount: try await writer.finish())
+        let before = try await greys(ofChunkAt: location.chunkURL(relativePath: record.relativePath), count: 3)
+
+        try await library.deleteRecordings(ofApps: ["excluded"]).requireComplete()
+
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        #expect(try database.query("SELECT id, chunkIndex FROM frame") { [$0.integer(0), $0.integer(1)] } == [[2, 0]])
+        let path = try #require(try database.query("SELECT relativePath FROM chunk") { $0.text(0) }.first)
+        let movie = location.chunkURL(relativePath: path)
+        #expect(try await ChunkRecovery.measure(movie).frameCount == 1)
+        let greys = try await greys(ofChunkAt: movie, count: 1)
+        #expect(greys.count == 1 && before.count == 3 && abs(greys[0] - before[2]) <= 2, "\(greys) of \(before)")
         try await library.close()
     }
 }

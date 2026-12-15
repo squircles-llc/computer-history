@@ -226,8 +226,6 @@ import Testing
         // Once the records are older than what is kept, they go, and the looks with them.
         let deletion = await library.purge(before: Date(timeIntervalSince1970: 100))
         try deletion.requireComplete()
-        // Two looks and one lookup's answer.
-        #expect(deletion.deleted.applications == 3)
         #expect(try await library.applicationAppearances().isEmpty)
         #expect(try await library.storeApplications().isEmpty)
     }

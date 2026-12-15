@@ -218,6 +218,13 @@ final class ActivityController {
         await importer.settle()
     }
 
+    /// Writes and commits what the log holds, also changes that were lost with their
+    /// transaction, before records of apps are deleted. Returns whether all of it is committed.
+    func save() async -> Bool {
+        await input.endTyping().value
+        return await recorder.save()
+    }
+
     /// Ends every open span, before quitting or deleting data.
     func shutDown() async {
         inputSource.stop()

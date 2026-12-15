@@ -252,8 +252,15 @@ struct LibrarySchemaTests {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
         let library = try Library(location: location)
         let database = try SQLiteDatabase(url: location.databaseURL)
-        // Passages that no reading holds are what a deletion leaves behind it.
+        // Readings that no frame names, with their passages, are what a deletion leaves behind it, and notes.
         try Self.insertPassages(1_000, into: database)
+        try database.execute(
+            """
+            INSERT INTO reading (id, hash, source) SELECT id, hash, 'recognition' FROM passage;
+            INSERT INTO readingPassage (readingID, position, passageID, part) SELECT id, 0, id, 0 FROM passage;
+            INSERT INTO property (name, value) VALUES ('orphanedRowsLeft', '1')
+            """
+        )
         let pagesBefore = try database.query("PRAGMA page_count") { $0.integer(0) }.first ?? 0
 
         try await library.purge(before: Date()).requireComplete()

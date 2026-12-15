@@ -6,10 +6,11 @@ import VisionKit
 final class AppServices {
     let preferences: Preferences
     let library: Library
+    /// Runs the deletions of recordings, one after another.
     private let deletions = OrderedTasks(priority: .background)
-    private var retentionTask: Task<Void, Never>?
-    private var requestedCutoff: Date?
-    private var deletingAll: Task<RecordingsDeletion, Never>?
+    /// The pass of retention under way or waiting, the date before which it deletes, and
+    /// whether it is to run (again).
+    private var retention: (task: Task<Void, Never>, cutoff: Date?, isDue: Bool)?
     private var isQuitting = false
     let capture: CaptureController
     let activity: ActivityController
@@ -283,71 +284,68 @@ final class AppServices {
         ])
     }
 
-    func startRetention() {
+    func startRetention() -> Task<Void, Never> {
         preferences.retentionDidChange = { [weak self] cutoff in
             self?.requestRetention(before: cutoff)
         }
-        applyRetention()
+        return applyRetention()
     }
 
     @discardableResult
     func applyRetention() -> Task<Void, Never> {
-        if let retentionTask, requestedCutoff != nil { return retentionTask }
-        return requestRetention(before: preferences.retentionPeriod.cutoff())
+        requestRetention(before: preferences.retentionPeriod.cutoff())
     }
 
-    /// Changes while a pass runs replace the next cutoff. The whole pass, including
-    /// the index write, runs in the same order as manual deletions.
+    /// A pass of retention also runs the requests of the user's that are not done. Asked for
+    /// while one runs, the pass runs once more with the latest date, unless the app quits.
     @discardableResult
     private func requestRetention(before cutoff: Date?) -> Task<Void, Never> {
         guard !isQuitting else { return Task {} }
-        requestedCutoff = cutoff
-        if let retentionTask { return retentionTask }
-        guard cutoff != nil else { return Task {} }
-        let task = deletions.add { await self.purgeOldRecordings() }
-        retentionTask = task
+        if let retention {
+            self.retention = (retention.task, cutoff, true)
+            return retention.task
+        }
+        let task = deletions.add { @MainActor in
+            while let due = self.retention, due.isDue, !self.isQuitting {
+                self.retention = (due.task, due.cutoff, false)
+                _ = await self.runDeletions(before: due.cutoff)
+            }
+            self.retention = nil
+        }
+        retention = (task, cutoff, true)
         return task
     }
 
-    private func purgeOldRecordings() async {
-        defer { retentionTask = nil }
-        while !isQuitting, let cutoff = requestedCutoff {
-            requestedCutoff = nil
-            var deletion = await library.purge(before: cutoff)
-            if deletion.deleted.sounds > 0 { await speechIndexer.discardDeletedSounds() }
-            await finishEntryRemoval(&deletion)
-            announce(deletion)
-        }
-    }
-
+    /// Hands in a request to delete the apps' recordings, and waits until it has run.
     func deleteRecordings(ofApps apps: Set<String>) async -> RecordingsDeletion {
-        await deletions.add {
-            await self.deleteAppRecordings(apps)
-        }.value
+        await request(apps)
     }
 
-    private func deleteAppRecordings(_ apps: Set<String>) async -> RecordingsDeletion {
-        guard !isQuitting else { return .failed(CancellationError()) }
-        await capture.sealForViewing()
-        await audio.settle()
-        var deletion = await library.deleteRecordings(ofApps: apps)
-        await finishEntryRemoval(&deletion)
-        announce(deletion)
-        return deletion
+    /// Hands in a request to delete all recordings, and waits until it has run. Recording
+    /// stays stopped while their records are cleared.
+    func deleteAllRecordings() async -> RecordingsDeletion {
+        await request(nil)
     }
 
-    /// Stop accepting samples before yielding to a previous deletion, a permission
-    /// callback or a display change. A second request shares the operation in flight.
-    func deleteAllRecordings(retrying previous: RecordingsDeletion? = nil) async -> RecordingsDeletion {
-        guard !isQuitting else { return .failed(CancellationError()) }
-        if let deletingAll { return await deletingAll.value }
-        if let previous, previous.commit == .complete {
-            return await deletions.add { await self.retryCleanup(after: previous) }.value
+    /// Try Again: runs every request that is not done as if it were new.
+    func retryDeletions() async {
+        guard !isQuitting else { return }
+        do { try await library.retryDeletions() } catch {
+            Logger(subsystem: "Library", category: "Deletion").error("Could not try the deletions again: \(String(describing: error))")
         }
-        suspendRecording()
-        let task = deletions.add { await self.deleteAll() }
-        deletingAll = task
-        return await task.value
+        _ = await deletions.add { await self.runDeletions() }.value
+    }
+
+    private func request(_ apps: Set<String>?) async -> RecordingsDeletion {
+        guard !isQuitting else { return RecordingsDeletion(problem: .notDeleted) }
+        let id: Int64
+        do { id = try await library.requestDeletion(ofApps: apps) } catch {
+            Logger(subsystem: "Library", category: "Deletion").error("Could not store a request to delete recordings: \(String(describing: error))")
+            return RecordingsDeletion(problem: .notDeleted)
+        }
+        // No sample is taken while it waits for a deletion before it, a permission or a display.
+        if apps == nil { suspendRecording() }
+        return await deletions.add { await self.runDeletions()[id] ?? RecordingsDeletion() }.value
     }
 
     private func suspendRecording() {
@@ -356,45 +354,48 @@ final class AppServices {
         importer.configure(turnedOff: [.reportedActivity])
     }
 
-    private func deleteAll() async -> RecordingsDeletion {
-        defer {
-            deletingAll = nil
-            if !isQuitting {
-                capture.isSuspended = false
-                audio.isSuspended = false
-                activity.start()
-                capture.restart(after: .zero)
-                audio.synchronize()
-            }
+    /// Runs every request that is not done, then, with a cutoff, deletes what is older. What the
+    /// recorders hold is put out of the way of each kind of request first.
+    private func runDeletions(before cutoff: Date? = nil) async -> [Int64: RecordingsDeletion] {
+        guard !isQuitting else { return [:] }
+        let pending = (try? await library.pendingDeletions()) ?? []
+        let clears = pending.filter { $0.apps == nil && !$0.rowsGone }.map(\.id)
+        var isLogSaved = true
+        if pending.contains(where: { $0.apps != nil && !$0.rowsGone }) {
+            await capture.sealForViewing()
+            await audio.settle()
+            // After a failed commit the activity log writes again what it holds, which could
+            // bring back records of the apps after their deletion.
+            isLogSaved = await activity.save()
         }
-        guard !isQuitting else { return .failed(CancellationError()) }
-        await capture.shutDown()
-        await audio.stop()
-        await activity.shutDown()
-        var result = await library.deleteAll()
-        if result.commit == .complete {
-            await activity.discardDeleted()
-            await speechIndexer.discardDeletedSounds()
+        if !clears.isEmpty {
+            suspendRecording()
+            await capture.shutDown()
+            await audio.stop()
+            await activity.shutDown()
         }
-        await finishEntryRemoval(&result)
-        announce(result)
-        return result
-    }
-
-    private func retryCleanup(after previous: RecordingsDeletion) async -> RecordingsDeletion {
-        var result = await library.finishDeletingRecordings(deleted: previous.deleted)
-        await finishEntryRemoval(&result)
-        announce(result, cleanupOnly: true)
-        return result
-    }
-
-    private func finishEntryRemoval(_ result: inout RecordingsDeletion) async {
-        guard result.commit != .none else { return }
-        do {
-            try await semanticIndex.finishRemovalIfNeeded()
-        } catch {
-            result.problems.append(.entryVectorsNotRemoved(error: error))
+        var results = await library.runDeletions(mayDeleteRecordsOfApps: isLogSaved)
+        var deleted = results.values.map(\.deleted)
+        if let cutoff, !isQuitting { deleted.append(await library.purge(before: cutoff).deleted) }
+        let isCleared = clears.contains { results[$0].map { $0.problem != .notDeleted } ?? false }
+        if isCleared { await activity.discardDeleted() }
+        if isCleared || deleted.contains(where: { $0.sounds > 0 }) { await speechIndexer.discardDeletedSounds() }
+        if !clears.isEmpty, !isQuitting {
+            capture.isSuspended = false
+            audio.isSuspended = false
+            activity.start()
+            capture.restart(after: .zero)
+            audio.synchronize()
         }
+        do { try await semanticIndex.finishRemovalIfNeeded() } catch {
+            Logger(subsystem: "Library", category: "Deletion").error("Could not take deleted entries out of their vectors: \(String(describing: error))")
+            for id in results.keys { results[id]?.note(.searchIndexNotUpdated) }
+        }
+        if deleted.contains(where: { $0 != .zero }) {
+            NotificationCenter.default.post(name: .libraryDidDeleteRecordings, object: library)
+        }
+        NotificationCenter.default.post(name: .libraryDidFinishCleanup, object: library)
+        return results
     }
 
     /// Quitting suppresses restarts immediately and waits for an active commit
@@ -403,7 +404,6 @@ final class AppServices {
         isQuitting = true
         agents.stop()
         importer.beginTermination()
-        requestedCutoff = nil
         suspendRecording()
     }
 
@@ -412,14 +412,14 @@ final class AppServices {
     ///
     /// The recording comes first: its movies and sounds are finished and all of it is
     /// committed before anything waits for a deletion, whose work can take longer than
-    /// quitting may. What a deletion has committed then is cleaned up when the library is next
-    /// opened; recordings of an app that it had not reached stay.
+    /// quitting may. A deletion ends after the turn under way; the next opening goes on with it.
     func finishTermination() async {
         await capture.endCapture()
         await audio.stop()
         await activity.shutDown()
         // `close` commits again, and tells of a failure as little.
         try? await library.commit()
+        await library.endDeletions()
         await finishDeletions()
         await capture.finishFrameInWork()
         await importer.finishTermination()
@@ -432,16 +432,5 @@ final class AppServices {
     func finishDeletions() async {
         await searchModel.finishChanges()
         await deletions.add {}.value
-    }
-
-    private func announce(_ result: RecordingsDeletion, cleanupOnly: Bool = false) {
-        let logger = Logger(subsystem: "Library", category: "Deletion")
-        for problem in result.problems {
-            logger.error("Could not finish deleting recordings: \(String(describing: problem))")
-        }
-        if !cleanupOnly, result.deleted != .zero {
-            NotificationCenter.default.post(name: .libraryDidDeleteRecordings, object: library)
-        }
-        NotificationCenter.default.post(name: .libraryDidFinishCleanup, object: library)
     }
 }

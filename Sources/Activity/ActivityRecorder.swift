@@ -280,6 +280,24 @@ actor ActivityRecorder {
         await send(.discardDeleted).value
     }
 
+    /// Writes and commits what the log holds, also changes that were lost with their
+    /// transaction. Returns whether all of it is committed.
+    nonisolated func save() async -> Bool {
+        await work.add { await self.commitHeld() }.value
+    }
+
+    private func commitHeld() async -> Bool {
+        do {
+            try await writePending()
+            try await library.commit()
+        } catch {
+            reportFailure(error)
+            return false
+        }
+        takeBackLostTransitions()
+        return pending.isEmpty && !hasLostTransitions
+    }
+
     /// Returns once everything asked for so far has been written.
     nonisolated func drain() async {
         await submitted().value

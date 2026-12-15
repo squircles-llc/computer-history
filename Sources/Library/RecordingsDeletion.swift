@@ -1,11 +1,7 @@
 import Foundation
 
-/// Committed changes are independent of work still needed on disk.
-nonisolated struct RecordingsDeletion: Error {
-    enum Commit: Sendable {
-        case none, partial, complete
-    }
-
+/// What a deletion of recordings did: what it deleted, and why something is left.
+nonisolated struct RecordingsDeletion: Error, Sendable {
     /// Records, by kind.
     struct Counts: Sendable, Equatable {
         var frames = 0
@@ -14,68 +10,54 @@ nonisolated struct RecordingsDeletion: Error {
         var chunks = 0
         var sounds = 0
         var markers = 0
-        /// Rows of what is kept of apps: their looks and what Apple's lookup said of them.
-        var applications = 0
 
         static let zero = Counts()
-    }
 
-    /// Why something of the recordings is still in the library, or still on the disk.
-    enum Problem: Error {
-        /// Frames in a chunk that capture is still writing, which cannot be written again
-        /// yet. Sealing the open chunks first (`CaptureController.sealForViewing()`) leaves none.
-        case chunksBeingWritten(count: Int, frameCount: Int)
-        /// A chunk that could not be written again without the frames. It is as it was: its
-        /// frames, the apps' and the others', and the windows they show.
-        case chunksNotRewritten(count: Int, frameCount: Int, error: any Error)
-        /// The transaction that deletes the records failed.
-        case recordsNotDeleted(error: any Error)
-        /// The library keeps a durable note until the files match the remaining pictures.
-        case pictureVectorsNotRemoved(error: any Error)
-        case filesNotRemoved(count: Int, error: any Error)
-        case journalNotUpdated(error: any Error)
-        case checkpointBlocked(count: Int)
-        case spaceNotReclaimed(error: any Error)
-        case wordIndexNotUpdated(error: any Error)
-        case entryVectorsNotRemoved(error: any Error)
-        /// States of the apps that still hold (a window still open, a selection still made)
-        /// stay until the activity log ends them; deleting the apps' recordings again then
-        /// deletes them.
-        case statesStillHold(spanCount: Int)
-        case soundBeingRecorded(soundCount: Int)
-        case soundNotDeleted(error: any Error)
-        /// What remains could not be counted.
-        case remainderNotCounted(error: any Error)
-
-        var isFileRemoval: Bool {
-            switch self {
-            case .filesNotRemoved, .journalNotUpdated, .checkpointBlocked: true
-            default: false
-            }
+        static func += (lhs: inout Counts, rhs: Counts) {
+            lhs.frames += rhs.frames
+            lhs.spans += rhs.spans
+            lhs.events += rhs.events
+            lhs.chunks += rhs.chunks
+            lhs.sounds += rhs.sounds
+            lhs.markers += rhs.markers
         }
     }
 
-    let commit: Commit
-    /// What was deleted, counted as each step was committed.
-    let deleted: Counts
-    /// What the library still holds after the last step, `nil` when it
-    /// could not be counted.
-    let remaining: Counts?
-    /// Why something remains, in the order the steps met them.
-    var problems: [Problem]
+    /// Why something of the recordings is still in the library or on the disk, as the row of
+    /// the request keeps it. The log has the error.
+    enum Problem: String, Error, Sendable {
+        /// Nothing was deleted: the request could not be stored, or the records of all
+        /// recordings could not be cleared.
+        case notDeleted
+        /// Frames in a movie that capture is still writing.
+        case chunksBeingWritten
+        case soundBeingRecorded
+        /// States of the apps that still hold (a window still open, something still playing):
+        /// they go once the activity log ends them.
+        case statesStillHold
+        case recordsNotDeleted
+        case filesNotRemoved
+        case spaceNotReclaimed
+        case searchIndexNotUpdated
+        case pictureDataNotRemoved
+    }
+
+    var deleted = Counts()
+    /// Why something is left, each reason once, in the order the steps met them.
+    private(set) var problems: [Problem] = []
+
+    init(deleted: Counts = Counts(), problem: Problem? = nil) {
+        self.deleted = deleted
+        if let problem { problems = [problem] }
+    }
+
+    /// The first reason.
+    var problem: Problem? { problems.first }
 
     /// Whether nothing of the recordings is left, in the library or on the disk.
-    var isComplete: Bool { commit == .complete && remaining == .zero && problems.isEmpty }
+    var isComplete: Bool { problems.isEmpty }
 
-    /// Deleting the same rows again cannot repair an unavailable picture store.
-    var awaitsPictureCleanup: Bool {
-        commit == .complete && remaining == .zero && !problems.isEmpty && problems.allSatisfy {
-            if case .pictureVectorsNotRemoved = $0 { return true }
-            return false
-        }
-    }
-
-    static func failed(_ error: any Error) -> Self {
-        Self(commit: .none, deleted: .zero, remaining: nil, problems: [.recordsNotDeleted(error: error)])
+    mutating func note(_ problem: Problem) {
+        if !problems.contains(problem) { problems.append(problem) }
     }
 }

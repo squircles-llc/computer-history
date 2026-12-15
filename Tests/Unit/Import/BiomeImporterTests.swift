@@ -1186,7 +1186,7 @@ import Testing
         try deletion.requireComplete()
         #expect(deletion.deleted.spans == 2)
         _ = await setup.importer.read()
-        #expect(try await setup.library.recordingsCount(ofApps: [app]) == .zero)
+        #expect(try await !setup.library.holdsRecordings(ofApps: [app]))
         #expect(try await spans(setup.library, SpanRecord.appFocusKind).isEmpty)
         #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).isEmpty)
     }

@@ -468,7 +468,7 @@ import Testing
         try await world.library.commit()
         try world.raw.execute("CREATE TRIGGER stop BEFORE DELETE ON \(table) BEGIN SELECT RAISE(ABORT, 'stopped'); END")
         let failure = await world.library.purge(before: date)
-        #expect(failure.commit == .none)
+        #expect(failure.problem == .recordsNotDeleted && failure.deleted == .zero)
         try await checkWhole("stop.rows", world, files: files, deleted: false)
         // The app ends there and is opened again.
         let copy = try world.snapshot()
@@ -485,15 +485,11 @@ import Testing
     @Test func theAppEndsBetweenTheRowsAndTheFiles() async throws {
         let world = try await RetentionWorld()
         let files = try await wholeRecordings(world)
-        // A reader that holds the state from before stops the pass before it removes files.
-        let reader = try SQLiteDatabase(url: world.location.databaseURL)
-        try reader.execute("BEGIN; SELECT id FROM chunk")
-        let stopped = await world.library.purge(before: date)
-        #expect(stopped.commit == .complete && !stopped.isComplete)
+        // The step of the rows alone, as a deletion does it before it removes files.
+        let turn = try await world.library.deleteRows(before: date, atMost: 1_000)
+        #expect(!turn.hasMore && turn.deleted.frames > 0)
         let copy = try world.snapshot()
-        try reader.execute("ROLLBACK")
         let reopened = try await RetentionWorld(reopening: copy)
-        try await checkWhole("crash.beforeFiles", reopened, files: files, deleted: true, in: copy)
         Oracle.check("crash.beforeFiles.search", try await Oracle.all(reopened.found("bitterroot").isEmpty, !reopened.found("sandwort").isEmpty))
         try await reopened.library.purge(before: date).requireComplete()
         try await checkWhole("crash.beforeFiles.retried", reopened, files: files, deleted: true, in: copy)
@@ -507,7 +503,7 @@ import Testing
         let world = try await RetentionWorld(indexAfterDeletion: { _, _ in throw Stopped() })
         let files = try await wholeRecordings(world)
         let stopped = await world.library.purge(before: date)
-        #expect(stopped.commit == .complete && !stopped.isComplete)
+        #expect(stopped.problem == .searchIndexNotUpdated)
         let copy = try world.snapshot()
         try copy.setWordIndexAge(days: 8)
         let reopened = try await RetentionWorld(reopening: copy)
@@ -528,7 +524,7 @@ import Testing
         // The list of files cannot be shortened, so every file is removed and still listed.
         try world.raw.execute("CREATE TRIGGER stop BEFORE DELETE ON fileToRemove BEGIN SELECT RAISE(ABORT, 'stopped'); END")
         let stopped = await world.library.purge(before: date)
-        #expect(stopped.commit == .complete && !stopped.isComplete)
+        #expect(stopped.problem == .filesNotRemoved)
         let copy = try world.snapshot()
         let reopened = try await RetentionWorld(reopening: copy)
         try reopened.raw.execute("DROP TRIGGER stop")

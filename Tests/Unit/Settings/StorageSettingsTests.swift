@@ -116,7 +116,10 @@ import Testing
         try await services.library.close()
     }
 
-    @Test func aCleanupFailureAnnouncesTheCommitAndExplainsWhatRemains() async throws {
+    /// A program that reads the library while all recordings are deleted holds neither the
+    /// files nor the deletion back: the deletion is announced, nothing more is said, and
+    /// recording goes on.
+    @Test func aReaderThatStaysDuringDeleteAllIsNoProblem() async throws {
         let alerts = Alerts()
         let services = try await make(alerts)
         services.preferences.isRecordingEnabled = true
@@ -125,7 +128,6 @@ import Testing
         let used = try #require(pane.rowView("general.storage.used"))
         let initialRead = try #require(used.valueTask)
         await initialRead.value
-        var readAfterCommit: Task<Void, Never>?
         let observer = observe(services, alerts: alerts)
         defer { window.close(); NotificationCenter.default.removeObserver(observer) }
         let cleanup = NotificationCenter.default.addObserver(forName: .libraryDidFinishCleanup, object: services.library, queue: nil) { _ in
@@ -134,36 +136,19 @@ import Testing
         defer { NotificationCenter.default.removeObserver(cleanup) }
         let reader = try SQLiteDatabase.beside(services.library)
         try reader.execute("BEGIN; SELECT id FROM event")
-        var retried = false
         let library = services.library
         let device = try #require(try await library.devices().first { $0.identifier == "test" })
-        defer { alerts.response = nil }
-        alerts.response = { alert in
-            guard alert.buttons.last?.title == "Try Again", !retried else { return .alertFirstButtonReturn }
-            retried = true
-            readAfterCommit = used.valueTask
-            #expect(readAfterCommit != nil && readAfterCommit != initialRead)
-            await readAfterCommit?.value
-            do {
-                try reader.execute("ROLLBACK")
-                try await library.insert(EventRecord(kind: "new", deviceID: device.id, date: Date(), identifier: nil, value: "{}", source: "Tests"))
-                try await library.commit()
-            } catch {
-                Issue.record(error)
-            }
-            return .alertSecondButtonReturn
-        }
         await SettingsCatalog.deleteAllRecordings(services: services, strings: .app, window: window)
-        #expect(retried && alerts.shown.count == 2 && alerts.cleanups == 2)
-        #expect(used.valueTask != nil && used.valueTask != readAfterCommit)
+        #expect(alerts.shown.count == 1 && alerts.cleanups == 1)
+        #expect(used.valueTask != nil && used.valueTask != initialRead)
         await used.valueTask?.value
         #expect(!used.valueText.isEmpty)
+        try reader.execute("ROLLBACK")
+        try await library.insert(EventRecord(kind: "new", deviceID: device.id, date: Date(), identifier: nil, value: "{}", source: "Tests"))
+        try await library.commit()
         #expect(try reader.query("SELECT kind FROM event WHERE kind = 'new'") { $0.text(0) } == ["new"])
         await services.activity.settle()
         #expect(alerts.deletions == 1 && services.activity.logStatus.isLogging)
-        #expect(alerts.shown.last?.messageText == "Some Recordings Couldn’t Be Deleted")
-        #expect(alerts.shown.last?.informativeText.contains("disk space") == true)
-        #expect(alerts.shown.last?.buttons.map(\.title) == ["OK", "Try Again"])
         await services.activity.shutDown()
         await services.capture.shutDown()
         await services.audio.stop()
@@ -224,12 +209,12 @@ import Testing
         let library = services.library
         let database = try SQLiteDatabase.beside(library)
         services.preferences.retentionPeriod = .oneMonth
-        services.startRetention()
+        _ = services.startRetention()
         let first = services.applyRetention()
         try await held.waitForArrival(during: first)
         let url = library.location.chunkURL(relativePath: "unlisted.mov")
         try Data([1]).write(to: url)
-        try database.execute("INSERT INTO fileToRemove VALUES ('Chunks/unlisted.mov')")
+        try database.execute("INSERT INTO fileToRemove (path) VALUES ('Chunks/unlisted.mov')")
         let second = services.applyRetention()
         #expect(first == second && second == services.applyRetention())
         #expect(passes.withLock { $0 } == 1 && FileManager.default.fileExists(atPath: url.path))
@@ -310,7 +295,7 @@ import Testing
     @Test func theConfirmedLocalDayIsKeptIncludingItsFirstInstant() async throws {
         let alerts = Alerts()
         let services = try await make(alerts)
-        services.startRetention()
+        _ = services.startRetention()
         let (_, window) = settingsPane(.general, services: services)
         defer { window.close() }
         let now = Date(timeIntervalSince1970: 1_700_045_678)
@@ -366,7 +351,8 @@ import Testing
         held.release()
         let a = await first.value
         let b = await second.value
-        #expect(a.isComplete && b.isComplete && passes.withLock { $0 } == 1)
+        // Each click is a request of its own; one made while the app quits waits for the next launch.
+        #expect(a.isComplete && (quitting || b.isComplete))
         await services.finishDeletions()
         await services.capture.restartTask?.value
         #expect(services.activity.logStatus.isLogging == !quitting && services.audio.status.isOn == !quitting)

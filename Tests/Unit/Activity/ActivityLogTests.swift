@@ -299,7 +299,7 @@ import Testing
         await recorder.stop(at: start.addingTimeInterval(1))
         #expect(try await library.activityCheckpoint()?.date == start)
         try database.execute("DROP TRIGGER refuse")
-        try #require(await library.deleteAll().commit == .complete)
+        try #require(await library.deleteAll().problem != .notDeleted)
         await recorder.discardDeleted()
         source.readings = []
         recorder.start(at: start.addingTimeInterval(10))

@@ -87,12 +87,12 @@ import Testing
         #expect(try await library.mixedSoundCount(ofApps: ["COM.example.call"]) == 1)
         #expect(try await library.mixedSoundCount(ofApps: ["com.example.player"]) == 0)
         // The app's track and the two sounds of the microphones it listened in.
-        #expect(try await library.recordingsCount(ofApps: ["com.example.call"]).sounds == 3)
+        #expect(try await library.holdsRecordings(ofApps: ["com.example.call"]))
 
         let deletion = await library.deleteRecordings(ofApps: ["com.example.call"])
         #expect(deletion.deleted.sounds == 3)
-        #expect(deletion.remaining?.sounds == 0)
-        #expect(deletion.problems.isEmpty)
+        #expect(deletion.isComplete)
+        #expect(try await !library.holdsRecordings(ofApps: ["com.example.call"]))
         #expect(!FileManager.default.fileExists(atPath: url.path))
         #expect(!FileManager.default.fileExists(atPath: location.soundURL(relativePath: call.relativePath).path))
 
