@@ -5260,12 +5260,12 @@ actor Library {
         ) { ($0.integer(0), $0.text(1)) }
     }
 
-    /// The hash of each passage that is still there, by its row.
+    /// The hash of each passage that is still there, by its row. A passage may be asked for more than once.
     func passageHashes(identifiers: [Int64]) throws -> [Int64: Data] {
-        Dictionary(uniqueKeysWithValues: try database.query(
+        Dictionary(try database.query(
             "SELECT passage.id, passage.hash FROM json_each(?) AS asked JOIN passage ON passage.id = asked.value",
             [Self.jsonArray(identifiers)]
-        ) { ($0.integer(0), $0.data(1)) })
+        ) { ($0.integer(0), $0.data(1)) }, uniquingKeysWith: { first, _ in first })
     }
 
     // MARK: Pictures

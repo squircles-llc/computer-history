@@ -899,6 +899,20 @@ struct AgentAccessTests {
         #expect(try await library.search(SearchQuery(text: "lighthouse", bundleIDs: ["c"])).isEmpty)
     }
 
+    /// The same passage in two readings that look nothing alike makes two results.
+    @Test(.timeLimit(.minutes(1))) func oneFoundPassageCanLeadToSeveralResults() async throws {
+        let (library, location) = try await makeLibrary()
+        for (id, app, other) in [(Int64(1), "one", "first page"), (2, "two", "second page")] {
+            try await record(id, in: library, minutes: Double(id) * 60, app: app, title: app, text: "harbor")
+            try await library.setReading(TextReading(source: .recognition, passages: [
+                .init(part: .frontWindow, text: "harbor"), .init(part: .frontWindow, text: other),
+            ]), forFrame: id)
+        }
+        let found = try #require(try await tools(library, location).search(["query": "harbor"])["results"]?.array)
+        #expect(found.count == 2)
+        #expect(found.allSatisfy { $0["passage"]?["text"] == "harbor" })
+    }
+
     @Test(.timeLimit(.minutes(1))) func agentsSearchWithinSites() async throws {
         let (library, location) = try await makeLibrary()
         try await record(1, in: library, minutes: 0, app: "browser", url: "https://www.example.org/a", text: "budget for the spring")
