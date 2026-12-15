@@ -22,6 +22,7 @@ use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use tantivy::collector::sort_key::{SortBySimilarityScore, SortByStaticFastValue};
 use tantivy::collector::{DocSetCollector, FilterCollector, TopDocs};
@@ -55,6 +56,10 @@ const WRITER_MEMORY: usize = 20 << 20;
 /// How many entries one queued deletion names.
 const REMOVAL_BATCH: usize = 50_000;
 
+/// How old the files of a segment are before a deletion of old recordings writes it again. Such
+/// a deletion takes a few entries every day, and most of a large index would be written each time.
+const REWRITE_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
 /// Segments are searched side by side on at most this many threads.
 const SEARCH_THREADS: usize = 8;
 
@@ -66,6 +71,16 @@ pub enum Opening {
     Unreadable = 2,
     Failed = 3,
     DoneWithFilesLeft = 4,
+}
+
+/// Which segments that hold removed entries are written again (`WordIndexRewrites` in the C
+/// interface).
+#[repr(i32)]
+#[derive(Clone, Copy)]
+pub enum Rewrites {
+    None = 0,
+    Old = 1,
+    All = 2,
 }
 
 /// How a merge ended (`WordIndexMergeEnd` in the C interface).
@@ -441,19 +456,33 @@ impl WordIndex {
         self.reader.reload()
     }
 
-    /// Starts the next merge the index needs, if any. With `rewrites`, first each segment
-    /// that holds removed entries is written again without them: a removal only marks an
-    /// entry, and its words stay in the segment's files until then. After that the segments
+    /// Starts the next merge the index needs, if any. First each segment that holds removed
+    /// entries, and that `rewrites` names, is written again without them: a removal only marks
+    /// an entry, and its words stay in the segment's files until then. After that the segments
     /// are merged by size, as the engine does by itself.
-    fn next_merge(&self, rewrites: bool) -> tantivy::Result<Option<Merge>> {
+    fn next_merge(&self, rewrites: Rewrites) -> tantivy::Result<Option<Merge>> {
         let mut writer = self.writer();
         let segments = writer.index().searchable_segment_metas()?;
-        let removed = segments.iter().filter(|segment| rewrites && segment.has_deletes()).min_by_key(|segment| segment.max_doc());
+        let removed = segments.iter().filter(|segment| segment.has_deletes() && self.is_due(segment, rewrites)).min_by_key(|segment| segment.max_doc());
         let next = match removed {
             Some(segment) => Some(vec![segment.id()]),
             None => LogMergePolicy::default().compute_merge_candidates(&segments).into_iter().next().map(|candidate| candidate.0),
         };
         Ok(next.map(|segments| Merge { result: writer.merge(&segments), index: self.index.clone(), segments }))
+    }
+
+    /// Whether a segment is one of those to write again. A date that is still to come says
+    /// nothing of the age, as after the clock was set back, and counts as old.
+    fn is_due(&self, segment: &SegmentMeta, rewrites: Rewrites) -> bool {
+        match rewrites {
+            Rewrites::None => false,
+            Rewrites::All => true,
+            Rewrites::Old => {
+                let terms = self.directory.join(segment.relative_path(SegmentComponent::Terms));
+                let written = std::fs::metadata(terms).and_then(|file| file.modified());
+                written.map_or(true, |written| SystemTime::now().duration_since(written).map_or(true, |age| age >= REWRITE_AGE))
+            }
+        }
     }
 
     /// Leaves in the folder only the files that the index names. What was queued is
@@ -842,7 +871,7 @@ pub unsafe extern "C" fn word_index_commit(index: *mut WordIndex) -> i32 {
 /// # Safety
 /// `index` is open; `merge` points to a place for a pointer.
 #[no_mangle]
-pub unsafe extern "C" fn word_index_next_merge(index: *mut WordIndex, rewrites: bool, merge: *mut *mut Merge) -> i32 {
+pub unsafe extern "C" fn word_index_next_merge(index: *mut WordIndex, rewrites: Rewrites, merge: *mut *mut Merge) -> i32 {
     let index = &*index;
     *merge = std::ptr::null_mut();
     guarded(-1, || {

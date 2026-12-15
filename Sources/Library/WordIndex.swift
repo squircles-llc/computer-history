@@ -39,9 +39,14 @@ actor WordIndex {
         private var pointer: OpaquePointer?
         /// `nil` until the index was compared with the library once.
         var marks: Marks?
-        /// Set when the files may hold words of entries that were removed, for the next round
-        /// of merges to write those segments again.
-        var holdsRemovedWords = false
+        /// Which segments the next round of merges writes again, because they may hold words of
+        /// entries that were removed.
+        var rewrites = WordIndexRewrites.none
+
+        /// Has the next round of merges write at least these segments again.
+        func ask(for rewrites: WordIndexRewrites) {
+            if rewrites.rawValue > self.rewrites.rawValue { self.rewrites = rewrites }
+        }
         /// The merges under way, from before the first is started until none writes in the
         /// folder any more.
         var merging: Task<Void, any Error>?
@@ -270,26 +275,28 @@ actor WordIndex {
     /// entry removed is at once left out of every answer, but its words stay in the files
     /// until the part of the index that holds them is written again, which takes seconds for
     /// a large one. Searches go on meanwhile.
-    func removeDeletedWords(with library: Library) async throws {
+    /// - Parameter rewrites: After a deletion of old recordings only the old parts, so that
+    ///   words of such recordings can stay in the files for about a week.
+    func removeDeletedWords(with library: Library, rewriting rewrites: WordIndexRewrites) async throws {
         let engine = try await engineUpToDate(with: library)
-        engine.holdsRemovedWords = true
+        engine.ask(for: rewrites)
         try await merge(engine).value
     }
 
     /// Merges the parts of an index, one merge at a time, until it needs no more, and then
     /// removes the files that were replaced. A call while merges are under way joins them;
-    /// they look at `holdsRemovedWords` again at their end.
+    /// they look at `rewrites` again at their end.
     private func merge(_ engine: Engine) -> Task<Void, any Error> {
         if let merging = engine.merging { return merging }
         let task = Task {
             defer { engine.merging = nil }
             do {
                 repeat {
-                    let rewrites = engine.holdsRemovedWords
-                    engine.holdsRemovedWords = false
+                    let rewrites = engine.rewrites
+                    engine.rewrites = .none
                     var hasMerged = false
                     while try await mergeNext(in: engine, rewrites: rewrites) { hasMerged = true }
-                    guard rewrites || hasMerged else { continue }
+                    guard rewrites != .none || hasMerged else { continue }
                     // No merge is under way here, and the engine's thread runs one call at a
                     // time, so no search has the old files open.
                     try await change(engine) { index in
@@ -297,7 +304,7 @@ actor WordIndex {
                         guard outcome >= 0 else { throw Failure() }
                         guard outcome == 0 else { throw FilesLeft() }
                     }
-                } while engine.holdsRemovedWords
+                } while engine.rewrites != .none
                 mergesAgainAt = nil
             } catch let error as FilesLeft {
                 // The index goes on to answer. The files are tried again after the next merge or
@@ -325,7 +332,7 @@ actor WordIndex {
 
     /// Does the next merge the index needs, and says whether there was one. A merge that was
     /// started is always waited for, also when the index was given up meanwhile.
-    private func mergeNext(in engine: Engine, rewrites: Bool) async throws -> Bool {
+    private func mergeNext(in engine: Engine, rewrites: WordIndexRewrites) async throws -> Bool {
         guard engine === self.engine else { throw GivenUp() }
         guard let merge = try await engine.use({ index in
             var merge: OpaquePointer?
@@ -348,7 +355,7 @@ actor WordIndex {
     private func catchUp(with library: Library) async throws -> Engine {
         let current = try await library.entryMarks()
         if let engine, engine.marks == current {
-            if engine.holdsRemovedWords { mergeInBackground(engine) }
+            if engine.rewrites != .none { mergeInBackground(engine) }
             return engine
         }
         defer { progress = nil }
@@ -376,8 +383,9 @@ actor WordIndex {
             }
             // The app may have stopped after recordings were deleted and before their words
             // were out of the files. The files say so themselves, by the entries marked as
-            // removed, so they are looked at once each time the index is opened.
-            if engine.marks == nil { engine.holdsRemovedWords = true }
+            // removed, so they are looked at once each time the index is opened. They do not say
+            // which deletion it was, so only the old parts are written again.
+            if engine.marks == nil { engine.ask(for: .old) }
             engine.marks = Marks(lastIdentifier: lastIdentifier, removalCount: current.removalCount)
             mergeInBackground(engine)
             return engine

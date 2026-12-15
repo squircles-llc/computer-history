@@ -1,4 +1,5 @@
 import CryptoKit
+import CWordIndex
 import Foundation
 import OSLog
 import Synchronization
@@ -46,7 +47,7 @@ actor Library {
     /// The library's hold on its folder, until it is closed.
     private let lock: LibraryLock
     private let wordIndex: WordIndex
-    private let indexAfterDeletion: @Sendable (Library) async throws -> Void
+    private let indexAfterDeletion: @Sendable (Library, WordIndexRewrites) async throws -> Void
     /// How many times entries were deleted since the library was opened, by which the
     /// indexes of entries tell that they hold entries that are gone.
     private var entryRemovalCount = 0
@@ -123,7 +124,7 @@ actor Library {
     ///   commit to the caller of `commit()`.
     init(
         location: LibraryLocation, device: DeviceIdentity = .current, commitInterval: Duration? = Library.standardCommitInterval,
-        indexAfterDeletion: @escaping @Sendable (Library) async throws -> Void = { try await $0.removeDeletedWords() },
+        indexAfterDeletion: @escaping @Sendable (Library, WordIndexRewrites) async throws -> Void = { try await $0.removeDeletedWords(rewriting: $1) },
         duringWordIndexMerge: (@Sendable () async -> Void)? = nil
     ) throws {
         self.indexAfterDeletion = indexAfterDeletion
@@ -5142,9 +5143,9 @@ actor Library {
     }
 
     /// Brings the index of the entries' words up to date and takes the words that only
-    /// deleted entries held out of its files.
-    func removeDeletedWords() async throws {
-        try await wordIndex.removeDeletedWords(with: self)
+    /// deleted entries held out of its files, or of the old ones among them.
+    func removeDeletedWords(rewriting rewrites: WordIndexRewrites) async throws {
+        try await wordIndex.removeDeletedWords(with: self, rewriting: rewrites)
     }
 
     /// How far the index of words has come, while it lacks so many entries that searches
@@ -7265,11 +7266,12 @@ actor Library {
             progressChanges = nil
             entryRemovalCount += 1
         }
-        return await finishDeletingRecordings(deleted: deleted)
+        return await finishDeletingRecordings(deleted: deleted, rewriting: cutoff == nil ? .all : .old)
     }
 
     /// Retrying cleanup must preserve recordings made since the deletion committed.
-    func finishDeletingRecordings(deleted: RecordingsDeletion.Counts) async -> RecordingsDeletion {
+    /// - Parameter rewrites: Which parts of the index of words are written again at once.
+    func finishDeletingRecordings(deleted: RecordingsDeletion.Counts, rewriting rewrites: WordIndexRewrites = .all) async -> RecordingsDeletion {
         var problems = removeUnnamedFiles()
         guard !isClosed else { return RecordingsDeletion(commit: .complete, deleted: deleted, remaining: .zero, problems: problems) }
         do {
@@ -7293,7 +7295,7 @@ actor Library {
             do { try emptyLog() } catch { problems.append(.spaceNotReclaimed(error: error)) }
         }
         do {
-            try await indexAfterDeletion(self)
+            try await indexAfterDeletion(self, rewrites)
         } catch {
             problems.append(.wordIndexNotUpdated(error: error))
         }
@@ -7470,7 +7472,7 @@ actor Library {
         } catch {
             problems.append(.spaceNotReclaimed(error: error))
         }
-        do { try await indexAfterDeletion(self) } catch { problems.append(.wordIndexNotUpdated(error: error)) }
+        do { try await indexAfterDeletion(self, .all) } catch { problems.append(.wordIndexNotUpdated(error: error)) }
         var remaining: RecordingsDeletion.Counts?
         do {
             remaining = try countRecordings(ofApps: apps)

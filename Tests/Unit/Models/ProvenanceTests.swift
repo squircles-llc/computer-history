@@ -78,7 +78,7 @@ struct ProvenanceTests {
 
         let held = TestSuspension()
         defer { held.release() }
-        let library = try Library(location: location) { library in
+        let library = try Library(location: location) { library, _ in
             await held.suspendOnce()
             try await library.indexWords()
         }

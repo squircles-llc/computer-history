@@ -32,6 +32,7 @@ import Testing
         for word in ["bitterroot", "pennywort", "gromwell", "toadflax", "arrowgrass", "quillwort", "saltbush", "sandwort"] {
             #expect(try await !world.found(word).isEmpty, "\(word)")
         }
+        try world.location.setWordIndexAge(days: 8)
         try await world.library.purge(before: date).requireComplete()
         let library = world.library
 
@@ -108,6 +109,7 @@ import Testing
         try await world.recordMovie(id: 3, [.init(id: 4, seconds: 9, gray: 240), .init(id: 5, seconds: 13, gray: 240)])
         try await world.library.indexWords()
         for word in ["mudwort", "hornwort", "spearwort", "glasswort"] { #expect(try await !world.found(word).isEmpty, "\(word)") }
+        try world.location.setWordIndexAge(days: 8)
         try await world.library.purge(before: date).requireComplete()
         let library = world.library
         func url(_ sound: SoundRecord) -> URL { world.location.soundURL(relativePath: sound.relativePath) }
@@ -173,6 +175,7 @@ import Testing
         try await world.recordMovie(id: 2, [.init(id: 3, seconds: 10, gray: 140, window: window), .init(id: 4, seconds: 75, gray: 190, window: window)])
         try await world.library.indexWords()
         for word in ["bladderwort", "masterwort", "stitchwort"] { #expect(try await !world.found(word).isEmpty, "\(word)") }
+        try world.location.setWordIndexAge(days: 8)
         try await world.library.purge(before: date).requireComplete()
         let library = world.library
 
@@ -501,11 +504,12 @@ import Testing
     /// The app ends after the files are removed and before the word index is brought up to date.
     @Test func theAppEndsBetweenTheFilesAndTheWordIndex() async throws {
         struct Stopped: Error {}
-        let world = try await RetentionWorld(indexAfterDeletion: { _ in throw Stopped() })
+        let world = try await RetentionWorld(indexAfterDeletion: { _, _ in throw Stopped() })
         let files = try await wholeRecordings(world)
         let stopped = await world.library.purge(before: date)
         #expect(stopped.commit == .complete && !stopped.isComplete)
         let copy = try world.snapshot()
+        try copy.setWordIndexAge(days: 8)
         let reopened = try await RetentionWorld(reopening: copy)
         try await checkWhole("crash.beforeIndex", reopened, files: files, deleted: true, in: copy)
         Oracle.check("crash.beforeIndex.search", try await Oracle.all(reopened.found("bitterroot").isEmpty, !reopened.found("sandwort").isEmpty))

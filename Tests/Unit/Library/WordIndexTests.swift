@@ -19,6 +19,15 @@ extension LibraryLocation {
             return answer == 1
         }
     }
+
+    /// Gives every part of the index of words a date. A deletion of old recordings writes only
+    /// parts again that are at least seven days old.
+    func setWordIndexAge(days: Double) throws {
+        let files = try FileManager.default.contentsOfDirectory(at: wordIndexDirectory, includingPropertiesForKeys: nil)
+        for file in files where file.pathExtension == "term" {
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -days * 86_400)], ofItemAtPath: file.path)
+        }
+    }
 }
 
 /// The index of the entries' words: what it finds, and how it follows the library.
@@ -78,6 +87,46 @@ struct WordIndexTests {
         try await record(2, in: library, minutes: 10, lines: ["quokka harbor"], chunk: 2)
         #expect(try await found("zyzzyva", in: library) == [1])
         #expect(try library.location.wordIndexFilesHold("zyzzyva") && library.location.wordIndexFilesHold("quokka"))
+        try library.location.setWordIndexAge(days: 8)
+    }
+
+    /// A deletion of old recordings takes a few entries from a large part of the index each
+    /// day, so a part is written again only when it is seven days old, or when its date is
+    /// still to come. No search finds the deleted words meanwhile. The recordings of an app
+    /// leave a young part too.
+    @Test(.timeLimit(.minutes(1)), arguments: [(6.9, false, true), (7.1, false, false), (-1, false, false), (0, true, false)])
+    func anOldPartIsWrittenAgain(days: Double, ofApp: Bool, keepsWords: Bool) async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)"))
+        let library = try await makeLibrary(in: location.directory)
+        try await record(1, in: library, minutes: 1, lines: ["zyzzyva harbor"], app: "excluded")
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: start.addingTimeInterval(600)))
+        try await library.sealChunk(id: 2, frameCount: 1, byteCount: 0)
+        try await record(2, in: library, minutes: 10, lines: ["quokka harbor"], chunk: 2)
+        try await library.indexWords()
+        try location.setWordIndexAge(days: days)
+        if ofApp {
+            try await library.deleteRecordings(ofApps: ["excluded"]).requireComplete()
+        } else {
+            try await library.purge(before: start.addingTimeInterval(300)).requireComplete()
+        }
+        #expect(try location.wordIndexFilesHold("zyzzyva") == keepsWords)
+        #expect(try await found("zyzzyva", in: library).isEmpty)
+        #expect(try await found("harbor", in: library) == [2])
+        try await library.close()
+        // The look at opening has the same rule.
+        if keepsWords {
+            let young = try Library(location: location)
+            try await young.indexWords()
+            try await young.close()
+            #expect(try location.wordIndexFilesHold("zyzzyva"))
+            try location.setWordIndexAge(days: 7.1)
+            let old = try Library(location: location)
+            try await old.indexWords()
+            try await wait(until: "the files are without the deleted words") { (try? !location.wordIndexFilesHold("zyzzyva")) == true }
+            #expect(try await found("zyzzyva", in: old).isEmpty)
+            #expect(try await found("harbor", in: old) == [2])
+            try await old.close()
+        }
     }
 
     /// An entry that is removed stays in the files, marked, until its segment is written
@@ -134,7 +183,7 @@ struct WordIndexTests {
             #expect(try Self.identifiers(in: index) == kept)
             while true {
                 var merge: OpaquePointer?
-                #expect(word_index_next_merge(index, true, &merge) == 0)
+                #expect(word_index_next_merge(index, .all, &merge) == 0)
                 guard let merge else { break }
                 #expect(word_index_finish_merge(merge) == .merged)
             }
@@ -167,7 +216,7 @@ struct WordIndexTests {
             }
             segmentCount.store(try self.segmentFiles(in: location).count { $0.pathExtension == "term" }, ordering: .relaxed)
             var merge: OpaquePointer?
-            #expect(word_index_next_merge(index, false, &merge) == 0)
+            #expect(word_index_next_merge(index, .none, &merge) == 0)
             #expect(word_index_remove(index, [0], 1) == 0 && word_index_commit(index) == 0)
             #expect(word_index_finish_merge(try #require(merge)) == .obsolete)
             #expect(!word_index_is_damaged(index))
@@ -309,6 +358,7 @@ struct WordIndexTests {
             try await library.close()
         }
         try FileManager.default.removeItem(at: location.wordIndexDirectory.appending(path: ".managed.json"))
+        try location.setWordIndexAge(days: 8)
         // What is not the engine's is not touched.
         let other = location.wordIndexDirectory.appending(path: "0123456789abcdef0123456789abcdef.txt")
         try Data("other".utf8).write(to: other)
@@ -331,6 +381,7 @@ struct WordIndexTests {
             try await library.indexWords()
             try await library.close()
         }
+        try location.setWordIndexAge(days: 8)
         let file = try #require(try segmentFiles(in: location).first { $0.pathExtension == "term" })
         let stuck = location.wordIndexDirectory.appending(path: UUID().uuidString.replacing("-", with: "").lowercased() + ".term")
         try FileManager.default.copyItem(at: file, to: stuck)
@@ -368,13 +419,14 @@ struct WordIndexTests {
             try await library.indexWords()
             try await library.close()
         }
+        try location.setWordIndexAge(days: 8)
         // The same deletion in a copy of the library writes the file that the commit writes.
         try FileManager.default.copyItem(at: location.directory, to: twin.directory)
         let stuck: URL
         do {
             let (ends, end) = AsyncStream.makeStream(of: Void.self)
             // The marks are read before the rewrite can take them away.
-            let library = try Library(location: twin, indexAfterDeletion: { try await $0.indexWords() }, duringWordIndexMerge: {
+            let library = try Library(location: twin, indexAfterDeletion: { library, _ in try await library.indexWords() }, duringWordIndexMerge: {
                 for await _ in ends { break }
             })
             try await library.purge(before: start.addingTimeInterval(300)).requireComplete()
@@ -398,6 +450,7 @@ struct WordIndexTests {
         #expect(try await found("quokka", in: library) == [2])
         // A second deletion, while the file is still there.
         try await recordMovie(3, in: library, minutes: 20, lines: ["harbor"])
+        try location.setWordIndexAge(days: 8)
         _ = await library.purge(before: start.addingTimeInterval(900))
         #expect(try await found("harbor", in: library) == [3])
         #expect(try !location.wordIndexFilesHold("quokka"))
@@ -419,6 +472,7 @@ struct WordIndexTests {
             try await library.indexWords()
             try await library.close()
         }
+        try location.setWordIndexAge(days: 8)
         let folder = location.wordIndexDirectory
         let file = try #require(try segmentFiles(in: location).first { $0.pathExtension == "term" })
         let other = folder.appending(path: UUID().uuidString.replacing("-", with: "") + ".TERM")
@@ -474,7 +528,7 @@ struct WordIndexTests {
         let location = makeLocation()
         let (merges, merge) = AsyncStream.makeStream(of: Void.self)
         let (ends, end) = AsyncStream.makeStream(of: Void.self)
-        let library = try Library(location: location, indexAfterDeletion: { try await $0.indexWords() }, duringWordIndexMerge: {
+        let library = try Library(location: location, indexAfterDeletion: { library, _ in try await library.indexWords() }, duringWordIndexMerge: {
             merge.yield()
             for await _ in ends { break }
         })
@@ -493,7 +547,7 @@ struct WordIndexTests {
         try await library.purge(before: start.addingTimeInterval(300)).requireComplete()
         end.finish()
         merge.finish()
-        try await library.removeDeletedWords()
+        try await library.removeDeletedWords(rewriting: .all)
         #expect(try await Set(found("quokka", in: library)) == Set(2...8))
         #expect(try self.making(of: location) == making)
         #expect(try !location.wordIndexFilesHold("zyzzyva"))
@@ -513,6 +567,7 @@ struct WordIndexTests {
         try await recordMovie(1, in: library, minutes: 1, lines: ["zyzzyva"])
         try await recordMovie(2, in: library, minutes: 10, lines: ["quokka"])
         try await library.indexWords()
+        try location.setWordIndexAge(days: 8)
         let isDeleted = Atomic(false)
         async let deletion = {
             let deletion = await library.purge(before: start.addingTimeInterval(300))
@@ -547,6 +602,7 @@ struct WordIndexTests {
         try await recordMovie(1, in: library, minutes: 1, lines: ["zyzzyva"])
         try await recordMovie(2, in: library, minutes: 10, lines: ["quokka"])
         try await library.indexWords()
+        try location.setWordIndexAge(days: 8)
         async let deletion = library.purge(before: start.addingTimeInterval(300))
         for await _ in merges { break }
         let isClosed = Atomic(false)
@@ -596,11 +652,11 @@ struct WordIndexTests {
         let location = makeLocation()
         let folder = location.wordIndexDirectory.path
         let isFull = Atomic(true)
-        let library = try Library(location: location, indexAfterDeletion: { library in
+        let library = try Library(location: location, indexAfterDeletion: { library, _ in
             try await library.indexWords()
             if isFull.load(ordering: .relaxed) { try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder) }
             defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
-            try await library.removeDeletedWords()
+            try await library.removeDeletedWords(rewriting: .all)
         })
         try await recordMovie(1, in: library, minutes: 1, lines: ["zyzzyva"])
         try await recordMovie(2, in: library, minutes: 10, lines: ["quokka"])
@@ -645,12 +701,12 @@ struct WordIndexTests {
         let location = makeLocation()
         let meta = location.wordIndexDirectory.appending(path: "meta.json").path
         let isFull = Atomic(true)
-        let library = try Library(location: location, indexAfterDeletion: { library in
+        let library = try Library(location: location, indexAfterDeletion: { library, _ in
             try await library.indexWords()
             // Other files can be written, and this one cannot be replaced.
             if isFull.load(ordering: .relaxed) { try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: meta) }
             defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: meta) }
-            try await library.removeDeletedWords()
+            try await library.removeDeletedWords(rewriting: .all)
         })
         try await recordMovie(1, in: library, minutes: 1, lines: ["zyzzyva"])
         try await recordMovie(2, in: library, minutes: 10, lines: ["quokka"])
@@ -707,7 +763,7 @@ struct WordIndexTests {
         let meta = location.wordIndexDirectory.appending(path: "meta.json")
         let (merges, merge) = AsyncStream.makeStream(of: Void.self)
         var merging = merges.makeAsyncIterator()
-        let library = try Library(location: location, indexAfterDeletion: { try await $0.indexWords() }, duringWordIndexMerge: { merge.yield() })
+        let library = try Library(location: location, indexAfterDeletion: { library, _ in try await library.indexWords() }, duringWordIndexMerge: { merge.yield() })
         let words = "abcdefghij".map { "zyzzyva\($0)" }
         for (index, word) in words.enumerated() { try await recordMovie(Int64(index + 1), in: library, minutes: Double(index), lines: [word]) }
         try await recordLongText(100, in: library, minutes: 30)
@@ -716,7 +772,7 @@ struct WordIndexTests {
         for (index, word) in words.enumerated() where !wasFirst {
             try await library.purge(before: start.addingTimeInterval(Double(index) * 60 + 30)).requireComplete()
             let before = try Data(contentsOf: meta)
-            let removal = Task { try await library.removeDeletedWords() }
+            let removal = Task { try await library.removeDeletedWords(rewriting: .all) }
             _ = await merging.next()
             #expect(try await found("quokka", in: library) == [100])
             #expect(try await found(word, in: library).isEmpty)
@@ -736,14 +792,14 @@ struct WordIndexTests {
     /// The library is closed when a merge was asked for and has not started.
     @Test(.timeLimit(.minutes(1))) func closingWaitsForAMergeThatIsAboutToStart() async throws {
         let location = makeLocation()
-        let library = try Library(location: location, indexAfterDeletion: { try await $0.indexWords() })
+        let library = try Library(location: location, indexAfterDeletion: { library, _ in try await library.indexWords() })
         try await recordMovie(1, in: library, minutes: 1, lines: ["zyzzyva"])
         try await recordLongText(2, in: library, minutes: 10)
         try await library.indexWords()
         try await library.purge(before: start.addingTimeInterval(300)).requireComplete()
         let held = DispatchSemaphore(value: 0)
         WordIndex.engineThread.submit { held.wait() }
-        let words = Task { try await library.removeDeletedWords() }
+        let words = Task { try await library.removeDeletedWords(rewriting: .all) }
         // Time for the merge to be asked for, and then for the closing to begin.
         try await Task.sleep(for: .milliseconds(200))
         async let closing: Void = library.close()
@@ -778,7 +834,7 @@ struct WordIndexTests {
         struct Stopped: Error {}
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)"))
         do {
-            let library = try Library(location: location, indexAfterDeletion: { library in
+            let library = try Library(location: location, indexAfterDeletion: { library, _ in
                 if stop != .beforeTheIndex { try await library.indexWords() }
                 throw Stopped()
             })

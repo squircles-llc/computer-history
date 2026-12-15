@@ -1,4 +1,5 @@
 import AppKit
+import CWordIndex
 import Synchronization
 import Testing
 @testable import App
@@ -14,7 +15,7 @@ import Testing
 
     private func make(
         _ alerts: Alerts, system: SystemSources = .test(),
-        index: @escaping @Sendable (Library) async throws -> Void = { try await $0.indexWords() }
+        index: @escaping @Sendable (Library, WordIndexRewrites) async throws -> Void = { library, _ in try await library.indexWords() }
     ) async throws -> AppServices {
         let folder = TemporaryFolder.current.appending(path: "StorageSettingsTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: folder), commitInterval: .zero, indexAfterDeletion: index)
@@ -215,7 +216,7 @@ import Testing
         let held = TestSuspension()
         defer { held.release() }
         let passes = Mutex(0)
-        let services = try await make(Alerts()) { library in
+        let services = try await make(Alerts()) { library, _ in
             passes.withLock { $0 += 1 }
             await held.suspendOnce()
             try await library.indexWords()
@@ -251,7 +252,7 @@ import Testing
         let held = TestSuspension()
         defer { held.release() }
         let passes = Mutex(0)
-        let services = try await make(Alerts()) { library in
+        let services = try await make(Alerts()) { library, _ in
             passes.withLock { $0 += 1 }
             await held.suspendOnce()
             try await library.indexWords()
@@ -278,7 +279,7 @@ import Testing
         system.screen.displays = { _ in
             [CaptureDisplay(id: 1, scale: 1, menuBarHeight: 0) { try ScreenImage(TestImages.screenImage()) }]
         }
-        let services = try await make(Alerts(), system: system) { library in
+        let services = try await make(Alerts(), system: system) { library, _ in
             await held.suspendOnce()
             try await library.indexWords()
         }
@@ -337,7 +338,7 @@ import Testing
         system.screen.displays = { _ in
             [CaptureDisplay(id: 1, scale: 1, menuBarHeight: 0) { try ScreenImage(TestImages.screenImage()) }]
         }
-        let services = try await make(Alerts(), system: system) { library in
+        let services = try await make(Alerts(), system: system) { library, _ in
             passes.withLock { $0 += 1 }
             await held.suspendOnce()
             try await library.indexWords()

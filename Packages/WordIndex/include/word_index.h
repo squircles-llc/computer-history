@@ -26,6 +26,14 @@ typedef enum __attribute__((enum_extensibility(closed))) : int32_t {
     WordIndexOpeningDoneWithFilesLeft = 4,
 } WordIndexOpening;
 
+// Which segments that hold removed entries are written again without them.
+typedef enum __attribute__((enum_extensibility(closed))) : int32_t {
+    WordIndexRewritesNone = 0,
+    // Those whose files are at least seven days old.
+    WordIndexRewritesOld = 1,
+    WordIndexRewritesAll = 2,
+} WordIndexRewrites;
+
 // How a merge ended.
 typedef enum __attribute__((enum_extensibility(closed))) : int32_t {
     WordIndexMergeEndMerged = 0,
@@ -52,9 +60,9 @@ int32_t word_index_commit(WordIndex *_Nonnull index);
 
 // Starts the next merge of the index's segments and gives it in `merge`, or NULL there when
 // the index needs none. No merge starts by itself, and one is finished before the next is
-// asked for. With `rewrites`, the segments that hold removed entries are written again
-// without them first: the words of a removed entry stay in the files until then.
-int32_t word_index_next_merge(WordIndex *_Nonnull index, bool rewrites, WordIndexMerge *_Nullable *_Nonnull merge);
+// asked for. The segments that `rewrites` names are written again first: the words of a removed
+// entry stay in the files until then.
+int32_t word_index_next_merge(WordIndex *_Nonnull index, WordIndexRewrites rewrites, WordIndexMerge *_Nullable *_Nonnull merge);
 // Waits until a merge has ended, on any thread and while the index is used, and releases it.
 WordIndexMergeEnd word_index_finish_merge(WordIndexMerge *_Nonnull merge);
 // Makes what was queued durable and removes every file of a segment that the index does not

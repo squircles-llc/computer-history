@@ -1,4 +1,5 @@
 import CoreGraphics
+import CWordIndex
 import Foundation
 import Testing
 @testable import App
@@ -17,7 +18,7 @@ struct RetentionWorld {
     let device: Int64
     let model = RetentionModel(date: RetentionWorld.date)
 
-    init(named name: String = "Library", indexAfterDeletion: (@Sendable (Library) async throws -> Void)? = nil) async throws {
+    init(named name: String = "Library", indexAfterDeletion: (@Sendable (Library, WordIndexRewrites) async throws -> Void)? = nil) async throws {
         location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "\(name)-\(UUID().uuidString)"))
         if let indexAfterDeletion {
             library = try Library(location: location, commitInterval: .zero, indexAfterDeletion: indexAfterDeletion)
