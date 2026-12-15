@@ -63,6 +63,8 @@ final class CaptureController {
     private let library: Library
     private var recorder: ScreenRecorder!
     private(set) var restartTask: Task<Void, Never>?
+    /// The end of capture under way.
+    private var ending: Task<Void, Never>?
     /// What the waits before a restart are measured on.
     private let clock: any Clock<Duration>
     /// Whether images of the screen are being taken, whatever becomes of them.
@@ -235,11 +237,22 @@ final class CaptureController {
     /// Stops capture and finishes all files. Frames that wait for their text or their
     /// pictures are given up, however many there are, and the frame in work is stopped:
     /// they are done from their chunks the next time the waiting work runs.
+    ///
+    /// A deletion and quitting can both ask for it: whoever asks while it is under way waits
+    /// for that one, so that nobody goes on before the files are finished.
     func endCapture() async {
+        if let ending { return await ending.value }
+        let task = Task { await finishCapture() }
+        ending = task
+        await task.value
+    }
+
+    private func finishCapture() async {
+        defer { ending = nil }
         let round = recorder.newRound()
         restartTask?.cancel()
         await recorder.stop(in: round)
-        guard recorder.isCurrent(round) else { return }
+        // Capture begun again meanwhile is not stopped, but what was taken before is stored.
         await pipeline.seal()
         guard recorder.isCurrent(round) else { return }
         indexer.giveUpWaitingFrames()

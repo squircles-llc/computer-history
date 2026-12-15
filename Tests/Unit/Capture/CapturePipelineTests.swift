@@ -70,6 +70,44 @@ import Testing
         try await library.close()
     }
 
+    /// Delete All Recordings ends capture, and the app is quit before that is done. Both go on
+    /// only when the image taken before is stored and its movie is finished.
+    @Test(.timeLimit(.minutes(1))) @MainActor func everyoneWhoEndsCaptureWaitsForTheSameEnd() async throws {
+        var system = SystemSources.test(clock: TestClock())
+        system.screen.displays = { _ in
+            [CaptureDisplay(id: 1, scale: 1, menuBarHeight: 0) { try ScreenImage(TestImages.screenImage()) }]
+        }
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "CapturePipelineTests-\(UUID().uuidString)")))
+        let permissions = await PermissionMonitor(system: system.permissions, workspace: system.announcements.workspace, clock: system.clock)
+        let held = TestSuspension()
+        defer { held.release() }
+        let controller = CaptureController(
+            library: library, seeds: try await library.identifierSeeds(), preferences: preferences, permissions: permissions,
+            screen: system.screen, announcements: system.announcements, clock: system.clock, textReader: TestReader(),
+            stateBox: CaptureStateBox(), counterparts: { _ in [] }, onStateChange: {},
+            frontWindow: { _ in Task { await held.suspendOnce(); return .observed(nil) } }
+        )
+        // Capture that starts waits for its first image to be stored, which is held here.
+        try await held.waitForArrival(during: controller.restart(after: .zero))
+        controller.isSuspended = true
+        let ended = Mutex(0)
+        let ends = [0, 1].map { index in
+            Task {
+                if index == 0 { await controller.shutDown() } else { await controller.endCapture() }
+                ended.withLock { $0 += 1 }
+            }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(ended.withLock { $0 } == 0)
+        held.release()
+        for end in ends { await end.value }
+        #expect(try await library.identifierSeeds().frame == 1)
+        #expect(try await library.unsealedChunks().isEmpty)
+        #expect(controller.state == .paused)
+        try await library.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func anInsertedSampleCanStillLoseItsRowOrItsEndOfTheMovie() async throws {
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Lost")), commitInterval: nil)
         let start = Date()
