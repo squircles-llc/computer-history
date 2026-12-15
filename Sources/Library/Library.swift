@@ -103,11 +103,15 @@ actor Library {
     private var isChanging = false
     /// The vectors of the pictures, once `preparePictures` said which files and code make them.
     private var pictureVectors: VectorStore?
-    /// The files of vectors do not undo with the database, and the next picture can be given
-    /// the identifier of one that was undone. So it waits until the vectors without a picture
-    /// are removed (`pictureVectorsInUse`).
+    /// The files of vectors do not undo with the database. A vector whose picture was undone
+    /// would take a place among the nearest, so a search removes those first
+    /// (`pictureVectorsInUse`).
     private enum VectorsWithoutPicture { case none, whenUndone, some }
     private var vectorsWithoutPicture = VectorsWithoutPicture.none
+    /// The last number given to a picture. SQLite counts in a table, which is undone with the
+    /// pictures: then it would give a number to a second picture while a search still holds it
+    /// for the first, or the first's vector is still in the files.
+    private var lastPictureID: Int64?
     /// Replacements are written before any row names them. A deferred sweep
     /// can run while the actor waits for the writer.
     private var filesBeingWritten: Set<String> = []
@@ -5473,7 +5477,7 @@ actor Library {
     /// frame was looked at. A picture given without its vector must be stored already; one
     /// that is not, because its last frame was deleted meanwhile, leaves the frame waiting.
     func setPictures(_ pictures: [FramePicture], forFrame frameID: Int64) throws {
-        guard let pictureVectors = try pictureVectorsInUse() else { throw PictureStorageError.notPrepared }
+        guard let pictureVectors else { throw PictureStorageError.notPrepared }
         let vectorSize = pictureVectors.dimension
         guard pictures.allSatisfy({ $0.vector == nil || $0.vector?.count == vectorSize }) else { throw PictureStorageError.vectorOfAnotherSize }
         try change(commit: .gathered, scope: .frame(frameID)) {
@@ -5488,10 +5492,11 @@ actor Library {
             for picture in pictures {
                 var id = try identifier(of: picture)
                 if id == nil, let vector = picture.vector {
-                    try database.run("INSERT INTO picture (hash) VALUES (?)", picture.hash)
-                    id = database.lastInsertedRowID
-                    try hashes.pictures.add(row: database.lastInsertedRowID, hash: picture.hash)
-                    new.append((database.lastInsertedRowID, vector))
+                    let next = try nextPictureID()
+                    try database.run("INSERT INTO picture (id, hash) VALUES (?, ?)", next, picture.hash)
+                    id = next
+                    try hashes.pictures.add(row: next, hash: picture.hash)
+                    new.append((next, vector))
                 }
                 guard let id else {
                     state = .notLookedAt
@@ -5506,6 +5511,16 @@ actor Library {
             if !new.isEmpty, vectorsWithoutPicture == .none { vectorsWithoutPicture = .whenUndone }
             try pictureVectors.append(new)
         }
+    }
+
+    /// A number that no picture had before, undone or not.
+    private func nextPictureID() throws -> Int64 {
+        let last = try lastPictureID ?? max(
+            database.query("SELECT seq FROM sqlite_sequence WHERE name = 'picture'") { $0.integer(0) }.first ?? 0,
+            pictureVectors?.storedIdentifiers.max() ?? 0
+        )
+        lastPictureID = last + 1
+        return last + 1
     }
 
     func setPictureState(_ state: FramePictureState, forFrame frameID: Int64) throws {

@@ -156,9 +156,9 @@ struct PictureStorageTests {
         #expect(try await pictures(in: library).isEmpty)
     }
 
-    /// A picture that is undone gives its identifier to the next one, which must not be found
-    /// by the vector of the first.
-    @Test(.timeLimit(.minutes(1))) func aPictureThatWasUndoneLeavesNoVectorForTheNextOne() async throws {
+    /// A picture that is undone does not give its number to the next one: a search under way
+    /// can still hold it, and the next one must not be found by the vector of the first.
+    @Test(.timeLimit(.minutes(1))) func thePictureAfterAnUndoneOneGetsANumberOfItsOwn() async throws {
         let directory = TemporaryFolder.current.appending(path: "PictureStorageTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory), commitInterval: nil)
         try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
@@ -169,14 +169,17 @@ struct PictureStorageTests {
         try SQLiteDatabase.beside(library).execute("CREATE TRIGGER stop BEFORE INSERT ON event BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END")
 
         try await library.setPictures([FramePicture(hash: Data([1]), vector: vector([1, 0]), box: whole)], forFrame: 1)
-        let undone = try await pictures(in: library)
+        let undone = try #require(try await library.pictures(nearestTo: [1, 0], limit: 100).first).pictureID
         await #expect(throws: SQLiteError.self) {
             try await library.insert(EventRecord(kind: "test", deviceID: 1, date: start, identifier: nil, value: "{}", source: "Tests"))
         }
         try await library.setPictures([FramePicture(hash: Data([2]), vector: vector([0, 1]), box: whole)], forFrame: 1)
         let found = try await library.pictures(nearestTo: [1, 0], limit: 100)
-        #expect(found.map(\.pictureID) == undone)
+        let next = try #require(found.first).pictureID
+        #expect(next != undone)
         #expect(found.map(\.cosine) == [0])
+        let shown = try await library.appearances(ofPictures: [undone, next], limit: 10)
+        #expect(shown[undone]?.isEmpty == true && shown[next]?.map(\.frame.id) == [1])
         try await library.close()
     }
 
