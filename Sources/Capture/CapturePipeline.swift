@@ -28,6 +28,7 @@ actor CapturePipeline {
     private let indexer: TextIndexer
     /// Absent while the picture models are not installed.
     private var pictureIndexer: PictureIndexer?
+    private let storeFrame: ChunkWriter.Store
     private let frontWindow: @Sendable (Date) -> Task<FrontWindow.Observation, Never>
     private let work: OrderedTasks
     /// A sample counts as unreadable as soon as it is submitted, including a late sample
@@ -36,6 +37,8 @@ actor CapturePipeline {
         var count = 0
         var earliest = Date.distantFuture
         var nextDeadline: Duration?
+        /// The writers of the open chunks.
+        var writers: [ChunkWriter.Watch] = []
         var overdueSeal: Task<Void, Never>?
     }
     private let pending = Mutex(Pending())
@@ -58,10 +61,13 @@ actor CapturePipeline {
     private var nextFrameID: Int64
     private var openChunks: [CGDirectDisplayID: OpenChunk] = [:]
 
-    /// - Parameter frontWindow: Reports the window in front at the time a sample was taken.
+    /// - Parameters:
+    ///   - storeFrame: Stores an encoded frame in its movie; a test gives one that fails.
+    ///   - frontWindow: Reports the window in front at the time a sample was taken.
     init(
         library: Library, indexer: TextIndexer, seeds: IdentifierSeeds, clock: some Clock<Duration>,
-        work: OrderedTasks = OrderedTasks(priority: .utility), frontWindow: @escaping @Sendable (Date) -> Task<FrontWindow.Observation, Never>
+        work: OrderedTasks = OrderedTasks(priority: .utility), storeFrame: @escaping ChunkWriter.Store = { try await $0.append($1) },
+        frontWindow: @escaping @Sendable (Date) -> Task<FrontWindow.Observation, Never>
     ) {
         let start = clock.now
         elapsed = { start.duration(to: clock.now) }
@@ -69,6 +75,7 @@ actor CapturePipeline {
         frames = FrameStorage(library: library)
         self.indexer = indexer
         self.work = work
+        self.storeFrame = storeFrame
         self.frontWindow = frontWindow
         nextChunkID = seeds.chunk + 1
         nextFrameID = seeds.frame + 1
@@ -109,13 +116,16 @@ actor CapturePipeline {
         await work.add { await self.sealOpenChunks(through: date) }.value
     }
 
-    /// A display can stop changing before the last frame has been read. Check the age
-    /// on turns the recorder already takes, without waiting on the writer or queuing
-    /// another seal while it is busy. A background read can wait for the same seal.
+    /// A display can stop changing before the last frame has been read, and an image can be
+    /// lost after its row was stored, when no later image comes to find that out. Check the age
+    /// and the writers on turns the recorder already takes, without waiting on a writer or
+    /// queuing another seal while it is busy. A background read can wait for the same seal.
     @discardableResult
     nonisolated func sealOverdue() -> Task<Void, Never>? {
         pending.withLock { pending in
-            guard pending.nextDeadline.map({ elapsed() >= $0 }) ?? false || library.waitingChunks.withLock({ $0.canBeTried }) else { return nil }
+            guard pending.nextDeadline.map({ elapsed() >= $0 }) ?? false || pending.writers.contains(where: \.hasFailed)
+                || library.waitingChunks.withLock({ $0.canBeTried })
+            else { return nil }
             if let seal = pending.overdueSeal { return seal }
             // OrderedTasks only submits work under its lock. The work itself, including
             // clearing this task, takes the pending lock after submission.
@@ -126,9 +136,9 @@ actor CapturePipeline {
     }
 
     private func sealOverdueChunks() async {
-        // A second display can reach its deadline while the first writer finishes.
-        while let oldest = openChunks.min(by: { $0.value.deadline < $1.value.deadline }), oldest.value.deadline <= elapsed() {
-            await sealChunk(of: oldest.key)
+        // A second display can reach its deadline, or fail, while the first writer finishes.
+        while let due = openChunks.first(where: { $0.value.deadline <= elapsed() || $0.value.writer.watch.hasFailed }) {
+            await sealChunk(of: due.key)
         }
         await sealFinishedChunks()
         updateUnreadableFrom()
@@ -170,9 +180,11 @@ actor CapturePipeline {
     private func updateUnreadableFrom() {
         let earliest = openChunks.values.map(\.record.startDate).min() ?? .distantFuture
         let deadline = openChunks.values.map(\.deadline).min()
+        let writers = openChunks.values.map(\.writer.watch)
         pending.withLock {
             if $0.count == 0 { $0.earliest = earliest }
             $0.nextDeadline = deadline
+            $0.writers = writers
         }
     }
 
@@ -244,7 +256,7 @@ actor CapturePipeline {
         try await library.insert(record)
         let writer: ChunkWriter
         do {
-            writer = try await ChunkWriter(url: library.location.chunkURL(relativePath: record.relativePath), width: width, height: height)
+            writer = try await ChunkWriter(url: library.location.chunkURL(relativePath: record.relativePath), width: width, height: height, store: storeFrame)
         } catch {
             await library.finish(record, holding: (0, 0))
             throw error

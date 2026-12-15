@@ -134,6 +134,46 @@ import Testing
         try await library.close()
     }
 
+    /// The row of an image can be stored before its movie loses the image. On a still display no
+    /// later image finds that out: the recorder's next turn does, and a new image is taken.
+    @Test(.timeLimit(.minutes(1))) func anImageLostAfterItsRowWasStoredIsFoundOnTheNextTurn() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Late")), commitInterval: nil)
+        let clock = TestClock()
+        let indexer = TextIndexer(library: library, clock: clock, reader: TestReader())
+        let gate = TestSuspension()
+        defer { gate.release() }
+        let refuses = Mutex(true)
+        let pipeline = CapturePipeline(
+            library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: clock,
+            storeFrame: { receiver, frame in
+                await gate.suspendOnce()
+                if refuses.withLock({ $0 }) { throw CocoaError(.fileWriteOutOfSpace) }
+                try await receiver.append(frame)
+            }
+        ) { _ in Task { .observed(nil) } }
+        let image = TestImages.pixelBuffer(lines: ["Still"], width: 400, height: 300)
+        let first = CaptureSample(pixelBuffer: image, displayID: 1, date: Date())
+        pipeline.submit(first)
+        while try await library.identifierSeeds().frame == 0 { await Task.yield() }
+        try await library.commit()
+        #expect(pipeline.storage == .storing && !first.outcome.didFail)
+        gate.release()
+        while pipeline.storage == .storing {
+            await pipeline.sealOverdue()?.value
+            await Task.yield()
+        }
+        #expect(pipeline.storage == .notStoring(.diskFull))
+        #expect(first.outcome.didFail)
+        #expect(try await library.frame(id: 1) == nil)
+        refuses.withLock { $0 = false }
+        pipeline.submit(CaptureSample(pixelBuffer: image, displayID: 1, date: Date()))
+        await pipeline.seal()
+        try await library.commit()
+        #expect(pipeline.storage == .storing)
+        #expect(try await library.frame(id: 2) != nil)
+        try await library.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func overdueChunksAreSealedOnceBehindPendingSamples() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library"))
         let library = try Library(location: location)

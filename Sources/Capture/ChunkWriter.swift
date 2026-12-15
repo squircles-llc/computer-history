@@ -47,8 +47,22 @@ nonisolated final class ChunkWriter {
     private let stored = OSAllocatedUnfairLock(initialState: Stored())
 
     typealias Frame = CMReadySampleBuffer<CMSampleBuffer.DynamicContent>
+    /// Stores an encoded frame in the movie.
+    typealias Store = @Sendable (AVAssetWriterInput.SampleBufferReceiver, Frame) async throws -> Void
 
-    private struct Stored: Sendable {
+    /// What anyone can ask of the writer while it works.
+    struct Watch: Sendable {
+        fileprivate let stored: OSAllocatedUnfairLock<Stored>
+        /// Its status, the one thing read of it here, can be read from any thread.
+        nonisolated(unsafe) fileprivate let writer: AVAssetWriter
+
+        /// Whether a frame taken by `append` was lost after it, or the file can take no more.
+        var hasFailed: Bool { writer.status == .failed || stored.withLock { $0.failure != nil } }
+    }
+
+    var watch: Watch { Watch(stored: stored, writer: writer) }
+
+    fileprivate struct Stored: Sendable {
         private(set) var failure: (any Error)?
 
         /// A later failure, including one while finishing, must not hide the first report.
@@ -59,7 +73,7 @@ nonisolated final class ChunkWriter {
 
     init(
         url: URL, width: Int, height: Int,
-        store: @escaping @Sendable (AVAssetWriterInput.SampleBufferReceiver, Frame) async throws -> Void = { try await $0.append($1) }
+        store: @escaping Store = { try await $0.append($1) }
     ) async throws {
         self.url = url
         self.width = width
@@ -141,7 +155,7 @@ nonisolated final class ChunkWriter {
 
     /// Each frame the session accepts uses one index, even if encoding it fails.
     /// Returns the index only if no failure has been reported. A failure reported
-    /// after this call returns is seen by the next append or by `finish()`.
+    /// after this call returns is seen by the next append, by `finish()` or by `watch`.
     func append(_ pixelBuffer: CVReadOnlyPixelBuffer) async throws -> Int {
         try await append { session, time, duration, output in
             pixelBuffer.withUnsafeBuffer { buffer in
