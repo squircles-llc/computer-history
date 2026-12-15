@@ -99,6 +99,12 @@ nonisolated struct SQLiteFunctionCall {
 
     func isNull(_ argument: Int) -> Bool { sqlite3_value_type(arguments[argument]) == SQLITE_NULL }
     func integer(_ argument: Int) -> Int64 { sqlite3_value_int64(arguments[argument]) }
+    func double(_ argument: Int) -> Double { sqlite3_value_double(arguments[argument]) }
+    /// The bytes of the value, where SQLite holds them.
+    func withBytes<T>(_ argument: Int, _ body: (UnsafeRawBufferPointer) -> T) -> T {
+        let bytes = sqlite3_value_blob(arguments[argument])
+        return body(UnsafeRawBufferPointer(start: bytes, count: Int(sqlite3_value_bytes(arguments[argument]))))
+    }
     /// The value as text; `nil` when it is null.
     func text(_ argument: Int) -> String? {
         sqlite3_value_text(arguments[argument]).map { String(cString: $0) }

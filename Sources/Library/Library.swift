@@ -210,6 +210,7 @@ actor Library {
             call.answer(call.text(0).flatMap(SiteRecord.host(of:)))
         }
         try Self.defineReportedIdentifier(in: database)
+        try SearchStretches.defineFunctions(in: database)
         hashes = Hashes(database: database)
         entryUses = try EntryUseIndex(database: database)
         try database.define(function: "readingIsInScope", argumentCount: 1) { [readingScope] call in
@@ -4380,23 +4381,25 @@ actor Library {
             ) { row in row.isNull(0) || row.isNull(1) ? nil : (first: row.date(0), last: row.date(1)) }
             if let reach = reach.first ?? nil, period.start <= reach.first, period.end >= reach.last { return nil }
         }
-        // ?1 is the stretches, ?2 the present (the end of a span still open), the windows' values after.
-        let during: [(any SQLiteBindable)?] = [Self.jsonPeriods(periods)]
-        let window = windows.sql(span: "window", firstParameter: 3)
-        let held = windows.sql(span: "held", firstParameter: 3)
-        let bindings = during + [now] + window.bindings
+        // ?1 is the stretches (`SearchStretches`), ?2 the present (the end of a span still open),
+        // ?3 the end of the last stretch, which an index can stop at, the windows' values after.
+        let end = periods?.last?.end ?? .distantFuture
+        let window = windows.sql(span: "window", firstParameter: 4)
+        let held = windows.sql(span: "held", firstParameter: 4)
+        let bindings: [(any SQLiteBindable)?] = [SearchStretches.packed(periods), now, end] + window.bindings
         var frames = IdentifierSet()
         var readings = IdentifierSet()
         _ = try database.query(
             windows.isEmpty
                 ? "SELECT frame.id, frame.readingID FROM json_each(?1) AS during JOIN frame ON \(Self.isInside("frame.date", "during"))"
                 : """
-                SELECT frame.id, frame.readingID FROM json_each(?1) AS during JOIN span AS window JOIN frame ON frame.windowSpanID = window.id
-                WHERE window.kind = 'window' AND \(window.sql) AND \(Self.overlaps("window.startDate", "COALESCE(window.endDate, ?2)", "during"))
-                    AND \(Self.isInside("frame.date", "during"))
+                SELECT frame.id, frame.readingID FROM span AS window CROSS JOIN frame ON frame.windowSpanID = window.id
+                WHERE window.kind = 'window' AND \(window.sql) AND window.startDate <= ?3
+                    AND \(SearchStretches.meets("window.startDate", "COALESCE(window.endDate, ?2)", in: "?1"))
+                    AND \(SearchStretches.holds("frame.date", in: "?1", with: ("window.startDate", "COALESCE(window.endDate, ?2)")))
                 """,
             // The frames of any window need only the stretches.
-            windows.isEmpty ? during : bindings
+            windows.isEmpty ? [Self.jsonPeriods(periods)] : bindings
         ) { row in
             frames.insert(row.integer(0))
             if let reading = row.optionalInteger(1) { readings.insert(reading) }
@@ -4405,26 +4408,15 @@ actor Library {
             // No stretch: nothing is inside.
         } else if windows.isEmpty {
             // The spans that hold a reading, by the index of their readings, which holds
-            // their dates too: a third of the spans, read without their rows. The stretches,
-            // in order and apart, are matched here.
-            let starts = periods?.map(\.start) ?? []
+            // their dates too: a third of the spans, read without their rows.
             _ = try database.query(
                 """
-                SELECT json_extract(span.value, '$.reading'), span.startDate, COALESCE(span.endDate, ?3) FROM span INDEXED BY span_reading
-                WHERE json_extract(span.value, '$.reading') IS NOT NULL AND span.startDate <= ?2 AND (span.endDate IS NULL OR span.endDate > ?1)
+                SELECT json_extract(span.value, '$.reading') FROM span INDEXED BY span_reading
+                WHERE json_extract(span.value, '$.reading') IS NOT NULL AND span.startDate <= ?3
+                    AND \(SearchStretches.meets("span.startDate", "COALESCE(span.endDate, ?2)", in: "?1"))
                 """,
-                [periods?.first?.start ?? .distantPast, periods?.last?.end ?? .distantFuture, now]
-            ) { row in
-                guard let periods else { return readings.insert(row.integer(0)) }
-                // The last stretch that begins before the span's end is the only one it can meet.
-                let end = row.date(2)
-                var low = 0, high = starts.count
-                while low < high {
-                    let middle = (low + high) / 2
-                    if starts[middle] < end { low = middle + 1 } else { high = middle }
-                }
-                if low > 0, periods[low - 1].end >= row.date(1) { readings.insert(row.integer(0)) }
-            }
+                bindings
+            ) { readings.insert($0.integer(0)) }
         } else {
             // What an app played is the app's as its windows are (`SpeechValue.bundleID`).
             var kinds = [SpanRecord.windowKind, WindowContentSource.kind]
@@ -4432,9 +4424,9 @@ actor Library {
             _ = try database.query(
                 kinds.map { kind in
                     """
-                    SELECT json_extract(held.value, '$.reading') FROM json_each(?1) AS during JOIN span AS held
-                    WHERE held.kind = '\(kind)' AND \(held.sql)
-                        AND \(Self.overlaps("held.startDate", "COALESCE(held.endDate, ?2)", "during")) AND json_extract(held.value, '$.reading') IS NOT NULL
+                    SELECT json_extract(held.value, '$.reading') FROM span AS held
+                    WHERE held.kind = '\(kind)' AND \(held.sql) AND held.startDate <= ?3
+                        AND \(SearchStretches.meets("held.startDate", "COALESCE(held.endDate, ?2)", in: "?1")) AND json_extract(held.value, '$.reading') IS NOT NULL
                     """
                 }.joined(separator: " UNION ALL "),
                 bindings
@@ -4740,7 +4732,7 @@ actor Library {
         guard !readingIDs.isEmpty else { return [:] }
         let identifiers = Self.jsonArray(readingIDs)
         let now = Date()
-        let during = Self.jsonPeriods(periods)
+        let during = SearchStretches.packed(periods)
         let shownWindow = windows.sql(span: "shownWindow", firstParameter: 3, screenAt: "shown.date")
         var moments: [Int64: Candidate] = [:]
         let frames = try database.query(
@@ -4749,7 +4741,7 @@ actor Library {
             JOIN frame ON frame.id = (
                 SELECT shown.id FROM \(Self.viewableFrames)
                 \(windows.isEmpty ? "" : "LEFT JOIN span AS shownWindow ON shownWindow.id = shown.windowSpanID")
-                WHERE shown.readingID = found.value AND \(Self.isInsideAny("shown.date", parameter: "?2")) AND \(shownWindow.sql)
+                WHERE shown.readingID = found.value AND \(SearchStretches.holds("shown.date", in: "?2")) AND \(shownWindow.sql)
                 ORDER BY shown.id DESC LIMIT 1
             )
             \(Self.frameJoins)
@@ -4784,7 +4776,7 @@ actor Library {
     /// Seek past whole exclusions, including those behind a window or on
     /// another display. Read the last picture from each matching title first.
     private func titlePictures(
-        of descriptions: [Int64], through end: Date, during: String, windows: WindowCondition, now: Date
+        of descriptions: [Int64], through end: Date, during: Data, windows: WindowCondition, now: Date
     ) throws -> [Int64: FrameReference] {
         let front = windows.sql(span: "held", firstParameter: 5, screenAt: "frame.date")
         func latest(_ ids: [Int64], through: Date, checkingEachFrame: Bool) throws -> [(FrameReference, Int64, Date?)] {
@@ -4798,9 +4790,7 @@ actor Library {
                     CROSS JOIN frame AS choice ON choice.id = \(Self.lastPicture(of: "held", during: "?2", allowed: allowed))
                     WHERE json_extract(held.value, '$.reading') = found.value AND held.startDate <= ?4
                         AND held.kind = 'window' AND json_extract(held.value, '$.isFront') AND \(front.span)
-                        AND EXISTS (
-                            SELECT 1 FROM json_each(?2) AS during WHERE \(Self.overlaps("held.startDate", "COALESCE(held.endDate, ?3)", "during"))
-                        )
+                        AND \(SearchStretches.meets("held.startDate", "COALESCE(held.endDate, ?3)", in: "?2"))
                     ORDER BY held.startDate DESC, held.endDate DESC, held.id DESC LIMIT 1
                 )
                 \(Self.frameJoins)
@@ -4855,7 +4845,7 @@ actor Library {
     /// A still can show the observation without dating it. The match is at the
     /// observation or a later picture taken while the same text was held.
     private func heldPicture(
-        of readingID: Int64, in periods: [DateInterval], during: String, held: WindowCondition.SQL, document: WindowCondition.SQL,
+        of readingID: Int64, in periods: [DateInterval], during: Data, held: WindowCondition.SQL, document: WindowCondition.SQL,
         excluding excluded: Set<String>, now: Date
     ) throws -> Candidate? {
         guard let last = periods.last else { return nil }
@@ -4869,15 +4859,11 @@ actor Library {
                 FROM span AS held INDEXED BY span_reading JOIN reading ON reading.id = ?1
                 WHERE json_extract(held.value, '$.reading') = ?1 AND (held.startDate, held.id) < (?2, ?3)
                     AND NOT COALESCE(json_extract(held.value, '$.isFront'), 0) AND \(held.sql)
-                    AND EXISTS (
-                        SELECT 1 FROM json_each(?4) AS during WHERE \(Self.overlaps("held.startDate", "COALESCE(held.endDate, ?5)", "during"))
-                    )
+                    AND \(SearchStretches.meets("held.startDate", "COALESCE(held.endDate, ?5)", in: "?4"))
                     AND (held.kind != 'window' OR json_extract(held.value, '$.bundleID') IS NULL OR json_extract(held.value, '$.bundleID') NOT IN (
                         SELECT json_extract(front.value, '$.bundleID') FROM span AS front
                         WHERE json_extract(front.value, '$.reading') = ?1 AND front.kind = 'window' AND json_extract(front.value, '$.isFront')
-                            AND json_extract(front.value, '$.bundleID') IS NOT NULL AND EXISTS (
-                                SELECT 1 FROM json_each(?4) AS during WHERE \(Self.overlaps("front.startDate", "COALESCE(front.endDate, ?5)", "during"))
-                            )
+                            AND json_extract(front.value, '$.bundleID') IS NOT NULL AND \(SearchStretches.meets("front.startDate", "COALESCE(front.endDate, ?5)", in: "?4"))
                     ))
                 ORDER BY held.startDate DESC, held.id DESC LIMIT 1
                 """, bindings + held.bindings
@@ -4955,7 +4941,7 @@ actor Library {
     /// can change between frames. Test visibility before LIMIT and only for
     /// dates in the requested periods.
     private static func lastPicture(of span: String, during periods: String, allowed screen: String?) -> String {
-        let during = isInsideAny("shown.date", parameter: periods)
+        let during = SearchStretches.holds("shown.date", in: periods)
         let allowed = screen.map { "CASE WHEN \(during) THEN \($0) END" } ?? during
         return """
             (SELECT shown.id FROM \(viewableFrames)
@@ -5101,7 +5087,7 @@ actor Library {
             WHERE latest.kind = 'window' AND \(latest.span)\(covered)
             ORDER BY frame.date DESC, frame.id DESC LIMIT ?2
             """,
-            [Self.jsonPeriods(periods), limit] + (spanIDs.map { [Self.jsonArray($0)] } ?? []) + latest.bindings
+            [SearchStretches.packed(periods), limit] + (spanIDs.map { [Self.jsonArray($0)] } ?? []) + latest.bindings
         ) {
             let frame = Self.frameReference($0)
             return (frame, frame.date)
@@ -5228,17 +5214,6 @@ actor Library {
     /// over `jsonPeriods(_:)`. Joined to a table of dates, it reads each stretch by the index.
     private static func isInside(_ column: String, _ period: String) -> String {
         "\(column) BETWEEN json_extract(\(period).value, '$[0]') AND json_extract(\(period).value, '$[1]')"
-    }
-
-    /// The SQL that holds when the stretch from `start` to `end` meets the stretch `period`.
-    private static func overlaps(_ start: String, _ end: String, _ period: String) -> String {
-        "\(start) <= json_extract(\(period).value, '$[1]') AND \(end) > json_extract(\(period).value, '$[0]')"
-    }
-
-    /// The SQL that holds when `column` falls in one of the stretches bound at `parameter`
-    /// (`jsonPeriods(_:)`).
-    private static func isInsideAny(_ column: String, parameter: String) -> String {
-        "EXISTS (SELECT 1 FROM json_each(\(parameter)) AS during WHERE \(isInside(column, "during")))"
     }
 
     /// The constant of reciprocal rank fusion: how quickly an order's vote falls with position
@@ -5605,10 +5580,10 @@ actor Library {
             appearances[pictureID] = try database.query(
                 """
                 SELECT \(Self.frameColumns), shown.box FROM framePicture AS shown JOIN frame ON frame.id = shown.frameID \(Self.frameJoins)
-                WHERE shown.pictureID = ?1 AND \(Self.isInsideAny("frame.date", parameter: "?2")) AND \(window.sql)
+                WHERE shown.pictureID = ?1 AND \(SearchStretches.holds("frame.date", in: "?2")) AND \(window.sql)
                 ORDER BY shown.frameID DESC LIMIT ?3
                 """,
-                [pictureID, Self.jsonPeriods(periods), limit] + window.bindings
+                [pictureID, SearchStretches.packed(periods), limit] + window.bindings
             ) { PictureAppearance(frame: Self.frameReference($0), box: FramePicture.unpacked($0.data(Self.frameColumnCount))) }
         }
         return appearances
