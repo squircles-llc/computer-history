@@ -675,7 +675,7 @@ nonisolated struct AgentTools: Sendable {
             item["document"] = JSONValue(window.document)
             item["front"] = .bool(window.isFront)
         } else {
-            item["identifier"] = JSONValue(span.identifier)
+            item["identifier"] = JSONValue(Self.identifier(span.identifier, ofKind: span.kind))
             if var value = (try? JSONDecoder().decode(JSONValue.self, from: Data(span.value.utf8)))?.object {
                 // The rows of the text and of the sound are numbers of this library alone, and
                 // count the rows that are not given.
@@ -688,6 +688,13 @@ nonisolated struct AgentTools: Sendable {
         return .object(item.filter { $0.value != .null || $0.key == "end" })
     }
 
+    /// What a record says it is about. A message or a call has none to give: its identifier
+    /// is the library's own, by which reports of it from several devices are told apart, and
+    /// can hold the time it began.
+    private static func identifier(_ identifier: String?, ofKind kind: String) -> String? {
+        kind == SpanRecord.interactionKind ? nil : identifier
+    }
+
     private static func describe(_ passed: AgentGate.Passed<EventRecord>, devices: [Int64: DeviceRecord]) -> JSONValue {
         let event = passed.item
         var item: [String: JSONValue] = ["kind": .string(event.kind), "time": .string(format(event.date))]
@@ -695,7 +702,7 @@ nonisolated struct AgentTools: Sendable {
             item["source"] = .string(event.source)
             item["device"] = devices[event.deviceID].map(describe) ?? .null
         }
-        item["identifier"] = JSONValue(event.identifier)
+        item["identifier"] = JSONValue(identifier(event.identifier, ofKind: event.kind))
         if let value = try? JSONDecoder().decode(JSONValue.self, from: Data(event.value.utf8)), value != [:] { item["value"] = value }
         return .object(item.filter { $0.value != .null })
     }

@@ -497,6 +497,30 @@ import Testing
         #expect(found.allSatisfy { $0["nameMatch"] == nil })
     }
 
+    /// The identifier that the library gives a call holds the time it began, also once the
+    /// record of the call begins later.
+    @Test(.timeLimit(.minutes(1))) func theIdentifierOfACallOrAMessageIsNotGiven() async throws {
+        let (library, device) = try await makeLibrary()
+        let value = StateReading.encoded(InteractionValue(type: "INStartCallIntent", bundleID: "com.example.phone", direction: "received", entities: []))
+        _ = try await library.insert(SpanRecord(
+            kind: SpanRecord.interactionKind, deviceID: device, startDate: date(20), endDate: date(30), resolution: 0, identifier: "content:44:800000000",
+            value: value, source: "test"
+        ))
+        try await library.insert(EventRecord(
+            kind: SpanRecord.interactionKind, deviceID: device, date: date(40), identifier: "content:45:800000000", value: value, source: "test"
+        ))
+        _ = try await library.insert(SpanRecord(
+            kind: SpanRecord.nowPlayingKind, deviceID: device, startDate: date(20), endDate: date(30), resolution: 0, identifier: "player",
+            value: StateReading.encoded(NowPlayingValue(bundleID: "com.example.player", title: "harbor")), source: "test"
+        ))
+        let answer = await tools(library, excluding: []).call("timeline", arguments: [
+            "from": .string(LibraryLink.format(date(0))), "to": .string(LibraryLink.format(date(60))), "include": ["states", "events"],
+        ])
+        let text = try #require(answer["content"]?.array?.first?["text"]?.string)
+        #expect(text.contains("INStartCallIntent") && text.contains("player"))
+        #expect(!text.contains("content:"))
+    }
+
     /// A name is shared when someone else has it too. An excluded app's record of it says nothing.
     @Test(.timeLimit(.minutes(1))) func anExcludedAppDoesNotMakeANameShared() async throws {
         let (library, device) = try await makeLibrary()
