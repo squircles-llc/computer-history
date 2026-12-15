@@ -191,11 +191,16 @@ struct RetentionWorld {
     func fileExists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
     /// A copy of the library's folder as it is now, as the folder is found after the app
-    /// ended at this instant without closing anything.
+    /// ended at this instant without closing anything. The word index merges its parts in the
+    /// background and replaces files while they are copied: then the folder is copied again.
     func snapshot() throws -> LibraryLocation {
-        let copy = TemporaryFolder.current.appending(path: "Snapshot-\(UUID().uuidString)")
-        try FileManager.default.copyItem(at: location.directory, to: copy)
-        // The lock belongs to the process that is gone.
-        return LibraryLocation(directory: copy)
+        while true {
+            let copy = TemporaryFolder.current.appending(path: "Snapshot-\(UUID().uuidString)")
+            do {
+                try FileManager.default.copyItem(at: location.directory, to: copy)
+                // The lock belongs to the process that is gone.
+                return LibraryLocation(directory: copy)
+            } catch CocoaError.fileNoSuchFile where fileExists(location.directory) {}
+        }
     }
 }
