@@ -251,6 +251,15 @@ import Testing
         #expect(Set(description.stateLines.map(\.text)) == ["Sound playing from Safari", "Sound playing from systemsoundserverd"])
     }
 
+    /// The state names what was not used, and says under it since when.
+    @Test(.timeLimit(.minutes(1))) func aStretchWithoutInputSaysSinceWhen() async throws {
+        let library = try makeLibrary()
+        try await library.insert(span(InputIdleSource.kind, from: 10, to: nil))
+        let line = try #require(MomentDescription(try await library.moment(at: date(100))).stateLines.first)
+        #expect(line.text == "No keyboard or pointer activity")
+        #expect(line.detail?.hasPrefix("Since ") == true)
+    }
+
     /// A state that says by itself what was happening is the headline; otherwise the nearest of
     /// what was said and done, said first when both are as near.
     @Test(.timeLimit(.minutes(1))) func theHeadlineSaysWhatWasHappening() async throws {

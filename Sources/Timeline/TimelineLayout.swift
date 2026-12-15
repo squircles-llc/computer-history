@@ -114,21 +114,23 @@ nonisolated struct TimelineLayout {
                 screenPauseContinues = true
             }
         }
-        for span in unrecorded {
-            let lower = max(firstWindow, span.startDate)
-            let upper = min(span.endDate ?? now, now)
+        for span in unrecorded where span.endDate == nil { continuing.insert(span.id) }
+        interruptions = Self.merged(unrecorded.compactMap { span in
+            let end = span.endDate ?? .distantFuture
+            return span.startDate < end ? span.startDate...end : nil
+        })
+        // The reason can change while the screen stays unrecorded. The whole stretch decides
+        // whether it is a pause, not how long each reason held.
+        for interruption in interruptions {
+            let lower = max(firstWindow, interruption.lowerBound)
+            let upper = min(interruption.upperBound, now)
             if upper.timeIntervalSince(lower) >= Self.gapThreshold {
                 pauses.append(lower...upper)
-                if (span.endDate ?? .distantFuture) > now { screenPauseContinues = true }
-                if span.endDate == now {
-                    // At the next tick the bar resumes after this pause.
-                    nextGap = now
-                }
-            }
-            if span.endDate == nil {
-                continuing.insert(span.id)
-                let gap = lower + Self.gapThreshold
-                if gap > now { nextGap = min(nextGap, gap) }
+                if interruption.upperBound > now { screenPauseContinues = true }
+                // At the next tick the bar resumes after this pause.
+                if interruption.upperBound == now { nextGap = now }
+            } else if interruption.upperBound == .distantFuture {
+                nextGap = min(nextGap, lower + Self.gapThreshold)
             }
         }
         var bars: [(window: FrontWindowRecord, end: Date)] = []
@@ -159,10 +161,6 @@ nonisolated struct TimelineLayout {
         for pause in merged where pause.upperBound > start || (windows.isEmpty && !moments.recorded.isEmpty) {
             screenGaps.append(offset(for: pause.lowerBound)...offset(for: pause.upperBound))
         }
-        interruptions = Self.merged(unrecorded.compactMap { span in
-            let end = span.endDate ?? .distantFuture
-            return span.startDate < end ? span.startDate...end : nil
-        })
         indexCoverage(in: screenGaps, recorded: moments.recorded, frames: moments.frames)
         func add(_ window: FrontWindowRecord, from lower: TimeInterval, to upper: TimeInterval) {
             var span = Span(

@@ -44,6 +44,8 @@ struct MomentDescription: Equatable {
         let spanID: Int64
         let symbolName: String
         let text: String
+        /// Since when, for a state that says little without it.
+        var detail: String?
         /// Whether the state says by itself what was happening: no one was at the screen.
         var isHeadline = false
         /// Whether the state means that nothing was recorded: the Mac was asleep.
@@ -823,7 +825,7 @@ struct MomentDescription: Equatable {
                 StateLine(spanID: span.id, symbolName: $0.symbolName, text: $0.text, isHeadline: true, meansNothingRecorded: span.kind == SessionStateSource.asleepKind)
             }
         case InputIdleSource.kind:
-            return StateLine(spanID: span.id, symbolName: "hourglass", text: LocalizedText.facts([String(localized: "No input", comment: "A state of the Mac in a moment's info: the user had not used the keyboard or pointer for a while."), since]))
+            return StateLine(spanID: span.id, symbolName: "hourglass", text: String(localized: "No keyboard or pointer activity", comment: "A state of the Mac in a moment's info: no key was pressed and the pointer was not moved or clicked for a while. Since when is under it. It does not say that no one was at the Mac."), detail: since)
         case AudioStateSource.inputUseKind:
             let text = (name ?? span.identifier).map { String(localized: "Microphone in use by \($0)", comment: "A state of the Mac in a moment's info: the app or process that used a microphone.") }
                 ?? String(localized: "Microphone in use by an app", comment: "A state of the Mac in a moment's info: an app not known by name used a microphone.")

@@ -5714,8 +5714,9 @@ actor Library {
                     }
                 }
             }
-            for (reading, span) in transition.starts {
-                ids[reading] = try insert(span, text: reading.text, artwork: reading.artwork)
+            for (reading, span, precedesRun) in transition.starts {
+                ids[reading] = try (precedesRun ? continueSpan(as: span) : nil)
+                    ?? insert(precedesRun ? afterEarlierRuns(span) : span, text: reading.text, artwork: reading.artwork)
             }
             if transition.reconcileImports { try applyImportBoundary(deviceID: deviceID) }
             if let checkpoint = transition.checkpoint { try setActivityCheckpoint(checkpoint) }
@@ -5725,6 +5726,39 @@ actor Library {
     }
 
     struct ActivityWriteLost: Error {}
+
+    /// A source works out an onset from the time that has passed since, so two reads of one
+    /// onset differ by milliseconds.
+    private static let onsetPrecision: TimeInterval = 1
+
+    /// The last of the spans in which earlier runs of the log recorded the thing `span` is
+    /// about, if it reaches past the start of `span`.
+    private func earlierRunsSpan(of span: SpanRecord) throws -> SpanRecord? {
+        try spans(from: span.startDate, to: .distantFuture, kinds: [span.kind])
+            .filter { $0.deviceID == span.deviceID && $0.source == span.source && $0.identifier == span.identifier }
+            .max { ($0.endDate ?? .distantFuture) < ($1.endDate ?? .distantFuture) }
+    }
+
+    /// A state that has held since before this run, and that an earlier run recorded from the
+    /// same onset or a later one, never ended: the earlier run's span goes on. Returns `nil`
+    /// when there is no such span.
+    private func continueSpan(as span: SpanRecord) throws -> Int64? {
+        guard let earlier = try earlierRunsSpan(of: span), let end = earlier.endDate, earlier.value == span.value,
+              span.startDate < earlier.startDate.addingTimeInterval(Self.onsetPrecision) else { return nil }
+        try change(scope: .from(end)) {
+            recordingChanged(from: end)
+            try database.run("UPDATE span SET endDate = NULL WHERE id = ?", earlier.id)
+        }
+        return earlier.id
+    }
+
+    /// An earlier run sees the end of a state some seconds after it. What began in those
+    /// seconds begins at the end that was stored.
+    private func afterEarlierRuns(_ span: SpanRecord) throws -> SpanRecord {
+        var span = span
+        if let end = try earlierRunsSpan(of: span)?.endDate { span.startDate = max(span.startDate, end) }
+        return span
+    }
 
     /// Stores a span and returns its identifier. A span that still holds has no end date.
     /// - Parameter text: The text the span holds, for a span of the text of a window. It is

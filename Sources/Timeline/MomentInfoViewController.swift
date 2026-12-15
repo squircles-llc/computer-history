@@ -530,12 +530,17 @@ final class MomentInfoViewController: NSViewController {
         return row
     }
 
-    /// A state of the Mac that changes what the moment was.
+    /// A state of the Mac that changes what the moment was, with since when under it.
     private func makeState(_ line: MomentDescription.StateLine) -> NSView {
+        let width = Metrics.groupWidth - Metrics.symbolWidth - 6
         let label = NSTextField(wrappingLabelWithString: line.text)
         label.font = Metrics.body
-        label.preferredMaxLayoutWidth = Metrics.groupWidth - Metrics.symbolWidth - 6
-        return MomentRow(symbol: Self.symbolImage(line.symbolName), content: label, baseline: label)
+        label.preferredMaxLayoutWidth = width
+        let column = NSStackView(views: [label] + (line.detail.map { [Self.quietLabel($0, width: width)] } ?? []))
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 2
+        return MomentRow(symbol: Self.symbolImage(line.symbolName), content: column, baseline: label)
     }
 
     /// A row of the rest of the record: a label and a value, as the rows of Get Info's

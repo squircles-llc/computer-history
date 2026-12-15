@@ -114,7 +114,8 @@ actor ActivityRecorder {
     /// because the row IDs of earlier changes are known only after their commit.
     nonisolated struct Transition: Sendable {
         var ends: [(reading: StateReading, date: Date, resolution: TimeInterval)] = []
-        var starts: [(reading: StateReading, span: SpanRecord)] = []
+        /// `precedesRun` says that the state began before this run of the log, as its source knows.
+        var starts: [(reading: StateReading, span: SpanRecord, precedesRun: Bool)] = []
         var reconcileImports = false
         var checkpoint: ActivityCheckpoint?
     }
@@ -160,6 +161,8 @@ actor ActivityRecorder {
     private var lastWritten: [Timeline: Date] = [:]
     private var windowBoundary = Date.distantPast
     private var resumed = Date.distantPast
+    /// When this run of the log began.
+    private var runStart = Date.distantPast
     private var includedSince: [String: Date] = [:]
     private var lastCheckpoint = Date.distantPast
     /// Whether every display slept at the last read of the sources.
@@ -483,6 +486,7 @@ actor ActivityRecorder {
             otherSources: Self.otherSources, excludedApps: applied.excludedApps, application: application
         )
         startingAt = nil
+        runStart = now
         lastCheckpoint = now
         isRunning = true
         updateListeners()
@@ -637,7 +641,7 @@ actor ActivityRecorder {
                 kind: reading.kind, deviceID: deviceID, startDate: start, endDate: nil,
                 resolution: reading.began == nil ? resolution(of: reading.kind, announcedKinds) : 0,
                 identifier: reading.identifier, value: reading.value, source: reading.method ?? Self.sourceName
-            )))
+            ), reading.began != nil && start < runStart))
             lastWritten[.of(reading)] = start
         }
         pending.append(transition)

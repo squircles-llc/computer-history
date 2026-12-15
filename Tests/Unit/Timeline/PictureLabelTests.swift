@@ -76,11 +76,24 @@ import Testing
         }
     }
 
-    /// A short stretch that runs on past a pause is labelled where it outlasts the pause.
-    @Test func aStretchThatOutlastsAGapIsLabelledAfterIt() {
+    /// A short stretch that runs on past a pause for another reason is part of that pause.
+    @Test func aStretchThatOutlastsAPauseLengthensIt() {
         let displays = span(SessionStateSource.displaysAsleepKind, from: 300, to: 400)
         let layout = layout(unrecorded: [paused(from: 0, to: 350), displays])
-        #expect(layout.gaps == [0...350])
+        #expect(layout.gaps == [0...400])
+        #expect(layout.unrecorded(at: date(340), pictureAt: nil).isEmpty)
+        #expect(layout.unrecorded(at: date(360), pictureAt: nil).isEmpty)
+    }
+
+    /// A short stretch that runs on past a time with no window in front is labelled where it
+    /// outlasts that time.
+    @Test func aStretchThatOutlastsAGapBetweenWindowsIsLabelledAfterIt() {
+        let displays = span(SessionStateSource.displaysAsleepKind, from: 300, to: 400)
+        let windows = [(1, 0, 100), (2, 350, 3600)].map { id, from, to in
+            frontWindow(id: Int64(id), bundleID: "a", appName: "A", windowTitle: nil, url: nil, displayID: 1, startDate: date(Double(from)), endDate: date(Double(to)))
+        }
+        let layout = TimelineLayout(windows: windows, unrecorded: [displays], now: date(3600))
+        #expect(layout.gaps == [100...350])
         #expect(layout.unrecorded(at: date(340), pictureAt: nil).isEmpty)
         #expect(layout.unrecorded(at: date(360), pictureAt: nil) == [displays])
     }

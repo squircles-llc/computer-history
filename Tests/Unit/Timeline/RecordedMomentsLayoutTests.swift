@@ -22,7 +22,9 @@ struct RecordedMomentsLayoutTests {
         Library.TimelineFrame(id: Int64(offset), date: start + offset, displayID: display)
     }
 
-    @Test func aBriefInterruptionBetweenLongOnesKeepsOneCover() {
+    /// What stopped the screen can change while it stays stopped: the app can open again while
+    /// screen recording is off. That is one break, with no piece of a bar in it.
+    @Test func aBriefInterruptionBetweenLongOnesIsPartOfOneBreak() {
         func pause(_ from: Double, _ to: Double, _ identifier: String) -> SpanRecord {
             SpanRecord(
                 kind: SpanRecord.unavailableKind, deviceID: 1, startDate: start + from, endDate: start + to,
@@ -36,15 +38,33 @@ struct RecordedMomentsLayoutTests {
             windows: [window(1, from: 0, to: nil)], unrecorded: breaks,
             recorded: [point(502)], frames: [frame(100), frame(901)], now: start + 1200
         )
-        #expect(layout.screenGaps == [100...500, 504...900])
+        #expect(layout.screenGaps == [100...900])
+        #expect(layout.spans.map(\.offset) == [0, 900])
+        #expect(layout.spans.map(\.duration) == [100, 300])
         #expect(layout.pictureGap(containing: 100) == nil)
         for offset in [100.001, 499, 500, 502, 504, 750, 900, 900.999] {
             #expect(layout.pictureGap(containing: offset) == 100...901)
         }
         #expect(layout.hasRecording(at: 502))
-        #expect(layout.unrecorded(at: start + 502, pictureAt: nil) == [middle])
+        #expect(layout.unrecorded(at: start + 502, pictureAt: nil).isEmpty)
         #expect(layout.pictureGap(containing: 901) == nil)
         #expect(layout.recording(at: start + 1000).lowerBound == start + 901)
+    }
+
+    @Test func shortInterruptionsThatTouchBreakABarTogether() {
+        func layout(secondFrom: Double) -> TimelineLayout {
+            let spans = [(100.0, 300.0), (secondFrom, 500.0)].map { from, to in
+                SpanRecord(
+                    kind: SpanRecord.unavailableKind, deviceID: 1, startDate: start + from, endDate: start + to,
+                    resolution: 0, identifier: ActivityRecorder.logIdentifier, value: #"{"reason":"paused"}"#, source: "test"
+                )
+            }
+            return TimelineLayout(windows: [window(1, from: 0, to: nil)], unrecorded: spans, now: start + 1200)
+        }
+        #expect(layout(secondFrom: 300).screenGaps == [100...500])
+        // Recording went on in between, so each is an interruption of its own.
+        #expect(layout(secondFrom: 310).screenGaps.isEmpty)
+        #expect(layout(secondFrom: 310).spans.count == 1)
     }
 
     @Test func theBreaksThePlayheadCanBeInNextAreTheOnesBesideIt() throws {

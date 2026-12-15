@@ -84815,265 +84815,265 @@
         }
       }
     },
-    "No input" : {
-      "comment" : "A state of the Mac in a moment's info: the user had not used the keyboard or pointer for a while.",
+    "No keyboard or pointer activity" : {
+      "comment" : "A state of the Mac in a moment's info: no key was pressed and the pointer was not moved or clicked for a while. Since when is under it. It does not say that no one was at the Mac.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "لا يوجد إدخال"
+            "value" : "لا يوجد نشاط للوحة المفاتيح أو المؤشر"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sense entrada"
+            "value" : "Sense activitat del teclat ni del punter"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Žádný vstup"
+            "value" : "Žádná aktivita klávesnice ani ukazatele"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Intet input"
+            "value" : "Ingen aktivitet med tastatur eller markør"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Keine Eingabe"
+            "value" : "Keine Tastatur- oder Zeigeraktivität"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Καμία είσοδος"
+            "value" : "Καμία δραστηριότητα πληκτρολογίου ή δείκτη"
           }
         },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No input"
+            "value" : "No keyboard or pointer activity"
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No input"
+            "value" : "No keyboard or pointer activity"
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No input"
+            "value" : "No keyboard or pointer activity"
           }
         },
         "en-IN" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No input"
+            "value" : "No keyboard or pointer activity"
           }
         },
         "en-PH" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "No input"
+            "value" : "No keyboard or pointer activity"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sin actividad"
+            "value" : "Sin actividad del teclado ni del puntero"
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sin actividad"
+            "value" : "Sin actividad del teclado ni del puntero"
           }
         },
         "es-US" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sin actividad de entrada"
+            "value" : "Sin actividad del teclado ni del puntero"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ei syötettä"
+            "value" : "Ei näppäimistön tai osoittimen käyttöä"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Aucune saisie"
+            "value" : "Aucune activité du clavier ou du pointeur"
           }
         },
         "fr-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Aucune saisie"
+            "value" : "Aucune activité du clavier ou du pointeur"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "אין קלט"
+            "value" : "אין פעילות של המקלדת או הסמן"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "कोई इनपुट नहीं"
+            "value" : "कीबोर्ड या पॉइंटर की कोई गतिविधि नहीं"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nema unosa"
+            "value" : "Nema aktivnosti tipkovnice ni pokazivača"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nincs bevitel"
+            "value" : "Nincs billentyűzet- vagy mutatóhasználat"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tidak ada input"
+            "value" : "Tidak ada aktivitas papan ketik atau penunjuk"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nessun input"
+            "value" : "Nessuna attività di tastiera o puntatore"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "入力なし"
+            "value" : "キーボードとポインタの操作なし"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "입력 없음"
+            "value" : "키보드 또는 포인터 활동 없음"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tiada input"
+            "value" : "Tiada aktiviti papan kekunci atau penuding"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ingen inndata"
+            "value" : "Ingen aktivitet med tastatur eller peker"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Geen invoer"
+            "value" : "Geen toetsenbord- of aanwijzeractiviteit"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Brak aktywności"
+            "value" : "Brak aktywności klawiatury i wskaźnika"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sem uso de teclado ou cursor"
+            "value" : "Nenhuma atividade do teclado ou cursor"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Sem interação"
+            "value" : "Sem atividade do teclado ou do cursor"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Nicio interacțiune"
+            "value" : "Nicio activitate a tastaturii sau a cursorului"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Нет ввода"
+            "value" : "Нет активности клавиатуры и указателя"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Bez vstupu"
+            "value" : "Žiadna aktivita klávesnice ani kurzora"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Brez vnosa"
+            "value" : "Ni dejavnosti tipkovnice ali kazalca"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Ingen inmatning"
+            "value" : "Ingen aktivitet med tangentbord eller pekare"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "ไม่มีการป้อนข้อมูล"
+            "value" : "ไม่มีการใช้แป้นพิมพ์หรือตัวชี้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Giriş yok"
+            "value" : "Klavye veya işaretçi etkinliği yok"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Немає введення"
+            "value" : "Немає активності клавіатури чи вказівника"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Không có thao tác nhập"
+            "value" : "Không có hoạt động bàn phím hoặc con trỏ"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "无输入"
+            "value" : "键盘和指针无活动"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "無輸入"
+            "value" : "鍵盤和指標沒有活動"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "沒有輸入"
+            "value" : "鍵盤和指標沒有活動"
           }
         }
       }

@@ -283,6 +283,45 @@ import Testing
         #expect(spans.map(\.resolution) == [ActivityRecorder.pollingInterval, 0])
     }
 
+    /// A stretch without input that lasts while the app quits and opens again is one stretch:
+    /// the source knows when it began, and each run would otherwise store it whole again.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aStateThatOutlastsRunsIsOneSpan(endsProperly: Bool) async throws {
+        let (library, _) = try makeLibrary()
+        func at(_ second: TimeInterval) -> Date { Date(timeIntervalSince1970: 1_000_000 + second) }
+        let source = Source()
+        for run in 0..<3 {
+            let opened = at(1000 * Double(run) + 100)
+            let recorder = ActivityRecorder(library: library, sources: [source], device: device, clock: TestClock()) { false }
+            // Each read works out the same onset anew, some milliseconds off.
+            source.readings = [StateReading(kind: "test", began: at(10 - 0.004 * Double(run)))]
+            recorder.start(at: opened)
+            if endsProperly { await recorder.stop(at: opened + 990) } else { await recorder.drain() }
+        }
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture)
+        let held = spans.filter { $0.kind == "test" }
+        #expect(held.map(\.startDate) == [at(10)])
+        #expect(held.map(\.endDate) == [endsProperly ? at(3090) : nil])
+        // The app was still not running in between, and says so.
+        #expect(spans.filter { $0.kind == SpanRecord.unavailableKind }.count == 2)
+    }
+
+    /// Input that came as the app quit ends one stretch and begins another, which does not
+    /// reach back into the first: that one is stored until the run before saw its end.
+    @Test(.timeLimit(.minutes(1))) func aStateThatBeganAnewAsTheLastRunEndedIsASpanOfItsOwn() async throws {
+        let (library, _) = try makeLibrary()
+        func at(_ second: TimeInterval) -> Date { Date(timeIntervalSince1970: 1_000_000 + second) }
+        let source = Source()
+        for (opened, began) in [(at(100), at(10)), (at(1100), at(996))] {
+            let recorder = ActivityRecorder(library: library, sources: [source], device: device, clock: TestClock()) { false }
+            source.readings = [StateReading(kind: "test", began: began)]
+            recorder.start(at: opened)
+            await recorder.stop(at: opened + 900)
+        }
+        let held = try await library.spans(from: .distantPast, to: .distantFuture, kinds: ["test"])
+        #expect(held.map(\.startDate) == [at(10), at(1000)])
+        #expect(held.map(\.endDate) == [at(1000), at(2000)])
+    }
+
     @Test(.timeLimit(.minutes(1))) func aRunThatEndedWithoutClosingIsMarkedAsNotAvailable() async throws {
         let (library, _) = try makeLibrary()
         let deviceID = try await library.deviceID(identifier: device.identifier, model: device.model)

@@ -415,7 +415,7 @@ struct SearchScopeTests {
         let span = SpanRecord(
             kind: window.kind, deviceID: device, startDate: start, endDate: nil, resolution: 0, identifier: nil, value: window.value, source: "test"
         )
-        let open = try await library.recordActivity(.init(starts: [(window, span)]), deviceID: device, open: [:], after: nil)
+        let open = try await library.recordActivity(.init(starts: [(window, span, false)]), deviceID: device, open: [:], after: nil)
         #expect(try await entries() == 1)
         _ = try await library.recordActivity(.init(ends: [(window, date(10), 0)]), deviceID: device, open: open.ids, after: open.commit)
         #expect(try await entries() == 0)
