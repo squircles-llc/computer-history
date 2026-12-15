@@ -270,6 +270,42 @@ import Testing
         try await services.library.close()
     }
 
+    /// What was recorded is safe on the disk before quitting waits for a deletion's work.
+    @Test func quittingFinishesTheRecordingBeforeADeletion() async throws {
+        let held = TestSuspension()
+        defer { held.release() }
+        var system = SystemSources.test()
+        system.screen.displays = { _ in
+            [CaptureDisplay(id: 1, scale: 1, menuBarHeight: 0) { try ScreenImage(TestImages.screenImage()) }]
+        }
+        let services = try await make(Alerts(), system: system) { library in
+            await held.suspendOnce()
+            try await library.indexWords()
+        }
+        let database = try SQLiteDatabase.beside(services.library)
+        services.activity.start()
+        await services.activity.settle()
+        await services.capture.restart(after: .zero).value
+        #expect(services.capture.state == .capturing)
+        func movies(sealed: Bool) throws -> Int64 {
+            try database.query("SELECT COUNT(*) FROM chunk WHERE isSealed = \(sealed ? 1 : 0)") { $0.integer(0) }.first ?? 0
+        }
+        try await wait(until: "a movie is being written") { (try? movies(sealed: false)) == 1 }
+        services.preferences.retentionPeriod = .oneMonth
+        let retention = services.applyRetention()
+        try await held.waitForArrival(during: retention)
+        services.beginTermination()
+        let isDone = Mutex(false)
+        let quitting = Task {
+            await services.finishTermination()
+            isDone.withLock { $0 = true }
+        }
+        try await wait(until: "the movie is finished and committed") { (try? movies(sealed: true)) == 1 && (try? movies(sealed: false)) == 0 }
+        #expect(!isDone.withLock { $0 })
+        held.release()
+        await quitting.value
+    }
+
     @Test func theConfirmedLocalDayIsKeptIncludingItsFirstInstant() async throws {
         let alerts = Alerts()
         let services = try await make(alerts)

@@ -409,11 +409,18 @@ final class AppServices {
 
     /// Also used when the app quits as these services are being created.
     /// Installed models can start preparing the library during initialization.
+    ///
+    /// The recording comes first: its movies and sounds are finished and all of it is
+    /// committed before anything waits for a deletion, whose work can take longer than
+    /// quitting may. What a deletion has committed then is cleaned up when the library is next
+    /// opened; recordings of an app that it had not reached stay.
     func finishTermination() async {
-        await finishDeletions()
         await capture.endCapture()
         await audio.stop()
         await activity.shutDown()
+        // `close` commits again, and tells of a failure as little.
+        try? await library.commit()
+        await finishDeletions()
         await capture.finishFrameInWork()
         await importer.finishTermination()
         await pictureModel.finishChanges()
