@@ -39,9 +39,40 @@ final class RecentIndexing {
         self.semanticIndex = semanticIndex
     }
 
+    /// How far the work on the frames of the last minutes has come.
+    struct Progress: Equatable {
+        /// The share done of the frames that waited.
+        let fraction: Double
+        /// Whether the frames wait only for their pictures to be looked at: their text is read.
+        /// The pictures of a chunk are looked at once it is sealed (`PictureIndexer`), and
+        /// opening search seals it, so this is the usual wait of the first seconds.
+        let isPicturesOnly: Bool
+
+        init(fraction: Double, isPicturesOnly: Bool) {
+            self.fraction = fraction
+            self.isPicturesOnly = isPicturesOnly
+        }
+
+        /// The progress of `waiting` frames out of the most that waited, at least as many.
+        init(waiting: (text: Int, pictures: Int), outOf mostWaiting: Int) {
+            fraction = 1 - Double(max(waiting.text, waiting.pictures)) / Double(mostWaiting)
+            isPicturesOnly = waiting.text == 0 && waiting.pictures > 0
+        }
+    }
+
+    #if DEBUG
+    /// What the stage has search read of the work in place of the library's own counts.
+    var stageProgress: Progress?
+    #endif
+
     /// Whether work on frames of the last minutes is still in progress. A search made
     /// meanwhile may miss what that work indexes.
-    var isLacking: Bool { isWorking && mostWaiting > 0 }
+    var isLacking: Bool {
+        #if DEBUG
+        if stageProgress != nil { return true }
+        #endif
+        return isWorking && mostWaiting > 0
+    }
 
     /// Search opened. Does nothing while it is open already.
     func begin() {
@@ -53,7 +84,7 @@ final class RecentIndexing {
         work = Task(priority: .userInitiated) { [capture, speech, library, semanticIndex] in
             let initial = await capture.framesAwaiting(since: since)
             guard !Task.isCancelled else { return }
-            mostWaiting = initial
+            mostWaiting = max(initial.text, initial.pictures)
             async let heard = speech.raise(since: since)
             let done = await capture.raise(since: since)
             let sentenceCount = await heard
@@ -63,8 +94,8 @@ final class RecentIndexing {
             if !done {
                 let waiting = await capture.framesAwaiting(since: since)
                 guard !Task.isCancelled else { return }
-                if waiting > 0 {
-                    mostWaiting = max(mostWaiting, waiting)
+                if max(waiting.text, waiting.pictures) > 0 {
+                    mostWaiting = max(mostWaiting, waiting.text, waiting.pictures)
                     do { try await clock.sleep(for: FrameRetry.initialDelay) } catch { return }
                     guard !Task.isCancelled else { return }
                     _ = await capture.raise(since: since)
@@ -93,13 +124,16 @@ final class RecentIndexing {
         await work?.value
     }
 
-    /// The share done of the frames that waited when search opened, or `nil` when none
+    /// How far the frames that waited when search opened are done, or `nil` when none
     /// waited or the work has ended.
-    func progress() async -> Double? {
+    func progress() async -> Progress? {
+        #if DEBUG
+        if let stageProgress { return stageProgress }
+        #endif
         guard isLacking else { return nil }
         let waiting = await capture.framesAwaiting(since: since)
         guard isLacking else { return nil }
-        mostWaiting = max(mostWaiting, waiting)
-        return 1 - Double(waiting) / Double(mostWaiting)
+        mostWaiting = max(mostWaiting, waiting.text, waiting.pictures)
+        return Progress(waiting: waiting, outOf: mostWaiting)
     }
 }

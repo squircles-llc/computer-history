@@ -170,11 +170,11 @@ final class CaptureController {
         pictureIndexer?.lower()
     }
 
-    /// How many frames captured since `date` wait for their text to be read or, with the
-    /// picture models installed and supported, for their pictures to be found.
-    func framesAwaiting(since date: Date) async -> Int {
-        guard let waiting = try? await library.framesAwaiting(since: date) else { return 0 }
-        return max(waiting.text, pictureIndexer?.isSupported == true ? waiting.pictures : 0)
+    /// How many frames captured since `date` wait for their text to be read, and how many,
+    /// with the picture models installed and supported, for their pictures to be found.
+    func framesAwaiting(since date: Date) async -> (text: Int, pictures: Int) {
+        guard let waiting = try? await library.framesAwaiting(since: date) else { return (0, 0) }
+        return (waiting.text, pictureIndexer?.isSupported == true ? waiting.pictures : 0)
     }
 
     /// Has the pictures of frames found with installed models from now on, or no longer

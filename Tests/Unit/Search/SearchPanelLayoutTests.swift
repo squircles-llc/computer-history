@@ -737,10 +737,17 @@ import Testing
 
         panel.showAtRest()
         #expect(panel.frame.width == 900)
-        panel.showIndexing(0.4)
+        panel.showIndexing((0.4, .recentPictures))
         await panel.settled()
         #expect(!bar.isHiddenOrHasHiddenAncestor)
         #expect(bar.doubleValue == 0.4)
+        // The note says which wait it is: the last minutes' pictures alone, or indexing in general.
+        let note = try #require(descendants(of: panel).compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Some search results") })
+        #expect(note.stringValue == "Some search results from the last few minutes may not be available yet.")
+        panel.showIndexing((0.5, .indexing))
+        #expect(note.stringValue.hasSuffix("is indexing."))
+        panel.showIndexing((0.4, .recentPictures))
+        await panel.settled()
         let barFrame = bar.convert(bar.bounds, to: panel)
         let resultsFrame = scrollView.convert(scrollView.bounds, to: panel)
         #expect(panel.bounds.contains(barFrame))
@@ -813,7 +820,7 @@ import Testing
         }
         /// Lays the window out, as its next display would: the grid sizes itself only then.
         func showIndexing(_ fraction: Double?) async {
-            panel.showIndexing(fraction)
+            panel.showIndexing(fraction.map { ($0, .indexing) })
             await panel.settled()
             window.contentView?.layoutSubtreeIfNeeded()
         }

@@ -138598,6 +138598,269 @@
         }
       }
     },
+    "Some search results from the last few minutes may not be available yet." : {
+      "comment" : "A note at the foot of the search panel for some seconds after it opens, while what the pictures of the screen show in the last minutes is still being looked at: a search by what a picture shows may miss those minutes. Their text is already searched.",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "قد لا تتوفر بعد بعض نتائج البحث من الدقائق القليلة الماضية."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Pot ser que alguns resultats de la cerca dels últims minuts encara no estiguin disponibles."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Některé výsledky hledání z posledních několika minut zatím nemusí být k dispozici."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nogle søgeresultater fra de sidste par minutter er muligvis ikke tilgængelige endnu."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Einige Suchergebnisse aus den letzten Minuten sind eventuell noch nicht verfügbar."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Ορισμένα αποτελέσματα αναζήτησης από τα τελευταία λεπτά ενδέχεται να μην είναι ακόμη διαθέσιμα."
+          }
+        },
+        "en-AU" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Some search results from the last few minutes may not be available yet."
+          }
+        },
+        "en-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Some search results from the last few minutes may not be available yet."
+          }
+        },
+        "en-GB" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Some search results from the last few minutes may not be available yet."
+          }
+        },
+        "en-IN" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Some search results from the last few minutes may not be available yet."
+          }
+        },
+        "en-PH" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Some search results from the last few minutes may not be available yet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Es posible que algunos resultados de búsqueda de los últimos minutos aún no estén disponibles."
+          }
+        },
+        "es-419" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Es posible que algunos resultados de búsqueda de los últimos minutos aún no estén disponibles."
+          }
+        },
+        "es-US" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Es posible que algunos resultados de búsqueda de los últimos minutos aún no estén disponibles."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Kaikki viime minuuttien hakutulokset eivät ehkä ole vielä saatavilla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Certains résultats de recherche des dernières minutes peuvent ne pas encore être disponibles."
+          }
+        },
+        "fr-CA" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Certains résultats de recherche des dernières minutes peuvent ne pas encore être disponibles."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ייתכן שחלק מתוצאות החיפוש מהדקות האחרונות עדיין לא זמינות."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "पिछले कुछ मिनटों के खोज के कुछ परिणाम शायद अभी उपलब्ध न हों।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Neki rezultati pretraživanja iz posljednjih nekoliko minuta možda još nisu dostupni."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Az elmúlt néhány perc egyes keresési találatai még nem érhetők el."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Beberapa hasil pencarian dari beberapa menit terakhir mungkin belum tersedia."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Alcuni risultati di ricerca degli ultimi minuti potrebbero non essere ancora disponibili."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "直近数分間の一部の検索結果は、まだ利用できない場合があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "최근 몇 분 동안의 일부 검색 결과를 아직 사용하지 못할 수 있습니다."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sesetengah hasil carian daripada beberapa minit lalu mungkin belum tersedia."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Noen søketreff fra de siste minuttene er kanskje ikke tilgjengelige ennå."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Sommige zoekresultaten van de afgelopen minuten zijn mogelijk nog niet beschikbaar."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Niektóre wyniki wyszukiwania z ostatnich kilku minut mogą być jeszcze niedostępne."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Alguns resultados da busca dos últimos minutos podem ainda não estar disponíveis."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Alguns resultados da pesquisa dos últimos minutos podem ainda não estar disponíveis."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Unele rezultate ale căutării din ultimele minute pot lipsi deocamdată."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Некоторые результаты поиска за последние несколько минут могут быть пока недоступны."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Niektoré výsledky vyhľadávania z posledných niekoľkých minút zatiaľ nemusia byť dostupné."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Nekateri rezultati iskanja iz zadnjih nekaj minut morda še niso na voljo."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Vissa sökresultat från de senaste minuterna kanske inte är tillgängliga än."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "ผลการค้นหาบางรายการจากไม่กี่นาทีที่ผ่านมาอาจยังไม่แสดง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Son birkaç dakikaya ait bazı arama sonuçları henüz kullanılamayabilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Деякі результати пошуку за останні кілька хвилин можуть бути ще недоступні."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "Một số kết quả tìm kiếm từ vài phút gần đây có thể chưa khả dụng."
+          }
+        },
+        "zh-HK" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "最近幾分鐘的部分搜尋結果可能暫時無法使用。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "最近几分钟的部分搜索结果可能暂不可用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "machine_translated",
+            "value" : "最近幾分鐘的部分搜尋結果可能暫時無法使用。"
+          }
+        }
+      }
+    },
     "Sound" : {
       "comment" : "In a moment's info: sound, as a label of the details and as a source of recording that was not available.",
       "localizations" : {

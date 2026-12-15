@@ -83,4 +83,14 @@ import Testing
         #expect(!recent.isLacking)
         recent.end()
     }
+
+    /// Search names the pictures of the last minutes alone only while nothing else waits:
+    /// a frame whose text waits is indexing in general, whatever its pictures.
+    @Test func progressSaysWhenOnlyPicturesWait() {
+        let picturesOnly = RecentIndexing.Progress(waiting: (text: 0, pictures: 3), outOf: 12)
+        #expect(picturesOnly == .init(fraction: 0.75, isPicturesOnly: true))
+        #expect(!RecentIndexing.Progress(waiting: (text: 2, pictures: 6), outOf: 12).isPicturesOnly)
+        #expect(!RecentIndexing.Progress(waiting: (text: 4, pictures: 0), outOf: 8).isPicturesOnly)
+        #expect(RecentIndexing.Progress(waiting: (text: 4, pictures: 0), outOf: 8).fraction == 0.5)
+    }
 }

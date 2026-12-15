@@ -49,6 +49,9 @@ final class Stage {
         var setModel: (String, String) -> Bool
         /// Has Settings read the indexes as standing so; false for a name that is none.
         var setReadiness: (String) -> Bool
+        /// Has search read the work on the frames of the last minutes as standing so; false
+        /// for a name that is none.
+        var setRecentIndexing: (String) -> Bool
         /// Gives a global shortcut, `timeline` or `marker`, other keys (⌃⌥J) or its default
         /// back (`reset`), as the recorder would; false for a name that is none.
         var setShortcut: (String, String) -> Bool
@@ -353,6 +356,7 @@ final class Stage {
     apps <excluded|notsuggested> [<bundle identifier> …]  a list of apps of Settings: these apps, or none
     model <search|pictures|ranking|transcription> <absent|failed|starting|downloading|paused|cellular|waiting|preparing|installed>  what a model's store says of it; nothing is downloaded or deleted
     readiness <checking|working|missing|done|library>  what Settings reads of the indexes: nothing counted, work left, models missing, nothing left, or the library's own counts
+    recent <indexing|pictures|library>  what search reads of the frames of the last minutes: their text waits, only their pictures wait, or the library's own counts
     shortcut <timeline|marker> <other|reset>  gives a global shortcut ⌃⌥J or its default back; a scene that sets one resets it, as the setting is the Debug build's own
     windows               the app's windows on the stage
     inactive              take the key window's look from the app's windows, as when another app is in front
@@ -524,6 +528,9 @@ final class Stage {
             return "ok"
         case "readiness":
             guard actions?.setReadiness(rest.trimmingCharacters(in: .whitespaces)) == true else { return "readiness <checking|working|missing|done|library>" }
+            return "ok"
+        case "recent":
+            guard actions?.setRecentIndexing(rest.trimmingCharacters(in: .whitespaces)) == true else { return "recent <indexing|pictures|library>" }
             return "ok"
         case "quit":
             // While a menu is open the main queue waits; the main run loop does not.

@@ -172,6 +172,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 services.stageMissingModels = name == "missing" ? [.speech, .pictures, .meaning, .ranking] : []
                 return true
             },
+            setRecentIndexing: { [services] name in
+                guard let services else { return false }
+                switch name {
+                case "indexing": services.recentIndexing.stageProgress = .init(fraction: 0.4, isPicturesOnly: false)
+                case "pictures": services.recentIndexing.stageProgress = .init(fraction: 0.4, isPicturesOnly: true)
+                case "library": services.recentIndexing.stageProgress = nil
+                default: return false
+                }
+                return true
+            },
             setShortcut: { [preferences] name, keys in
                 guard let shortcut = ["timeline": GlobalShortcut.timeline, "marker": .marker][name] else { return false }
                 switch keys {

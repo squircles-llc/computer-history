@@ -116,6 +116,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// was recorded: the index of words lacks entries, or frames of the last minutes wait.
     private let indexingRow = NSStackView()
     private let indexingProgress = NSProgressIndicator()
+    private let indexingLabel = NSTextField(wrappingLabelWithString: "")
     private var indexingTask: Task<Void, Never>?
     /// Whether the indexing row shows or is on its way in; it is hidden once it has faded out.
     private var isIndexingShown = false
@@ -357,7 +358,6 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         emptyView.setCustomSpacing(Self.rowSpacing, after: emptyDetail)
         emptyView.isHidden = true
 
-        let indexingLabel = NSTextField(wrappingLabelWithString: String(localized: "Some search results may not be available while \(LocalizedText.appName) is indexing.", comment: "A note at the foot of the search panel while recordings are still being prepared for search. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder."))
         indexingLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         indexingLabel.textColor = .secondaryLabelColor
         // The sentence takes the room beside the bar and goes on in more lines where a
@@ -1163,10 +1163,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         indexingTask = Task {
             var wasIncomplete = wasIncomplete
             while !Task.isCancelled {
-                let fraction = query.isEmpty ? nil : await indexingFraction()
+                let indexing = query.isEmpty ? nil : await indexingState()
                 guard !Task.isCancelled else { return }
-                showIndexing(fraction)
-                guard fraction != nil else { break }
+                showIndexing(indexing)
+                guard indexing != nil else { break }
                 wasIncomplete = true
                 try? await clock.sleep(for: .milliseconds(500))
             }
@@ -1174,22 +1174,41 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         }
     }
 
-    /// How far the indexing has come that searches are answered without: the index of words
-    /// while it lacks entries, or else the frames of the last minutes while they wait.
-    /// `nil` when searches lack nothing of the two.
-    private func indexingFraction() async -> Double? {
-        if let words = await library.wordIndexProgress() {
-            return words.totalCount > 0 ? Double(words.addedCount) / Double(words.totalCount) : 0
-        }
-        return await recentIndexing.progress()
+    /// What searches are answered without while indexing goes on.
+    enum IndexingNote: Equatable {
+        /// The index of words lacks entries, or frames of the last minutes wait for their text:
+        /// recordings in general are still being prepared for search, whatever else waits too.
+        case indexing
+        /// Only the pictures of the last minutes wait to be looked at, as they do for some
+        /// seconds after search opens.
+        case recentPictures
     }
 
-    /// Shows the indexing row with its bar at `fraction`, or hides it when `nil`. The row
+    /// How far the indexing has come that searches are answered without, and what it is: the
+    /// index of words while it lacks entries, or else the frames of the last minutes while
+    /// they wait. `nil` when searches lack nothing of the two.
+    private func indexingState() async -> (fraction: Double, note: IndexingNote)? {
+        if let words = await library.wordIndexProgress() {
+            return (words.totalCount > 0 ? Double(words.addedCount) / Double(words.totalCount) : 0, .indexing)
+        }
+        guard let recent = await recentIndexing.progress() else { return nil }
+        return (recent.fraction, recent.isPicturesOnly ? .recentPictures : .indexing)
+    }
+
+    /// Shows the indexing row with its bar and its note, or hides it when `nil`. The row
     /// fades while the results make room for it or take its room, and the line along the
     /// results' bottom edge fades with it.
-    func showIndexing(_ fraction: Double?) {
-        let isShown = fraction != nil
-        if let fraction { indexingProgress.doubleValue = fraction }
+    func showIndexing(_ state: (fraction: Double, note: IndexingNote)?) {
+        let isShown = state != nil
+        if let state {
+            indexingProgress.doubleValue = state.fraction
+            indexingLabel.stringValue = switch state.note {
+            case .indexing:
+                String(localized: "Some search results may not be available while \(LocalizedText.appName) is indexing.", comment: "A note at the foot of the search panel while recordings are still being prepared for search. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder.")
+            case .recentPictures:
+                String(localized: "Some search results from the last few minutes may not be available yet.", comment: "A note at the foot of the search panel for some seconds after it opens, while what the pictures of the screen show in the last minutes is still being looked at: a search by what a picture shows may miss those minutes. Their text is already searched.")
+            }
+        }
         guard isIndexingShown != isShown else { return }
         isIndexingShown = isShown
         if isShown { indexingRow.isHidden = false }
