@@ -60,6 +60,16 @@ actor WordIndex {
             }
         }
 
+        /// Holds each merge as it begins to write, or lets it go on (`word_index_hold_merges`).
+        func holdMerges(_ holds: Bool) {
+            if let pointer { word_index_hold_merges(pointer, holds) }
+        }
+
+        /// Waits until a merge is held, on a thread of its own; says whether one is.
+        func waitForHeldMerge() async throws -> Bool {
+            try await WordIndex.mergeThread.run { self.pointer.map { word_index_wait_for_held_merge($0, 5) } ?? false }
+        }
+
         /// Closes the index after the uses handed over before. What is queued and not
         /// committed is lost. No merge may be under way.
         func close() {
@@ -122,10 +132,11 @@ actor WordIndex {
     /// Set by `close`: the index is not opened again.
     private var isClosed = false
 
-    /// Awaited inside each merge, for a test to hold one.
-    private let duringMerge: (@Sendable () async -> Void)?
+    /// Awaited inside each merge, for a test to do work beside it: the engine's merge is held
+    /// as it begins to write meanwhile. Given whether it was.
+    private let duringMerge: (@Sendable (_ isHeld: Bool) async -> Void)?
 
-    init(directory: URL, duringMerge: (@Sendable () async -> Void)? = nil) {
+    init(directory: URL, duringMerge: (@Sendable (_ isHeld: Bool) async -> Void)? = nil) {
         self.directory = directory
         self.duringMerge = duringMerge
     }
@@ -337,12 +348,18 @@ actor WordIndex {
     /// started is always waited for, also when the index was given up meanwhile.
     private func mergeNext(in engine: Engine, rewrites: WordIndexRewrites) async throws -> Bool {
         guard engine === self.engine else { throw GivenUp() }
+        let holds = duringMerge != nil
         guard let merge = try await engine.use({ index in
+            if holds { word_index_hold_merges(index, true) }
             var merge: OpaquePointer?
             guard word_index_next_merge(index, rewrites, &merge) == 0 else { throw Failure() }
             return merge.map(Merge.init)
         }) else { return false }
-        await duringMerge?()
+        if let duringMerge {
+            let isHeld = try await engine.waitForHeldMerge()
+            await duringMerge(isHeld)
+            engine.holdMerges(false)
+        }
         let end = try await Self.mergeThread.run { word_index_finish_merge(merge.pointer) }
         // After an obsolete merge the segments are looked at again.
         guard end != .failed else { throw Failure() }

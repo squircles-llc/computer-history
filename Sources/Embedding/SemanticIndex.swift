@@ -152,7 +152,10 @@ actor SemanticIndex {
             return []
         }
         let allowed = try await among()
-        return store?.nearest(to: query, limit: limit, among: allowed).map { RelatedEntry(entryID: $0.identifier, score: $0.score) } ?? []
+        // For an agent the entries as near as the last are all given, and its search orders them
+        // by where they were last shown: the identifiers can say where a hidden row showed them first.
+        let nearest = store?.nearest(to: query, limit: limit, among: allowed, keepingTies: Library.hiddenApps != nil) ?? []
+        return nearest.map { RelatedEntry(entryID: $0.identifier, score: $0.score) }
     }
 
     /// How many of the library's entries have a vector. Unknown until the entries were

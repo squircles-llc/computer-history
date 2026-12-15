@@ -70,6 +70,11 @@ WordIndexMergeEnd word_index_finish_merge(WordIndexMerge *_Nonnull merge);
 // call may use the index meanwhile. Returns 1 when that is done and a file could not be
 // removed, which says nothing against the index.
 int32_t word_index_remove_replaced_files(WordIndex *_Nonnull index);
+// Holds each merge as it begins to write, or lets it go on: a held merge is surely under way
+// while the caller does other work.
+void word_index_hold_merges(WordIndex *_Nonnull index, bool holds);
+// Waits until a merge is held, at most `seconds`; returns whether one is.
+bool word_index_wait_for_held_merge(WordIndex *_Nonnull index, double seconds);
 // After a failure: whether the index's files are damaged, so that the index has to be made
 // again. Reads all of them.
 bool word_index_is_damaged(WordIndex *_Nonnull index);
@@ -91,8 +96,8 @@ int64_t word_index_identifiers(WordIndex *_Nonnull index, uint64_t *_Nonnull ide
 // word that begins with it. When `among` is not null, only the entries it holds are
 // ranked, and the entries that hold any word are given when none of these holds every
 // word: it is `among_count` words of 64 bits, and identifier `i` is bit `i % 64` of word
-// `i / 64`. When `recency` is not null, entries of equal scores come by the number it holds
-// at their identifier, the higher first, before they come by the identifier.
+// `i / 64`. When `recency` is not null, entries of equal scores come by the two numbers it
+// holds at twice their identifier and after, the higher first, before they come by the identifier.
 int64_t word_index_search(
     WordIndex *_Nonnull index, const uint8_t *_Nonnull words, size_t length, bool prefix,
     const uint64_t *_Nullable among, size_t among_count, const uint64_t *_Nullable recency, size_t recency_count,

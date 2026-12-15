@@ -297,9 +297,9 @@ import Testing
         let ruled = /\b(?:FROM|JOIN)\s+(?:main\.)?(?:span|event|frame|sound|conversation|interaction|interactionParticipant|importOrigin)\b/
         let new = try await library.preparedStatements().subtracting(before).filter { $0.contains(ruled) }
         #expect(!new.isEmpty)
-        // The gate reads the excluded app's own records, to judge by them. Where a part of a
-        // table ends is a count of its keys alone.
-        let ends = /^SELECT (id|readingID|date|startDate) FROM \w+ WHERE \1 [^()]* ORDER BY \1( DESC)? LIMIT 1 OFFSET \d+$/
+        // The gate reads the excluded app's own records, to judge by them. The keys of a part of
+        // a table, and where it ends, are counted alone.
+        let ends = /^SELECT (id|readingID|date|startDate) FROM \w+ WHERE (?:windowSpanID = \?\d AND )?\1 [^()]* ORDER BY \1( DESC)? LIMIT (?:1 OFFSET \d+|\?\d)$/
         for sql in new where !sql.contains("AS NOT MATERIALIZED") && sql.wholeMatch(of: ends) == nil {
             #expect(sql.contains("FROM span") && (sql.contains("kind IN") || sql.contains("$.bundleID")), "\(sql)")
         }
@@ -402,6 +402,8 @@ import Testing
         /// Compares, and returns how many entries there are.
         func check(_ comment: Comment) async throws -> Int {
             let kept = try await identifiers(Self.apps)
+            let expected = try await expectedText(of: library, withPictures: false)
+            #expect(kept == [expected.readings.keys.sorted(), expected.entries.keys.sorted()], comment)
             // Another set of apps makes the library forget it.
             _ = try await identifiers([Self.vault, "com.example.other"])
             let again = try await identifiers(Self.apps)
@@ -438,12 +440,60 @@ import Testing
         try await library.close()
     }
 
+    /// What the permitted rows show, and when each text was last shown.
+    private struct ShownText: Equatable, CustomStringConvertible {
+        var readings: [Int64: Recency.Key] = [:]
+        var entries: [Int64: Recency.Key] = [:]
+        var pictures: Set<Int64> = []
+
+        var description: String { "\(readings.count) readings, \(entries.count) entries, \(pictures.count) pictures" }
+    }
+
     private func permittedText(
-        of library: Library, hiding apps: Set<String> = apps, partSize: Int = 1_000_000, pause: @Sendable () async throws -> Void = {}
-    ) async throws -> [[Int64]] {
+        of library: Library, hiding apps: Set<String> = apps, withPictures: Bool = true, partSize: Int = 1_000_000,
+        pause: @Sendable () async throws -> Void = {}
+    ) async throws -> ShownText {
         try await Library.$hiddenApps.withValue(ExcludedApps(apps)) {
-            let scope = try #require(try await library.scopeOfPermittedText(withPictures: true, partSize: partSize, pause: pause))
-            return [scope.readings.identifiers, scope.entries.identifiers, try #require(scope.pictures).identifiers]
+            let scope = try #require(try await library.scopeOfPermittedText(withPictures: withPictures, partSize: partSize, pause: pause))
+            let lastShown = try #require(scope.lastShown)
+            return ShownText(
+                readings: Dictionary(uniqueKeysWithValues: scope.readings.identifiers.map { ($0, lastShown.readings[$0]) }),
+                entries: Dictionary(uniqueKeysWithValues: scope.entries.identifiers.map { ($0, lastShown.entries[$0]) }),
+                pictures: Set(scope.pictures?.identifiers ?? [])
+            )
+        }
+    }
+
+    /// The same, worked out here from each permitted row by itself, in one statement for each
+    /// table: what the rows say, with no cache and no part of it corrected.
+    private func expectedText(of library: Library, hiding apps: Set<String> = apps, withPictures: Bool = true) async throws -> ShownText {
+        try await asAgent(library, hiding: apps) { library in
+            let database = try library.testDatabase()
+            var text = ShownText()
+            func show(_ reading: Int64, _ key: Recency.Key) { text.readings[reading] = max(text.readings[reading] ?? Recency.Key(), key) }
+            for row in try database.query("SELECT readingID, date, id FROM frame WHERE readingID IS NOT NULL", map: { ($0.integer(0), $0.double(1), $0.integer(2)) }) {
+                show(row.0, Recency.key(at: row.1, in: .picture, row: row.2))
+            }
+            for row in try database.query(
+                "SELECT json_extract(value, '$.reading'), startDate, kind, id FROM span WHERE json_extract(value, '$.reading') IS NOT NULL",
+                map: { ($0.integer(0), $0.double(1), $0.text(2), $0.integer(3)) }
+            ) {
+                show(row.0, Recency.key(at: row.1, in: .init(ofSpan: row.2), row: row.3))
+            }
+            for row in try database.query(
+                """
+                SELECT readingID, entryID, position FROM readingPassage WHERE entryID IS NOT NULL
+                UNION ALL SELECT descriptionID, id, 0 FROM entry WHERE passageID IS NULL
+                """, map: { ($0.integer(0), $0.integer(1), $0.integer(2)) }
+            ) {
+                guard let reading = text.readings[row.0] else { continue }
+                let key = Recency.key(reading, atPosition: row.2)
+                text.entries[row.1] = max(text.entries[row.1] ?? Recency.Key(), key)
+            }
+            if withPictures {
+                text.pictures = Set(try database.query("SELECT framePicture.pictureID FROM frame JOIN framePicture ON framePicture.frameID = frame.id") { $0.integer(0) })
+            }
+            return text
         }
     }
 
@@ -510,12 +560,14 @@ import Testing
                 // Not for ever, since each change is one more to correct.
                 if await changes.count < 400 { try await changes.make(1) }
             }
+            #expect(try await kept == expectedText(of: library))
             // Another set of apps makes the library forget it.
             _ = try await permittedText(of: library, hiding: [Self.vault, "com.example.other"])
             let again = try await permittedText(of: library)
             #expect(kept == again)
             try await changes.make(20)
             let corrected = try await permittedText(of: library, partSize: 3)
+            #expect(try await corrected == expectedText(of: library))
             _ = try await permittedText(of: library, hiding: [Self.vault, "com.example.other"])
             #expect(try await permittedText(of: library) == corrected)
         }
@@ -539,6 +591,7 @@ import Testing
         let text = try await permittedText(of: library, partSize: 20) {
             if pauses.add(1, ordering: .relaxed).newValue == 12 { for place in 0..<40 { try await hide(place) } }
         }
+        #expect(try await text == expectedText(of: library))
         _ = try await permittedText(of: library, hiding: ["com.example.other", Self.vault])
         #expect(try await permittedText(of: library) == text)
         #expect(text != before)

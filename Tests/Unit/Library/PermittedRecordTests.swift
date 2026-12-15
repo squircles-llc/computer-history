@@ -428,6 +428,13 @@ import Testing
         })
         #expect(try await isRefused { try await library.read { try $0.testDatabase().run("UPDATE frame SET date = ? WHERE id = 9", date(15)) } })
         #expect(try await isRefused { _ = await library.deleteRecordings(ofApps: ["com.example.helper"]) })
+        // A sentence is replaced by a longer one, which can now reach into the excluded app's
+        // sound; a marker is deleted.
+        #expect(try await isRefused {
+            try await library.read { try $0.testDatabase().run("UPDATE span SET endDate = ? WHERE kind = ?", date(1_006), SpanRecord.speechKind) }
+        })
+        try await library.addMarker(at: date(600))
+        #expect(try await isRefused { try await library.deleteMarker(at: date(600)) })
         // The movie stays, and the moment asked for is in the minute that nothing vouches for.
         #expect(try await isRefused { try await library.purge(before: date(470)).requireComplete() })
         try await library.close()
@@ -469,6 +476,9 @@ import Testing
         )
         _ = try await library.insert(span(2, SpanRecord.windowKind, 30, 40, value: value, device: device))
         _ = try await library.insert(window(3, Self.vault, 30, 40, isFront: false, device: device))
+        // Mail is in front from the moment the visit ends; then Notes, of which no picture was taken.
+        _ = try await library.insert(window(4, "com.example.Mail", 40, 50, device: device))
+        _ = try await library.insert(window(5, "com.example.Notes", 50, 60, device: device))
         try await movie([(1, 11, 1), (2, 33, 2)], in: library)
         let tools = tools(library)
         for link in [LibraryLink.app(bundleID: Self.editor), .site(host: "example.com"), .page(address: "https://example.com/page"), .file(path: "/a/b.txt")] {
@@ -477,7 +487,15 @@ import Testing
             let moment = try await tools.moment(["link": .string(link.url(scheme: "test-links").absoluteString)])
             #expect(moment["screen"]?.string == "No screen was recorded at or near this moment.", "\(link)")
             #expect(moment["windows"]?.array?.compactMap { $0["bundleID"]?.string } == [Self.editor], "\(link)")
+            // The link the answer gives, written and read again, opens in the visit too.
+            let followed = try await tools.moment(["link": try #require(moment["moment"])])
+            #expect(followed["windows"]?.array?.compactMap { $0["bundleID"]?.string } == [Self.editor], "\(link)")
+            #expect(followed["time"] == moment["time"], "\(link)")
         }
+        // The user's own link goes to the picture before the visit, as it always did.
+        #expect(try await library.date(of: .app(bundleID: "com.example.Notes")) == date(33))
+        let notes = try #require(try await Library.$hiddenApps.withValue(ExcludedApps([Self.vault])) { try await library.date(of: .app(bundleID: "com.example.Notes")) })
+        #expect(notes > date(59) && notes < date(60))
         try await library.close()
     }
 
@@ -663,6 +681,202 @@ import Testing
         let found = try await tools(library, excluding: excluded).search(["query": "harbor", "from": time(0), "to": time(20)])
         #expect(found["results"]?.array?.count == 1)
         #expect(try await isKept())
+        try await library.close()
+    }
+
+    // MARK: Answers and orders that hidden rows do not change
+
+    /// A request that excludes nothing reads between the reading of a newer request that
+    /// excludes the app and the record of its window. The newer answer is refused.
+    @Test(.timeLimit(.minutes(1))) func anOlderRequestDoesNotTurnOffTheCheckOfANewerOne() async throws {
+        let (library, device) = try await open()
+        _ = try await library.insert(window(2, Self.editor, 0, 1_000, device: device))
+        try await movie((1...9).map { (Int64($0), Double($0) * 100, 2) }, in: library)
+        let older = tools(library, excluding: []), newer = tools(library)
+        let revision = newer.revision
+        #expect(await newer.call("moment", arguments: ["link": time(500)])["isError"] == false)
+        #expect(await older.call("timeline", arguments: ["from": time(0), "to": time(1_000)])["isError"] == false)
+        #expect(newer.ifCurrent(revision) { true } == true)
+        _ = try await library.insert(window(30, Self.vault, 490, 510, isFront: false, device: device))
+        #expect(newer.ifCurrent(revision) { true } == nil)
+        try await library.close()
+    }
+
+    /// The excluded app's movie of the active display holds no picture that may be given. The
+    /// title played is found at the permitted picture of the other display, as without it.
+    @Test(.timeLimit(.minutes(1))) func anExcludedMovieDoesNotHideAPermittedPicture() async throws {
+        for withExcludedMovie in [false, true] {
+            let (library, device) = try await open(LibraryLocation(directory: TemporaryFolder.current.appending(path: "Displays-\(UUID().uuidString)")))
+            _ = try await library.insert(window(1, Self.editor, 0, 1_000, device: device))
+            _ = try await library.insert(span(2, SpanRecord.nowPlayingKind, 100, 120, value: NowPlayingValue(bundleID: "com.example.music", title: "harbor"), device: device))
+            try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 2, width: 10, height: 10, startDate: date(100)))
+            try await library.insert(FrameRecord(id: 1, date: date(105), chunkID: 2, chunkIndex: 0, windowSpanID: 1))
+            try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
+            if withExcludedMovie {
+                _ = try await library.insert(window(3, Self.vault, 0, 50, isFront: false, device: device))
+                try await library.insert(ChunkRecord(id: 3, relativePath: "3.mov", displayID: 1, width: 10, height: 10, startDate: date(0)))
+                try await library.insert(FrameRecord(id: 2, date: date(10), chunkID: 3, chunkIndex: 0, windowSpanID: 3))
+                try await library.sealChunk(id: 3, frameCount: 1, byteCount: 1)
+            }
+            let query = SearchQuery(text: "harbor", period: DateInterval(start: date(102), end: date(119)))
+            #expect(try await library.search(query, hiding: [Self.vault]).map(\.date) == [date(105)], "\(withExcludedMovie)")
+            try await library.close()
+        }
+    }
+
+    /// Two sentences match as well and were said in the same millisecond. A hidden sentence
+    /// said one of them before. Which comes first does not depend on it.
+    @Test(.timeLimit(.minutes(1))) func equalMatchesAtTheSameTimeAreOrderedByTheirOwnRows() async throws {
+        var first: [String] = []
+        for withHidden in [false, true] {
+            let (library, device) = try await open(LibraryLocation(directory: TemporaryFolder.current.appending(path: "Ties-\(UUID().uuidString)")))
+            _ = try await library.insert(window(1, Self.editor, 0, 1_000, device: device))
+            try await movie([(1, 0, 1)], in: library)
+            func say(_ text: String, by app: String, at seconds: Double) async throws {
+                let sound = try await library.beginSound(.application(app), at: date(seconds - 1))
+                try await library.endSound(id: sound.id, at: date(seconds + 10), byteCount: 1)
+                try await library.storeTestSpeech([HeardSpeech(startDate: date(seconds), endDate: date(seconds + 2), text: text)], forSound: sound.id, deviceID: device)
+            }
+            if withHidden { try await say("Harbor lantern", by: Self.vault, at: 10) }
+            try await say("Harbor ferry", by: "com.example.a", at: 100)
+            try await say("Harbor lantern", by: "com.example.b", at: 100)
+            let found = try await tools(library).search(["query": "harbor", "limit": 1])
+            first.append(try #require(found["results"]?.array?.first?["passage"]?["text"]?.string))
+            try await library.close()
+        }
+        #expect(first[0] == first[1])
+    }
+
+    /// 101 entries are as near in meaning, and the search by meaning keeps 100. An excluded
+    /// app showed the one shown least lately first. The same entries are found, in the same
+    /// order, as without it.
+    @Test(.timeLimit(.minutes(1))) func equalMeaningsAreCutByWhenTheyWereShown() async throws {
+        var orders: [[Date]] = []
+        for withHidden in [false, true] {
+            let place = TemporaryFolder.current.appending(path: "Meaning-\(UUID().uuidString)")
+            let (library, device) = try await open(LibraryLocation(directory: place))
+            _ = try await library.insert(window(1, Self.editor, 0, 10_000, device: device))
+            if withHidden {
+                _ = try await library.insert(span(2, SpanRecord.nowPlayingKind, 1, 2, value: NowPlayingValue(bundleID: Self.vault, title: "lantern"), device: device))
+            }
+            try await movie((1...101).map { (Int64($0), Double($0) * 10, 1) }, in: library)
+            for frame in 2...101 as ClosedRange<Int64> {
+                try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "word\(frame)")]), forFrame: frame)
+            }
+            // Shown least lately, and read last.
+            try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "lantern")]), forFrame: 1)
+            let entries = try await library.read { library in try library.testDatabase().query("SELECT id FROM entry") { $0.integer(0) } }
+            let store = try VectorStore(directory: place.appending(path: "vectors"), format: .signedBytes, dimension: 64)
+            let vector = [Float](repeating: 0.125, count: 64)
+            try store.append(entries.map { ($0, VectorStore.quantized(vector)) })
+            nonisolated(unsafe) let shared = store
+            // As the semantic index does for an agent.
+            let related: @concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [RelatedEntry] = { limit, scope in
+                let among = try await scope()?.entries
+                return shared.nearest(to: vector, limit: limit, among: among, keepingTies: true).map { RelatedEntry(entryID: $0.identifier, score: $0.score) }
+            }
+            let found = try await Library.$hiddenApps.withValue(ExcludedApps([Self.vault])) {
+                try await library.search(SearchQuery(text: "dugong"), related: related)
+            }
+            orders.append(found.flatMap { [$0] + $0.others }.map(\.date))
+            try await library.close()
+        }
+        #expect(orders[0] == orders[1])
+        #expect(orders[1].count == 101 && orders[1].first == date(1_010))
+    }
+
+    /// Pictures as near are given by where they were seen last, then by their place in that
+    /// picture of the screen, whatever their identifiers.
+    @Test func equalPicturesAreOrderedByWhereTheyWereSeen() {
+        func match(_ picture: Int64, cosine: Float, frame: Int64, seconds: Double, box: CGRect) -> PictureMatch {
+            let reference = FrameReference(
+                id: frame, date: date(seconds), chunkRelativePath: "1.mov", chunkIndex: 0, bundleID: Self.editor, appName: "Editor", windowTitle: nil, url: nil
+            )
+            return PictureMatch(pictureID: picture, cosine: cosine, probability: 1, appearances: [PictureAppearance(frame: reference, box: box)])
+        }
+        let matches = [
+            match(1, cosine: 0.5, frame: 1, seconds: 10, box: CGRect(x: 0, y: 0, width: 1, height: 1)),
+            match(2, cosine: 0.5, frame: 2, seconds: 20, box: CGRect(x: 0.5, y: 0.5, width: 0.1, height: 0.1)),
+            match(3, cosine: 0.5, frame: 2, seconds: 20, box: CGRect(x: 0.1, y: 0.5, width: 0.1, height: 0.1)),
+            match(4, cosine: 0.7, frame: 1, seconds: 10, box: CGRect(x: 0, y: 0, width: 1, height: 1)),
+        ]
+        for order in [matches, matches.reversed()] {
+            #expect(PictureSearch.agentsOrder(of: order).map(\.pictureID) == [4, 3, 2, 1])
+        }
+    }
+
+    /// A play is found to be of the excluded app after a search, and a picture is read again
+    /// so that its text is shown earlier than another's. The next search follows both.
+    @Test(.timeLimit(.minutes(1))) func theKeptTextFollowsAChangedAppAndAReadingAgain() async throws {
+        let (library, device) = try await open()
+        _ = try await library.insert(window(1, Self.editor, 0, 1_000, device: device))
+        _ = try await library.insert(span(2, SpanRecord.nowPlayingKind, 30, 40, value: NowPlayingValue(bundleID: "com.example.helper", title: "osprey"), device: device))
+        try await movie([(1, 35, 1), (2, 100, 1), (3, 200, 1), (4, 300, 1)], in: library)
+        for (frame, text) in [(2, "harbor ferry"), (3, "harbor lantern"), (4, "harbor ferry")] as [(Int64, String)] {
+            try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: text)]), forFrame: frame)
+        }
+        let tools = tools(library)
+        func first(_ query: String) async throws -> String? {
+            try await tools.search(["query": .string(query), "limit": 1])["results"]?.array?.first?["passage"]?["text"]?.string
+        }
+        #expect(try await first("osprey") == "osprey")
+        #expect(try await first("harbor") == "harbor ferry")
+        // Of the excluded app, with the same text.
+        try await library.read { library in
+            try library.testDatabase().run("UPDATE span SET value = json_set(value, '$.parentBundleID', ?) WHERE id = 2", Self.vault)
+        }
+        #expect(try await first("osprey") == nil)
+        try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "bilby")]), forFrame: 4)
+        #expect(try await first("harbor") == "harbor lantern")
+        try await library.close()
+    }
+
+    /// The latest frame of a long visit at the start of a period is found a part at a time.
+    @Test(.timeLimit(.minutes(1))) func aLongVisitIsReadInParts() async throws {
+        let (library, device) = try await open()
+        _ = try await library.insert(window(1, Self.editor, 0, 10_000, device: device))
+        try await movie((1...2_000).map { (Int64($0), Double($0), 1) }, in: library)
+        let pauses = Atomic(0)
+        let found = try await Library.$hiddenApps.withValue(ExcludedApps([Self.vault])) {
+            try await library.latestFrameOfEachWindow(in: DateInterval(start: date(0), end: date(50)), limit: 1, partSize: 100) {
+                pauses.add(1, ordering: .relaxed)
+            }
+        }
+        #expect(found.map(\.frame.id) == [50])
+        // One part of the period, and the visit from its end back to the period.
+        let count = pauses.load(ordering: .relaxed)
+        #expect(count >= 19 && count <= 23, "\(count)")
+        try await library.close()
+    }
+
+    /// A search that is cancelled stops working out what an agent may see.
+    @Test(.timeLimit(.minutes(1))) func aCancelledSearchStopsItsScope() async throws {
+        let (library, device) = try await open()
+        _ = try await library.insert(window(1, Self.vault, 0, 10, isFront: false, device: device))
+        try await library.read { library in
+            try library.testDatabase().run(
+                """
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100000)
+                INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source)
+                SELECT 'focus', ?, ? + i, ? + i + 1, 0, NULL, '{}', 'test' FROM n
+                """, device, date(0).timeIntervalSince1970, date(0).timeIntervalSince1970
+            )
+        }
+        /// The last key read, and of which table.
+        func progress() async -> String? {
+            await library.read { library in
+                let text = Mirror(reflecting: library).descendant("permittedText", "some")
+                return text.map { text in "\(Mirror(reflecting: text).descendant("last") ?? "") \(Mirror(reflecting: text).descendant("tables") ?? "")" }
+            }
+        }
+        let search = Task { try await library.search(SearchQuery(text: "harbor"), hiding: [Self.vault]) }
+        while await progress() == nil { try await Task.sleep(for: .milliseconds(1)) }
+        search.cancel()
+        _ = try? await search.value
+        let stopped = await progress()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await progress() == stopped)
+        #expect(stopped?.hasSuffix("[]") == false)
         try await library.close()
     }
 }

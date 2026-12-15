@@ -314,22 +314,36 @@ nonisolated struct SearchScope: Sendable {
     let lastShown: (readings: Recency, entries: Recency)?
 }
 
-/// For each of a library's readings or entries, when it was last shown, as a number that is
+/// For each of a library's readings or entries, when it was last shown, as a key that is
 /// higher the later that was. Of two that were shown at one time, a picture's text comes
 /// before a window's, what played and what was said, and a later place in a text before
-/// an earlier one.
+/// an earlier one; then the one of the later row that showed it. A row's number keeps its
+/// order among the permitted rows whatever hidden rows were stored between, which the
+/// identifier of a reading or an entry does not: it is given where the text was first shown.
 nonisolated struct Recency: Sendable {
-    /// The numbers, at the identifiers; zero for none. They are in blocks, since a library has
-    /// millions, and one array of them would be copied whole each time it has to grow.
-    private var blocks: [[UInt64]] = []
-    private static let blockSize = 4_096
-    private static let emptyBlock = [UInt64](repeating: 0, count: blockSize)
+    struct Key: Comparable, Sendable {
+        var number: UInt64 = 0
+        /// The row that showed it: a frame for a picture's text, a span for the others.
+        var row: UInt64 = 0
 
-    /// All the numbers in one, as the word index reads them.
+        static func < (lhs: Self, rhs: Self) -> Bool { (lhs.number, lhs.row) < (rhs.number, rhs.row) }
+    }
+
+    /// The keys, at the identifiers; zero for none. They are in blocks, since a library has
+    /// millions, and one array of them would be copied whole each time it has to grow.
+    private var blocks: [[Key]] = []
+    private static let blockSize = 4_096
+    private static let emptyBlock = [Key](repeating: Key(), count: blockSize)
+
+    /// All the keys in one, each as its number then its row, as the word index reads them.
     var values: [UInt64] {
         var values: [UInt64] = []
-        values.reserveCapacity(blocks.count * Self.blockSize)
-        for block in blocks { values += block }
+        values.reserveCapacity(blocks.count * Self.blockSize * 2)
+        // A key is its two numbers, in order.
+        precondition(MemoryLayout<Key>.stride == 2 * MemoryLayout<UInt64>.stride && MemoryLayout<Key>.offset(of: \.row) == MemoryLayout<UInt64>.stride)
+        for block in blocks {
+            block.withUnsafeBytes { values.append(contentsOf: $0.assumingMemoryBound(to: UInt64.self)) }
+        }
         return values
     }
 
@@ -348,26 +362,32 @@ nonisolated struct Recency: Sendable {
         }
     }
 
-    static func number(at time: Double, in place: Place) -> UInt64 {
+    static func key(at time: Double, in place: Place, row: Int64) -> Key {
         // Milliseconds since 1970 take 42 bits until the year 2109.
         let milliseconds = UInt64(min(max(time, 0) * 1_000, Double((1 << 42) - 1)))
-        return (milliseconds * 4 + place.rawValue) * places
+        return Key(number: (milliseconds * 4 + place.rawValue) * places, row: UInt64(max(row, 0)))
     }
 
-    static func number(_ reading: UInt64, atPosition position: Int64) -> UInt64 {
-        reading + min(UInt64(max(position, 0)), places - 1)
+    /// The key of an entry at a place in the text of a reading whose key is `reading`.
+    static func key(_ reading: Key, atPosition position: Int64) -> Key {
+        Key(number: reading.number + min(UInt64(max(position, 0)), places - 1), row: reading.row)
     }
 
-    subscript(identifier: Int64) -> UInt64 {
+    subscript(identifier: Int64) -> Key {
         let (block, index) = Int(identifier).quotientAndRemainder(dividingBy: Self.blockSize)
-        return identifier >= 0 && block < blocks.count ? blocks[block][index] : 0
+        return identifier >= 0 && block < blocks.count ? blocks[block][index] : Key()
     }
 
-    mutating func raise(_ identifier: Int64, to number: UInt64) {
+    mutating func raise(_ identifier: Int64, to key: Key) {
+        if self[identifier] < key { set(identifier, to: key) }
+    }
+
+    /// Sets the key also when it is lower: the latest place that showed the text went.
+    mutating func set(_ identifier: Int64, to key: Key) {
         guard identifier >= 0 else { return }
         let (block, index) = Int(identifier).quotientAndRemainder(dividingBy: Self.blockSize)
         while block >= blocks.count { blocks.append(Self.emptyBlock) }
-        if blocks[block][index] < number { blocks[block][index] = number }
+        blocks[block][index] = key
     }
 }
 

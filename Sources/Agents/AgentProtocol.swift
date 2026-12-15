@@ -236,11 +236,12 @@ nonisolated struct AgentProtocol: Sendable {
         return .fixed(data)
     }
 
-    func encoded(_ reply: Reply, at revision: AgentTools.Revision) -> Data {
+    /// The reply as it is sent: a tool's result, or the refusal when it does not hold any more.
+    func encoded(_ reply: Reply, holds: Bool) -> Data {
         switch reply {
         case .fixed(let data): return data
-        case .tool(let data, let original, let id, let stateless):
-            guard original != revision else { return data }
+        case .tool(let data, _, let id, let stateless):
+            guard !holds else { return data }
             return encode(AgentTools.changedMeanwhile, method: "tools/call", id: id, stateless: stateless)
         }
     }

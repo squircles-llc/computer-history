@@ -31,10 +31,16 @@ nonisolated final class AgentExclusions: Sendable {
     /// Comparing the sets alone would miss an exclusion added and removed during a read.
     var revision: Int { state.withLock { $0.revision } }
 
+    /// The revision and the excluded apps of it, read together.
+    var snapshot: (revision: Int, apps: ExcludedApps) {
+        let (revision, bundleIDs) = state.withLock { ($0.revision, $0.bundleIDs) }
+        return (revision, ExcludedApps(bundleIDs))
+    }
+
     /// Only the immediate, nonblocking transfer belongs inside this check. Encoding
     /// and waiting for a slow reader must leave the list free to change.
-    func ifCurrent<T: Sendable>(_ revision: Int, _ transfer: () -> T) -> T? {
-        state.withLock { $0.revision == revision ? transfer() : nil }
+    func ifCurrent<T: Sendable>(_ revisions: [Int], _ transfer: () -> T) -> T? {
+        state.withLock { state in revisions.allSatisfy { $0 == state.revision } ? transfer() : nil }
     }
 }
 
@@ -255,17 +261,31 @@ nonisolated struct AgentTools: Sendable {
         "isError": true,
     ]
 
-    /// What an answer may hold when it is made: it may not be sent once this is another.
-    struct Revision: Sendable, Equatable {
+    /// What an answer may hold when it is made: the list of excluded apps, and the library's
+    /// writes. It may not be sent once the list changed, or a write may hide something of it.
+    struct Revision: Sendable {
         fileprivate let exclusions: Int
         fileprivate let records: Int
+        /// The excluded apps the answer is made for.
+        let apps: ExcludedApps
     }
 
-    var revision: Revision { Revision(exclusions: exclusions.revision, records: library.answerRevision.current) }
+    var revision: Revision {
+        // The list first: an answer made for a list that changes after this is refused by it.
+        let (exclusions, apps) = self.exclusions.snapshot
+        return Revision(exclusions: exclusions, records: library.answerRevision.current, apps: apps)
+    }
 
-    /// Does a transfer only while the revision holds, and keeps it until the transfer is done.
-    func ifCurrent<T: Sendable>(_ revision: Revision, _ transfer: () -> T) -> T? {
-        exclusions.ifCurrent(revision.exclusions) { library.answerRevision.ifCurrent(revision.records, transfer) } ?? nil
+    /// Whether answers made at these revisions may still be sent.
+    func holds(_ revisions: Revision...) -> Bool { ifCurrent(revisions) { true } ?? false }
+
+    /// Does a transfer only while the revisions hold, and keeps them until the transfer is done.
+    func ifCurrent<T: Sendable>(_ revision: Revision, _ transfer: () -> T) -> T? { ifCurrent([revision], transfer) }
+
+    func ifCurrent<T: Sendable>(_ revisions: [Revision], _ transfer: () -> T) -> T? {
+        exclusions.ifCurrent(revisions.map(\.exclusions)) {
+            library.answerRevision.ifHolds(revisions.map { ($0.records, $0.apps) }) { transfer() }
+        } ?? nil
     }
 
     /// The result of a call, as the protocol's `CallToolResult`.
@@ -273,8 +293,8 @@ nonisolated struct AgentTools: Sendable {
         // Check the result for direct callers too. The connection keeps its
         // own earlier revision until it has written the complete reply.
         let revision = revision
-        let answer = await Library.$hiddenApps.withValue(exclusions.apps) { await perform(name, arguments: arguments) }
-        return self.revision == revision ? answer : Self.changedMeanwhile
+        let answer = await Library.$hiddenApps.withValue(revision.apps) { await perform(name, arguments: arguments) }
+        return holds(revision) ? answer : Self.changedMeanwhile
     }
 
     private func perform(_ name: String, arguments: [String: JSONValue]) async -> [String: JSONValue] {
@@ -326,6 +346,8 @@ nonisolated struct AgentTools: Sendable {
         let related: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [RelatedEntry])? = semanticIndex.map { index in
             { @concurrent @Sendable limit, scope in try await index.related(to: text, limit: limit, among: { try await scope()?.entries }) }
         }
+        // Without the picture models nothing is found, and the pictures of the scope are not read.
+        let pictureSearch = await pictureSearch?.canSearch == true ? pictureSearch : nil
         let pictures: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [PictureMatch])? = pictureSearch.map { search in
             { @concurrent @Sendable limit, scope in try await search.matches(for: text, in: scope, limit: limit) }
         }
@@ -422,18 +444,17 @@ nonisolated struct AgentTools: Sendable {
     /// The hosts of sites given by host, by the site's name without "www.", or by a page's address.
     /// A site that was not recorded has none.
     private func hosts(of names: [String]) async throws -> Set<String> {
-        let recorded = try await library.sites().map(\.host)
-        var found = Set<String>()
-        for name in names {
-            let host = SiteRecord.host(of: name) ?? name.lowercased()
-            found.formUnion(recorded.filter { $0 == host || SiteRecord.name(of: $0) == SiteRecord.name(of: host) })
-        }
-        return found
+        // A host has the site's name, with or without "www." before it.
+        let named = Set(names.flatMap { name in
+            let site = SiteRecord.name(of: SiteRecord.host(of: name) ?? name.lowercased())
+            return [site, "www." + site]
+        })
+        return try await library.recordedHosts(among: named)
     }
 
     // MARK: timeline
 
-    /// How much of a period is read while the library is held.
+    /// How much of a period is read while the library is held, at most.
     private static let timelinePart: TimeInterval = 6 * 3_600
 
     private func timeline(_ arguments: [String: JSONValue]) async throws -> JSONValue {
@@ -449,8 +470,10 @@ nonisolated struct AgentTools: Sendable {
         var items: [(date: Date, item: JSONValue)] = []
         var start: Date? = period.start
         while let from = start, items.count <= limit {
-            let end = min(period.end, from.addingTimeInterval(Self.timelinePart))
-            let (spans, events, next) = try await library.read { library in
+            let (spans, events, end, next) = try await library.read { library in
+                // A part ends after so many hours, or so many records, whichever comes first: no
+                // more than the answer can hold.
+                let end = min(period.end, from.addingTimeInterval(Self.timelinePart), try library.endOfTimelinePart(after: from, size: min(Library.permittedPartSize / 8, limit + 1)) ?? .distantFuture)
                 let wanted = try library.spans(from: from, to: end).compactMap { span -> (span: SpanRecord, window: WindowValue?)? in
                     // What began before this part was in an earlier one, or is in the first.
                     guard from == period.start || span.startDate > from else { return nil }
@@ -465,7 +488,7 @@ nonisolated struct AgentTools: Sendable {
                 }
                 let events = include.contains("events") ? try library.events(from: from, to: end).filter { from == period.start || $0.date > from } : []
                 return (
-                    try gate.pass(wanted, of: \.span, in: library), gate.pass(events),
+                    try gate.pass(wanted, of: \.span, in: library), gate.pass(events), end,
                     // Past a time of which nothing is held in one step.
                     end < period.end ? try library.firstActivity(after: end) : nil
                 )
@@ -800,11 +823,20 @@ nonisolated struct AgentTools: Sendable {
 
     /// A time in ISO 8601 in this Mac's time zone, to the millisecond.
     static func format(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        formatter.timeZone = .current
-        return formatter.string(from: date)
+        formatter.withLock { kept in
+            // Making a formatter takes longer than many dates; one is kept for the time zone.
+            let zone = TimeZone.current
+            if kept?.timeZone != zone {
+                let formatter = ISO8601DateFormatter()
+                formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                formatter.timeZone = zone
+                kept = formatter
+            }
+            return kept!.string(from: date)
+        }
     }
+
+    private static let formatter = Mutex<ISO8601DateFormatter?>(nil)
 
     private static func offset(of zone: TimeZone) -> String {
         let seconds = zone.secondsFromGMT()

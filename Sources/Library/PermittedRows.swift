@@ -133,7 +133,12 @@ nonisolated final class PermittedRows {
             forgetTimes()
             call.answerNull()
         }
-        try database.define(function: "permissionTaken", argumentCount: 0) { [unowned self] call in
+        // Told of each write that can hide what an answer already holds, whoever asked last.
+        try database.define(function: "mayHideOfApps", argumentCount: 4) { [unowned self] call in
+            self.revision.note(apps: (0..<4).compactMap { call.text($0) })
+            call.answerNull()
+        }
+        try database.define(function: "mayHideAnything", argumentCount: 0) { [unowned self] call in
             self.revision.advance()
             call.answerNull()
         }
@@ -165,21 +170,36 @@ nonisolated final class PermittedRows {
             CREATE TEMP TRIGGER framePicture_delete AFTER DELETE ON main.framePicture BEGIN SELECT notePicture(OLD.pictureID); END;
             CREATE TEMP TRIGGER spanText_insert AFTER INSERT ON main.span WHEN \(reading("NEW")) IS NOT NULL BEGIN SELECT noteSpan(NEW.id); END;
             CREATE TEMP TRIGGER spanText_update AFTER UPDATE OF kind, startDate, endDate, identifier, value ON main.span
-                WHEN \(reading("OLD")) IS NOT \(reading("NEW")) OR (OLD.kind = '\(SpanRecord.speechKind)' AND \(reading("OLD")) IS NOT NULL)
+                WHEN \(reading("OLD")) IS NOT \(reading("NEW")) OR (\(reading("OLD")) IS NOT NULL AND (OLD.kind = '\(SpanRecord.speechKind)'
+                    OR OLD.kind != NEW.kind OR OLD.identifier IS NOT NEW.identifier OR OLD.value IS NOT NEW.value OR OLD.startDate != NEW.startDate))
                 BEGIN SELECT noteSpan(NEW.id); SELECT noteReading(\(reading("OLD"))) WHERE \(reading("OLD")) IS NOT NULL; END;
             CREATE TEMP TRIGGER spanText_delete AFTER DELETE ON main.span WHEN \(reading("OLD")) IS NOT NULL BEGIN SELECT noteReading(\(reading("OLD"))); END;
             CREATE TEMP TRIGGER passageText_delete AFTER DELETE ON main.readingPassage WHEN OLD.entryID IS NOT NULL BEGIN SELECT noteEntry(OLD.entryID); END;
             """
         )
-        // A record that is changed into one that is hidden.
-        for rule in Self.rules {
-            try database.execute(
-                """
-                CREATE TEMP TRIGGER \(rule.table)_hidden AFTER UPDATE OF \(rule.columns) ON main.\(rule.table)
-                WHEN \(rule.hides("NEW")) AND NOT (\(rule.hides("OLD"))) BEGIN SELECT permissionTaken(); END
-                """
-            )
-        }
+        // What can make an answer hold what may not be given any more, for any list of excluded
+        // apps: a record that is changed or deleted, a time of an app's window or sound that is
+        // recorded or changed, a picture that is moved, a sentence or a marker that goes. A record
+        // that is only added hides nothing that was given before it.
+        try database.execute(
+            """
+            CREATE TEMP TRIGGER answer_timeAdded AFTER INSERT ON main.span WHEN NEW.kind IN (\(Self.timedKinds)) BEGIN SELECT mayHideOfApps(\(Self.named("NEW"))); END;
+            CREATE TEMP TRIGGER answer_spanChanged AFTER UPDATE OF kind, identifier, value, startDate, endDate, resolution ON main.span BEGIN
+                SELECT mayHideAnything() WHERE OLD.kind = '\(SpanRecord.speechKind)' OR NEW.kind != OLD.kind OR \(RecordedApp.sql(tellingOfExclusion: "NEW"));
+                SELECT mayHideOfApps(\(Self.named("NEW"))); SELECT mayHideOfApps(\(Self.named("OLD"))) WHERE OLD.kind IN (\(Self.timedKinds));
+            END;
+            CREATE TEMP TRIGGER answer_spanDeleted AFTER DELETE ON main.span BEGIN SELECT mayHideAnything(); END;
+            CREATE TEMP TRIGGER answer_eventChanged AFTER UPDATE OF kind, identifier, value ON main.event BEGIN SELECT mayHideOfApps(\(Self.named("NEW"))); END;
+            CREATE TEMP TRIGGER answer_eventDeleted AFTER DELETE ON main.event BEGIN SELECT mayHideAnything(); END;
+            CREATE TEMP TRIGGER answer_frameMoved AFTER UPDATE OF date, windowSpanID ON main.frame BEGIN SELECT mayHideAnything(); END;
+            CREATE TEMP TRIGGER answer_frameDeleted AFTER DELETE ON main.frame BEGIN SELECT mayHideAnything(); END;
+            CREATE TEMP TRIGGER answer_soundChanged AFTER UPDATE OF bundleID ON main.sound BEGIN SELECT mayHideOfApps(NEW.bundleID, NULL, NULL, NULL); END;
+            CREATE TEMP TRIGGER answer_soundDeleted AFTER DELETE ON main.sound BEGIN SELECT mayHideAnything(); END;
+            CREATE TEMP TRIGGER answer_conversationChanged AFTER UPDATE OF app ON main.conversation BEGIN SELECT mayHideOfApps(NEW.app, NULL, NULL, NULL); END;
+            CREATE TEMP TRIGGER answer_markerDeleted AFTER DELETE ON main.marker BEGIN SELECT mayHideAnything(); END;
+            CREATE TEMP TRIGGER answer_deletedPeriod AFTER INSERT ON main.deletedPeriod BEGIN SELECT mayHideAnything(); END;
+            """
+        )
         // SQLite opens the tree of times with statements of its own, which read its tables
         // directly. It is opened here, and stays open.
         _ = try database.query("SELECT id FROM spanTime LIMIT 1") { _ in }
@@ -189,6 +209,13 @@ nonisolated final class PermittedRows {
     private func isExcluded(_ identifier: String?) -> Bool { (gathering ?? gathered)?.isExcluded(identifier) ?? false }
 
     // MARK: Definitions
+
+    /// The arguments of `mayHideOfApps` for `row`, a span or an event: every field that can
+    /// name an app, also where the row is of no app (`RecordedApp`). Too many only refuse an
+    /// answer that could have been sent.
+    private static func named(_ row: String) -> String {
+        "\(row).identifier, " + ["bundleID", "parentBundleID", "target.bundleID"].map { "json_extract(\(row).value, '$.\($0)')" }.joined(separator: ", ")
+    }
 
     /// The kinds of span whose times hide something else than their own row.
     private static let timedKinds = "'\(SpanRecord.windowKind)', '\(AudioStateSource.inputUseKind)', '\(AudioStateSource.outputUseKind)'"
@@ -333,6 +360,7 @@ nonisolated final class PermittedRows {
     func forget() {
         forgetTimes()
         changedText = nil
+        revision.advance()
     }
 
     /// Records were deleted. An answer may hold some of them still, and what was worked out
@@ -342,10 +370,7 @@ nonisolated final class PermittedRows {
         changedText = nil
     }
 
-    private func forgetTimes() {
-        gathered = nil
-        revision.advance()
-    }
+    private func forgetTimes() { gathered = nil }
 
     /// What whoever asks is permitted. `nil` for who reads every row.
     func permission() throws -> Permission? {
@@ -392,18 +417,53 @@ nonisolated final class PermittedRows {
     }
 }
 
-/// Counts the changes after which an answer that was made before may hold what may not be
-/// given any more: a record was deleted, or a later record hides an earlier one. A new
-/// record that hides nothing earlier does not count.
+/// Counts the writes after which an answer that was made before may hold what may not be
+/// given any more, and keeps the latest of them with the apps they name: a record that is
+/// changed or deleted, or a time of an app's window or sound that is recorded or changed. A
+/// write names apps when it hides only what is of them or at their times; one that can hide
+/// anything names none. Whether an answer still holds is asked with the excluded apps that it
+/// was made for, so that it does not depend on who read the library last.
 nonisolated final class AnswerRevision: Sendable {
-    private let state = Mutex(0)
+    private struct State {
+        var count = 0
+        /// The latest writes, each with its count and the apps it names; `nil` for any app.
+        var writes: [(count: Int, apps: [String]?)] = []
+    }
 
-    var current: Int { state.withLock { $0 } }
+    private let state = Mutex(State())
+    /// How many writes are kept at least. An answer made before the oldest kept is refused.
+    private static let kept = 4_096
 
-    func advance() { state.withLock { $0 += 1 } }
+    var current: Int { state.withLock { $0.count } }
 
-    /// Only an immediate transfer belongs inside: a change of the library waits for it.
-    func ifCurrent<T: Sendable>(_ revision: Int, _ transfer: () -> T?) -> T? {
-        state.withLock { $0 == revision ? transfer() : nil }
+    /// A write that can hide anything.
+    func advance() { note(apps: nil) }
+
+    /// A write that can hide only what is of the apps, or at their times; `nil` for any app.
+    func note(apps: [String]?) {
+        state.withLock { state in
+            state.count += 1
+            state.writes.append((state.count, apps))
+            if state.writes.count > Self.kept * 2 { state.writes.removeFirst(state.writes.count - Self.kept) }
+        }
+    }
+
+    /// Whether nothing written since `revision` can hide what an answer for the excluded apps holds.
+    func holds(_ revision: Int, for excluded: ExcludedApps) -> Bool {
+        state.withLock { Self.holds(revision, for: excluded, in: $0) }
+    }
+
+    private static func holds(_ revision: Int, for excluded: ExcludedApps, in state: State) -> Bool {
+        guard revision < state.count else { return revision == state.count }
+        guard let first = state.writes.first, first.count <= revision + 1 else { return false }
+        return state.writes.drop(while: { $0.count <= revision }).allSatisfy { write in
+            write.apps.map { !$0.contains(where: excluded.isExcluded) } ?? false
+        }
+    }
+
+    /// Does a transfer only while every answer holds. Only an immediate transfer belongs
+    /// inside: a change of the library waits for it.
+    func ifHolds<T: Sendable>(_ answers: [(revision: Int, excluded: ExcludedApps)], _ transfer: () -> T?) -> T? {
+        state.withLock { state in answers.allSatisfy { Self.holds($0.revision, for: $0.excluded, in: state) } ? transfer() : nil }
     }
 }

@@ -1248,7 +1248,9 @@ struct AgentAccessTests {
 
     private func reply(_ handler: AgentProtocol, _ message: AgentMessage, in session: AgentSession = AgentSession()) async throws -> JSONValue {
         let answer = try #require(await handler.reply(to: message, in: session, revision: handler.tools.revision))
-        let data = handler.encoded(answer, at: handler.tools.revision)
+        var holds = true
+        if case .tool(_, let revision, _, _) = answer { holds = handler.tools.holds(revision) }
+        let data = handler.encoded(answer, holds: holds)
         #expect(!data.contains(UInt8(ascii: "\n")))
         return try JSONDecoder().decode(JSONValue.self, from: data)
     }

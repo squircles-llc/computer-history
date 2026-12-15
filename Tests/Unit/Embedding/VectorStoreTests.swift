@@ -141,6 +141,42 @@ struct VectorStoreTests {
         #expect(try changeDates() == before)
     }
 
+    /// Things as near as the last of those asked for are all given when asked, also those that
+    /// the first pass left out, in each way it is made; otherwise the limit holds.
+    @Test(arguments: [false, true]) func thingsAsNearAsTheLastAreAllKept(byBits: Bool) throws {
+        let folder = makeFolder()
+        var generator = Generator(state: 0x5DEE_CE66_D1CE_4E5B)
+        let dimension = 64
+        let store = try VectorStore(
+            directory: folder, format: .signedBytes, dimension: dimension, scanBudget: byBits ? 0 : 1 << 30, scanCandidateCount: 20, bitCandidateCount: 20
+        )
+        let query = unitVector(dimension: dimension, using: &generator)
+        let same = VectorStore.quantized(query)
+        let others = (0..<500).map { _ in VectorStore.quantized(unitVector(dimension: dimension, using: &generator)) }
+        // The same vector as the query, under identifiers spread among the others.
+        try store.append(others.enumerated().map { (Int64($0.offset * 2 + 1), $0.element) } + (0..<300).map { (Int64($0 * 3 + 2), same) })
+        let tied = Set((0..<300).map { Int64($0 * 3 + 2) })
+        let kept = store.nearest(to: query, limit: 10, keepingTies: true)
+        #expect(Set(kept.map(\.identifier)) == tied)
+        #expect(store.nearest(to: query, limit: 10).count == 10)
+        // Among some of them.
+        let among = IdentifierSet(Array(tied.sorted().prefix(50)) + [1, 3])
+        #expect(Set(store.nearest(to: query, limit: 5, among: among, keepingTies: true).map(\.identifier)) == Set(tied.sorted().prefix(50)))
+        // The first pass passed on only one of five rows of the same vector, the last one asked for.
+        let other = try VectorStore(
+            directory: makeFolder(), format: .signedBytes, dimension: dimension, scanBudget: byBits ? 0 : 1 << 30, scanCandidateCount: 20, bitCandidateCount: 20
+        )
+        let near = (0..<19).map { _ in VectorStore.quantized(vector(near: query, share: 0.05, using: &generator)) }
+        let fives = VectorStore.quantized(vector(near: query, share: 0.3, using: &generator))
+        try other.append(
+            others.enumerated().map { (Int64($0.offset + 100), $0.element) } + near.enumerated().map { (Int64($0.offset + 1), $0.element) }
+                + (0..<5).map { (Int64(1_000 + $0), fives) }
+        )
+        #expect(Set(other.nearest(to: query, limit: 20, keepingTies: true).map(\.identifier)) == Set(Array(1...19) + Array(1_000..<1_005)))
+        // No tie at the last one: nothing more.
+        #expect(store.nearest(to: query, limit: 400, keepingTies: true).map(\.identifier) == store.nearest(to: query, limit: 400).map(\.identifier))
+    }
+
     /// Numbers that are the same at every run.
     private struct Generator: RandomNumberGenerator {
         var state: UInt64

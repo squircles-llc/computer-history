@@ -408,10 +408,11 @@ struct ExcludedAppAnswersTests {
             }
         }
         for link in links("only-hidden.test") { #expect(await open.call("moment", arguments: ["link": link])["isError"] == false) }
-        // The other app's visit is still found, at its own last moment.
+        // The other app's visit is still found, at its own last moment that a link keeps.
         for link in links("shared.test") {
             let moment = try answer(await closed.call("moment", arguments: ["link": link]))
-            #expect(moment["time"]?.string == AgentTools.format(date(37)))
+            let time = try #require(moment["time"]?.string.flatMap { LibraryLink.date(from: $0) })
+            #expect(time >= date(36.998) && time < date(37))
         }
     }
 

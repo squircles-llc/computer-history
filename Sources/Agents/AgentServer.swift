@@ -309,22 +309,27 @@ nonisolated final class AgentConnection: Sendable {
         send: (UnsafeRawBufferPointer) -> UnixSocket.Transfer, wait: () -> Bool
     ) -> Bool {
         while true {
-            let revision = handler.tools.revision
             var line = Data()
-            var needsCheck = false
+            // The answers that the line holds, each with what it was made at.
+            var held: [AgentTools.Revision] = []
             if asBatch { line.append(UInt8(ascii: "[")) }
             for (index, reply) in replies.enumerated() {
                 if index > 0 { line.append(UInt8(ascii: ",")) }
-                if case .tool(_, let original, _, _) = reply, original == revision { needsCheck = true }
-                line.append(handler.encoded(reply, at: revision))
+                var holds = true
+                if case .tool(_, let original, _, _) = reply {
+                    holds = handler.tools.holds(original)
+                    if holds { held.append(original) }
+                }
+                line.append(handler.encoded(reply, holds: holds))
             }
+            let needsCheck = !held.isEmpty
             if asBatch { line.append(UInt8(ascii: "]")) }
             line.append(UInt8(ascii: "\n"))
             let complete = line.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) -> Bool? in
                 var offset = 0
                 while offset < buffer.count {
                     let part = UnsafeRawBufferPointer(rebasing: buffer[offset...])
-                    let transfer = needsCheck ? handler.tools.ifCurrent(revision) { send(part) } : send(part)
+                    let transfer = needsCheck ? handler.tools.ifCurrent(held) { send(part) } : send(part)
                     switch transfer {
                     case .sent(let count):
                         guard count > 0 else { return false }

@@ -21,13 +21,13 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
 use tantivy::collector::sort_key::{NaturalComparator, SortBySimilarityScore};
 use tantivy::collector::{DocSetCollector, FilterCollector, SegmentSortKeyComputer, SortKeyComputer, TopDocs};
-use tantivy::directory::error::{LockError, OpenReadError};
-use tantivy::directory::{CompositeFile, Directory, MmapDirectory};
+use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
+use tantivy::directory::{CompositeFile, Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, WatchCallback, WatchHandle, WritePtr};
 use tantivy::fastfield::Column;
 use tantivy::index::{SegmentComponent, SegmentId};
 use tantivy::merge_policy::{LogMergePolicy, MergePolicy, NoMergePolicy};
@@ -100,8 +100,98 @@ pub struct Merge {
     segments: Vec<SegmentId>,
 }
 
+/// The files of an index, where a merge can be held as it begins to write, so that a caller
+/// can do other work while a merge is surely under way (`word_index_hold_merges`).
+#[derive(Clone, Debug)]
+struct Files {
+    files: MmapDirectory,
+    hold: Arc<MergeHold>,
+}
+
+#[derive(Debug, Default)]
+struct MergeHold {
+    /// Whether merges are held, and whether one is held now.
+    state: Mutex<(bool, bool)>,
+    changed: Condvar,
+}
+
+impl MergeHold {
+    fn state(&self) -> std::sync::MutexGuard<'_, (bool, bool)> {
+        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Holds the engine's merge thread while merges are held.
+    fn pass(&self) {
+        // The engine's merges run on threads of this name.
+        if !std::thread::current().name().is_some_and(|name| name.starts_with("merge_thread")) {
+            return;
+        }
+        let mut state = self.state();
+        if !state.0 {
+            return;
+        }
+        state.1 = true;
+        self.changed.notify_all();
+        while state.0 {
+            state = self.changed.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        state.1 = false;
+    }
+
+    fn set(&self, holds: bool) {
+        self.state().0 = holds;
+        self.changed.notify_all();
+    }
+
+    /// Waits until a merge is held, at most `limit`; says whether one is.
+    fn wait_until_held(&self, limit: Duration) -> bool {
+        let (state, _) = self.changed.wait_timeout_while(self.state(), limit, |state| !state.1).unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.1
+    }
+}
+
+impl Directory for Files {
+    fn get_file_handle(&self, path: &Path) -> Result<Arc<dyn FileHandle>, OpenReadError> {
+        self.files.get_file_handle(path)
+    }
+
+    fn delete(&self, path: &Path) -> Result<(), DeleteError> {
+        self.files.delete(path)
+    }
+
+    fn exists(&self, path: &Path) -> Result<bool, OpenReadError> {
+        self.files.exists(path)
+    }
+
+    fn open_write(&self, path: &Path) -> Result<WritePtr, OpenWriteError> {
+        self.hold.pass();
+        self.files.open_write(path)
+    }
+
+    fn atomic_read(&self, path: &Path) -> Result<Vec<u8>, OpenReadError> {
+        self.files.atomic_read(path)
+    }
+
+    fn atomic_write(&self, path: &Path, data: &[u8]) -> std::io::Result<()> {
+        self.files.atomic_write(path, data)
+    }
+
+    fn sync_directory(&self) -> std::io::Result<()> {
+        self.files.sync_directory()
+    }
+
+    fn acquire_lock(&self, lock: &Lock) -> Result<DirectoryLock, LockError> {
+        self.files.acquire_lock(lock)
+    }
+
+    fn watch(&self, callback: WatchCallback) -> tantivy::Result<WatchHandle> {
+        self.files.watch(callback)
+    }
+}
+
 pub struct WordIndex {
     directory: PathBuf,
+    hold: Arc<MergeHold>,
     index: Index,
     writer: Mutex<IndexWriter>,
     reader: IndexReader,
@@ -411,7 +501,8 @@ impl WordIndex {
         };
         let text = schema.add_text_field("text", counted("words"));
         let prefix = schema.add_text_field("prefix", counted("wordPrefixes"));
-        let mut index = Index::open_or_create(MmapDirectory::open(directory)?, schema.build())?;
+        let hold = Arc::new(MergeHold::default());
+        let mut index = Index::open_or_create(Files { files: MmapDirectory::open(directory)?, hold: hold.clone() }, schema.build())?;
         index.tokenizers().register("words", word_analyzer());
         index.tokenizers().register("wordPrefixes", prefix_analyzer());
         let threads = std::thread::available_parallelism().map_or(1, usize::from).min(SEARCH_THREADS);
@@ -430,6 +521,7 @@ impl WordIndex {
         let reader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
         Ok(WordIndex {
             directory: directory.to_path_buf(),
+            hold,
             index,
             writer: Mutex::new(writer),
             reader,
@@ -570,8 +662,8 @@ impl WordIndex {
 
     /// The entries that hold every one of the words, best first; when none does, the
     /// entries that hold any of them (a conjunctive query with a disjunctive fallback).
-    /// Among equal scores the entry with the higher number in `recency` comes first, which
-    /// holds one for each identifier, and then the newer entry (the higher identifier). The
+    /// Among equal scores the entry with the higher numbers in `recency` comes first, which
+    /// holds two for each identifier (`SortByRecency`), and then the newer entry (the higher identifier). The
     /// collector orders by all of them, so that the entries kept at the limit are the same
     /// whatever order the segments are read in.
     /// With `among`, a set of identifiers as bits (identifier `i` is bit `i % 64` of word
@@ -579,13 +671,13 @@ impl WordIndex {
     /// them holds every word; the test of a bit costs the same however many entries the
     /// set holds.
     fn search(
-        &self, words: &str, prefix: bool, limit: usize, among: Option<Arc<Vec<u64>>>, recency: Arc<Vec<u64>>,
+        &self, words: &str, prefix: bool, limit: usize, among: Option<Arc<Vec<u64>>>, recency: Numbers,
     ) -> tantivy::Result<Vec<u64>> {
         let words = query_words(words, prefix);
         if words.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        let found = self.ranked(&words, Occur::Must, limit, among.clone(), recency.clone())?;
+        let found = self.ranked(&words, Occur::Must, limit, among.clone(), recency)?;
         // With one word, every and any are the same entries.
         if !found.is_empty() || words.every.len() == 1 {
             return Ok(found);
@@ -597,7 +689,7 @@ impl WordIndex {
     /// best first by BM25, then by `recency`, then the higher identifier. The other forms of the words
     /// count in the score of an entry that holds them, and are asked of none.
     fn ranked(
-        &self, words: &QueryWords, occur: Occur, limit: usize, among: Option<Arc<Vec<u64>>>, recency: Arc<Vec<u64>>,
+        &self, words: &QueryWords, occur: Occur, limit: usize, among: Option<Arc<Vec<u64>>>, recency: Numbers,
     ) -> tantivy::Result<Vec<u64>> {
         let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
         for (word, typed) in &words.every {
@@ -619,7 +711,7 @@ impl WordIndex {
                 searcher.search(&query, &FilterCollector::new("identifier".to_string(), allowed, best))?
             }
         };
-        Ok(found.into_iter().map(|((_, (_, identifier)), _)| identifier).collect())
+        Ok(found.into_iter().map(|((_, (_, _, identifier)), _)| identifier).collect())
     }
 
     fn holding(&self, word: &str, prefix: bool, among: &[u64]) -> tantivy::Result<Vec<u64>> {
@@ -637,34 +729,61 @@ impl WordIndex {
     }
 }
 
-/// Orders entries by the number `recency` holds for each, and then by identifier.
+/// Orders entries by the two numbers `recency` holds for each, at twice its identifier and
+/// the place after, and then by identifier.
 struct SortByRecency {
-    recency: Arc<Vec<u64>>,
+    recency: Numbers,
 }
 
 struct SegmentRecency {
     identifiers: Column<u64>,
-    recency: Arc<Vec<u64>>,
+    recency: Numbers,
+}
+
+/// Numbers that the caller of a search holds, read where they are: a library has millions,
+/// and a search ends before the call that asked for it returns.
+#[derive(Clone, Copy)]
+struct Numbers {
+    start: *const u64,
+    count: usize,
+}
+
+// The numbers are only read, while the call that gave them lasts.
+unsafe impl Send for Numbers {}
+unsafe impl Sync for Numbers {}
+
+impl Numbers {
+    const NONE: Numbers = Numbers { start: std::ptr::null(), count: 0 };
+
+    fn get(&self, index: usize) -> u64 {
+        if index < self.count {
+            // SAFETY: `start` points to `count` numbers for as long as a search runs.
+            unsafe { *self.start.add(index) }
+        } else {
+            0
+        }
+    }
 }
 
 impl SortKeyComputer for SortByRecency {
-    type SortKey = (u64, u64);
+    type SortKey = (u64, u64, u64);
     type Child = SegmentRecency;
     type Comparator = NaturalComparator;
 
     fn segment_sort_key_computer(&self, segment: &SegmentReader) -> tantivy::Result<Self::Child> {
-        Ok(SegmentRecency { identifiers: segment.fast_fields().u64("identifier")?, recency: self.recency.clone() })
+        Ok(SegmentRecency { identifiers: segment.fast_fields().u64("identifier")?, recency: self.recency })
     }
 }
 
 impl SegmentSortKeyComputer for SegmentRecency {
-    type SortKey = (u64, u64);
-    type SegmentSortKey = (u64, u64);
+    type SortKey = (u64, u64, u64);
+    type SegmentSortKey = (u64, u64, u64);
     type SegmentComparator = NaturalComparator;
 
     fn segment_sort_key(&mut self, entry: DocId, _score: Score) -> Self::SegmentSortKey {
         let identifier = self.identifiers.first(entry).unwrap_or(0);
-        (self.recency.get(identifier as usize).copied().unwrap_or(0), identifier)
+        let index = (identifier as usize).saturating_mul(2);
+        (self.recency.get(index), self.recency.get(index.saturating_add(1)), identifier)
     }
 
     fn convert_segment_sort_key(&self, key: Self::SegmentSortKey) -> Self::SortKey {
@@ -932,6 +1051,25 @@ pub unsafe extern "C" fn word_index_finish_merge(merge: *mut Merge) -> MergeEnd 
     guarded(MergeEnd::Failed, || Ok(merge.end()))
 }
 
+/// Holds each merge as it begins to write, or lets it go on. A held merge is surely under way
+/// while the caller does other work.
+/// # Safety
+/// `index` is open.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_hold_merges(index: *mut WordIndex, holds: bool) {
+    let index = &*index;
+    let _ = catch_unwind(AssertUnwindSafe(|| index.hold.set(holds)));
+}
+
+/// Waits until a merge is held, at most `seconds`; says whether one is.
+/// # Safety
+/// `index` is open.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_wait_for_held_merge(index: *mut WordIndex, seconds: f64) -> bool {
+    let index = &*index;
+    guarded(false, || Ok(index.hold.wait_until_held(Duration::from_secs_f64(seconds))))
+}
+
 /// # Safety
 /// `index` is open.
 #[no_mangle]
@@ -986,7 +1124,8 @@ pub unsafe extern "C" fn word_index_search(
     let words = text(words, length);
     // Copied once, so the engine's threads own what they read.
     let among = (!among.is_null()).then(|| Arc::new(std::slice::from_raw_parts(among, among_count).to_vec()));
-    let recency = Arc::new(if recency.is_null() { Vec::new() } else { std::slice::from_raw_parts(recency, recency_count).to_vec() });
+    // Read in place: the search ends before this call returns.
+    let recency = if recency.is_null() { Numbers::NONE } else { Numbers { start: recency, count: recency_count } };
     guarded(-1, || Ok(give(&index.search(&words, prefix, capacity, among, recency)?, identifiers, capacity)))
 }
 

@@ -426,7 +426,7 @@ struct WordIndexTests {
         let stuck: URL
         do {
             let merged = Atomic(false)
-            let library = try Library(location: twin, indexAfterDeletion: { library, _ in try await library.indexWords() }, duringWordIndexMerge: {
+            let library = try Library(location: twin, indexAfterDeletion: { library, _ in try await library.indexWords() }, duringWordIndexMerge: { _ in
                 merged.store(true, ordering: .relaxed)
             })
             try await library.purge(before: start.addingTimeInterval(300)).requireComplete()
@@ -528,7 +528,7 @@ struct WordIndexTests {
         let location = makeLocation()
         let (merges, merge) = AsyncStream.makeStream(of: Void.self)
         let (ends, end) = AsyncStream.makeStream(of: Void.self)
-        let library = try Library(location: location, indexAfterDeletion: { library, _ in try await library.indexWords() }, duringWordIndexMerge: {
+        let library = try Library(location: location, indexAfterDeletion: { library, _ in try await library.indexWords() }, duringWordIndexMerge: { _ in
             merge.yield()
             for await _ in ends { break }
         })
@@ -554,15 +554,14 @@ struct WordIndexTests {
         try await library.close()
     }
 
-    /// While the library waits for a merge, a search and a recording are done. The wait is held
-    /// by `duringWordIndexMerge`, which is called once the engine began to write. The engine
-    /// itself can be done before them: the test does not show that they go on beside its work.
-    @Test(.timeLimit(.minutes(1))) func searchingAndRecordingGoOnWhileTheLibraryWaitsForAMerge() async throws {
+    /// While the engine merges, a search and a recording are done. The merge is held as it
+    /// begins to write until they are, so that they surely go on beside its work.
+    @Test(.timeLimit(.minutes(1))) func searchingAndRecordingGoOnWhileTheEngineMerges() async throws {
         let location = makeLocation()
-        let (merges, merge) = AsyncStream.makeStream(of: Void.self)
+        let (merges, merge) = AsyncStream.makeStream(of: Bool.self)
         let (ends, end) = AsyncStream.makeStream(of: Void.self)
-        let library = try Library(location: location, duringWordIndexMerge: {
-            merge.yield()
+        let library = try Library(location: location, duringWordIndexMerge: { isHeld in
+            merge.yield(isHeld)
             for await _ in ends { break }
         })
         try await recordMovie(1, in: library, minutes: 1, lines: ["zyzzyva"])
@@ -575,7 +574,12 @@ struct WordIndexTests {
             isDeleted.store(true, ordering: .sequentiallyConsistent)
             return deletion
         }()
-        for await _ in merges { break }
+        var isHeld = false
+        for await held in merges {
+            isHeld = held
+            break
+        }
+        #expect(isHeld)
         #expect(try await found("quokka", in: library) == [2])
         #expect(try await found("zyzzyva", in: library).isEmpty)
         try await recordMovie(3, in: library, minutes: 20, lines: ["numbat"])
@@ -597,7 +601,7 @@ struct WordIndexTests {
         let location = makeLocation()
         let (merges, merge) = AsyncStream.makeStream(of: Void.self)
         let (ends, end) = AsyncStream.makeStream(of: Void.self)
-        let library = try Library(location: location, duringWordIndexMerge: {
+        let library = try Library(location: location, duringWordIndexMerge: { _ in
             merge.yield()
             for await _ in ends { break }
         })

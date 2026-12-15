@@ -319,7 +319,13 @@ nonisolated final class VectorStore {
     /// vectors fit the scan budget the first pass is the dot product of the bytes with the
     /// query rounded to bytes; beyond it, the number of bits that differ (binary
     /// quantization with rescoring).
-    func nearest(to query: [Float], limit: Int, among allowedIdentifiers: IdentifierSet? = nil) -> [(identifier: Int64, score: Float)] {
+    /// - Parameter keepingTies: Whether every thing as near as the last one of the `limit` is
+    ///   given too, so that the caller orders them, and not their identifiers. Two rows are as
+    ///   near when their vectors are the same; a first pass can cut those apart, so the rows
+    ///   the same as the last one's are then looked for in all of them.
+    func nearest(
+        to query: [Float], limit: Int, among allowedIdentifiers: IdentifierSet? = nil, keepingTies: Bool = false
+    ) -> [(identifier: Int64, score: Float)] {
         guard truncatingTo == nil, query.count == dimension, count > 0, limit > 0 else { return [] }
         let allowed = allowedIdentifiers.map { allowedIdentifiers in
             (0..<count).map { allowedIdentifiers.contains(identifier(ofRow: $0)) ? UInt8(1) : 0 }
@@ -348,9 +354,32 @@ nonisolated final class VectorStore {
                 consider(row: row, score: product / 127)
             }
         }
-        return best
-            .sorted { $0.value.score != $1.value.score ? $0.value.score > $1.value.score : $0.key > $1.key }
-            .prefix(limit)
+        func ranked() -> [(key: Int64, value: (score: Float, row: Int))] {
+            best.sorted { $0.value.score != $1.value.score ? $0.value.score > $1.value.score : $0.key > $1.key }
+        }
+        var order = ranked()
+        if keepingTies, order.count >= limit {
+            let last = order[limit - 1].value.score
+            // Each vector once: the tied things most often have the same text, and one vector.
+            var seen = Set<Data>()
+            let tied = order.filter { $0.value.score == last }.map(\.value.row).filter {
+                seen.insert(Data(bytes: vectors.row($0), count: vectors.rowSize)).inserted
+            }
+            // The rows of the same vectors are looked for in all of them, also when the last one
+            // alone was passed on: the first pass orders such rows by their place, and can cut
+            // them apart. The same vectors have the same bits, which are a tenth of the bytes.
+            func isSame(_ row: Int, as other: Int) -> Bool {
+                if let bits, memcmp(bits.row(row), bits.row(other), bits.rowSize) != 0 { return false }
+                return memcmp(vectors.row(row), vectors.row(other), vectors.rowSize) == 0
+            }
+            for row in 0..<count where allowed.map({ $0[row] != 0 }) ?? true {
+                if tied.contains(where: { isSame(row, as: $0) }) { consider(row: row, score: last) }
+            }
+            order = Array(ranked().prefix { $0.value.score >= last })
+        } else {
+            order = Array(order.prefix(limit))
+        }
+        return order
             .filter { found in
                 // A row that is not what was written says nothing about what it names.
                 if isIntact(row: found.value.row) { return true }

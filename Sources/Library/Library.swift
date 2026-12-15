@@ -201,7 +201,7 @@ actor Library {
         location: LibraryLocation, device: DeviceIdentity = .current, commitInterval: Duration? = Library.standardCommitInterval,
         retryInterval: Duration = Library.standardRetryInterval,
         indexAfterDeletion: @escaping @Sendable (Library, WordIndexRewrites) async throws -> Void = { try await $0.removeDeletedWords(rewriting: $1) },
-        duringWordIndexMerge: (@Sendable () async -> Void)? = nil
+        duringWordIndexMerge: (@Sendable (_ isHeld: Bool) async -> Void)? = nil
     ) throws {
         self.indexAfterDeletion = indexAfterDeletion
         self.location = location
@@ -3536,6 +3536,30 @@ actor Library {
         ) { ($0.text(0), $0.isNull(1) ? nil : $0.data(1)) }
     }
 
+    /// Those of `hosts` that a window in front showed. The windows are read from the latest
+    /// back, a part at a time, until each host is found.
+    func recordedHosts(
+        among hosts: Set<String>, partSize: Int = permittedPartSize / 4, pause: @Sendable () async throws -> Void = pauseBetweenParts
+    ) async throws -> Set<String> {
+        var found = Set<String>()
+        var last = Int64.max
+        while found.count < hosts.count {
+            try Task.checkCancellation()
+            let next = try endOfPart("SELECT id FROM span WHERE id < ?1 ORDER BY id DESC", [last], size: partSize) { $0.integer(0) }
+            _ = try database.query(
+                """
+                SELECT DISTINCT \(WindowCondition.hostFunction)(json_extract(value, '$.url')) AS host FROM span
+                WHERE id < ?1 AND id >= ?2 AND kind = 'window' AND json_extract(value, '$.isFront') AND json_extract(value, '$.url') IS NOT NULL
+                    AND host IN (SELECT value FROM json_each(?3))
+                """, [last, next ?? .min, String(decoding: try JSONEncoder().encode(hosts.sorted()), as: UTF8.self)]
+            ) { found.insert($0.text(0)) }
+            guard let next else { break }
+            last = next
+            try await pause()
+        }
+        return found
+    }
+
     // MARK: People
 
     /// The user's own handles, as the records say them: the recipients of a message received
@@ -4093,14 +4117,22 @@ actor Library {
             // The closures are `@concurrent`, so that they start off the library's actor, which
             // is busy with the scope.
             let working = Task { try await self.scope(of: query, periods: periods, withPictures: pictures != nil) }
+            // An agent's scope is worked out for its search alone, and stops with it. The user's
+            // is kept for the next letter typed, and is finished.
+            let isAgents = Self.hiddenApps != nil
+            defer { if isAgents { working.cancel() } }
             let inside: Scope = { try await working.value }
             async let byMeaning = related?(Self.orderLength, inside) ?? []
             async let byPicture = pictures?(Self.orderLength, inside) ?? []
-            let scope = try await working.value
+            let scope = try await withTaskCancellationHandler {
+                try await working.value
+            } onCancel: {
+                if isAgents { working.cancel() }
+            }
             let byWords = try await wordIndex.entries(rankedBy: terms, limit: Self.orderLength, among: scope?.entries, recency: scope?.lastShown?.entries, in: self)
             let order = Self.order(of: [byWords, Self.byScore(try await byMeaning, lastShown: scope?.lastShown?.entries)])
             let entryVotes = Dictionary(uniqueKeysWithValues: order.map { ($0.identifier, $0.votes) })
-            let readings = try rankedMoments(
+            let readings = try await rankedMoments(
                 showing: order.map(\.identifier), in: scope, windows: query.windows, periods: periods, limit: limit
             )
             // Whether an entry holds the words is asked of the word index for every entry shown,
@@ -4278,7 +4310,7 @@ actor Library {
             for entry in entries where nameOfEntry[entry] == nil { nameOfEntry[entry] = name }
         }
         let order = Self.order(of: orders).map(\.identifier)
-        let readings = try rankedMoments(showing: order, in: scope, windows: query.windows, periods: periods, limit: limit)
+        let readings = try await rankedMoments(showing: order, in: scope, windows: query.windows, periods: periods, limit: limit)
         return readings.compactMap { reading in nameOfEntry[reading.entryID].map { (reading.moment, $0) } }
     }
 
@@ -4430,10 +4462,10 @@ actor Library {
     /// - Returns: The first viewable moments in reading order, each with its best entry.
     private func rankedMoments(
         showing entryIDs: [Int64], in scope: SearchScope?, windows: WindowCondition, periods: [DateInterval]?, limit: Int
-    ) throws -> [(entryID: Int64, moment: SearchMoment)] {
+    ) async throws -> [(entryID: Int64, moment: SearchMoment)] {
         guard !entryIDs.isEmpty, limit > 0 else { return [] }
         // Every reading of every entry, by the entry's place, then in front before behind, then the latest.
-        var uses = try database.query(
+        let uses = scope?.lastShown != nil ? try await usesInParts(of: entryIDs) : try database.query(
             """
             \(EntryUseIndex.eachPart { "SELECT hit.key AS place, use.readingID AS readingID, use.isBehind AS isBehind FROM json_each(?1) AS hit JOIN \($0) AS use ON use.entryID = hit.value" })
             UNION ALL
@@ -4443,26 +4475,8 @@ actor Library {
             """,
             [Self.jsonArray(entryIDs)]
         ) { (entry: Int($0.integer(0)), reading: $0.integer(1), isBehind: $0.integer(2)) }
-        if let scope { uses = uses.filter { scope.readings.contains($0.reading) } }
-        let lastShown = scope?.lastShown?.readings
-        func isLater(_ reading: Int64, than other: Int64) -> Bool {
-            if let lastShown, lastShown[reading] != lastShown[other] { return lastShown[reading] > lastShown[other] }
-            return reading > other
-        }
-        if lastShown != nil {
-            uses.sort { ($0.entry, $0.isBehind) != ($1.entry, $1.isBehind) ? ($0.entry, $0.isBehind) < ($1.entry, $1.isBehind) : isLater($0.reading, than: $1.reading) }
-        }
-        var best: [Int64: (place: Int, entry: Int)] = [:]
-        var entry = -1
-        var further = 0
-        for use in uses {
-            further = use.entry == entry ? further + 1 : 0
-            entry = use.entry
-            let place = use.entry + further
-            let held = best[use.reading] ?? (place, use.entry)
-            best[use.reading] = (min(held.place, place), min(held.entry, use.entry))
-        }
-        let ranked = best.sorted { $0.value.place != $1.value.place ? $0.value.place < $1.value.place : isLater($0.key, than: $1.key) }
+        // Ordered off the library, which a common entry's many readings would hold.
+        let ranked = await Self.rank(uses, in: scope)
         // Readings in an unfinished movie can fill a page before any can be viewed.
         // Keep the same order and resolve each reading once. Grow small pages after
         // misses so a long run of unavailable readings takes few round trips.
@@ -4491,6 +4505,72 @@ actor Library {
             found[index].moment.passageID = passages[entry]
         }
         return found
+    }
+
+    /// The readings of the entries, each once at the best place it takes, in order: by the
+    /// entry's place and that of the reading in it, then the latest.
+    @concurrent nonisolated private static func rank(
+        _ uses: [(entry: Int, reading: Int64, isBehind: Int64)], in scope: SearchScope?
+    ) async -> [(key: Int64, value: (place: Int, entry: Int))] {
+        var uses = uses
+        if let scope { uses.removeAll { !scope.readings.contains($0.reading) } }
+        let lastShown = scope?.lastShown?.readings
+        func isLater(_ reading: Int64, than other: Int64) -> Bool {
+            if let lastShown, lastShown[reading] != lastShown[other] { return lastShown[reading] > lastShown[other] }
+            return reading > other
+        }
+        if lastShown != nil {
+            uses.sort { ($0.entry, $0.isBehind) != ($1.entry, $1.isBehind) ? ($0.entry, $0.isBehind) < ($1.entry, $1.isBehind) : isLater($0.reading, than: $1.reading) }
+        }
+        var best: [Int64: (place: Int, entry: Int)] = [:]
+        var entry = -1
+        var further = 0
+        for use in uses {
+            further = use.entry == entry ? further + 1 : 0
+            entry = use.entry
+            let place = use.entry + further
+            let held = best[use.reading] ?? (place, use.entry)
+            best[use.reading] = (min(held.place, place), min(held.entry, use.entry))
+        }
+        return best.sorted { $0.value.place != $1.value.place ? $0.value.place < $1.value.place : isLater($0.key, than: $1.key) }
+    }
+
+    /// The readings of entries, for an agent's search, which orders them itself: read a part at
+    /// a time, as a common entry can be in most readings.
+    private func usesInParts(
+        of entryIDs: [Int64], partSize: Int = permittedPartSize, pause: @Sendable () async throws -> Void = pauseBetweenParts
+    ) async throws -> [(entry: Int, reading: Int64, isBehind: Int64)] {
+        var uses: [(entry: Int, reading: Int64, isBehind: Int64)] = []
+        var inPart = 0
+        for (place, entryID) in entryIDs.enumerated() {
+            for table in EntryUseIndex.parts {
+                var last: (isBehind: Int64, reading: Int64) = (-1, .max)
+                while true {
+                    var read = 0
+                    _ = try database.query(
+                        """
+                        SELECT readingID, isBehind FROM \(table) WHERE entryID = ?1 AND (isBehind > ?2 OR (isBehind = ?2 AND readingID < ?3))
+                        ORDER BY isBehind, readingID DESC LIMIT \(partSize)
+                        """, [entryID, last.isBehind, last.reading]
+                    ) { row in
+                        read += 1
+                        last = (row.integer(1), row.integer(0))
+                        uses.append((place, row.integer(0), row.integer(1)))
+                    }
+                    inPart += max(read, 1)
+                    if inPart >= partSize {
+                        try await pause()
+                        inPart = 0
+                    }
+                    if read < partSize { break }
+                }
+            }
+        }
+        _ = try database.query(
+            "SELECT hit.key, entry.descriptionID FROM json_each(?1) AS hit JOIN entry ON entry.id = hit.value WHERE entry.passageID IS NULL",
+            [Self.jsonArray(entryIDs)]
+        ) { uses.append((Int($0.integer(0)), $0.integer(1), 0)) }
+        return uses
     }
 
     /// The passage of each entry that has one, by entry.
@@ -4623,16 +4703,17 @@ actor Library {
         var pictures = IdentifierSet()
         var lastShown = (readings: Recency(), entries: Recency())
 
-        mutating func add(reading: Int64, at time: Double, in place: Recency.Place) {
+        /// Takes in a reading that the row `row` showed.
+        mutating func add(reading: Int64, at time: Double, in place: Recency.Place, row: Int64) {
             readings.insert(reading)
-            lastShown.readings.raise(reading, to: Recency.number(at: time, in: place))
+            lastShown.readings.raise(reading, to: Recency.key(at: time, in: place, row: row))
         }
 
         /// Takes in a use of an entry, when its reading is among these.
         mutating func add(entry: Int64, ofReading reading: Int64, position: Int64) {
             guard readings.contains(reading) else { return }
             entries.insert(entry)
-            lastShown.entries.raise(entry, to: Recency.number(lastShown.readings[reading], atPosition: position))
+            lastShown.entries.raise(entry, to: Recency.key(lastShown.readings[reading], atPosition: position))
         }
 
         func scope(in windows: WindowCondition = WindowCondition(), periods: [DateInterval]? = nil, withPictures: Bool) -> SearchScope {
@@ -4645,12 +4726,14 @@ actor Library {
     /// What the permitted rows of the whole library show, for an agent's search while apps
     /// are excluded. Working it out reads every row. So it is done in parts, each a
     /// stretch of a table by its key, and kept for the next search. What changes meanwhile
-    /// and afterwards is noted (`PermittedRows.ChangedText`) and corrected alone, except that
-    /// a text keeps its time when it is no longer shown then: that only decides between equals.
+    /// and afterwards is noted (`PermittedRows.ChangedText`) and corrected alone, also when a
+    /// text was last shown.
     private struct PermittedText {
         enum Table { case frame, span, readingPassage }
 
         let permission: PermittedRows.Permission
+        /// Whether the pictures of the frames are read too: only when pictures can be searched.
+        let withPictures: Bool
         /// The tables not yet read to their end, and the last key read of the first of them.
         var tables: [Table] = [.frame, .span, .readingPassage]
         var last = Int64.min
@@ -4676,10 +4759,10 @@ actor Library {
     ) async throws -> SearchScope? {
         var beginnings = 0
         while let permission = try permittedRows.permission() {
-            if permittedText?.permission !== permission || permittedRows.changedText == nil {
+            if permittedText?.permission !== permission || permittedRows.changedText == nil || withPictures && permittedText?.withPictures == false {
                 beginnings += 1
                 guard beginnings <= 5 else { throw PermittedTextChangedError() }
-                permittedText = PermittedText(permission: permission)
+                permittedText = PermittedText(permission: permission, withPictures: withPictures)
                 permittedRows.beginNotingText()
                 // Gathering the times was a part of its own.
             } else if let text = try readPartOfPermittedText(size: partSize) {
@@ -4711,14 +4794,18 @@ actor Library {
                 var frames = IdentifierSet()
                 _ = try database.query("SELECT id, date, readingID FROM frame WHERE id > ?1 AND id <= ?2", part) { row in
                     frames.insert(row.integer(0))
-                    if let reading = row.optionalInteger(2) { work.text.add(reading: reading, at: row.double(1), in: .picture) }
+                    if let reading = row.optionalInteger(2) { work.text.add(reading: reading, at: row.double(1), in: .picture, row: row.integer(0)) }
                 }
-                _ = try database.query("SELECT frameID, pictureID FROM framePicture WHERE frameID > ?1 AND frameID <= ?2", part) { row in
-                    if frames.contains(row.integer(0)) { work.text.pictures.insert(row.integer(1)) }
+                if work.withPictures {
+                    _ = try database.query("SELECT frameID, pictureID FROM framePicture WHERE frameID > ?1 AND frameID <= ?2", part) { row in
+                        if frames.contains(row.integer(0)) { work.text.pictures.insert(row.integer(1)) }
+                    }
                 }
             case .span:
-                _ = try database.query("SELECT json_extract(value, '$.reading'), startDate, kind FROM span WHERE id > ?1 AND id <= ?2", part) { row in
-                    if let reading = row.optionalInteger(0) { work.text.add(reading: reading, at: row.double(1), in: .init(ofSpan: row.text(2))) }
+                _ = try database.query("SELECT json_extract(value, '$.reading'), startDate, kind, id FROM span WHERE id > ?1 AND id <= ?2", part) { row in
+                    if let reading = row.optionalInteger(0) {
+                        work.text.add(reading: reading, at: row.double(1), in: .init(ofSpan: row.text(2)), row: row.integer(3))
+                    }
                 }
             case .readingPassage:
                 _ = try database.query(
@@ -4767,19 +4854,19 @@ actor Library {
         // What is shown now.
         var added: [Int64] = []
         _ = try database.query(
-            "SELECT frame.readingID, frame.date FROM json_each(?1) AS asked JOIN frame ON frame.id = asked.value WHERE frame.readingID IS NOT NULL",
+            "SELECT frame.readingID, frame.date, frame.id FROM json_each(?1) AS asked JOIN frame ON frame.id = asked.value WHERE frame.readingID IS NOT NULL",
             [Self.jsonArray(Array(changed.frames))]
         ) { row in
             added.append(row.integer(0))
-            text.add(reading: row.integer(0), at: row.double(1), in: .picture)
+            text.add(reading: row.integer(0), at: row.double(1), in: .picture, row: row.integer(2))
         }
         _ = try database.query(
-            "SELECT json_extract(span.value, '$.reading'), span.startDate, span.kind FROM json_each(?1) AS asked JOIN span ON span.id = asked.value",
+            "SELECT json_extract(span.value, '$.reading'), span.startDate, span.kind, span.id FROM json_each(?1) AS asked JOIN span ON span.id = asked.value",
             [Self.jsonArray(Array(changed.spans))]
         ) { row in
             guard let reading = row.optionalInteger(0) else { return }
             added.append(reading)
-            text.add(reading: reading, at: row.double(1), in: .init(ofSpan: row.text(2)))
+            text.add(reading: reading, at: row.double(1), in: .init(ofSpan: row.text(2)), row: row.integer(3))
         }
         for use in try uses(ofReadings: added) { text.add(entry: use.entry, ofReading: use.reading, position: use.position) }
         for picture in try pictures(ofFrames: Array(changed.frames)) { text.pictures.insert(picture) }
@@ -4793,6 +4880,49 @@ actor Library {
                 OR EXISTS (SELECT 1 FROM entry WHERE entry.id = asked.value AND entry.passageID IS NULL AND readingIsInScope(entry.descriptionID))
             """)
         for entry in doubted { if kept.contains(entry) { text.entries.insert(entry) } else { text.entries.remove(entry) } }
+        try correctRecency(of: &text, losing: changed.readings, doubted: doubted)
+    }
+
+    /// Works out again when readings that lost a place were last shown, and the entries that
+    /// they and the doubted entries show: a key can go down, as the place that showed a text
+    /// last can go. Keys only rise as places are added.
+    private func correctRecency(of text: inout ShownText, losing readings: Set<Int64>, doubted: Set<Int64>) throws {
+        let readings = readings.filter(text.readings.contains)
+        var keys: [Int64: Recency.Key] = [:]
+        if !readings.isEmpty {
+            let asked = [Self.jsonArray(Array(readings))]
+            _ = try database.query(
+                "SELECT frame.readingID, frame.date, frame.id FROM json_each(?1) AS asked JOIN frame ON frame.readingID = asked.value", asked
+            ) { row in
+                let key = Recency.key(at: row.double(1), in: .picture, row: row.integer(2))
+                keys[row.integer(0)] = max(keys[row.integer(0)] ?? Recency.Key(), key)
+            }
+            _ = try database.query(
+                """
+                SELECT asked.value, span.startDate, span.kind, span.id FROM json_each(?1) AS asked
+                CROSS JOIN span INDEXED BY span_reading ON json_extract(span.value, '$.reading') = asked.value
+                """, asked
+            ) { row in
+                let key = Recency.key(at: row.double(1), in: .init(ofSpan: row.text(2)), row: row.integer(3))
+                keys[row.integer(0)] = max(keys[row.integer(0)] ?? Recency.Key(), key)
+            }
+            for reading in readings { text.lastShown.readings.set(reading, to: keys[reading] ?? Recency.Key()) }
+        }
+        let entries = try doubted.union(uses(ofReadings: Array(readings)).map(\.entry)).filter(text.entries.contains)
+        guard !entries.isEmpty else { return }
+        var entryKeys: [Int64: Recency.Key] = [:]
+        _ = try database.query(
+            """
+            \(EntryUseIndex.eachPart { "SELECT use.entryID, use.readingID, use.position FROM json_each(?1) AS asked JOIN \($0) AS use ON use.entryID = asked.value" })
+            UNION ALL
+            SELECT entry.id, entry.descriptionID, 0 FROM json_each(?1) AS asked JOIN entry ON entry.id = asked.value WHERE entry.passageID IS NULL
+            """, [Self.jsonArray(Array(entries))]
+        ) { row in
+            let (entry, reading) = (row.integer(0), row.integer(1))
+            guard text.readings.contains(reading) else { return }
+            entryKeys[entry] = max(entryKeys[entry] ?? Recency.Key(), Recency.key(text.lastShown.readings[reading], atPosition: row.integer(2)))
+        }
+        for entry in entries { text.lastShown.entries.set(entry, to: entryKeys[entry] ?? Recency.Key()) }
     }
 
     /// The entries that some readings show, each with its place in the text of the reading.
@@ -4841,7 +4971,7 @@ actor Library {
                     let next = try endOfPart("SELECT date FROM frame WHERE date > ?1 AND date <= ?2 ORDER BY date", [last, end], size: partSize) { $0.double(0) }
                     _ = try database.query("SELECT id, date, readingID FROM frame WHERE date > ?1 AND date <= ?2", [last, next ?? end]) { row in
                         if withPictures { frames.append(row.integer(0)) }
-                        if let reading = row.optionalInteger(2) { text.add(reading: reading, at: row.double(1), in: .picture) }
+                        if let reading = row.optionalInteger(2) { text.add(reading: reading, at: row.double(1), in: .picture, row: row.integer(0)) }
                     }
                     if began.duration(to: .now) > .milliseconds(10) {
                         try await pause()
@@ -4852,12 +4982,12 @@ actor Library {
                 }
                 func add(_ row: SQLiteRow) {
                     guard let reading = row.optionalInteger(0) else { return }
-                    text.add(reading: reading, at: row.double(1), in: .init(ofSpan: row.text(2)))
+                    text.add(reading: reading, at: row.double(1), in: .init(ofSpan: row.text(2)), row: row.integer(3))
                 }
                 // What held as the period began, and what began in it.
                 _ = try database.query(
                     """
-                    SELECT json_extract(span.value, '$.reading'), span.startDate, span.kind FROM spanTime CROSS JOIN span ON span.id = spanTime.id
+                    SELECT json_extract(span.value, '$.reading'), span.startDate, span.kind, span.id FROM spanTime CROSS JOIN span ON span.id = spanTime.id
                     WHERE spanTime.startDate <= ?1 AND spanTime.endDate >= ?1 AND span.startDate <= ?1 AND COALESCE(span.endDate, ?2) > ?1
                     """, [start, now], map: add
                 )
@@ -4866,7 +4996,7 @@ actor Library {
                     let next = try endOfPart("SELECT startDate FROM span WHERE startDate > ?1 AND startDate <= ?2 ORDER BY startDate", [last, end], size: partSize) { $0.double(0) }
                     _ = try database.query(
                         """
-                        SELECT json_extract(value, '$.reading'), startDate, kind FROM span WHERE startDate > ?1 AND startDate <= ?2
+                        SELECT json_extract(value, '$.reading'), startDate, kind, id FROM span WHERE startDate > ?1 AND startDate <= ?2
                             AND COALESCE(endDate, ?3) > ?4
                         """, [last, next ?? end, now, start], map: add
                     )
@@ -4879,39 +5009,102 @@ actor Library {
                 }
             }
         } else {
-            // The indexes of spans by app and of frames by window lead to them.
+            // The indexes of spans by app and of frames by window lead to them, a part at a time.
             let stretches = SearchStretches.packed(periods), end = periods?.last?.end ?? .distantFuture
             var kinds = [SpanRecord.windowKind, WindowContentSource.kind]
             // What an app played is the app's as its windows are (`SpeechValue.bundleID`).
             if windows.includesSpeech { kinds.append(SpanRecord.speechKind) }
-            let held = windows.sql(span: "held", firstParameter: 4)
+            let held = windows.sql(span: "held", firstParameter: 6)
+            let wanted = "\(SearchStretches.meets("held.startDate", "COALESCE(held.endDate, ?2)", in: "?1")) AND \(held.sql)"
             var windowIDs: [Int64] = []
-            for kind in kinds {
-                _ = try database.query(
-                    """
-                    SELECT held.id, json_extract(held.value, '$.reading'), held.startDate FROM span AS held
-                    WHERE held.kind = '\(kind)' AND \(held.sql) AND held.startDate <= ?3
-                        AND \(SearchStretches.meets("held.startDate", "COALESCE(held.endDate, ?2)", in: "?1"))
-                    """, [stretches, now, end] + held.bindings
-                ) { row in
+            func add(kind: String) -> (SQLiteRow) -> Void {
+                { row in
                     if kind == SpanRecord.windowKind { windowIDs.append(row.integer(0)) }
-                    if let reading = row.optionalInteger(1) { text.add(reading: reading, at: row.double(2), in: .init(ofSpan: kind)) }
+                    if let reading = row.optionalInteger(1) { text.add(reading: reading, at: row.double(2), in: .init(ofSpan: kind), row: row.integer(0)) }
                 }
-                try await pause()
             }
-            for part in Self.parts(of: windowIDs, size: partSize / 80) {
-                _ = try database.query(
-                    """
-                    SELECT frame.id, frame.date, frame.readingID
-                    FROM json_each(?3) AS asked CROSS JOIN span AS held ON held.id = asked.value CROSS JOIN frame ON frame.windowSpanID = held.id
-                    WHERE \(SearchStretches.holds("frame.date", in: "?1", with: ("held.startDate", "COALESCE(held.endDate, ?2)")))
-                    """, [stretches, now, Self.jsonArray(Array(part))]
-                ) { row in
-                    if withPictures { frames.append(row.integer(0)) }
-                    if let reading = row.optionalInteger(2) { text.add(reading: reading, at: row.double(1), in: .picture) }
+            if windows.bundleIDs.isEmpty {
+                // Sites alone: the spans are read by their key, hidden or not.
+                var last = Int64.min
+                while true {
+                    // Each span is judged by its app and time once for each kind asked: a part is a
+                    // fourth as long, to be read in as little time as one of the whole library.
+                    let next = try endOfPart("SELECT id FROM span WHERE id > ?1 ORDER BY id", [last], size: partSize / 4) { $0.integer(0) }
+                    for kind in kinds {
+                        _ = try database.query(
+                            """
+                            SELECT held.id, json_extract(held.value, '$.reading'), held.startDate FROM span AS held
+                            WHERE held.id > ?4 AND held.id <= ?5 AND held.kind = '\(kind)' AND held.startDate <= ?3 AND \(wanted)
+                            """, [stretches, now, end, last, next ?? .max] + held.bindings, map: add(kind: kind)
+                        )
+                    }
+                    try await pause()
+                    guard let next else { break }
+                    last = next
                 }
-                try await pause()
+            } else {
+                // Of each app, each kind in the order of its index, from where the last part ended.
+                let appParameter = "?\(6 + held.bindings.count)", frontParameter = "?\(7 + held.bindings.count)"
+                for bundleID in windows.bundleIDs.sorted() {
+                    for kind in kinds {
+                        // The index of windows has whether a window is in front before the time.
+                        let fronts: [Int64?] = kind == SpanRecord.windowKind ? [1, 0, nil] : [nil]
+                        for front in fronts {
+                            let isFront = kind == SpanRecord.windowKind ? "AND json_extract(held.value, '$.isFront') IS \(frontParameter)" : "AND \(frontParameter) IS NULL"
+                            var last: (date: Double, id: Int64) = (-.infinity, .min)
+                            while true {
+                                var count = 0
+                                let add = add(kind: kind)
+                                // What is not wanted is counted too, so that a part is never longer.
+                                _ = try database.query(
+                                    """
+                                    SELECT held.id, json_extract(held.value, '$.reading'), held.startDate, \(wanted) FROM span AS held
+                                    WHERE held.kind = '\(kind)' AND json_extract(held.value, '$.bundleID') = \(appParameter) \(isFront)
+                                        AND (held.startDate, held.id) > (?4, ?5) AND held.startDate <= ?3
+                                    ORDER BY held.startDate, held.id LIMIT \(partSize)
+                                    """, [stretches, now, end, last.date, last.id] + held.bindings + [bundleID, front]
+                                ) { row in
+                                    count += 1
+                                    last = (row.double(2), row.integer(0))
+                                    if row.integer(3) != 0 { add(row) }
+                                }
+                                try await pause()
+                                if count < partSize { break }
+                            }
+                        }
+                    }
+                }
             }
+            // The frames of each window by their key, a part at a time however long a window is.
+            // A window counts as one frame at least, so that many short ones make a part too.
+            var inPart = 0
+            for window in windowIDs {
+                var last = Int64.min
+                while true {
+                    let next = try endOfPart(
+                        "SELECT id FROM frame WHERE windowSpanID = ?1 AND id > ?2 ORDER BY id", [window, last], size: partSize
+                    ) { $0.integer(0) }
+                    _ = try database.query(
+                        """
+                        SELECT frame.id, frame.date, frame.readingID FROM span AS held CROSS JOIN frame ON frame.windowSpanID = held.id
+                        WHERE held.id = ?3 AND frame.id > ?4 AND frame.id <= ?5
+                            AND \(SearchStretches.holds("frame.date", in: "?1", with: ("held.startDate", "COALESCE(held.endDate, ?2)")))
+                        """, [stretches, now, window, last, next ?? .max]
+                    ) { row in
+                        inPart += 1
+                        if withPictures { frames.append(row.integer(0)) }
+                        if let reading = row.optionalInteger(2) { text.add(reading: reading, at: row.double(1), in: .picture, row: row.integer(0)) }
+                    }
+                    inPart = next == nil ? inPart + 1 : partSize
+                    if inPart >= partSize {
+                        try await pause()
+                        inPart = 0
+                    }
+                    guard let next else { break }
+                    last = next
+                }
+            }
+            try await pause()
         }
         for part in Self.parts(of: text.readings.identifiers, size: partSize / 8) {
             for use in try uses(ofReadings: Array(part)) { text.add(entry: use.entry, ofReading: use.reading, position: use.position) }
@@ -5308,12 +5501,17 @@ actor Library {
                 // has no pictures. Before the first such picture, the moment of the
                 // observation may still show an earlier one.
                 let active = Self.activeDisplay(at: "frame.date")
+                // A movie says that a display has pictures. For an agent only a permitted
+                // picture says so: a movie can hold none.
+                let pictured = Self.hiddenApps == nil
+                    ? "SELECT 1 FROM chunk AS other WHERE other.displayID = \(active)"
+                    : "SELECT 1 FROM chunk AS other CROSS JOIN frame AS shown ON shown.chunkID = other.id WHERE other.displayID = \(active)"
                 let newest = try database.query(
                     """
                     SELECT frame.date FROM frame JOIN chunk ON chunk.id = frame.chunkID
                     WHERE frame.date BETWEEN ?1 AND \(Self.lookingBack(from: "?2")) AND (
                         chunk.displayID = COALESCE(\(active), chunk.displayID)
-                        OR NOT EXISTS (SELECT 1 FROM chunk AS other WHERE other.displayID = \(active))
+                        OR NOT EXISTS (\(pictured))
                     )
                     ORDER BY frame.date DESC LIMIT 1
                     """, [first, through]
@@ -5356,8 +5554,10 @@ actor Library {
         }
     }
 
-    /// The same for every window of one period, for an agent. From the end of the period
-    /// back, the frames lead to the windows, a part of them at a time, until enough are found.
+    /// The same for every window of one period, for an agent, newest first. The frames lead to
+    /// the windows from the end of the period back, a part of them at a time, until enough
+    /// windows are found. A window's latest frame is looked for from its latest stored frame
+    /// back, a part at a time too, so that a long window is never read in one.
     /// - Parameter partSize: How many frames are read while the library is held, hidden or not.
     func latestFrameOfEachWindow(
         in period: DateInterval, limit: Int, partSize: Int = permittedPartSize / 4, pause: @Sendable () async throws -> Void = pauseBetweenParts
@@ -5366,6 +5566,7 @@ actor Library {
         var found: [Candidate] = [], seen = Set<Int64>()
         let start = period.start.timeIntervalSince1970
         var end = period.end.timeIntervalSince1970
+        let stretches = SearchStretches.packed([period])
         while true {
             try Task.checkCancellation()
             // Past a hidden time in one step.
@@ -5378,7 +5579,36 @@ actor Library {
                 WHERE shown.date >= ?1 AND shown.date <= ?2
                 """, [first ?? start, end]
             ) { $0.integer(0) }.filter { seen.insert($0).inserted }
-            found += try latestFrameOfEachWindow(windows: WindowCondition(), periods: [period], limit: windows.count, among: windows)
+            var inPart = partSize
+            for window in windows {
+                // From the window's latest stored frame back, to the first in the period.
+                var last = Int64.max
+                while true {
+                    if inPart >= partSize {
+                        try await pause()
+                        inPart = 0
+                    }
+                    // The keys of a part, hidden frames too.
+                    let size = partSize - inPart
+                    let keys = try Self.$hiddenApps.withValue(nil) {
+                        try database.query("SELECT id FROM frame WHERE windowSpanID = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3", [window, last, size]) {
+                            $0.integer(0)
+                        }
+                    }
+                    inPart += max(keys.count, 1)
+                    let next = keys.count == size ? keys.last : nil
+                    let frame = try database.query(
+                        """
+                        SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
+                        WHERE frame.windowSpanID = ?1 AND frame.id < ?2 AND frame.id >= ?3 AND \(SearchStretches.holds("frame.date", in: "?4"))
+                        ORDER BY frame.id DESC LIMIT 1
+                        """, [window, last, next ?? .min, stretches], map: Self.frameReference
+                    ).first
+                    if let frame { found.append((frame, frame.date)) }
+                    guard frame == nil, let next else { break }
+                    last = next
+                }
+            }
             guard let first else { break }
             // Every frame of a window not found yet is from before this part. The latest
             // stored of a window's frames need not be the latest taken.
@@ -5858,7 +6088,8 @@ actor Library {
     func pictures(nearestTo query: [Float], limit: Int, among allowed: IdentifierSet? = nil) throws -> [(pictureID: Int64, cosine: Float)] {
         // A search goes on when they cannot be removed now.
         guard let pictureVectors = (try? pictureVectorsInUse()) ?? pictureVectors else { return [] }
-        let nearest = pictureVectors.nearest(to: query, limit: limit, among: allowed)
+        // For an agent the pictures as near as the last are all given (`PictureSearch`).
+        let nearest = pictureVectors.nearest(to: query, limit: limit, among: allowed, keepingTies: Self.hiddenApps != nil)
         if pictureVectors.hasDamage {
             let removed = try pictureVectors.verify()
             logger.error("Removed \(removed) vectors of pictures that were not what was written.")
@@ -7411,7 +7642,9 @@ actor Library {
             return date
         case .span(let uuid):
             guard let span = try span(uuid: uuid) else { return nil }
-            return try lastFrame(ofWindowSpan: span.id)?.date ?? span.endDate.map(Self.lastMoment(before:)) ?? Date()
+            if let frame = try lastFrame(ofWindowSpan: span.id) { return frame.date }
+            let last = span.endDate.map(Self.lastMoment(before:)) ?? Date()
+            return Self.hiddenApps == nil ? last : Self.linkedMoment(from: span.startDate, through: last)
         case .passage(let hash):
             guard let passage = try passage(hash: hash) else { return nil }
             return passage.lastDate
@@ -7478,6 +7711,24 @@ actor Library {
         return previous < end ? previous : Date(timeIntervalSinceReferenceDate: end.timeIntervalSinceReferenceDate.nextDown)
     }
 
+    /// The latest moment from `start` through `last` that a link to it opens at once written and
+    /// read again (`LibraryLink.moment(of:)`, to the millisecond), so that the link opens
+    /// inside that time; that of `start` when there is none.
+    nonisolated static func linkedMoment(from start: Date, through last: Date) -> Date {
+        func readAgain(_ date: Date) -> Date? {
+            guard case .moment(let read) = LibraryLink(url: LibraryLink.moment(of: date).url()) else { return nil }
+            return read
+        }
+        // A time read again is written again as it is, so that its own link opens at it too.
+        let milliseconds = (last.timeIntervalSince1970 * 1000).rounded(.down)
+        for back in 0..<3 {
+            if let read = readAgain(Date(timeIntervalSince1970: (milliseconds - Double(back)) / 1000)), read <= last, read >= start, readAgain(read) == read {
+                return read
+            }
+        }
+        return readAgain(start) ?? start
+    }
+
     /// The first moment a span that held at `date` can end at: the following representable
     /// timestamp in the database's clock.
     nonisolated static func firstMoment(after date: Date) -> Date {
@@ -7503,16 +7754,20 @@ actor Library {
     ) throws -> Date? {
         // Without a further test, the newest span that meets the condition is the one.
         let spans = try database.query(
-            "SELECT id, endDate, value FROM span WHERE kind = 'window' AND \(condition) ORDER BY startDate DESC LIMIT ?",
+            "SELECT id, startDate, endDate, value FROM span WHERE kind = 'window' AND \(condition) ORDER BY startDate DESC LIMIT ?",
             [value, matches == nil ? 1 : -1]
-        ) { ($0.integer(0), $0.isNull(1) ? nil : $0.date(1), $0.text(2)) }
-        for (id, endDate, value) in spans {
+        ) { ($0.integer(0), $0.date(1), $0.isNull(2) ? nil : $0.date(2), $0.text(3)) }
+        for (id, startDate, endDate, value) in spans {
             if let matches {
                 guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8)), matches(window) else { continue }
             }
-            // Without a picture of its own it keeps its own time. The picture on screen then can
-            // be of something else.
-            return try lastFrame(ofWindowSpan: id)?.date ?? endDate.map(Self.lastMoment(before:)) ?? Date()
+            if let frame = try lastFrame(ofWindowSpan: id) { return frame.date }
+            let last = endDate.map(Self.lastMoment(before:)) ?? Date()
+            // For an agent the window keeps its own time: the picture before it can be of
+            // another app, whose own picture was hidden.
+            guard Self.hiddenApps == nil else { return Self.linkedMoment(from: startDate, through: last) }
+            if let frame = try frame(at: last), frame.date <= last { return frame.date }
+            return last
         }
         return nil
     }
@@ -7547,6 +7802,15 @@ actor Library {
                 identifier: row.optionalText(4), value: row.text(5), source: row.text(6)
             )
         }
+    }
+
+    /// When a part of a timeline that begins at `date` ends, so that it holds no more than
+    /// `size` spans that begin in it and no more than `size` events, hidden or not. `nil`
+    /// when fewer are left.
+    func endOfTimelinePart(after date: Date, size: Int = permittedPartSize / 4) throws -> Date? {
+        let spans = try endOfPart("SELECT startDate FROM span WHERE startDate > ?1 ORDER BY startDate", [date], size: size) { $0.date(0) }
+        let events = try endOfPart("SELECT date FROM event WHERE date > ?1 ORDER BY date", [date], size: size) { $0.date(0) }
+        return [spans, events].compactMap(\.self).min()
     }
 
     /// When the next span or event begins.

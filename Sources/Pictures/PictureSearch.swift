@@ -16,6 +16,9 @@ actor PictureSearch {
         self.encoder = encoder
     }
 
+    /// Whether the models are installed, without which nothing is found.
+    var canSearch: Bool { encoder != nil }
+
     /// Starts using installed models, or stops when `encoder` is `nil`.
     func setEncoder(_ encoder: PictureQueryEncoder?) {
         self.encoder = encoder
@@ -61,15 +64,27 @@ actor PictureSearch {
                 ofPictures: nearest.map(\.pictureID), windows: scope?.windows ?? WindowCondition(), periods: scope?.periods, limit: appearanceLimit
             )
             // A picture all of whose frames are in a chunk still being written cannot be shown yet.
-            return nearest.compactMap { found in
+            let matches = nearest.compactMap { found -> PictureMatch? in
                 guard let seen = appearances[found.pictureID], !seen.isEmpty else { return nil }
                 return PictureMatch(
                     pictureID: found.pictureID, cosine: found.cosine, probability: encoder.model.probability(cosine: found.cosine), appearances: seen
                 )
             }
+            return Library.hiddenApps == nil ? matches : Self.agentsOrder(of: matches)
         } catch {
             logger.error("Picture search failed: \(error.localizedDescription)")
             return []
         }
+    }
+
+    /// The order of pictures for an agent. Of pictures that are as near, the one seen last
+    /// comes first, then the one higher and further left in that frame: the identifiers of
+    /// pictures can say where a hidden frame showed one first.
+    static func agentsOrder(of matches: [PictureMatch]) -> [PictureMatch] {
+        func seen(_ match: PictureMatch) -> (Date, Int64, CGFloat, CGFloat) {
+            let last = match.appearances[0]
+            return (last.frame.date, last.frame.id, -last.box.minY, -last.box.minX)
+        }
+        return matches.sorted { $0.cosine != $1.cosine ? $0.cosine > $1.cosine : seen($0) > seen($1) }
     }
 }
