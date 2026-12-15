@@ -75,14 +75,14 @@ import Testing
         }
     }
 
-    private func makeRecorder(for library: Library) async throws -> Recorder {
+    private func makeRecorder(for library: Library, clock: TestClock = TestClock()) async throws -> Recorder {
         let reader = TestReader()
         // The reading of the first frame would commit what is gathered.
         try await library.prepareText(for: reader.provenance)
-        let indexer = TextIndexer(library: library, clock: TestClock(), reader: reader)
+        let indexer = TextIndexer(library: library, clock: clock, reader: reader)
         let work = OrderedTasks(priority: .utility)
         let pipeline = CapturePipeline(
-            library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock(), work: work
+            library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: clock, work: work
         ) { _ in Task { .observed(nil) } }
         let recorder = Recorder(pipeline: pipeline, indexer: indexer, work: work)
         pipeline.observeStorage { [reported = recorder.reported] storage in reported.states.withLock { $0.append(storage) } }
@@ -200,6 +200,45 @@ import Testing
         await recorder.work.add {}.value
         #expect(recorder.reported.all == [.notStoring(nil), .storing])
         await recorder.stop()
+        try await library.close()
+    }
+
+    /// A finished movie whose row cannot say so shows none of its frames. It is tried again
+    /// by itself, and nobody is told that all is well before that.
+    @Test(arguments: [false, true]) func aChunkThatCouldNotBeSealedIsSealedLater(onItsTurn: Bool) async throws {
+        let (library, database) = try await makeLibrary()
+        let clock = TestClock()
+        let recorder = try await makeRecorder(for: library, clock: clock)
+        try await library.commit()
+        try database.execute("CREATE TRIGGER stop BEFORE UPDATE OF isSealed ON chunk BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END")
+        try await gather(sample("One", after: 0), as: 1, by: recorder, in: library, seenFrom: database)
+        await recorder.pipeline.seal()
+        #expect(recorder.reported.all == [.notStoring(nil)])
+        #expect(try count("frame", in: database) == 1)
+        #expect(try await library.unsealedChunks().count == 1)
+        #expect(recorder.pipeline.unreadableFrom == start)
+        // A later frame that is saved does not make the first one readable.
+        try await gather(sample("Two", after: 2), as: 2, by: recorder, in: library, seenFrom: database)
+        try await library.commit()
+        await recorder.work.add {}.value
+        #expect(recorder.reported.all == [.notStoring(nil)])
+
+        // Another connection writes only while the library has no transaction.
+        await recorder.indexer.drain()
+        try await library.commit()
+        try database.execute("DROP TRIGGER stop")
+        if onItsTurn {
+            #expect(recorder.pipeline.sealOverdue() == nil)
+            clock.pass(.seconds(10))
+            try await #require(recorder.pipeline.sealOverdue()).value
+            #expect(try await library.unsealedChunks().map(\.id) == [2])
+        } else {
+            await recorder.pipeline.seal(through: start)
+            #expect(try await library.unsealedChunks().map(\.id) == [2])
+        }
+        #expect(recorder.reported.all == [.notStoring(nil), .storing])
+        await recorder.stop()
+        #expect(try await library.unsealedChunks().isEmpty)
         try await library.close()
     }
 

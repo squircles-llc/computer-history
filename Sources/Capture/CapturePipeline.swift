@@ -17,11 +17,19 @@ actor CapturePipeline {
         var lastInChunk: CaptureSample.Outcome?
     }
 
+    private struct FinishedChunk {
+        let record: ChunkRecord
+        let frameCount: Int
+        let byteCount: Int64
+    }
+
     /// A chunk is sealed once it holds this many frames or has been open this long.
     private static let maximumChunkFrameCount = 150
     private static let maximumChunkDuration: TimeInterval = 300
     /// Samples waiting beyond this are dropped rather than queued without bound.
     private static let maximumPendingSampleCount = 4
+    /// How long after a finished chunk could not be sealed it is tried again.
+    private static let sealRetryDelay: Duration = .seconds(10)
 
     /// Chunk age does not run backward if the system date changes.
     private nonisolated let elapsed: @Sendable () -> Duration
@@ -46,7 +54,7 @@ actor CapturePipeline {
     nonisolated enum Storage: Equatable, Sendable {
         case storing
         /// A frame could not be stored, for the reason its error says, if it says one, and no
-        /// later one is known to be saved.
+        /// later one is known to be saved, or a finished chunk is not sealed.
         case notStoring(StorageFailure?)
     }
 
@@ -70,6 +78,10 @@ actor CapturePipeline {
     /// The last frame taken when storing failed. Later frames that are stored say nothing, on
     /// a full disk for one, until a commit saves one of them.
     private var lastFrameAtFailure: Int64?
+    /// The chunks whose movies are finished and whose rows do not say so yet. Their frames
+    /// cannot be read until they do.
+    private var unsealedChunks: [FinishedChunk] = []
+    private var sealRetry: Duration?
 
     /// - Parameter frontWindow: Reports the window in front at the time a sample was taken.
     init(
@@ -141,6 +153,7 @@ actor CapturePipeline {
         while let oldest = openChunks.min(by: { $0.value.deadline < $1.value.deadline }), oldest.value.deadline <= elapsed() {
             await sealChunk(of: oldest.key)
         }
+        if let sealRetry, sealRetry <= elapsed() { await sealFinishedChunks() }
         updateUnreadableFrom()
         pending.withLock { $0.overdueSeal = nil }
     }
@@ -177,7 +190,7 @@ actor CapturePipeline {
         lastSavedFrame = max(lastSavedFrame, lastFrame)
         if let lastFrameAtFailure, lastSavedFrame > lastFrameAtFailure {
             self.lastFrameAtFailure = nil
-            storage = .storing
+            if unsealedChunks.isEmpty { storage = .storing }
         }
     }
 
@@ -192,14 +205,15 @@ actor CapturePipeline {
         for (displayID, chunk) in openChunks where !kept.contains(displayID) && chunk.record.startDate <= date {
             await sealChunk(of: displayID)
         }
+        if !unsealedChunks.isEmpty { await sealFinishedChunks() }
         updateUnreadableFrom()
     }
 
     /// Only this ordered work can change the open chunks. A sample submitted during
     /// that work can move the boundary back. Leave it there until the last one is stored.
     private func updateUnreadableFrom() {
-        let earliest = openChunks.values.lazy.map { $0.record.startDate }.min() ?? .distantFuture
-        let deadline = openChunks.values.lazy.map { $0.deadline }.min()
+        let earliest = (openChunks.values.map(\.record.startDate) + unsealedChunks.map(\.record.startDate)).min() ?? .distantFuture
+        let deadline = (openChunks.values.map(\.deadline) + (sealRetry.map { [$0] } ?? [])).min()
         pending.withLock {
             if $0.count == 0 { $0.earliest = earliest }
             $0.nextDeadline = deadline
@@ -284,7 +298,8 @@ actor CapturePipeline {
         do {
             writer = try await ChunkWriter(url: library.location.chunkURL(relativePath: record.relativePath), width: width, height: height)
         } catch {
-            try await library.sealChunk(id: record.id, frameCount: 0, byteCount: 0)
+            unsealedChunks.append(FinishedChunk(record: record, frameCount: 0, byteCount: 0))
+            await sealFinishedChunks()
             throw error
         }
         let open = OpenChunk(record: record, writer: writer, deadline: captured + .seconds(Self.maximumChunkDuration))
@@ -306,10 +321,27 @@ actor CapturePipeline {
             (frameCount, byteCount) = await ChunkRecovery.measure(library.location.chunkURL(relativePath: open.record.relativePath))
             open.lastInChunk?.recovered(frameCount: frameCount)
         }
-        do {
-            try await library.sealChunk(id: open.record.id, frameCount: frameCount, byteCount: byteCount)
-        } catch {
-            logger.error("Failed to seal chunk \(open.record.id): \(error.localizedDescription)")
+        unsealedChunks.append(FinishedChunk(record: open.record, frameCount: frameCount, byteCount: byteCount))
+        await sealFinishedChunks()
+    }
+
+    /// Seals the finished chunks, also those that could not be sealed before.
+    private func sealFinishedChunks() async {
+        var failed: [FinishedChunk] = []
+        for chunk in unsealedChunks {
+            do {
+                try await library.sealChunk(id: chunk.record.id, frameCount: chunk.frameCount, byteCount: chunk.byteCount)
+            } catch let error as RecordingsDeletion {
+                // The chunk held no frame and its row is gone. The library has its file listed.
+                logger.error("Failed to remove the file of chunk \(chunk.record.id): \(error.localizedDescription)")
+            } catch {
+                logger.error("Failed to seal chunk \(chunk.record.id): \(error.localizedDescription)")
+                storage = .notStoring(StorageFailure(error))
+                failed.append(chunk)
+            }
         }
+        unsealedChunks = failed
+        sealRetry = failed.isEmpty ? nil : elapsed() + Self.sealRetryDelay
+        if failed.isEmpty, lastFrameAtFailure == nil { storage = .storing }
     }
 }
