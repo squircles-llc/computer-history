@@ -461,6 +461,7 @@ final class StatusItemController: NSObject {
 extension StatusItemController: NSMenuDelegate {
     /// AppKit asks before it shows the menu, the moment it gives a delegate to change items.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        MenuBarMenuAccent.keep(in: menu)
         replaceOtherItems()
     }
 

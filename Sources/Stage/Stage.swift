@@ -341,7 +341,7 @@ final class Stage {
     more <title>          run an enabled command from the timeline’s More menu by title
     marker                add a marker, or delete the one under the playhead, as the shortcut does
     settings [pane [row …]]  open Settings, at a pane or at rows of it, by their identifiers, as the menu points at the permissions a source needs
-    menu                  open the menu bar item's menu on the stage
+    menu [bar]            open the menu bar item's menu on the stage; `bar` presents it as the menu bar does, under the top left of the first window
     alert <name>          open an alert: pause, offer <bundle identifier of a running app>, excluded <bundle identifier> (the offer to delete an excluded app's recordings, on Settings' window), pictureCleanup (a failed removal of picture data), or library <full|damaged|notPermitted|other> (the launch's alert, answered without effect)
     recording <on|off>    turn the Recording switch on or off; the stage's recorders read nothing, so nothing is recorded
     source <name> <on|off>  turn a source's switch on or off: audio, screen, windowText, typedText, clipboard, nowPlaying or reportedActivity; nothing is recorded either way
@@ -393,7 +393,9 @@ final class Stage {
         case "alert":
             return actions?.openAlert(rest) ?? "no app"
         case "menu":
-            guard let menu = actions?.statusMenu(), let point = screenPoint(StageDisplay.size.width - 420, 40) else { return "no menu" }
+            guard let menu = actions?.statusMenu() else { return "no menu" }
+            if rest == "bar" { return openFromMenuBar(menu) }
+            guard let point = screenPoint(StageDisplay.size.width - 420, 40) else { return "no menu" }
             // The menu's loop runs until the menu closes; the answer does not wait for it.
             later { menu.popUp(positioning: nil, at: point, in: nil) }
         case "inactive":
@@ -681,6 +683,24 @@ final class Stage {
     }
 
     // MARK: - The socket
+
+    /// Opens a menu the way the menu bar opens a status item's menu. AppKit presents such a
+    /// menu differently from one opened with `popUp(positioning:at:in:)`: it has the menu
+    /// bar's material, and with that its own colour for the highlighted item. The status
+    /// item itself is on another display, so the menu is anchored in the stage's first window.
+    /// The method is not in the SDK's headers.
+    private func openFromMenuBar(_ menu: NSMenu) -> String {
+        let selector = NSSelectorFromString("_popUpMenuRelativeToRect:inView:preferredEdge:flags:options:")
+        guard let view = windows.first?.contentView else { return "no window to open the menu in; open one first" }
+        guard let implementation = menu.perform(NSSelectorFromString("_menuImpl"))?.takeUnretainedValue(),
+              let method = class_getInstanceMethod(type(of: implementation), selector) else { return "AppKit's menu has changed; `menu bar` cannot open it" }
+        typealias PopUp = @convention(c) (AnyObject, Selector, CGRect, AnyObject?, UInt, UInt, AnyObject?) -> Void
+        let popUp = unsafeBitCast(method_getImplementation(method), to: PopUp.self)
+        let anchor = CGRect(x: 40, y: view.bounds.maxY - 40, width: 30, height: 24)
+        // Flags 3 are what the menu bar passes. The menu's loop runs until the menu closes.
+        later { popUp(implementation, selector, anchor, view, NSRectEdge.minY.rawValue, 3, nil) }
+        return "ok"
+    }
 
     /// Runs `work` on the main thread in a later turn of its run loop, also while a menu or
     /// a modal window runs the loop.

@@ -100,5 +100,6 @@ final class StatusMenuHeaderView: MenuToggleRowView {
             return
         }
         window.perform(Self.acquireKeyAppearance)
+        MenuBarMenuAccent.keepSelection(in: window)
     }
 }
