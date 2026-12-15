@@ -303,6 +303,31 @@ struct AppRecordingsDeletionTests {
 
     /// A chunk that capture is still writing keeps its frames, and the windows they show, and
     /// says so; the rest goes.
+    /// The apps' windows and uses are read once and an index finds what was recorded in their
+    /// time. Comparing every recording with every window takes minutes in a large library.
+    @Test func whatTheAppsShowedIsFoundByTheTimeOfTheirWindows() async throws {
+        let library = try Library(location: makeLocation())
+        let database = try SQLiteDatabase.beside(library)
+        func plan(_ query: String) throws -> [String] {
+            try database.query("EXPLAIN QUERY PLAN " + query, ["[\"excluded\"]"]) { $0.text(3) }
+        }
+        let frames = try plan(Library.frames(showingApps: "?1"))
+        #expect(frames.contains { $0.contains("SEARCH frame USING INDEX frame_windowSpanID (windowSpanID=?)") })
+        #expect(frames.contains { $0.contains("SEARCH frame USING COVERING INDEX frame_date (date>? AND date<?)") || $0.contains("SEARCH frame USING INDEX frame_date (date>? AND date<?)") })
+        #expect(!frames.contains { $0.contains("SCAN frame") || $0.contains("SEARCH window") })
+        let markers = try plan("SELECT date FROM marker WHERE \(Library.isMarker(ofApps: "?1"))")
+        #expect(markers.contains { $0.contains("SEARCH marker USING PRIMARY KEY (date>? AND date<?)") })
+        let sounds = try plan("SELECT id FROM sound WHERE \(Library.isSoundDuringUse(ofApps: "?1", kinds: [AudioStateSource.inputUseKind]))")
+        #expect(sounds.contains { $0.contains("SEARCH heard USING") && $0.contains("sound_startDate (startDate<?)") })
+        #expect(!(markers + sounds).contains { $0.contains("CORRELATED") })
+        for query in ["SELECT id FROM event WHERE \(Library.isEvent(ofApps: "?1"))", "SELECT id FROM span WHERE \(Library.isSpan(ofApps: "?1"))"] {
+            let plan = try plan(query)
+            #expect(plan.contains { $0.contains("SEARCH front USING INTEGER PRIMARY KEY (rowid=?)") })
+            #expect(!plan.contains { $0.contains("SCAN front") })
+        }
+        try await library.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func aChunkBeingWrittenIsLeftAndReported() async throws {
         let location = makeLocation()
         let library = try Library(location: location)

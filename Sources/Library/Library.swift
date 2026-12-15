@@ -7710,7 +7710,7 @@ actor Library {
             WITH removedFrames AS (\(Self.frames(showingApps: "?1"))),
             removedSpans AS (
                 SELECT id FROM span WHERE \(Self.isSpan(ofApps: "?1")) AND NOT (kind = '\(SpanRecord.windowKind)' AND EXISTS (
-                    SELECT 1 FROM frame JOIN chunk ON chunk.id = frame.chunkID
+                    SELECT 1 FROM frame CROSS JOIN chunk ON chunk.id = frame.chunkID
                     WHERE \(Self.isOnDisplay("chunk.displayID", window: "span")) AND frame.date >= span.startDate
                         AND frame.date < COALESCE(span.endDate, 1e300)
                         -- A window stays while a frame that stays was taken on its display in
@@ -7725,7 +7725,7 @@ actor Library {
                 (SELECT COUNT(*) FROM removedFrames), (SELECT COUNT(*) FROM removedSpans), (SELECT COUNT(*) FROM removedEvents),
                 (SELECT COUNT(*) FROM chunk WHERE id IN (SELECT chunkID FROM removedFrames)
                     AND NOT EXISTS (SELECT 1 FROM frame WHERE chunkID = chunk.id AND id NOT IN (SELECT id FROM removedFrames))),
-                (SELECT COUNT(*) FROM marker WHERE \(Self.isOnScreen(ofApps: "?1", at: "marker.date"))),
+                (SELECT COUNT(*) FROM marker WHERE \(Self.isMarker(ofApps: "?1"))),
                 (SELECT COUNT(*) FROM application WHERE NOT EXISTS (SELECT 1 FROM keptApps WHERE app = lower(application.bundleID))) +
                 (SELECT COUNT(*) FROM storeApplication WHERE NOT EXISTS (SELECT 1 FROM keptApps WHERE app = lower(storeApplication.bundleID))),
                 (SELECT COUNT(*) FROM sound WHERE \(Self.isSoundOfApps("?1")) OR \(Self.isMicrophone(heardByApps: "?1")))
@@ -7760,9 +7760,8 @@ actor Library {
     func mixedSoundCount(ofApps bundleIDs: Set<String>) throws -> Int {
         try database.query(
             """
-            SELECT COUNT(*) FROM sound WHERE track = '\(SoundTrack.mixed.kind)' AND EXISTS (
-                SELECT 1 FROM span AS use WHERE \(Self.isSoundUse(ofApps: "?1", span: "use", kinds: [AudioStateSource.inputUseKind, AudioStateSource.outputUseKind]))
-                    AND \(Self.overlaps(sound: "sound", span: "use")))
+            SELECT COUNT(*) FROM sound WHERE track = '\(SoundTrack.mixed.kind)'
+                AND \(Self.isSoundDuringUse(ofApps: "?1", kinds: [AudioStateSource.inputUseKind, AudioStateSource.outputUseKind]))
             """,
             [Self.identifiers(ofApps: bundleIDs)]
         ) { Int($0.integer(0)) }.first ?? 0
@@ -7777,8 +7776,7 @@ actor Library {
     /// the apps in the JSON array `apps` used a microphone, padded by the span's resolution.
     private static func isMicrophone(heardByApps apps: String) -> String {
         """
-        (track = '\(SoundTrack.microphone.kind)' AND EXISTS (
-            SELECT 1 FROM span AS use WHERE \(isSoundUse(ofApps: apps, span: "use", kinds: [AudioStateSource.inputUseKind])) AND \(overlaps(sound: "sound", span: "use"))))
+        (track = '\(SoundTrack.microphone.kind)' AND \(isSoundDuringUse(ofApps: apps, kinds: [AudioStateSource.inputUseKind])))
         """
     }
 
@@ -7789,11 +7787,14 @@ actor Library {
         """
     }
 
-    /// The SQL that holds when the sound `sound` holds any time of the span `span`, padded by its resolution.
-    private static func overlaps(sound: String, span: String) -> String {
+    /// The SQL that holds when a row of `sound` holds any time of a span of `kinds` of sound use
+    /// by one of the apps in the JSON array `apps`, padded by the span's resolution.
+    static func isSoundDuringUse(ofApps apps: String, kinds: [String]) -> String {
         """
-        \(sound).startDate < COALESCE(\(span).endDate, 1e300) + \(span).resolution
-            AND COALESCE(\(sound).endDate, 1e300) > \(span).startDate - \(span).resolution
+        sound.id IN (SELECT heard.id FROM span AS use
+            CROSS JOIN sound AS heard ON heard.startDate < COALESCE(use.endDate, 1e300) + use.resolution
+                AND COALESCE(heard.endDate, 1e300) > use.startDate - use.resolution
+            WHERE \(isSoundUse(ofApps: apps, span: "use", kinds: kinds)))
         """
     }
 
@@ -7964,26 +7965,31 @@ actor Library {
     /// seconds, so a window's stretch reaches as far before its start and after its end as
     /// either is uncertain (`resolution`). A window fully covered by another counts too: the
     /// library does not know which pixels of a frame are whose.
-    private static func frames(showingApps apps: String, inChunk chunk: String? = nil) -> String {
+    ///
+    /// Here and in the conditions below, `CROSS JOIN` keeps the order written: the apps' windows
+    /// or uses are read once, and an index finds what was recorded in their time. Left to choose,
+    /// SQLite can compare every recording with every window, which takes minutes in a large library.
+    static func frames(showingApps apps: String, inChunk chunk: String? = nil) -> String {
         let chunk = chunk.map { " AND frame.chunkID = \($0)" } ?? ""
         let shown = "\(isWindow(ofApps: apps, span: "window")) AND \(isOnDisplay("chunk.displayID", window: "window"))\(chunk)"
         return """
             SELECT frame.id, frame.chunkID FROM span AS window
-                JOIN frame ON frame.windowSpanID = window.id JOIN chunk ON chunk.id = frame.chunkID WHERE \(shown)
+                CROSS JOIN frame ON frame.windowSpanID = window.id CROSS JOIN chunk ON chunk.id = frame.chunkID WHERE \(shown)
             UNION
             SELECT frame.id, frame.chunkID FROM span AS window
-                JOIN frame ON frame.date >= window.startDate - window.resolution AND frame.date < COALESCE(window.endDate + window.resolution, 1e300)
-                JOIN chunk ON chunk.id = frame.chunkID WHERE \(shown)
+                CROSS JOIN frame ON frame.date >= window.startDate - window.resolution AND frame.date < COALESCE(window.endDate + window.resolution, 1e300)
+                CROSS JOIN chunk ON chunk.id = frame.chunkID WHERE \(shown)
             """
     }
 
-    /// The SQL that holds when the date `date` falls in a stretch when a window of one of the
+    /// The SQL that holds when a row of `marker` falls in a stretch when a window of one of the
     /// apps in the JSON array `apps` was on screen, in front or behind, as far as its start and
     /// end are uncertain.
-    private static func isOnScreen(ofApps apps: String, at date: String) -> String {
+    static func isMarker(ofApps apps: String) -> String {
         """
-        EXISTS (SELECT 1 FROM span AS shown WHERE \(isWindow(ofApps: apps, span: "shown"))
-            AND shown.startDate - shown.resolution <= \(date) AND \(date) < COALESCE(shown.endDate + shown.resolution, 1e300))
+        marker.date IN (SELECT marker.date FROM span AS shown
+            CROSS JOIN marker ON marker.date >= shown.startDate - shown.resolution AND marker.date < COALESCE(shown.endDate + shown.resolution, 1e300)
+            WHERE \(isWindow(ofApps: apps, span: "shown")))
         """
     }
 
@@ -7991,7 +7997,9 @@ actor Library {
     /// apps in the JSON array `apps` was in front: from its start up to, not including, its end.
     private static func isInFront(ofApps apps: String, at date: String) -> String {
         """
-        EXISTS (SELECT 1 FROM span AS front WHERE \(isWindow(ofApps: apps, span: "front")) AND json_extract(front.value, '$.isFront')
+        EXISTS (SELECT 1 FROM spanTime AS held CROSS JOIN span AS front ON front.id = held.id
+            WHERE held.startDate <= \(date) AND held.endDate >= \(date)
+            AND \(isWindow(ofApps: apps, span: "front")) AND json_extract(front.value, '$.isFront')
             AND front.startDate <= \(date) AND \(date) < COALESCE(front.endDate, 1e300))
         """
     }
@@ -8000,7 +8008,7 @@ actor Library {
     /// `apps`, in lower case: by its app; for what played, by the app it played for; for a
     /// selection that names no app, by when one of them was in front. The stretches in which
     /// an app used sound are not among them: playback silences the app by them.
-    private static func isSpan(ofApps apps: String) -> String {
+    static func isSpan(ofApps apps: String) -> String {
         """
         kind NOT IN ('speech', '\(AudioStateSource.inputUseKind)', '\(AudioStateSource.outputUseKind)') AND (
             lower(CASE WHEN kind = '\(SpanRecord.nowPlayingKind)' THEN COALESCE(json_extract(value, '$.parentBundleID'), json_extract(value, '$.bundleID'))
@@ -8013,7 +8021,7 @@ actor Library {
     /// `apps`, in lower case: by its app; a launch or a quit by its identifier; a click stored
     /// before clicks named their app by the element clicked; input that names no app by when
     /// one of them was in front.
-    private static func isEvent(ofApps apps: String) -> String {
+    static func isEvent(ofApps apps: String) -> String {
         let input = [InputEventRecorder.clickKind, InputEventRecorder.dragKind, InputEventRecorder.keyPressKind, InputEventRecorder.typedTextKind, InputEventRecorder.clipboardKind]
         return """
         (lower(COALESCE(json_extract(value, '$.bundleID'), json_extract(value, '$.target.bundleID'))) IN (SELECT value FROM json_each(\(apps)))
@@ -8173,7 +8181,7 @@ actor Library {
             let detached = try database.query(
                 """
                 SELECT frame.id, frame.readingID FROM span AS window
-                JOIN frame ON frame.windowSpanID = window.id JOIN chunk ON chunk.id = frame.chunkID
+                CROSS JOIN frame ON frame.windowSpanID = window.id CROSS JOIN chunk ON chunk.id = frame.chunkID
                 WHERE \(Self.isWindow(ofApps: "?1", span: "window")) AND NOT \(Self.isOnDisplay("chunk.displayID", window: "window"))
                 """,
                 [apps]
@@ -8198,7 +8206,7 @@ actor Library {
                 "DELETE FROM event WHERE \(Self.isEvent(ofApps: "?1")) RETURNING id", [apps], map: { $0.integer(0) }
             ).count
             // A marker goes with the moments it marked.
-            try database.run("DELETE FROM marker WHERE \(Self.isOnScreen(ofApps: "?1", at: "marker.date"))", apps)
+            try database.run("DELETE FROM marker WHERE \(Self.isMarker(ofApps: "?1"))", apps)
             let markers = database.changedRowCount
             var spans = try database.query(
                 """
@@ -8214,7 +8222,7 @@ actor Library {
                 DELETE FROM span WHERE \(Self.isWindow(ofApps: "?1", span: "span")) AND endDate IS NOT NULL
                     AND NOT EXISTS (SELECT 1 FROM frame WHERE frame.windowSpanID = span.id)
                     AND NOT EXISTS (
-                        SELECT 1 FROM frame JOIN chunk ON chunk.id = frame.chunkID
+                        SELECT 1 FROM frame CROSS JOIN chunk ON chunk.id = frame.chunkID
                         WHERE \(Self.isOnDisplay("chunk.displayID", window: "span")) AND frame.date >= span.startDate AND frame.date < span.endDate
                     )
                 RETURNING id
