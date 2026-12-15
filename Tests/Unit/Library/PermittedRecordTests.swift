@@ -303,6 +303,48 @@ import Testing
         #expect(orders[1].first == date(700))
     }
 
+    /// The search by meaning gives every entry, also those of no permitted row, and the search
+    /// of pictures every picture. A picture is seen last behind the excluded app. Only what a
+    /// permitted row showed is found, where it showed it.
+    @Test(.timeLimit(.minutes(1))) func meaningAndPicturesFindOnlyWhatIsPermitted() async throws {
+        let (library, device) = try await open()
+        _ = try await library.insert(window(2, Self.editor, 0, 100, device: device))
+        _ = try await library.insert(window(1, Self.vault, 10, 20, isFront: false, device: device))
+        _ = try await library.insert(window(3, Self.vault, 35, 45, isFront: false, device: device))
+        try await movie([(1, 15, 2), (2, 30, 2), (3, 40, 2)], in: library)
+        for (frame, text) in [(1, "osprey"), (2, "harbor")] as [(Int64, String)] {
+            try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: text)]), forFrame: frame)
+        }
+        try await library.read { library in
+            let database = try library.testDatabase()
+            for (picture, frames) in [(1, [1]), (2, [2, 3])] as [(Int64, [Int64])] {
+                try database.run("INSERT INTO picture (id, hash) VALUES (?, ?)", picture, Data("\(picture)".utf8))
+                for frame in frames { try database.run("INSERT INTO framePicture (frameID, pictureID, box) VALUES (?, ?, x'00')", frame, picture) }
+            }
+        }
+        let entries = try await library.read { library in try library.testDatabase().query("SELECT id FROM entry") { $0.integer(0) } }
+        #expect(entries.count == 2)
+        let related: @concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [RelatedEntry] = { _, _ in
+            entries.map { RelatedEntry(entryID: $0, score: 0.9) }
+        }
+        let pictures: @concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [PictureMatch] = { _, scope in
+            let scope = try await scope()
+            let seen = try await library.appearances(ofPictures: [1, 2], windows: scope?.windows ?? WindowCondition(), periods: scope?.periods, limit: 1)
+            return [1, 2].compactMap { picture in
+                seen[picture].flatMap { $0.isEmpty ? nil : PictureMatch(pictureID: picture, cosine: 1, probability: 1, appearances: $0) }
+            }
+        }
+        func found(hiding apps: Set<String>?) async throws -> Set<Date> {
+            let results = try await Library.$hiddenApps.withValue(apps.map { ExcludedApps($0) }) {
+                try await library.search(SearchQuery(text: "dugong"), related: related, pictures: pictures)
+            }
+            return Set(results.flatMap { [$0] + $0.others }.map(\.date))
+        }
+        #expect(try await found(hiding: nil) == [date(15), date(30), date(40)])
+        #expect(try await found(hiding: [Self.vault]) == [date(30)])
+        try await library.close()
+    }
+
     // MARK: Opening
 
     /// A library that is opened again is first read by an agent, with each tool.
