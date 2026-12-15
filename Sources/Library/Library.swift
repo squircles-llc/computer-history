@@ -6909,15 +6909,7 @@ actor Library {
         guard let id = try hashes.passages.row(withHash: hash),
               let text = try database.query("SELECT \(BlockedColumn.passageText.value(of: "?1"))", [id], map: { $0.text(0) }).first
         else { return nil }
-        // The readings that hold it: through its entries, and as a part of a window's description.
-        let readings = try database.query(
-            """
-            \(EntryUseIndex.eachPart { "SELECT use.readingID FROM entry JOIN \($0) AS use ON use.entryID = entry.id WHERE entry.passageID = ?1" })
-            UNION
-            SELECT readingID FROM readingPassage WHERE passageID = ?1 AND entryID IS NULL
-            """,
-            [id]
-        ) { $0.integer(0) }
+        let readings = try readings(ofPassage: id)
         let windows = WindowCondition(excluded: excluded)
         let latest = try moments(of: readings, windows: windows)
         let last = latest.values.map(\.date).max()
@@ -6939,6 +6931,24 @@ actor Library {
             }
         }
         return PassageRecord(id: id, hash: hash, text: text, firstDate: first, lastDate: last)
+    }
+
+    /// For each text that holds a passage, the last moment it was there outside the excluded
+    /// apps. A sentence is judged by its own track alone, and not by who used sound then.
+    func moments(ofPassage id: Int64, excluding excluded: ExcludedApps) throws -> [SearchMoment] {
+        Array(try moments(of: readings(ofPassage: id), windows: WindowCondition(excluded: excluded)).values)
+    }
+
+    /// The readings that hold a passage: through its entries, and as a part of a window's description.
+    private func readings(ofPassage id: Int64) throws -> [Int64] {
+        try database.query(
+            """
+            \(EntryUseIndex.eachPart { "SELECT use.readingID FROM entry JOIN \($0) AS use ON use.entryID = entry.id WHERE entry.passageID = ?1" })
+            UNION
+            SELECT readingID FROM readingPassage WHERE passageID = ?1 AND entryID IS NULL
+            """,
+            [id]
+        ) { $0.integer(0) }
     }
 
     /// The first time a frame or span held any of the readings.

@@ -175,7 +175,7 @@ nonisolated struct AgentProtocol: Sendable {
                 "protocolVersion": .string(version),
                 "capabilities": ["tools": [:]],
                 "serverInfo": serverInfo,
-                "instructions": .string(await tools.instructions()),
+                "instructions": .string(tools.instructions()),
             ]))
         }
         guard session.handshakeVersion.withLock({ $0 }) != nil else {
@@ -211,7 +211,7 @@ nonisolated struct AgentProtocol: Sendable {
             result = [
                 "supportedVersions": .array(Self.supportedVersions.map(JSONValue.string)),
                 "capabilities": ["tools": [:]],
-                "instructions": .string(await tools.instructions()),
+                "instructions": .string(tools.instructions()),
             ]
         // 2026-07-28 took `ping` out of the protocol; the versions with a handshake keep it.
         case "ping" where !stateless:

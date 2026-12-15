@@ -229,13 +229,12 @@ nonisolated struct AgentTools: Sendable {
     ]
 
     /// What an agent is told about the server before it calls a tool.
-    func instructions() async -> String {
-        let earliest = (try? await library.statistics())?.earliestDate
+    func instructions() -> String {
         let zone = TimeZone.current
         return """
         This server reads what Computer History recorded on this Mac: the screen, the windows in front, the activity log, \
         and speech. It never changes anything. This Mac's time zone is \(zone.identifier) (\(Self.offset(of: zone))); \
-        every time is ISO 8601. \(earliest.map { "The recordings start at \(Self.format($0))." } ?? "Nothing is recorded yet.") \
+        every time is ISO 8601. \
         Answers name moments, spans, passages and apps with links such as \(scheme)://moment/2026-01-31T09:30:00.000Z. \
         A link stays valid: keep it, give it to moment or moment_image later, or give it to the user, who can open it to see that moment. \
         Apps the user excluded from recording are left out of every answer. \
@@ -290,17 +289,22 @@ nonisolated struct AgentTools: Sendable {
         let text = arguments["query"]?.string ?? ""
         let excluded = exclusions.apps
         var query = SearchQuery(text: text, isLimitedToMarked: arguments["markers"]?.bool ?? false, excluded: excluded)
+        var namesNothing = false
         if let apps = arguments["apps"]?.array, !apps.isEmpty {
-            query.bundleIDs = try await bundleIDs(of: apps.compactMap(\.string)).filter { !excluded.isExcluded($0) }
-            guard !query.bundleIDs.isEmpty else { return ["results": []] }
+            query.bundleIDs = try await bundleIDs(of: apps.compactMap(\.string), excluded)
+            namesNothing = query.bundleIDs.isEmpty
         }
         if let sites = arguments["sites"]?.array, !sites.isEmpty {
             query.hosts = try await hosts(of: sites.compactMap(\.string))
+            namesNothing = namesNothing || query.hosts.isEmpty
         }
         if let people = arguments["people"]?.array, !people.isEmpty {
             query.people = try await searchPeople(of: people.compactMap(\.string))
         }
         query.period = try Self.period(arguments)
+        // After the other arguments: an excluded app, or a site only it showed, is refused
+        // and answered in every way as one that was never recorded.
+        if namesNothing { return ["results": []] }
         guard !query.isEmpty else { throw Refusal("Give a query, apps, sites, a period (from, to), people or markers.") }
         let limit = Self.integer(arguments["limit"], default: 20, in: 1...100)
         let related: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [RelatedEntry])? = semanticIndex.map { index in
@@ -315,18 +319,12 @@ nonisolated struct AgentTools: Sendable {
             found = ranked
             isJudged = true
         }
-        var kept: [SearchResult] = []
-        for result in found where kept.count < limit {
-            if excluded.isExcluded(result.interaction?.value.bundleID) { continue }
-            if let frame = result.frame {
-                guard !excluded.isExcluded(frame.bundleID), try await !showsExcludedApp(at: frame.date, excluded) else { continue }
-            }
-            kept.append(result)
-        }
-        let own = kept.contains { $0.interaction != nil } ? try await library.ownHandles() : []
-        let hashes = try await library.passageHashes(identifiers: kept.compactMap(\.passageID))
+        let kept = try await AgentGate(library: library, excluded: excluded).pass(found, limit: limit)
+        let own = kept.contains { $0.item.interaction != nil } ? try await library.ownHandles() : []
+        let hashes = try await library.passageHashes(identifiers: kept.compactMap(\.item.passageID))
         let texts = Dictionary(uniqueKeysWithValues: try await library.passages(identifiers: Array(hashes.keys)).map { ($0.id, $0.text) })
-        return ["results": .array(kept.map { result in
+        return ["results": .array(kept.map { passed in
+            let result = passed.item
             var item: [String: JSONValue] = ["time": .string(Self.format(result.date))]
             if let frame = result.frame {
                 item["moment"] = link(.moment(of: result.date))
@@ -392,27 +390,23 @@ nonisolated struct AgentTools: Sendable {
         return found
     }
 
-    /// The bundle identifiers of apps given by name or by identifier.
-    private func bundleIDs(of names: [String]) async throws -> Set<String> {
-        let recorded = try await library.applications()
-        var found = Set<String>()
-        for name in names {
-            let matches = recorded.filter { $0.bundleID == name || $0.name?.localizedCaseInsensitiveCompare(name) == .orderedSame }
-            guard !matches.isEmpty else { throw Refusal("No app named \(name) was recorded. The apps tool lists those that were.") }
-            found.formUnion(matches.map(\.bundleID))
-        }
-        return found
+    /// The bundle identifiers of apps given by name or by identifier. An app that was not
+    /// recorded and one that is excluded have none.
+    private func bundleIDs(of names: [String], _ excluded: ExcludedApps) async throws -> Set<String> {
+        Set(try await library.applications().filter { app in
+            !excluded.isExcluded(app.bundleID)
+                && names.contains { $0 == app.bundleID || app.name?.localizedCaseInsensitiveCompare($0) == .orderedSame }
+        }.map(\.bundleID))
     }
 
     /// The hosts of sites given by host, by the site's name without "www.", or by a page's address.
+    /// A site that was not recorded has none.
     private func hosts(of names: [String]) async throws -> Set<String> {
         let recorded = try await library.sites().map(\.host)
         var found = Set<String>()
         for name in names {
             let host = SiteRecord.host(of: name) ?? name.lowercased()
-            let matches = recorded.filter { $0 == host || SiteRecord.name(of: $0) == SiteRecord.name(of: host) }
-            guard !matches.isEmpty else { throw Refusal("No page of \(name) was recorded in front.") }
-            found.formUnion(matches)
+            found.formUnion(recorded.filter { $0 == host || SiteRecord.name(of: $0) == SiteRecord.name(of: host) })
         }
         return found
     }
@@ -425,10 +419,11 @@ nonisolated struct AgentTools: Sendable {
         }
         let include = Set(arguments["include"]?.array?.compactMap(\.string) ?? ["windows", "notRecorded"])
         let limit = Self.integer(arguments["limit"], default: 500, in: 1...2000)
-        let excluded = exclusions.apps
+        let gate = AgentGate(library: library, excluded: exclusions.apps)
         var items: [(date: Date, item: JSONValue)] = []
         let devices = try await deviceRecords()
-        for span in try await library.spans(from: period.start, to: period.end) where !Self.names(excluded, span.identifier, span.value) {
+        for passed in try await gate.pass(library.spans(from: period.start, to: period.end)) {
+            let span = passed.item
             let isWindow = span.kind == SpanRecord.windowKind
             let window = isWindow ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
             let wanted = switch span.kind {
@@ -438,11 +433,11 @@ nonisolated struct AgentTools: Sendable {
             default: include.contains("states")
             }
             guard wanted else { continue }
-            items.append((span.startDate, try await describe(span, window: window, devices: devices)))
+            items.append((span.startDate, describe(passed, window: window, devices: devices)))
         }
         if include.contains("events") {
-            for event in try await library.events(from: period.start, to: period.end) where !Self.names(excluded, event.identifier, event.value) {
-                items.append((event.date, Self.describe(event, devices: devices)))
+            for event in gate.pass(try await library.events(from: period.start, to: period.end)) {
+                items.append((event.item.date, Self.describe(event, devices: devices)))
             }
         }
         items.sort { $0.date < $1.date }
@@ -460,32 +455,29 @@ nonisolated struct AgentTools: Sendable {
 
     func moment(_ arguments: [String: JSONValue]) async throws -> JSONValue {
         let link = try Self.link(arguments["link"], scheme: scheme)
-        let excluded = exclusions.apps
+        let gate = AgentGate(library: library, excluded: exclusions.apps)
         let devices = try await deviceRecords()
         var answer: [String: JSONValue] = [:]
         // What the link names comes first, then the moment it goes to.
-        let target = try await target(of: link, excluded)
-        if let span = target.span {
+        let target = try await target(of: link, gate)
+        if let passed = target.span {
+            let span = passed.item
             let window = span.kind == SpanRecord.windowKind ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
-            answer["span"] = try await describe(span, window: window, devices: devices)
+            answer["span"] = describe(passed, window: window, devices: devices)
         }
         if let passage = target.passage {
-            answer["passage"] = [
-                "link": self.link(link), "text": Self.cut(passage.text, to: Self.textBudget),
-                "first": JSONValue(passage.firstDate.map(Self.format)), "last": JSONValue(passage.lastDate.map(Self.format)),
-            ]
+            var item: [String: JSONValue] = ["link": self.link(link), "text": Self.cut(passage.text, to: Self.textBudget)]
+            if target.givesPassageTimes {
+                item["first"] = JSONValue(passage.firstDate.map(Self.format))
+                item["last"] = JSONValue(passage.lastDate.map(Self.format))
+            }
+            answer["passage"] = .object(item)
         }
         let date = target.date
         let moment = try await library.moment(at: date)
         // A still can be older than the moment. What was on screen when it was taken decides for it.
-        var showsExcluded = moment.windows.contains { excluded.isExcluded($0.value.bundleID) }
-        if let frame = moment.frame?.reference, !showsExcluded {
-            if excluded.isExcluded(frame.bundleID) {
-                showsExcluded = true
-            } else {
-                showsExcluded = try await showsExcludedApp(at: frame.date, excluded)
-            }
-        }
+        var showsExcluded = moment.windows.contains { gate.excluded.isExcluded($0.value.bundleID) }
+        if let frame = moment.frame?.reference, !showsExcluded { showsExcluded = try await !gate.passes(frame) }
         // What a link to anything but a time leads to could be of the excluded app.
         if showsExcluded, link.kind != "moment" { throw Refusal("Nothing in the library has this link any more.") }
         // The screen keeps its own link. A still can predate the text that led here.
@@ -514,29 +506,25 @@ nonisolated struct AgentTools: Sendable {
         } else {
             answer["screen"] = "No screen was recorded at or near this moment."
         }
-        answer["windows"] = .array(try await moment.windows.filter { !excluded.isExcluded($0.value.bundleID) }.asyncMap {
-            try await describe($0.span, window: $0.value, devices: devices)
+        answer["windows"] = .array(try await gate.pass(moment.windows, of: \.span).map {
+            describe($0.part(\.span), window: $0.item.value, devices: devices)
         })
-        if let windowText = moment.windowText, !Self.names(excluded, windowText.span.identifier, windowText.span.value) {
+        if let held = moment.windowText, let windowText = try await gate.pass([held], of: \.span).first?.item {
             var text = Self.text(of: windowText.text).object ?? [:]
             if windowText.isTruncated { text["readUntil"] = "The app's text was read up to a limit; there was more." }
             answer["windowText"] = .object(text)
         }
-        // Only what names an excluded app is left out. What names no app (a key, typed
-        // text, what was selected or copied) is shown, also while an excluded app was on screen.
-        let others = moment.spans.filter {
-            $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind && !Self.names(excluded, $0.identifier, $0.value)
-        }
-        answer["states"] = .array(try await others.asyncMap { try await describe($0, window: nil, devices: devices) })
-        // What an excluded app played, and what the microphone heard while it used it, names the
-        // app. Other speech names none and is given, also while an excluded app was on screen.
-        let speech = moment.speech.filter { !Self.names(excluded, $0.span.identifier, $0.span.value) }
-        answer["speech"] = .array(try await speech.asyncMap { speech in
-            var item = try await describe(speech.span, window: nil, devices: devices).object ?? [:]
-            item["text"] = Self.text(of: speech.text)
+        // Only what names an excluded app is left out, and what one can have said. What names
+        // no app (a key, typed text, what was selected or copied, what a microphone heard) is
+        // shown, also while an excluded app was on screen.
+        let others = moment.spans.filter { $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind }
+        answer["states"] = .array(try await gate.pass(others).map { describe($0, window: nil, devices: devices) })
+        answer["speech"] = .array(try await gate.pass(moment.speech, of: \.span).map { speech in
+            var item = describe(speech.part(\.span), window: nil, devices: devices).object ?? [:]
+            item["text"] = Self.text(of: speech.item.text)
             return .object(item)
         })
-        answer["events"] = .array(moment.events.filter { !Self.names(excluded, $0.identifier, $0.value) }.map { Self.describe($0, devices: devices) })
+        answer["events"] = .array(gate.pass(moment.events).map { Self.describe($0, devices: devices) })
         answer["markers"] = .array(moment.markers.map { .string(Self.format($0)) })
         return .object(answer)
     }
@@ -544,36 +532,40 @@ nonisolated struct AgentTools: Sendable {
     /// The moment a link goes to, with the span or the passage it names. A link that names
     /// something of an excluded app is refused as one that names nothing, and a passage
     /// goes to the last moment it was there outside the excluded apps.
-    private func target(of link: LibraryLink, _ excluded: ExcludedApps) async throws -> (date: Date, span: SpanRecord?, passage: PassageRecord?) {
+    private func target(
+        of link: LibraryLink, _ gate: AgentGate
+    ) async throws -> (date: Date, span: AgentGate.Passed<SpanRecord>?, passage: PassageRecord?, givesPassageTimes: Bool) {
         let gone = Refusal("Nothing in the library has this link any more.")
-        var span: SpanRecord?
+        var span: AgentGate.Passed<SpanRecord>?
         switch link {
         case .span(let uuid):
-            guard let found = try await library.span(uuid: uuid), !Self.names(excluded, found.identifier, found.value) else { throw gone }
-            span = found
+            guard let found = try await library.span(uuid: uuid), let passed = try await gate.pass([found]).first else { throw gone }
+            span = passed
         case .passage(let hash):
-            guard let passage = try await library.passage(hash: hash, excluding: excluded), let last = passage.lastDate else { throw gone }
-            return (last, nil, passage)
+            guard let passage = try await library.passage(hash: hash, excluding: gate.excluded),
+                  let last = try await gate.lastMoment(of: passage) else { throw gone }
+            // The library's times count sentences that an excluded app can have said.
+            return (last.date, nil, passage, !last.isSpoken)
         case .app(let bundleID):
-            guard !excluded.isExcluded(bundleID) else { throw gone }
+            guard !gate.excluded.isExcluded(bundleID) else { throw gone }
         case .moment, .site, .page, .file:
             break
         }
         guard let date = try await library.date(of: link) else { throw gone }
-        return (date, span, nil)
+        return (date, span, nil, false)
     }
 
     func momentImage(_ arguments: [String: JSONValue]) async throws -> [String: JSONValue] {
         let link = try Self.link(arguments["link"], scheme: scheme)
-        let excluded = exclusions.apps
+        let gate = AgentGate(library: library, excluded: exclusions.apps)
         // What the link names comes first, as in `moment`: a span or a passage of an excluded
         // app can lie at a time when the screen showed another app.
-        let date = try await target(of: link, excluded).date
+        let date = try await target(of: link, gate).date
         // The picture is the one `moment` describes at this time.
         guard let frame = try await library.moment(at: date).frame?.reference else {
             throw Refusal("No screen was recorded at or near this moment.")
         }
-        guard !excluded.isExcluded(frame.bundleID), try await !showsExcludedApp(at: frame.date, excluded) else {
+        guard try await gate.passes(frame) else {
             throw Refusal("The screen at this moment showed an app the user excluded from recording.")
         }
         // The checks above are of this frame alone, so no other picture of its movie may stand in for it.
@@ -688,7 +680,8 @@ nonisolated struct AgentTools: Sendable {
         .string(link.url(scheme: scheme).absoluteString)
     }
 
-    private func describe(_ span: SpanRecord, window: WindowValue?, devices: [Int64: DeviceRecord]) async throws -> JSONValue {
+    private func describe(_ passed: AgentGate.Passed<SpanRecord>, window: WindowValue?, devices: [Int64: DeviceRecord]) -> JSONValue {
+        let span = passed.item
         var item: [String: JSONValue] = [
             "link": link(.span(span.uuid)), "kind": .string(span.kind),
             "start": .string(Self.format(span.startDate)), "end": JSONValue(span.endDate.map(Self.format)),
@@ -713,7 +706,8 @@ nonisolated struct AgentTools: Sendable {
         return .object(item.filter { $0.value != .null || $0.key == "end" })
     }
 
-    private static func describe(_ event: EventRecord, devices: [Int64: DeviceRecord]) -> JSONValue {
+    private static func describe(_ passed: AgentGate.Passed<EventRecord>, devices: [Int64: DeviceRecord]) -> JSONValue {
+        let event = passed.item
         var item: [String: JSONValue] = ["kind": .string(event.kind), "time": .string(format(event.date))]
         if event.isImported {
             item["source"] = .string(event.source)
@@ -749,35 +743,6 @@ nonisolated struct AgentTools: Sendable {
         case .speech: "speech"
         case .playing: "playing"
         }
-    }
-
-    // MARK: Privacy
-
-    /// Whether a window of an excluded app was on screen at the moment.
-    private func showsExcludedApp(at date: Date, _ excluded: ExcludedApps) async throws -> Bool {
-        try await library.excludedWindow(from: date, to: date, excluding: excluded.identifiers) != nil
-    }
-
-    /// Whether a span's or an event's identifier or value names an excluded app: as its
-    /// `bundleID` or `parentBundleID` (the app a helper plays for), at any depth, or as its
-    /// identifier. What names no app is of no excluded app.
-    static func names(_ excluded: ExcludedApps, _ identifier: String?, _ value: String) -> Bool {
-        guard excluded != .none else { return false }
-        func matches(_ app: String) -> Bool { excluded.isExcluded(app) }
-        if let identifier, matches(identifier) { return true }
-        guard value.contains("undleID"), let json = try? JSONDecoder().decode(JSONValue.self, from: Data(value.utf8)) else { return false }
-        func holds(_ value: JSONValue) -> Bool {
-            switch value {
-            case .object(let object):
-                for key in ["bundleID", "parentBundleID"] {
-                    if let bundleID = object[key]?.string, matches(bundleID) { return true }
-                }
-                return object.values.contains(where: holds)
-            case .array(let array): return array.contains(where: holds)
-            default: return false
-            }
-        }
-        return holds(json)
     }
 
     // MARK: Arguments
@@ -854,14 +819,5 @@ nonisolated struct AgentTools: Sendable {
         CGImageDestinationAddImage(destination, picture, nil)
         guard CGImageDestinationFinalize(destination) else { return nil }
         return data as Data
-    }
-}
-
-nonisolated extension Sequence {
-    /// The elements mapped in order, one after another.
-    func asyncMap<T>(_ transform: (Element) async throws -> T) async rethrows -> [T] {
-        var results: [T] = []
-        for element in self { results.append(try await transform(element)) }
-        return results
     }
 }

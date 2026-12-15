@@ -696,8 +696,15 @@ struct AgentAccessTests {
         #expect(result["playbackBundleID"] == nil)
         let link = try #require(result["passage"]?["link"])
         let opened = try answer(await search.call("moment", arguments: ["link": link]))
-        #expect(opened["passage"]?["first"]?.string == AgentTools.format(date(10)))
-        #expect(opened["passage"]?["last"]?.string == AgentTools.format(date(10)))
+        #expect(opened["time"]?.string == AgentTools.format(date(10)))
+        // An agent gets no first and last time of a spoken passage; the library still finds them.
+        #expect(opened["passage"]?.object?.keys.sorted() == ["link", "text"])
+        guard case .passage(let hash)? = link.string.flatMap(URL.init(string:)).flatMap({ LibraryLink(url: $0, scheme: "test-links") }) else {
+            Issue.record("The link names no passage.")
+            return
+        }
+        let passage = try #require(try await library.passage(hash: hash, excluding: ExcludedApps(["private"])))
+        #expect(passage.firstDate == date(10) && passage.lastDate == date(10))
     }
 
     // MARK: Search by period
@@ -755,7 +762,7 @@ struct AgentAccessTests {
         #expect(allowed["results"]?.array?.first?["time"]?.string == AgentTools.format(earlier))
         let link = try #require(result["passage"]?["link"])
         let passage = try answer(await search.call("moment", arguments: ["link": link]))
-        #expect(passage["passage"]?["last"]?.string == AgentTools.format(earlier))
+        #expect(passage["time"]?.string == AgentTools.format(earlier))
     }
 
     @Test(.timeLimit(.minutes(1))) func aHiddenStillPictureDoesNotHideSpeechOverAnotherDisplay() async throws {
@@ -923,8 +930,9 @@ struct AgentAccessTests {
             let found = try answer(await tools.call("search", arguments: ["query": "budget", "sites": [.string(site)]]))
             #expect(found["results"]?.array?.compactMap { $0["url"]?.string } == ["https://www.example.org/a"])
         }
-        let unknown = await tools.call("search", arguments: ["query": "budget", "sites": ["nowhere.test"]])
-        #expect(unknown["isError"] == true)
+        // A site that was not recorded has no results, as one that only an excluded app showed has none.
+        let unknown = try answer(await tools.call("search", arguments: ["query": "budget", "sites": ["nowhere.test"]]))
+        #expect(unknown == ["results": []])
     }
 
     @Test(.timeLimit(.minutes(1))) func agentsSearchAboutAPersonByHandle() async throws {
@@ -1609,17 +1617,14 @@ struct AgentAccessTests {
         let typedShown = try answer(await tools.call("moment", arguments: ["link": .string(LibraryLink.format(start.addingTimeInterval(600)))]))
         #expect(typedShown["events"]?.array?.compactMap { $0["value"]?["text"]?.string } == ["typed at 10", "after"])
         #expect(typedShown["speech"] == [])
-        // A helper that plays for an excluded app is the app's.
-        #expect(AgentTools.names(ExcludedApps(["secret"]), nil, #"{"bundleID":"helper","parentBundleID":"secret"}"#))
-        #expect(!AgentTools.names(ExcludedApps(["secret"]), nil, #"{"text":"typed"}"#))
 
         let apps = try answer(await tools.call("apps", arguments: [:]))
         #expect(apps["apps"]?.array?.compactMap { $0["bundleID"]?.string } == ["editor"])
         #expect(apps["apps"]?.array?.first?["link"] == "test-links://app/editor")
 
-        // An app not recorded is said to be unknown, so the agent can correct itself.
-        let unknown = await tools.call("search", arguments: ["query": "budget", "apps": ["Nowhere"]])
-        #expect(unknown["isError"] == true)
+        // An app not recorded has no results, as an excluded one has none.
+        let unknown = try answer(await tools.call("search", arguments: ["query": "budget", "apps": ["Nowhere"]]))
+        #expect(unknown == ["results": []])
     }
 
     // MARK: Socket
