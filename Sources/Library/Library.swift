@@ -79,6 +79,11 @@ actor Library {
     private var activityCommit: ActivityCommit?
     /// The vectors of the pictures, once `preparePictures` said which files and code make them.
     private var pictureVectors: VectorStore?
+    /// The files of vectors do not undo with the database, and the next picture can be given
+    /// the identifier of one that was undone. So it waits until the vectors without a picture
+    /// are removed (`pictureVectorsInUse`).
+    private enum VectorsWithoutPicture { case none, whenUndone, some }
+    private var vectorsWithoutPicture = VectorsWithoutPicture.none
     /// Replacements are written before any row names them. A deferred sweep
     /// can run while the actor waits for the writer.
     private var filesBeingWritten: Set<String> = []
@@ -2024,6 +2029,7 @@ actor Library {
             } else {
                 do {
                     try database.run("ROLLBACK TO change")
+                    if vectorsWithoutPicture == .whenUndone { vectorsWithoutPicture = .some }
                     try database.run("RELEASE change")
                 } catch {
                     endGathering()
@@ -2040,7 +2046,9 @@ actor Library {
     private func endGathering(keepingChanges: Bool = false) {
         commitTask?.cancel()
         commitTask = nil
-        if !keepingChanges { finishActivityCommit(.rolledBack) }
+        guard !keepingChanges else { return }
+        if vectorsWithoutPicture == .whenUndone { vectorsWithoutPicture = .some }
+        finishActivityCommit(.rolledBack)
     }
 
     /// A window or frame written in this transaction can be lost together with
@@ -2070,12 +2078,11 @@ actor Library {
             try keepUp()
             try database.run("COMMIT")
             finishActivityCommit(.committed)
+            if vectorsWithoutPicture == .whenUndone { vectorsWithoutPicture = .none }
         } catch {
-            finishActivityCommit(.rolledBack)
+            endGathering()
             forgetStoredRows()
             if !database.isAutocommit { try database.run("ROLLBACK") }
-            // The pictures of the changes that are gone have their vectors in the files still.
-            try? reconcilePictureVectors()
             throw error
         }
         removeDetachedReadings()
@@ -5311,6 +5318,7 @@ actor Library {
         let stored = pictureVectors.storedIdentifiers
         let known = Set(try database.query("SELECT id FROM picture") { $0.integer(0) })
         try pictureVectors.remove(identifiers: stored.subtracting(known))
+        vectorsWithoutPicture = database.isAutocommit ? .none : .whenUndone
         let lost = known.subtracting(stored)
         guard !lost.isEmpty else { return }
         logger.error("\(lost.count) pictures had no vector and are made again.")
@@ -5326,6 +5334,17 @@ actor Library {
         }
     }
 
+    /// The pictures' vectors, without any whose picture was undone.
+    private func pictureVectorsInUse() throws -> VectorStore? {
+        if vectorsWithoutPicture == .some, let pictureVectors {
+            let known = Set(try database.query("SELECT id FROM picture") { $0.integer(0) })
+            try pictureVectors.remove(identifiers: pictureVectors.storedIdentifiers.subtracting(known))
+            // Pictures of the transaction under way can still be undone.
+            vectorsWithoutPicture = database.isAutocommit ? .none : .whenUndone
+        }
+        return pictureVectors
+    }
+
     /// Which of the hashes belong to pictures that are stored.
     func knownPictures(amongHashes hashes: [Data]) throws -> Set<Data> {
         var known = Set<Data>()
@@ -5339,7 +5358,7 @@ actor Library {
     /// frame was looked at. A picture given without its vector must be stored already; one
     /// that is not, because its last frame was deleted meanwhile, leaves the frame waiting.
     func setPictures(_ pictures: [FramePicture], forFrame frameID: Int64) throws {
-        guard let pictureVectors else { throw PictureStorageError.notPrepared }
+        guard let pictureVectors = try pictureVectorsInUse() else { throw PictureStorageError.notPrepared }
         let vectorSize = pictureVectors.dimension
         guard pictures.allSatisfy({ $0.vector == nil || $0.vector?.count == vectorSize }) else { throw PictureStorageError.vectorOfAnotherSize }
         try change(scope: .frame(frameID)) {
@@ -5369,6 +5388,7 @@ actor Library {
             }
             try database.run("UPDATE frame SET pictureState = ? WHERE id = ?", state.rawValue, frameID)
             // Last, when nothing else of the change can fail: the files do not undo with it.
+            if !new.isEmpty, vectorsWithoutPicture == .none { vectorsWithoutPicture = .whenUndone }
             try pictureVectors.append(new)
         }
     }
@@ -5422,7 +5442,8 @@ actor Library {
     /// The pictures most like `query`, the vector of a description, best first, each with the
     /// cosine of the two vectors. With `among`, only those pictures are ranked.
     func pictures(nearestTo query: [Float], limit: Int, among allowed: IdentifierSet? = nil) throws -> [(pictureID: Int64, cosine: Float)] {
-        guard let pictureVectors else { return [] }
+        // A search goes on when they cannot be removed now.
+        guard let pictureVectors = (try? pictureVectorsInUse()) ?? pictureVectors else { return [] }
         let nearest = pictureVectors.nearest(to: query, limit: limit, among: allowed)
         if pictureVectors.hasDamage {
             let removed = try pictureVectors.verify()

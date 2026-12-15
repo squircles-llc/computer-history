@@ -155,6 +155,30 @@ struct PictureStorageTests {
         #expect(try await pictures(in: library).isEmpty)
     }
 
+    /// A picture that is undone gives its identifier to the next one, which must not be found
+    /// by the vector of the first.
+    @Test(.timeLimit(.minutes(1))) func aPictureThatWasUndoneLeavesNoVectorForTheNextOne() async throws {
+        let directory = TemporaryFolder.current.appending(path: "PictureStorageTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory), commitInterval: nil)
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
+        try await library.preparePictures(for: files("a"), ranges: .exact(dimension: 2))
+        try await insertFrame(1, chunk: 1, in: library)
+        try await library.commit()
+        try SQLiteDatabase.beside(library).execute("CREATE TRIGGER stop BEFORE INSERT ON event BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END")
+
+        try await library.setPictures([FramePicture(hash: Data([1]), vector: vector([1, 0]), box: whole)], forFrame: 1)
+        let undone = try await pictures(in: library)
+        await #expect(throws: SQLiteError.self) {
+            try await library.insert(EventRecord(kind: "test", deviceID: 1, date: start, identifier: nil, value: "{}", source: "Tests"))
+        }
+        try await library.setPictures([FramePicture(hash: Data([2]), vector: vector([0, 1]), box: whole)], forFrame: 1)
+        let found = try await library.pictures(nearestTo: [1, 0], limit: 100)
+        #expect(found.map(\.pictureID) == undone)
+        #expect(found.map(\.cosine) == [0])
+        try await library.close()
+    }
+
     /// The vectors are in files beside the database, and the app can stop between a write
     /// to one and a write to the other.
     @Test(.timeLimit(.minutes(1))) func picturesAndTheirVectorsAreThoseOfEachOtherAfterTheAppStopped() async throws {
