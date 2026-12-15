@@ -7,8 +7,9 @@ import Synchronization
 /// Runs the picture models for screens: finds the pictures on a screen, and turns them into
 /// unit vectors, in the space where `PictureQueryEncoder` puts the text of queries.
 ///
-/// The models take several hundred megabytes while loaded, so they are loaded on first use
-/// and released after a minute without any.
+/// The models take several hundred megabytes while loaded and a tenth of a second to load, so
+/// they are loaded on first use and released soon after the last: they stay for one pass over
+/// a chunk, not from one chunk to the next.
 actor PictureEncoder {
     /// A part of a screen ready for the image encoder.
     nonisolated struct Cut: Sendable {
@@ -46,7 +47,7 @@ actor PictureEncoder {
     /// version makes them all again.
     static let processingVersion = 3
 
-    private static let idleInterval: Duration = .seconds(60)
+    private static let idleInterval: Duration = .seconds(5)
 
     let model: PictureModel
     private let directory: URL

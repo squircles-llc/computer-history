@@ -3,7 +3,8 @@ import OSLog
 import Synchronization
 
 /// Turns captured samples into library records: encodes each frame into its display's
-/// current chunk, notes which window was in front, and hands it to the text indexer.
+/// current chunk, notes which window was in front, and hands it to the text indexer; a sealed
+/// chunk goes to the picture indexer.
 ///
 /// Samples and seals are done one after another in the order they came (`OrderedTasks`), so
 /// they never interleave and library rows are always written in a consistent order. A seal
@@ -104,7 +105,7 @@ actor CapturePipeline {
         work.add { await self.store(sample, at: captured, moment: moment, observation: observation) }
     }
 
-    /// Has the pictures of the frames to come found by `indexer`, or by nobody.
+    /// Has the pictures of each chunk found by `indexer` once it is sealed, or by nobody.
     func setPictureIndexer(_ indexer: PictureIndexer?) {
         pictureIndexer = indexer
     }
@@ -221,7 +222,6 @@ actor CapturePipeline {
             frameID: id, displayID: sample.displayID, pixelBuffer: sample.pixelBuffer,
             frontWindow: window?.frame.map { Self.unitRect(of: $0, in: CGDisplayBounds(sample.displayID)) }
         )
-        pictureIndexer?.enqueue(frameID: id, pixelBuffer: sample.pixelBuffer)
     }
 
     /// A rectangle in global display coordinates as a unit rectangle of one display.
@@ -276,6 +276,9 @@ actor CapturePipeline {
             frames.lost(error)
             await library.finish(open.record, holding: nil)
         }
+        // The pictures of a sealed chunk are looked at in one pass. A chunk that could not be
+        // sealed yet is looked at with the frames that wait, once it is.
+        pictureIndexer?.chunkWasSealed(startingAt: open.record.startDate)
         frames.tellIfChanged()
     }
 

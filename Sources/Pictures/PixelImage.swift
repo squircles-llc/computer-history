@@ -1,7 +1,5 @@
-import CoreGraphics
 import CoreVideo
 import Foundation
-import VideoToolbox
 
 /// A picture held as rows of pixels of four bytes, top row first: three colors and a byte that is not used.
 nonisolated struct PixelImage: Sendable {
@@ -13,7 +11,7 @@ nonisolated struct PixelImage: Sendable {
         case blueFirst
     }
 
-    /// The pixels cannot be read where they are: the image is not 8 bits a color in 32 bits a pixel, red or blue first.
+    /// The pixels cannot be read where they are: the frame is not 8 bits a color in 32 bits a pixel, blue first.
     struct UnknownLayout: Error {}
 
     let width: Int
@@ -34,37 +32,23 @@ nonisolated struct PixelImage: Sendable {
         self.bytes = Data(bytes)
     }
 
-    /// The pixels of a captured frame, whatever its pixel format, as the system makes them 32 bits a pixel: the frame
-    /// is converted once, and the bytes it gives are read where they are. A frame is 59 MB on a 5K display; putting
-    /// its bytes in another order or in another place would be a second pass over them.
+    /// The pixels of a frame decoded from its chunk (`ChunkFrames`), read where the system holds them, which stay there,
+    /// locked for reading, for as long as `bytes` does: a frame is 59 MB on a 5K display, and a copy of each would stay
+    /// in the app's memory after it.
     init(_ pixelBuffer: CVReadOnlyPixelBuffer) throws {
-        var image: CGImage?
-        // The buffer is only read, and nothing mutates it once it has been captured.
-        let status = pixelBuffer.withUnsafeBuffer { VTCreateCGImageFromCVPixelBuffer($0, options: nil, imageOut: &image) }
-        guard status == noErr, let image else { throw CocoaError(.coderInvalidValue) }
-        try self.init(image)
-    }
-
-    /// The pixels of an image, its own bytes with no value changed. The image is not drawn: drawing a full-size image
-    /// makes Core Graphics keep a decoded copy of it, and it holds on to the address space of the last 32 of them.
-    init(_ image: CGImage) throws {
-        guard image.bitsPerComponent == 8, image.bitsPerPixel == 32, image.colorSpace?.model == .rgb, image.bytesPerRow.isMultiple(of: 4) else {
-            throw UnknownLayout()
-        }
-        let colorsComeLast = [CGImageAlphaInfo.premultipliedFirst, .first, .noneSkipFirst].contains(image.alphaInfo)
-        let colorsComeFirst = [CGImageAlphaInfo.premultipliedLast, .last, .noneSkipLast].contains(image.alphaInfo)
-        switch image.byteOrderInfo {
-        // The 32 bits of a pixel are stored lowest byte first, so colors that come last in them come first in memory, blue first.
-        case .order32Little where colorsComeLast: order = .blueFirst
-        case .orderDefault where colorsComeFirst, .order32Big where colorsComeFirst: order = .redFirst
-        default: throw UnknownLayout()
-        }
-        guard let data = image.dataProvider?.data as Data?, data.count >= image.bytesPerRow * (image.height - 1) + image.width * 4 else {
-            throw CocoaError(.coderInvalidValue)
-        }
-        width = image.width
-        height = image.height
-        bytesPerRow = image.bytesPerRow
-        bytes = data
+        // The buffer is only read, and nothing mutates it once it has been decoded.
+        nonisolated(unsafe) var buffer: CVPixelBuffer?
+        pixelBuffer.withUnsafeBuffer { buffer = $0 }
+        nonisolated(unsafe) let held = buffer!
+        guard CVPixelBufferGetPixelFormatType(held) == kCVPixelFormatType_32BGRA else { throw UnknownLayout() }
+        let status = CVPixelBufferLockBaseAddress(held, .readOnly)
+        guard status == kCVReturnSuccess, let base = CVPixelBufferGetBaseAddress(held) else { throw CocoaError(.coderInvalidValue) }
+        width = CVPixelBufferGetWidth(held)
+        height = CVPixelBufferGetHeight(held)
+        bytesPerRow = CVPixelBufferGetBytesPerRow(held)
+        order = .blueFirst
+        bytes = Data(bytesNoCopy: base, count: bytesPerRow * height, deallocator: .custom { _, _ in
+            CVPixelBufferUnlockBaseAddress(held, .readOnly)
+        })
     }
 }

@@ -110,8 +110,9 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         /// The priority of who asked: their batches are done at it.
         let priority: TaskPriority
         let shouldDefer: @Sendable () -> Bool
-        let continuation: CheckedContinuation<Bool, Never>
-        var batch = Batch(since: nil)
+        /// Waits to hear how the request ended; `nil` when nobody does.
+        let continuation: CheckedContinuation<Bool, Never>?
+        var batch: Batch
     }
 
     /// The raise in force.
@@ -241,10 +242,19 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         let priority = Task.currentPriority
         return await withCheckedContinuation { continuation in
             state.withLock { state in
-                state.requests.append(Request(identifier: state.makeIdentifier(), priority: priority, shouldDefer: shouldDefer, continuation: continuation))
+                state.requests.append(Request(identifier: state.makeIdentifier(), priority: priority, shouldDefer: shouldDefer, continuation: continuation, batch: Batch(since: nil)))
                 state.inWork?.escalatePriority(to: priority)
                 beginNext(&state)
             }
+        }
+    }
+
+    /// Has the frames captured since `date` that wait in the library done at background
+    /// priority, after what was asked for before, and returns at once. Those that fail go on waiting.
+    func beginWaitingFrames(since date: Date) {
+        state.withLock { state in
+            state.requests.append(Request(identifier: state.makeIdentifier(), priority: .background, shouldDefer: { false }, continuation: nil, batch: Batch(since: date)))
+            beginNext(&state)
         }
     }
 
@@ -291,7 +301,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
             state.inWork?.cancel()
             return (state.requests, state.raise?.continuation)
         }
-        for request in requests { request.continuation.resume(returning: false) }
+        for request in requests { request.continuation?.resume(returning: false) }
         raised?.resume(returning: false)
     }
 
@@ -355,7 +365,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
 
     /// Notes that the piece of work begun last has ended, tells who waited for it, and begins the next.
     private func ended(_ purpose: Purpose, outcome: BatchOutcome) {
-        let answer = state.withLock { state -> (CheckedContinuation<Bool, Never>, Bool)? in
+        let answer = state.withLock { state -> (CheckedContinuation<Bool, Never>?, Bool)? in
             state.inWork = nil
             defer { beginNext(&state) }
             // A search gets its immediate attempt, but a second consecutive model failure
@@ -379,6 +389,6 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
                 return (state.requests.remove(at: index).continuation, done)
             }
         }
-        if let (asker, done) = answer { asker.resume(returning: done) }
+        if let (asker, done) = answer { asker?.resume(returning: done) }
     }
 }

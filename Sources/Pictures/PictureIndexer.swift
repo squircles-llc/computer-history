@@ -3,30 +3,24 @@ import OSLog
 
 /// Finds the pictures of captured frames in the background and stores a vector for each.
 ///
-/// It works like the text indexer, on a `FrameWorkQueue`: one frame at a time, the newest
-/// first, at background priority; when frames arrive faster than they can be done, the older
-/// ones are let go and stay not looked at, and those are done later from their chunks, a
-/// chunk at a time.
+/// The frames are looked at from their chunk, in one pass once the chunk is sealed: until then
+/// no search can show them. The models take several hundred megabytes while loaded, so they are
+/// loaded for a pass and not for as long as the screen is recorded. A pass works like that of the
+/// text indexer, on a `FrameWorkQueue`: one frame at a time, the chunk of the newest first, at
+/// background priority. A frame whose pass failed or was given up stays not looked at, and is done later.
 actor PictureIndexer {
-    private struct Job: Sendable {
-        let frameID: Int64
-        let pixelBuffer: CVReadOnlyPixelBuffer
-    }
-
-    /// Only this many captured frames are held in memory to be looked at; older ones are let go.
-    private static let maximumPendingJobCount = 2
-
     private let library: Library
     private let encoder: PictureEncoder
-    private let queue: FrameWorkQueue<Job>
+    /// No frame is given to it as it is captured.
+    private let queue: FrameWorkQueue<Never>
     private let logger = Logger(subsystem: "Pictures", category: "PictureIndexer")
 
     init(library: Library, encoder: PictureEncoder, clock: any Clock<Duration>) {
         self.library = library
         self.encoder = encoder
-        queue = FrameWorkQueue(maximumCapturedCount: Self.maximumPendingJobCount, clock: clock)
+        queue = FrameWorkQueue(maximumCapturedCount: 0, clock: clock)
         queue.start(
-            captured: { [weak self] job in await self?.index(job) },
+            captured: { (_: Never) in },
             waiting: { [weak self] limit, batch, shouldStop in
                 await self?.lookAtWaitingFrames(limit: limit, batch: batch, shouldStop: shouldStop) ?? .finished
             }
@@ -35,15 +29,16 @@ actor PictureIndexer {
 
     nonisolated var isSupported: Bool { encoder.isSupported }
 
-    nonisolated func enqueue(frameID: Int64, pixelBuffer: CVReadOnlyPixelBuffer) {
+    /// Has the frames captured since `date` looked at, now that a chunk that holds them is sealed.
+    /// Returns at once.
+    nonisolated func chunkWasSealed(startingAt date: Date) {
         guard isSupported else { return }
-        queue.enqueue(Job(frameID: frameID, pixelBuffer: pixelBuffer))
+        queue.beginWaitingFrames(since: date)
     }
 
-    /// Does the stored frames that were not looked at yet, by chunk, newest first, between newly
-    /// captured frames, until none is left. Returns `false` when it stopped before that:
-    /// the models or the library failed, `shouldDefer` returned `true`, or the frames were
-    /// given up.
+    /// Does the stored frames that were not looked at yet, by chunk, newest first, until none
+    /// is left. Returns `false` when it stopped before that: the models or the library failed,
+    /// `shouldDefer` returned `true`, or the frames were given up.
     nonisolated func lookAtWaitingFrames(shouldDefer: @escaping @Sendable () -> Bool = { false }) async -> Bool {
         await queue.doWaitingFrames(shouldDefer: shouldDefer)
     }
@@ -62,27 +57,17 @@ actor PictureIndexer {
     }
 
     /// Gives up the frames that wait, and stops the frame in work before its next step. They
-    /// stay not looked at, and are done later from their chunks; frames enqueued from here on
-    /// are done as before.
+    /// stay not looked at, and are done later.
     nonisolated func giveUpWaitingFrames() {
         queue.giveUp()
     }
 
-    /// Returns once every frame enqueued so far has been done, or given up.
+    /// Returns once the piece of work in work has ended, or been given up.
     nonisolated func drain() async {
         await queue.drain()
     }
 
-    private func index(_ job: Job) async {
-        guard !Task.isCancelled, isSupported else { return }
-        do {
-            try await store(job.pixelBuffer, forFrame: job.frameID)
-        } catch {
-            if !Task.isCancelled { logger.error("Could not store the pictures of a captured frame: \(error.localizedDescription)") }
-        }
-    }
-
-    private func lookAtWaitingFrames(limit: Int, batch: FrameWorkQueue<Job>.Batch, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Job>.BatchOutcome {
+    private func lookAtWaitingFrames(limit: Int, batch: FrameWorkQueue<Never>.Batch, shouldStop: @Sendable () -> Bool) async -> FrameWorkQueue<Never>.BatchOutcome {
         do {
             return try await lookAtBatch(limit: limit, batch: batch, shouldStop: shouldStop)
         } catch {
@@ -92,7 +77,7 @@ actor PictureIndexer {
         }
     }
 
-    private func lookAtBatch(limit: Int, batch: FrameWorkQueue<Job>.Batch, shouldStop: @Sendable () -> Bool) async throws -> FrameWorkQueue<Job>.BatchOutcome {
+    private func lookAtBatch(limit: Int, batch: FrameWorkQueue<Never>.Batch, shouldStop: @Sendable () -> Bool) async throws -> FrameWorkQueue<Never>.BatchOutcome {
         guard isSupported else { return .finished }
         let waiting = try await library.framesAwaitingPictures(limit: limit, since: batch.since, skipping: batch.skipped)
         guard let chunk = waiting.first?.chunkRelativePath else { return .finished }

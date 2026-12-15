@@ -25,12 +25,13 @@ import Testing
         #expect(try await library.framesAwaitingPictures(limit: 3).isEmpty)
     }
 
-    private func capture(in library: Library, clock: TestClock, pictures: PictureIndexer?) async throws {
+    /// Each page is a chunk of its own.
+    private func capture(_ pages: [String] = ["Page 0", "Page 1", "Page 2"], in library: Library, clock: TestClock, pictures: PictureIndexer?) async throws {
         let text = TextIndexer(library: library, clock: clock, reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: text, seeds: try await library.identifierSeeds()) { _ in nil }
         await pipeline.setPictureIndexer(pictures)
-        for index in 0..<3 {
-            let buffer = TestImages.pixelBuffer(lines: ["Page \(index)"], width: 640, height: 360)
+        for (index, page) in pages.enumerated() {
+            let buffer = TestImages.pixelBuffer(lines: [page], width: 640, height: 360)
             pipeline.submit(CaptureSample(pixelBuffer: buffer, displayID: 1, date: start.addingTimeInterval(Double(index) * 2)))
             await pipeline.seal()
             await pictures?.drain()
@@ -67,7 +68,7 @@ import Testing
         struct Offline: Error {}
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
         let clock = TestClock()
-        try await capture(in: library, clock: clock, pictures: nil)
+        try await capture(["Known picture", "Another picture", "Known picture"], in: library, clock: clock, pictures: nil)
         let model = PictureModel.standard
         let provenance = Provenance(identifier: "pictures", digest: "a", processingVersion: 1)
         try await library.preparePictures(for: provenance, ranges: model.vectorRanges)
@@ -84,14 +85,12 @@ import Testing
         }
         let encoder = PictureEncoder(model: model, directory: TemporaryFolder.current, loader: loader)
         let pictures = PictureIndexer(library: library, encoder: encoder, clock: clock)
-        let known = TestImages.pixelBuffer(lines: ["Known picture"], width: 640, height: 360)
-        let other = TestImages.pixelBuffer(lines: ["Another picture"], width: 640, height: 360)
-        for id in [Int64(1), 2, 3, 2] {
-            pictures.enqueue(frameID: id, pixelBuffer: id == 2 ? other : known)
-            await pictures.drain()
+        // The first pass ends with the known picture, after the other one failed. The next failure is
+        // still the second in a row, so the pass after it waits and asks nothing of the model.
+        for count in [2, 3, 3] {
+            #expect(!(await pictures.lookAtWaitingFrames()))
+            #expect(predictions.withLock { $0 } == count)
         }
-        #expect(!(await pictures.lookAtWaitingFrames()))
-        #expect(predictions.withLock { $0 } == 3)
         #expect(try await library.pictureProgress() == (lookedAt: 2, total: 3))
     }
 
@@ -135,5 +134,35 @@ import Testing
         #expect(plans.withLock { $0 } == 1)
         #expect(loads.withLock { $0 } == (ofModel ? 2 : 1))
         #expect(try await library.pictureProgress() == (lookedAt: 3, total: 3))
+    }
+
+    /// No model is asked for while a chunk is open. Once it is sealed, all its frames are looked at without a request.
+    @Test(.timeLimit(.minutes(1))) func aSealedChunkIsLookedAtInOnePass() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+        let clock = TestClock()
+        let model = PictureModel.standard
+        try await library.preparePictures(for: Provenance(identifier: "pictures", digest: "a", processingVersion: 1), ranges: model.vectorRanges)
+        let loads = Mutex(0)
+        let loader = PictureEncoder.Loader(checkPlacement: { _ in }) { _ in
+            loads.withLock { $0 += 1 }
+            return PictureEncoder.ScreenModels(find: { _ in [] }) { inputs in inputs.map { _ in [Float](repeating: 0.01, count: model.dimension) } }
+        }
+        let pictures = PictureIndexer(library: library, encoder: PictureEncoder(model: model, directory: TemporaryFolder.current, loader: loader), clock: clock)
+        let text = TextIndexer(library: library, clock: clock, reader: TestReader())
+        let pipeline = CapturePipeline(library: library, indexer: text, seeds: try await library.identifierSeeds(), clock: clock) { _ in Task { .observed(nil) } }
+        await pipeline.setPictureIndexer(pictures)
+        for index in 0..<3 {
+            let buffer = TestImages.pixelBuffer(lines: ["Page \(index)"], width: 640, height: 360)
+            pipeline.submit(CaptureSample(pixelBuffer: buffer, displayID: 1, date: start.addingTimeInterval(Double(index) * 2)))
+        }
+        // Waits for the samples, and seals nothing: no chunk is of another display.
+        await pipeline.sealChunks(except: [1])
+        await pictures.drain()
+        #expect(loads.withLock { $0 } == 0)
+        #expect(try await library.pictureProgress() == (lookedAt: 0, total: 3))
+        await pipeline.seal()
+        while try await library.pictureProgress().lookedAt < 3 { await Task.yield() }
+        #expect(loads.withLock { $0 } == 1)
+        await text.drain()
     }
 }
