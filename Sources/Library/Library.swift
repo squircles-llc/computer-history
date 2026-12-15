@@ -65,18 +65,41 @@ actor Library {
     /// to leave every commit to the caller of `commit()`.
     private let commitInterval: Duration?
     private var commitTask: Task<Void, Never>?
-    /// Why the last gathered changes could not be committed, until a change reports it.
-    private var commitFailure: (any Error)?
-    /// The log keeps the original changes until this transaction has an outcome, even
-    /// when a different writer is the one that committed it or made SQLite roll it back.
+    /// A transaction of gathered changes. What wrote in it learns here whether that was
+    /// committed, also when a different writer committed it or made SQLite undo it.
     nonisolated final class ActivityCommit: Sendable {
         enum Outcome { case gathering, committed, rolledBack }
-        private let state = Mutex(Outcome.gathering)
-        var outcome: Outcome { state.withLock { $0 } }
-        fileprivate func finish(_ outcome: Outcome) { state.withLock { $0 = outcome } }
+        private struct State {
+            var outcome = Outcome.gathering
+            var loss: (any Error)?
+            var observers: [@Sendable ((any Error)?) -> Void] = []
+        }
+        private let state = Mutex(State())
+        var outcome: Outcome { state.withLock { $0.outcome } }
+
+        /// Has `observer` told once how the transaction ends: with the error that undid it,
+        /// or with `nil` once it is committed.
+        func whenEnded(_ observer: @escaping @Sendable ((any Error)?) -> Void) {
+            let (isEnded, loss) = state.withLock { state in
+                if state.outcome == .gathering { state.observers.append(observer) }
+                return (state.outcome != .gathering, state.loss)
+            }
+            if isEnded { observer(loss) }
+        }
+
+        fileprivate func end(undoneBy loss: (any Error)? = nil) {
+            let observers = state.withLock { state in
+                defer { state = State(outcome: loss == nil ? .committed : .rolledBack, loss: loss) }
+                return state.observers
+            }
+            for observer in observers { observer(loss) }
+        }
     }
 
-    private var activityCommit: ActivityCommit?
+    /// The changes gathered so far, while there are any.
+    private var gathered: ActivityCommit?
+    /// Whether a change is being made. The changes it is made of belong to it.
+    private var isChanging = false
     /// The vectors of the pictures, once `preparePictures` said which files and code make them.
     private var pictureVectors: VectorStore?
     /// The files of vectors do not undo with the database, and the next picture can be given
@@ -183,6 +206,8 @@ actor Library {
         // had emptied the log.
         try Self.giveBackFreePages(of: database)
         if try !database.checkpoint(.truncate) { logger.notice("The log of writes is being read and was not emptied at open") }
+        // Only the library's own isolation uses the connection.
+        database.whenUndone = { [weak self] error in self?.assumeIsolated { $0.changesWereUndone(by: error) } }
     }
 
     /// Cuts the pages that deleted rows left free off the end of the file, so that the disk
@@ -1956,8 +1981,10 @@ actor Library {
         /// With the changes that come within `commitInterval` of the first of them, in one
         /// transaction: what the recorder writes all the time.
         case gathered
-        /// Before the call returns, with the changes gathered so far: a change that a file
-        /// outside the database depends on, or that the user made by hand.
+        /// Before the call returns, in a transaction of its own after the changes gathered so
+        /// far are committed in theirs, so that a failure undoes nothing else: a change that a
+        /// file outside the database depends on, that the user made by hand, or that deletes
+        /// or prepares much.
         case atOnce
     }
 
@@ -1979,17 +2006,13 @@ actor Library {
     /// pages once for all of them. The library reads through the same connection and sees
     /// every change at once, committed or not.
     private func change<T>(
-        commit: Commit = .gathered, importing revision: Int? = nil, scope: ScopeChange = .any, _ body: () throws -> T
+        commit: Commit = .gathered, checkpointIfDue: Bool = true, importing revision: Int? = nil, scope: ScopeChange = .any, _ body: () throws -> T
     ) throws -> T {
         // A callback that outlives shutdown, such as a catalog lookup,
         // must not write after another copy can have the library.
         guard !isClosed else { throw LibraryClosedError() }
-        // Changes that could not be committed are gone. The next change fails in their
-        // place, so that whoever makes it reports what its own failure would have.
-        if let failure = commitFailure {
-            commitFailure = nil
-            throw failure
-        }
+        // When this fails the change is not made: it can refer to rows that are gone.
+        if commit == .atOnce { try self.commit(checkpointIfDue: false) }
         if let filter = periodFilter {
             switch scope {
             case .any: periodFilter = nil
@@ -2003,13 +2026,10 @@ actor Library {
         let began = database.isAutocommit
         if began {
             try database.run("BEGIN IMMEDIATE")
-            if let commitInterval {
-                commitTask = Task { [weak self] in
-                    guard (try? await Task.sleep(for: commitInterval)) != nil else { return }
-                    await self?.commitGathered()
-                }
-            }
         }
+        let isPart = isChanging
+        isChanging = true
+        defer { isChanging = isPart }
         let result: T
         do {
             try database.run("SAVEPOINT change")
@@ -2024,67 +2044,64 @@ actor Library {
             // SQLITE_FULL and RAISE(ROLLBACK) can end the entire transaction. A
             // savepoint outside BEGIN would commit the next change on RELEASE.
             if database.isAutocommit || began {
-                endGathering()
-                if !database.isAutocommit { try database.run("ROLLBACK") }
+                try database.rollBack(because: error)
             } else {
                 do {
                     try database.run("ROLLBACK TO change")
                     if vectorsWithoutPicture == .whenUndone { vectorsWithoutPicture = .some }
                     try database.run("RELEASE change")
                 } catch {
-                    endGathering()
-                    if !database.isAutocommit { try database.run("ROLLBACK") }
+                    try database.rollBack(because: error)
                     throw error
                 }
             }
             throw error
         }
-        if commit == .atOnce { try self.commit() }
+        if commit == .atOnce {
+            try self.commit(checkpointIfDue: checkpointIfDue)
+        } else if !isPart, gathered == nil {
+            gathered = ActivityCommit()
+            if let commitInterval {
+                commitTask = Task { [weak self] in
+                    guard (try? await Task.sleep(for: commitInterval)) != nil else { return }
+                    // What wrote the changes is told of a failure.
+                    try? await self?.commit()
+                }
+            }
+        }
         return result
     }
 
-    private func endGathering(keepingChanges: Bool = false) {
+    /// Every end of a transaction that undoes it comes here from the connection, before
+    /// another can begin. No statement may run.
+    private func changesWereUndone(by error: any Error) {
         commitTask?.cancel()
         commitTask = nil
-        guard !keepingChanges else { return }
+        forgetStoredRows()
         if vectorsWithoutPicture == .whenUndone { vectorsWithoutPicture = .some }
-        finishActivityCommit(.rolledBack)
-    }
-
-    /// A window or frame written in this transaction can be lost together with
-    /// the other gathered changes, even after its insertion returned.
-    private func currentActivityCommit() -> ActivityCommit {
-        assert(!database.isAutocommit)
-        if let activityCommit { return activityCommit }
-        let commit = ActivityCommit()
-        activityCommit = commit
-        return commit
-    }
-
-    private func finishActivityCommit(_ outcome: ActivityCommit.Outcome) {
-        activityCommit?.finish(outcome)
-        activityCommit = nil
+        guard let lost = gathered else { return }
+        gathered = nil
+        logger.error("The changes gathered are lost: \(String(describing: error))")
+        lost.end(undoneBy: error)
     }
 
     /// Commits the changes gathered so far. After it, nothing the library was given is lost
     /// when the app stops without notice.
     func commit(checkpointIfDue: Bool = true) throws {
-        endGathering(keepingChanges: true)
-        guard !database.isAutocommit else {
-            finishActivityCommit(.rolledBack)
-            return
-        }
+        guard !database.isAutocommit else { return }
+        commitTask?.cancel()
+        commitTask = nil
         do {
             try keepUp()
             try database.run("COMMIT")
-            finishActivityCommit(.committed)
-            if vectorsWithoutPicture == .whenUndone { vectorsWithoutPicture = .none }
         } catch {
-            endGathering()
-            forgetStoredRows()
-            if !database.isAutocommit { try database.run("ROLLBACK") }
+            try database.rollBack(because: error)
             throw error
         }
+        if vectorsWithoutPicture == .whenUndone { vectorsWithoutPicture = .none }
+        let committed = gathered
+        gathered = nil
+        committed?.end()
         removeDetachedReadings()
         if checkpointIfDue && database.logPageCount >= Self.checkpointPageCount {
             // COMMIT has already succeeded. A maintenance failure cannot roll it back.
@@ -2150,15 +2167,6 @@ actor Library {
         try pictureVectors?.synchronize()
     }
 
-    private func commitGathered() {
-        do {
-            try commit()
-        } catch {
-            logger.error("Could not commit the changes gathered: \(String(describing: error))")
-            commitFailure = error
-        }
-    }
-
     // MARK: Writing
 
     func identifierSeeds() throws -> IdentifierSeeds {
@@ -2221,7 +2229,8 @@ actor Library {
                 frame.id, frame.date, frame.chunkID, frame.chunkIndex, frame.windowSpanID
             )
         }
-        return currentActivityCommit()
+        guard let gathered else { throw ActivityWriteLost() }
+        return gathered
     }
 
     /// Gives every window span the reading of its description, and takes the window's title
@@ -5759,7 +5768,7 @@ actor Library {
             if let checkpoint = transition.checkpoint { try setActivityCheckpoint(checkpoint) }
             return ids
         }
-        return (ids, immediate ? nil : currentActivityCommit())
+        return (ids, immediate ? nil : gathered)
     }
 
     struct ActivityWriteLost: Error {}
@@ -7285,16 +7294,13 @@ actor Library {
         guard !isClosed else { return .failed(LibraryClosedError()) }
         let deleted: RecordingsDeletion.Counts
         do {
-            try commit(checkpointIfDue: false)
-            let counts = try change {
+            deleted = try change(commit: .atOnce, checkpointIfDue: false) {
                 recordingChanged()
                 let counts: RecordingsDeletion.Counts
                 if let cutoff { counts = try deleteRows(before: cutoff) } else { counts = try deleteAllRows() }
                 try noteOrphanedRows()
                 return counts
             }
-            try commit(checkpointIfDue: false)
-            deleted = counts
         } catch {
             return .failed(error)
         }

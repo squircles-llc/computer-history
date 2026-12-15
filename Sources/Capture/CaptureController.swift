@@ -69,6 +69,9 @@ final class CaptureController {
     private let clock: any Clock<Duration>
     /// Whether images of the screen are being taken, whatever becomes of them.
     private var isTakingImages = false
+    /// Whether frames are stored, as the pipeline said last. It can say so while capture
+    /// starts or is stopped, and does not say it again.
+    private var storage = CapturePipeline.Storage.storing
     /// How long after capture could not start it is tried again.
     private static let retryDelay: Duration = .seconds(30)
     private let logger = Logger(subsystem: "Capture", category: "CaptureController")
@@ -292,10 +295,14 @@ final class CaptureController {
 
     /// Frames stopped being stored, or are stored again, while images are taken.
     private func storageDidChange(_ storage: CapturePipeline.Storage) {
-        switch (state, storage) {
-        case (.capturing, .notStoring(let failure)), (.couldNotSave, .notStoring(let failure)): state = .couldNotSave(failure)
-        case (.couldNotSave, .storing) where isTakingImages: state = .capturing
-        default: break
+        self.storage = storage
+        if isTakingImages { showTakingImages() }
+    }
+
+    private func showTakingImages() {
+        state = switch storage {
+        case .storing: .capturing
+        case .notStoring(let failure): .couldNotSave(failure)
         }
     }
 
@@ -336,7 +343,7 @@ final class CaptureController {
             await pipeline.sealChunks(except: await recorder.displayIDs)
             guard recorder.isCurrent(round) else { return }
             isTakingImages = true
-            state = .capturing
+            showTakingImages()
         } catch {
             guard recorder.isCurrent(round) else { return }
             logger.error("Could not start capture: \(error.localizedDescription)")

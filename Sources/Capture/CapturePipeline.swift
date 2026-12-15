@@ -45,7 +45,8 @@ actor CapturePipeline {
     /// Whether frames are stored, and why not.
     nonisolated enum Storage: Equatable, Sendable {
         case storing
-        /// The last frame could not be stored, for the reason its error says, if it says one.
+        /// A frame could not be stored, for the reason its error says, if it says one, and no
+        /// later one is known to be saved.
         case notStoring(StorageFailure?)
     }
 
@@ -61,6 +62,14 @@ actor CapturePipeline {
     private var nextChunkID: Int64
     private var nextFrameID: Int64
     private var openChunks: [CGDirectDisplayID: OpenChunk] = [:]
+    /// A frame stored is saved only once the transaction that holds it is committed. The last
+    /// frame of each transaction whose end has not been told here, by a number of its own.
+    private var lastFrames: [Int: Int64] = [:]
+    private var transaction: (commit: Library.ActivityCommit?, number: Int) = (nil, 0)
+    private var lastSavedFrame: Int64 = 0
+    /// The last frame taken when storing failed. Later frames that are stored say nothing, on
+    /// a full disk for one, until a commit saves one of them.
+    private var lastFrameAtFailure: Int64?
 
     /// - Parameter frontWindow: Reports the window in front at the time a sample was taken.
     init(
@@ -145,11 +154,30 @@ actor CapturePipeline {
         }
         do {
             try await record(sample, at: captured, window: window)
-            storage = .storing
         } catch {
             sample.outcome.fail()
             logger.error("Failed to record frame: \(error.localizedDescription)")
-            storage = .notStoring(StorageFailure(error))
+            storingFailed(error, at: nextFrameID - 1)
+        }
+    }
+
+    private func storingFailed(_ error: any Error, at lastFrame: Int64) {
+        lastFrameAtFailure = max(lastFrameAtFailure ?? 0, lastFrame)
+        storage = .notStoring(StorageFailure(error))
+    }
+
+    /// The frames of a transaction are saved, or lost with the error that undid it.
+    private func transactionEnded(_ number: Int, undoneBy loss: (any Error)?) {
+        guard let lastFrame = lastFrames.removeValue(forKey: number) else { return }
+        if let loss {
+            // It can be told late, after a later frame was saved.
+            if lastFrame > lastSavedFrame { storingFailed(loss, at: lastFrame) }
+            return
+        }
+        lastSavedFrame = max(lastSavedFrame, lastFrame)
+        if let lastFrameAtFailure, lastSavedFrame > lastFrameAtFailure {
+            self.lastFrameAtFailure = nil
+            storage = .storing
         }
     }
 
@@ -204,6 +232,15 @@ actor CapturePipeline {
             commit = try await library.insert(frame(restored.spanID))
         }
         sample.outcome.inserted(in: commit, at: index)
+        if commit !== transaction.commit {
+            let number = transaction.number + 1
+            transaction = (commit, number)
+            commit.whenEnded { [weak self] loss in
+                guard let self else { return }
+                work.add { await self.transactionEnded(number, undoneBy: loss) }
+            }
+        }
+        lastFrames[transaction.number] = id
         // All seals run on the same ordered queue, so this is still the chunk we appended to.
         openChunks[sample.displayID]?.lastInChunk = sample.outcome
         indexer.enqueue(
@@ -265,7 +302,7 @@ actor CapturePipeline {
             // The frames that reached the disk before the failure stay. The others are lost,
             // which the frames recorded until then did not tell.
             logger.error("Failed to finish chunk \(open.record.id): \(error.localizedDescription)")
-            storage = .notStoring(StorageFailure(error))
+            storingFailed(error, at: nextFrameID - 1)
             (frameCount, byteCount) = await ChunkRecovery.measure(library.location.chunkURL(relativePath: open.record.relativePath))
             open.lastInChunk?.recovered(frameCount: frameCount)
         }

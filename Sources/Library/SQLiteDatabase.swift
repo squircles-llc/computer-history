@@ -147,6 +147,13 @@ nonisolated final class SQLiteDatabase {
     /// every page into the database file lets the next commit begin the log anew.
     private(set) var logPageCount = 0
 
+    /// Told once, with the reason, each time a transaction was undone, before anything else
+    /// can begin one. SQLite can undo a transaction by itself when any statement fails, also
+    /// one that only reads (`SQLITE_FULL`, `SQLITE_IOERR`), and then goes on without one.
+    var whenUndone: ((any Error) -> Void)?
+    /// Set by SQLite while it undoes a transaction, when no statement may run.
+    private var isUndone = false
+
     convenience init(url: URL) throws {
         try self.init(filename: url.path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
     }
@@ -207,6 +214,9 @@ nonisolated final class SQLiteDatabase {
             Unmanaged<SQLiteDatabase>.fromOpaque(context!).takeUnretainedValue().logPageCount = Int(pageCount)
             return SQLITE_OK
         }, Unmanaged.passUnretained(self).toOpaque())
+        sqlite3_rollback_hook(handle, { context in
+            Unmanaged<SQLiteDatabase>.fromOpaque(context!).takeUnretainedValue().isUndone = true
+        }, Unmanaged.passUnretained(self).toOpaque())
     }
 
     deinit {
@@ -235,7 +245,7 @@ nonisolated final class SQLiteDatabase {
         let statement = try prepare(sql, bindings)
         defer { sqlite3_reset(statement) }
         let code = sqlite3_step(statement)
-        guard code == SQLITE_DONE || code == SQLITE_ROW else { throw error(code) }
+        guard code == SQLITE_DONE || code == SQLITE_ROW else { throw failure(code) }
     }
 
     /// Runs a query and maps each row.
@@ -250,7 +260,7 @@ nonisolated final class SQLiteDatabase {
             } else if code == SQLITE_DONE {
                 return results
             } else {
-                throw error(code)
+                throw failure(code)
             }
         }
     }
@@ -273,9 +283,22 @@ nonisolated final class SQLiteDatabase {
             try execute("COMMIT")
             return result
         } catch {
-            if !isAutocommit { try execute("ROLLBACK") }
+            try rollBack(because: error)
             throw error
         }
+    }
+
+    /// Undoes the transaction under way, if SQLite has not done it.
+    func rollBack(because reason: any Error) throws {
+        guard !isAutocommit else { return }
+        try execute("ROLLBACK")
+        tellIfUndone(because: reason)
+    }
+
+    private func tellIfUndone(because reason: any Error) {
+        guard isUndone else { return }
+        isUndone = false
+        whenUndone?(reason)
     }
 
     /// Gives the connection's statements a function of the app's own. The body may run
@@ -312,7 +335,7 @@ nonisolated final class SQLiteDatabase {
         }
         let code = sqlite3_wal_checkpoint_v2(handle, "main", mode, &logged, &moved)
         // A reader that held on past the busy wait leaves part of the log for later.
-        guard code == SQLITE_OK || code == SQLITE_BUSY else { throw error(code) }
+        guard code == SQLITE_OK || code == SQLITE_BUSY else { throw failure(code) }
         guard code == SQLITE_OK else { return false }
         if moved == logged { logPageCount = 0 }
         return moved == logged
@@ -337,10 +360,13 @@ nonisolated final class SQLiteDatabase {
     }
 
     private func check(_ code: Int32) throws {
-        guard code == SQLITE_OK else { throw error(code) }
+        guard code == SQLITE_OK else { throw failure(code) }
     }
 
-    private func error(_ code: Int32) -> SQLiteError {
-        SQLiteError(code: code, message: String(cString: sqlite3_errmsg(handle)))
+    /// The error of the call that just failed, which can have undone the transaction.
+    private func failure(_ code: Int32) -> SQLiteError {
+        let error = SQLiteError(code: code, message: String(cString: sqlite3_errmsg(handle)))
+        tellIfUndone(because: error)
+        return error
     }
 }
