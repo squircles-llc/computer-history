@@ -327,6 +327,24 @@ struct AppRecordingsDeletionTests {
     }
 
     /// A chunk whose file cannot be read is left as it was, with no new file beside it.
+    /// A movie set aside because it cannot be read goes when all it holds is the app's. With
+    /// frames of another app in it, it stays, and the reason is not that it is being written.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aMovieThatCannotBeReadIsNotTakenForOneBeingWritten(holdsAnother: Bool) async throws {
+        let location = makeLocation()
+        let library = try Library(location: location)
+        try await window(1, app: "excluded", display: 1, minutes: 0, in: library)
+        try await window(2, app: "kept", display: 1, minutes: 1, in: library)
+        let file = try await chunk(1, display: 1, frames: [(1, 20, 1, "alpha"), (2, 60, holdsAnother ? 2 : 1, "bravo")], in: library, location: location, isSealed: false)
+        try Data([0, 0, 0, 3] + Array("moov".utf8)).write(to: file)
+        library.waitingChunks.withLock { $0.setAside = [1] }
+        let deletion = await library.deleteRecordings(ofApps: ["excluded"])
+        #expect(FileManager.default.fileExists(atPath: file.path) == holdsAnother)
+        #expect(deletion.deleted.frames == (holdsAnother ? 0 : 2))
+        #expect(!deletion.problems.contains { if case .chunksBeingWritten = $0 { true } else { false } })
+        #expect(deletion.problems.contains { if case .chunksNotRewritten = $0 { true } else { false } } == holdsAnother)
+        try await library.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func aChunkThatCannotBeWrittenAgainIsLeftAsItWas() async throws {
         let location = makeLocation()
         let library = try Library(location: location)

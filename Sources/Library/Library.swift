@@ -111,11 +111,13 @@ actor Library {
     /// Replacements are written before any row names them. A deferred sweep
     /// can run while the actor waits for the writer.
     private var filesBeingWritten: Set<String> = []
-    /// Every chunk that is not sealed is here or is being written.
+    /// Every chunk that is not sealed is here, waiting or set aside, or is being written.
     nonisolated let waitingChunks = Mutex(WaitingChunks())
     /// The attempt to seal them that is under way.
     private var sealing: Task<Void, Never>?
     private let sealRetryInterval: Duration
+    /// When the last commit of changes succeeded, by which the disk is known to work.
+    private var lastSaved: ContinuousClock.Instant?
     private var sweepDue = true
     struct LibraryClosedError: LocalizedError {
         var errorDescription: String? { "The library was closed." }
@@ -222,7 +224,7 @@ actor Library {
         try Self.giveBackFreePages(of: database)
         if try !database.checkpoint(.truncate) { logger.notice("The log of writes is being read and was not emptied at open") }
         let unsealed = try database.query("SELECT id, startDate, relativePath FROM chunk WHERE isSealed = 0") {
-            ($0.integer(0), WaitingChunks.Chunk(startDate: $0.date(1), relativePath: $0.text(2)))
+            ($0.integer(0), WaitingChunks.Chunk(startDate: $0.date(1), relativePath: $0.text(2), isFromEarlierRun: true))
         }
         waitingChunks.withLock { $0.chunks = Dictionary(uniqueKeysWithValues: unsealed) }
         // Only the library's own isolation uses the connection.
@@ -2133,6 +2135,7 @@ actor Library {
         let committed = gathered
         gathered = nil
         committed?.end()
+        lastSaved = .now
         removeDetachedReadings()
         if checkpointIfDue && database.logPageCount >= Self.checkpointPageCount {
             // COMMIT has already succeeded. A maintenance failure cannot roll it back.
@@ -2251,7 +2254,14 @@ actor Library {
                 if content == nil {
                     // Without a row to name one, nothing can show what the movie holds.
                     let hasFrames = try !database.query("SELECT 1 FROM frame WHERE chunkID = ? LIMIT 1", [id]) { $0.integer(0) }.isEmpty
-                    let measured = hasFrames ? try await ChunkRecovery.measure(location.chunkURL(relativePath: chunk.relativePath)) : (0, 0)
+                    var measured: (frameCount: Int, byteCount: Int64) = (0, 0)
+                    if hasFrames {
+                        do { measured = try await ChunkRecovery.measure(location.chunkURL(relativePath: chunk.relativePath)) }
+                        catch {
+                            couldNotMeasure(chunk: id, error)
+                            continue
+                        }
+                    }
                     waitingChunks.withLock { $0.chunks[id]?.content = measured }
                     content = measured
                 }
@@ -2275,6 +2285,19 @@ actor Library {
             }
         }
     }
+
+    private func couldNotMeasure(chunk id: Int64, _ error: any Error) {
+        let isSetAside = waitingChunks.withLock { waiting in
+            guard waiting.chunks[id]?.couldNotBeMeasured(error, at: .now, lastSaved: lastSaved, pause: sealRetryInterval) == true else { return false }
+            waiting.chunks[id] = nil
+            waiting.setAside.insert(id)
+            return true
+        }
+        logger.error("\(isSetAside ? "Set aside chunk" : "Could not measure chunk", privacy: .public) \(id): \(String(describing: error))")
+    }
+
+    /// The chunks set aside, as a JSON array.
+    private var chunksSetAside: String { Self.jsonArray(Array(waitingChunks.withLock { $0.setAside })) }
 
     /// Whether the database can take no change now, whatever the change is.
     private static func stopsEveryChange(_ error: any Error) -> Bool {
@@ -2771,7 +2794,14 @@ actor Library {
 
     /// How many frames need no more reading for text (read, or unreadable), out of how many there are.
     func textProgress() throws -> (read: Int, total: Int) {
-        try database.query("SELECT (SELECT COUNT(*) FROM frame WHERE textState NOT IN (0, 3)), (SELECT COUNT(*) FROM frame)") {
+        // What waits in a movie that cannot be read is not read in this run.
+        try database.query(
+            """
+            SELECT (SELECT COUNT(*) FROM frame WHERE textState NOT IN (0, 3)), (SELECT COUNT(*) FROM frame)
+                - (SELECT COUNT(*) FROM frame WHERE chunkID IN (SELECT value FROM json_each(?)) AND textState IN (0, 3))
+            """,
+            [chunksSetAside]
+        ) {
             (Int($0.integer(0)), Int($0.integer(1)))
         }.first ?? (0, 0)
     }
@@ -5535,7 +5565,13 @@ actor Library {
 
     /// How many frames were looked at for pictures, out of how many there are.
     func pictureProgress() throws -> (lookedAt: Int, total: Int) {
-        try database.query("SELECT (SELECT COUNT(*) FROM frame WHERE pictureState != 0), (SELECT COUNT(*) FROM frame)") {
+        try database.query(
+            """
+            SELECT (SELECT COUNT(*) FROM frame WHERE pictureState != 0), (SELECT COUNT(*) FROM frame)
+                - (SELECT COUNT(*) FROM frame WHERE chunkID IN (SELECT value FROM json_each(?)) AND pictureState = 0)
+            """,
+            [chunksSetAside]
+        ) {
             (Int($0.integer(0)), Int($0.integer(1)))
         }.first ?? (0, 0)
     }
@@ -7430,7 +7466,7 @@ actor Library {
             blocks.forgetAll()
             progressChanges = nil
             entryRemovalCount += 1
-            waitingChunks.withLock { $0.chunks = [:] }
+            waitingChunks.withLock { $0 = WaitingChunks() }
         }
         return await finishDeletingRecordings(deleted: deleted, rewriting: cutoff == nil ? .all : .old)
     }
@@ -7481,9 +7517,10 @@ actor Library {
         let chunks = try database.query(
             """
             SELECT id, relativePath FROM chunk
-            WHERE isSealed = 1 AND startDate < ? AND NOT EXISTS (SELECT 1 FROM frame WHERE chunkID = chunk.id AND date >= ?)
+            WHERE (isSealed = 1 OR id IN (SELECT value FROM json_each(?))) AND startDate < ?
+                AND NOT EXISTS (SELECT 1 FROM frame WHERE chunkID = chunk.id AND date >= ?)
             """,
-            [cutoff, cutoff]
+            [chunksSetAside, cutoff, cutoff]
         ) { ($0.integer(0), $0.text(1)) }
         let sounds = try database.query("SELECT id FROM sound WHERE endDate < ?", [cutoff]) { $0.integer(0) }
         var deleted = RecordingsDeletion.Counts(chunks: chunks.count, sounds: sounds.count)
@@ -8060,7 +8097,7 @@ actor Library {
                 return .failed(0, error)
             }
             guard let chunk, !chunk.deleted.isEmpty else { return .deleted(frames: 0, chunks: 0) }
-            guard chunk.isSealed else { return .beingWritten(chunk.deleted.count) }
+            guard chunk.isSealed || waitingChunks.withLock({ $0.setAside.contains(id) }) else { return .beingWritten(chunk.deleted.count) }
             do {
                 try await deleteFrames(of: chunk, apps: apps)
                 return .deleted(frames: chunk.deleted.count, chunks: chunk.deleted.count == chunk.frames.count ? 1 : 0)

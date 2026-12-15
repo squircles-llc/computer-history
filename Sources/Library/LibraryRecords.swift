@@ -9,16 +9,57 @@ nonisolated struct WaitingChunks {
         let relativePath: String
         /// What the movie holds, once it is known.
         var content: (frameCount: Int, byteCount: Int64)?
-        /// Why the last attempt failed. It stays until the chunk is sealed or gone.
+        /// Whether an earlier run of the app left it. That its movie cannot be read then says
+        /// nothing about what is recorded now.
+        var isFromEarlierRun = false
+        /// Why the last attempt failed, for the warning. It stays until the chunk is sealed,
+        /// gone or set aside.
         var failure: (any Error)?
         var failureCount = 0
         var retryDate: ContinuousClock.Instant?
+        /// The attempts to measure the movie that failed because of the movie.
+        private var unreadable: (count: Int, since: ContinuousClock.Instant)?
+        private var lastUnmeasured: ContinuousClock.Instant?
 
         var canBeTried: Bool { retryDate.map { $0 <= .now } ?? true }
+
+        init(startDate: Date, relativePath: String, content: (frameCount: Int, byteCount: Int64)? = nil, isFromEarlierRun: Bool = false) {
+            self.startDate = startDate
+            self.relativePath = relativePath
+            self.content = content
+            self.isFromEarlierRun = isFromEarlierRun
+        }
+
+        /// The movie could not be measured. The cause can pass, so the chunk waits for at least
+        /// three attempts over six pauses. An error of the disk is not the movie's, unless the
+        /// library saved something since the attempt before: then the disk works.
+        /// - Returns: Whether the movie is taken for one that cannot be read.
+        mutating func couldNotBeMeasured(
+            _ error: any Error, at now: ContinuousClock.Instant, lastSaved: ContinuousClock.Instant?, pause: Duration
+        ) -> Bool {
+            if !isFromEarlierRun { failure = error }
+            failureCount += 1
+            retryDate = now + pause
+            let diskWorks = lastSaved.flatMap { saved in lastUnmeasured.map { $0 < saved } } ?? false
+            lastUnmeasured = now
+            guard diskWorks || !Self.isOfTheDisk(error) else { return false }
+            unreadable = ((unreadable?.count ?? 0) + 1, unreadable?.since ?? now)
+            return unreadable.map { $0.count >= 3 && now - $0.since >= pause * 6 } ?? false
+        }
+
+        /// Whether the disk failed or is gone, which every file on it would meet.
+        static func isOfTheDisk(_ error: any Error) -> Bool {
+            let error = error as NSError
+            if error.domain == NSPOSIXErrorDomain, [EIO, ENXIO, ENODEV].contains(Int32(error.code)) { return true }
+            return (error.userInfo[NSUnderlyingErrorKey] as? NSError).map(isOfTheDisk) ?? false
+        }
     }
 
     /// By their identifiers.
     var chunks: [Int64: Chunk] = [:]
+    /// The chunks whose movies cannot be read. They keep their rows and files and wait for
+    /// nothing in this run. The next launch tries them again.
+    var setAside: Set<Int64> = []
 
     /// The start of the oldest one: frames from then on may be unreadable.
     var earliest: Date { chunks.values.map(\.startDate).min() ?? .distantFuture }

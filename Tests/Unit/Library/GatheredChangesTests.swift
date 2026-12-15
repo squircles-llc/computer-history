@@ -331,8 +331,9 @@ import Testing
         #expect(try library.unsealedChunks().count == 1)
         #expect(FileManager.default.fileExists(atPath: movie.path))
         let storage = FrameStorage(library: library)
-        #expect(storage.state == .notStoring(.notPermitted))
-        // It can be read again, and now its row cannot be written: the warning stays.
+        // It is from an earlier run: what is recorded now is saved.
+        #expect(storage.state == .storing)
+        // It can be read again, and now its row cannot be written.
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: movie.path)
         try database.execute("CREATE TRIGGER stop BEFORE UPDATE OF isSealed ON chunk BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END")
         await library.sealFinishedChunks()
@@ -343,6 +344,78 @@ import Testing
         #expect(try library.unsealedChunks().isEmpty)
         #expect(try await library.frame(at: start)?.id == 1)
         try await library.close()
+    }
+
+    /// A movie that can never be read is set aside: it ends no movie being written and warns
+    /// of nothing, and the next launch tries it again.
+    @Test func aMovieThatCannotBeReadIsSetAside() async throws {
+        let (library, database) = try await makeLibrary()
+        let recorder = try await makeRecorder(for: library)
+        try await library.insert(chunk(1))
+        try await library.insert(FrameRecord(id: 1, date: chunk(1).startDate, chunkID: 1, chunkIndex: 0, windowSpanID: nil))
+        try await library.commit()
+        let movie = library.location.chunkURL(relativePath: chunk(1).relativePath)
+        try FileManager.default.createDirectory(at: movie.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // A box whose length cannot be.
+        try Data([0, 0, 0, 3] + Array("moov".utf8) + [UInt8](repeating: 0, count: 16)).write(to: movie)
+
+        await library.finish(chunk(1), holding: nil)
+        await library.sealFinishedChunks()
+        #expect(recorder.pipeline.storage != .storing)
+        #expect(recorder.pipeline.unreadableFrom == chunk(1).startDate)
+        #expect(try await library.textProgress() == (0, 1))
+        await library.sealFinishedChunks()
+        #expect(recorder.pipeline.storage == .storing)
+        #expect(recorder.pipeline.unreadableFrom == .distantFuture)
+        #expect(!library.waitingChunks.withLock { $0.canBeTried })
+        #expect(try await library.textProgress() == (0, 0))
+        #expect(try await library.pictureProgress() == (0, 0))
+        #expect(try count("frame", in: database) == 1)
+        #expect(FileManager.default.fileExists(atPath: movie.path))
+
+        // A movie is being written, and a moment between the two is opened.
+        let next = CapturePipeline(
+            library: library, indexer: recorder.indexer, seeds: try await library.identifierSeeds(), clock: TestClock(), work: recorder.work
+        ) { _ in Task { .observed(nil) } }
+        let later = Recorder(pipeline: next, indexer: recorder.indexer, work: recorder.work)
+        try await gather(sample("Two", after: 60), as: 2, by: later, in: library, seenFrom: database)
+        #expect(next.unreadableFrom == start.addingTimeInterval(60))
+        await next.seal(through: start.addingTimeInterval(30))
+        #expect(next.unreadableFrom == start.addingTimeInterval(60))
+        await later.stop()
+        #expect(try library.unsealedChunks().map(\.id) == [1])
+        try await library.close()
+
+        let launched = try Library(location: library.location, commitInterval: nil, sealRetryInterval: .zero)
+        #expect(launched.waitingChunks.withLock { Array($0.chunks.keys) } == [1])
+        for _ in 1...3 {
+            await launched.sealFinishedChunks()
+            #expect(FrameStorage(library: launched).state == .storing)
+        }
+        #expect(launched.waitingChunks.withLock { $0.setAside } == [1])
+        // It goes with the old recordings, as if it could be read.
+        _ = await launched.purge(before: start.addingTimeInterval(30))
+        #expect(try database.query("SELECT id FROM chunk") { $0.integer(0) } == [2])
+        #expect(!FileManager.default.fileExists(atPath: movie.path))
+        try await launched.close()
+    }
+
+    /// Three attempts and six pauses are the least before a movie is set aside. An error of the
+    /// disk counts only when the library saved something since the attempt before.
+    @Test func onlyWhatIsTheMoviesOwnFaultCounts() {
+        let began = ContinuousClock.now, pause = Duration.seconds(10)
+        func attempts(_ error: any Error, saving: Bool, every interval: Duration) -> Int? {
+            var waiting = WaitingChunks.Chunk(startDate: start, relativePath: "1.mov")
+            return (0..<20).first { attempt in
+                let now = began + interval * attempt
+                return waiting.couldNotBeMeasured(error, at: now, lastSaved: saving ? now - .seconds(1) : nil, pause: pause)
+            }
+        }
+        #expect(attempts(ChunkRecovery.Failure.unknownLength, saving: false, every: .seconds(10)) == 6)
+        #expect(attempts(ChunkRecovery.Failure.unknownLength, saving: false, every: .seconds(100)) == 2)
+        let disk = CocoaError(.fileReadUnknown, userInfo: [NSUnderlyingErrorKey: POSIXError(.EIO)])
+        #expect(attempts(disk, saving: false, every: .seconds(10)) == nil)
+        #expect(attempts(disk, saving: true, every: .seconds(10)) == 7)
     }
 
     private func chunk(_ id: Int64) -> ChunkRecord {
