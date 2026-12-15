@@ -123,7 +123,8 @@ actor Library {
     ///   commit to the caller of `commit()`.
     init(
         location: LibraryLocation, device: DeviceIdentity = .current, commitInterval: Duration? = Library.standardCommitInterval,
-        indexAfterDeletion: @escaping @Sendable (Library) async throws -> Void = { try await $0.indexWords() }
+        indexAfterDeletion: @escaping @Sendable (Library) async throws -> Void = { try await $0.removeDeletedWords() },
+        duringWordIndexMerge: (@Sendable () async -> Void)? = nil
     ) throws {
         self.indexAfterDeletion = indexAfterDeletion
         self.location = location
@@ -168,13 +169,14 @@ actor Library {
         try database.define(function: "readingIsInScope", argumentCount: 1) { [readingScope] call in
             call.answer(readingScope.readings.contains(call.integer(0)) ? 1 : 0)
         }
-        wordIndex = WordIndex(directory: location.wordIndexDirectory)
+        wordIndex = WordIndex(directory: location.wordIndexDirectory, duringMerge: duringWordIndexMerge)
         let removal = RecordingFileRemoval(database: database, location: location)
         let problems = removal.run(sweep: &sweepDue, writing: [])
         for problem in problems { logger.error("Could not finish removing files at open: \(String(describing: problem))") }
-        // A migration may have deleted much.
+        // A migration may have deleted much, and the app may have ended before a deletion
+        // had emptied the log.
         try Self.giveBackFreePages(of: database)
-        try database.checkpoint()
+        if try !database.checkpoint(.truncate) { logger.notice("The log of writes is being read and was not emptied at open") }
     }
 
     /// Cuts the pages that deleted rows left free off the end of the file, so that the disk
@@ -2131,7 +2133,11 @@ actor Library {
     func close() async throws {
         isClosed = true
         defer { lock.release() }
+        // The word index may have to wait for a merge, and what was recorded does not wait
+        // with it.
+        let committed = Result { try commit() }
         await wordIndex.close()
+        try committed.get()
         try commit()
         try pictureVectors?.synchronize()
     }
@@ -5135,6 +5141,12 @@ actor Library {
         try await wordIndex.bringUpToDate(with: self)
     }
 
+    /// Brings the index of the entries' words up to date and takes the words that only
+    /// deleted entries held out of its files.
+    func removeDeletedWords() async throws {
+        try await wordIndex.removeDeletedWords(with: self)
+    }
+
     /// How far the index of words has come, while it lacks so many entries that searches
     /// are answered without them; `nil` when searches see every entry.
     func wordIndexProgress() async -> WordIndex.Progress? {
@@ -7278,11 +7290,7 @@ actor Library {
             return false
         }
         if !blocked {
-            do {
-                guard try database.checkpoint(.truncate) else { throw CheckpointNotCompleteError() }
-            } catch {
-                problems.append(.spaceNotReclaimed(error: error))
-            }
+            do { try emptyLog() } catch { problems.append(.spaceNotReclaimed(error: error)) }
         }
         do {
             try await indexAfterDeletion(self)
@@ -7290,6 +7298,14 @@ actor Library {
             problems.append(.wordIndexNotUpdated(error: error))
         }
         return RecordingsDeletion(commit: .complete, deleted: deleted, remaining: .zero, problems: problems)
+    }
+
+    /// Moves the log of writes into the database's file and leaves the log empty. A deletion writes zeros over its rows in the file, but the log holds the pages
+    /// as they were written before, with the text that was deleted, and a checkpoint that
+    /// only moves the pages leaves them there. It fails while another program reads the
+    /// database; the next deletion or the next opening then empties the log.
+    private func emptyLog() throws {
+        guard try database.checkpoint(.truncate) else { throw CheckpointNotCompleteError() }
     }
 
     private func deleteRows(before cutoff: Date) throws -> RecordingsDeletion.Counts {
@@ -7376,8 +7392,8 @@ actor Library {
     /// records go, with what only they or the deleted frames showed, in one commit. A step that
     /// fails leaves what it would have changed as it was, and the next step goes on.
     ///
-    /// The word index and the vectors of entries notice the deleted entries the next time they
-    /// compare themselves with the library (`indexWords()`, `SemanticIndex`).
+    /// The vectors of entries notice the deleted entries the next time they compare
+    /// themselves with the library (`SemanticIndex`).
     /// - Parameter bundleIDs: The apps, in any letter case.
     /// - Returns: What was deleted, what is left, and why.
     func deleteRecordings(ofApps bundleIDs: Set<String>) async -> RecordingsDeletion {
@@ -7446,6 +7462,8 @@ actor Library {
             problems.append(error)
         }
         if !problems.contains(where: { $0.isFileRemoval }) { problems += removeUnnamedFiles() }
+        do { try emptyLog() } catch { logger.notice("The log of writes was not emptied after a deletion: \(String(describing: error))") }
+        do { try await indexAfterDeletion(self) } catch { problems.append(.wordIndexNotUpdated(error: error)) }
         var remaining: RecordingsDeletion.Counts?
         do {
             remaining = try countRecordings(ofApps: apps)

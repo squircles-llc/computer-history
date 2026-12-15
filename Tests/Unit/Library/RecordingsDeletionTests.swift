@@ -68,6 +68,66 @@ import Testing
         try await library.close()
     }
 
+    enum Kind: CaseIterable { case age, all, app }
+
+    private func delete(_ kind: Kind, in library: Library) async -> RecordingsDeletion {
+        switch kind {
+        case .age: await library.purge(before: start.addingTimeInterval(120))
+        case .all: await library.deleteAll()
+        case .app: await library.deleteRecordings(ofApps: ["excluded"])
+        }
+    }
+
+    /// Records a window and a text of its own in the library, and returns its database's
+    /// file and log.
+    private func recordText(in library: Library, at location: LibraryLocation) async throws -> (file: URL, log: URL) {
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.nowPlayingKind, deviceID: device, startDate: start, endDate: start.addingTimeInterval(60), resolution: 0,
+            value: StateReading.encoded(NowPlayingValue(bundleID: "excluded", title: "zyzzyva song")), source: "Tests"
+        ))
+        try await library.commit()
+        let file = location.databaseURL
+        return (file, URL(filePath: file.path + "-wal"))
+    }
+
+    private func holdsText(_ url: URL) throws -> Bool { try Data(contentsOf: url).range(of: Data("zyzzyva".utf8)) != nil }
+
+    /// The log of writes keeps the pages written before a deletion until it is emptied.
+    @Test(arguments: Kind.allCases) func aDeletionLeavesNothingInTheLogOfWrites(_ kind: Kind) async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+        let library = try Library(location: location)
+        let (file, log) = try await recordText(in: library, at: location)
+        #expect(try holdsText(log))
+        try await delete(kind, in: library).requireComplete()
+        #expect(try !holdsText(file))
+        #expect(try Data(contentsOf: log).isEmpty)
+        try await library.close()
+    }
+
+    /// The app ended while another program read the log, or before a deletion had emptied it.
+    /// The next opening empties it.
+    @Test func openingEmptiesALogThatADeletionLeft() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+        let library = try Library(location: location)
+        let (file, log) = try await recordText(in: library, at: location)
+        let reader = try SQLiteDatabase(url: file)
+        try reader.execute("BEGIN; SELECT id FROM span")
+        #expect(await delete(.all, in: library).deleted.spans == 1)
+        #expect(try holdsText(log))
+        // The folder as the end of the app leaves it.
+        let copy = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: copy.directory, withIntermediateDirectories: true)
+        let copiedLog = URL(filePath: copy.databaseURL.path + "-wal")
+        try FileManager.default.copyItem(at: file, to: copy.databaseURL)
+        try FileManager.default.copyItem(at: log, to: copiedLog)
+        let reopened = try Library(location: copy)
+        #expect(try !holdsText(copy.databaseURL) && !holdsText(copiedLog))
+        try await reopened.close()
+        try reader.execute("ROLLBACK")
+        try await library.close()
+    }
+
     @Test func retentionCountsTheAppInformationThatOnlyExpiredRecordsNamed() async throws {
         let (library, _, _) = try await make()
         let database = try SQLiteDatabase(url: library.location.databaseURL)

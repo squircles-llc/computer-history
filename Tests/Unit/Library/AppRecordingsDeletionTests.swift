@@ -130,6 +130,7 @@ struct AppRecordingsDeletionTests {
         try await event(InputEventRecorder.typedTextKind, app: "excluded", minutes: 0.5, in: library)
         try await event(InputEventRecorder.typedTextKind, app: "kept", minutes: 1.5, in: library)
         #expect(try await !found("alpha", in: library).isEmpty)
+        #expect(try location.wordIndexFilesHold("alpha"))
         try await library.addMarker(at: start.addingTimeInterval(5))
         // What would be deleted is counted beforehand, under any letter case.
         #expect(try await library.recordingsCount(ofApps: ["EXCLUDED"]) == RecordingsDeletion.Counts(frames: 4, spans: 3, events: 1, chunks: 1, markers: 1))
@@ -159,6 +160,9 @@ struct AppRecordingsDeletionTests {
         #expect(try Data(contentsOf: other) == otherBytes)
         try await library.commit()
         #expect(try database.query("SELECT COUNT(*) FROM fileToRemove") { $0.integer(0) } == [0])
+        // Its words are in no file of the index, before a search could bring that up to date.
+        #expect(try !location.wordIndexFilesHold("alpha") && !location.wordIndexFilesHold("delta"))
+        #expect(try location.wordIndexFilesHold("bravo"))
         // The excluded app's text is found nowhere; the rest is, the other display's in no document.
         #expect(try await found("alpha", in: library).isEmpty)
         #expect(try await found("delta", in: library).isEmpty)

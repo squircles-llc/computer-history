@@ -11,12 +11,36 @@
 #include <stdint.h>
 
 typedef struct WordIndex WordIndex;
+typedef struct WordIndexMerge WordIndexMerge;
 
-// Opens the index in a folder, making it when the folder holds none. Returns NULL with
-// `in_use` set when another process has the index open for writing, and NULL without it
-// when the folder cannot be read as an index of this design; the caller then removes it.
-WordIndex *_Nullable word_index_open(const char *_Nonnull directory, bool *_Nonnull in_use);
-// Closes the index. Changes that were not committed are lost.
+// How opening an index ended.
+typedef enum __attribute__((enum_extensibility(closed))) : int32_t {
+    WordIndexOpeningDone = 0,
+    // Another process has the index open for writing.
+    WordIndexOpeningInUse = 1,
+    // The folder is damaged, or of another design: the caller removes it.
+    WordIndexOpeningUnreadable = 2,
+    // Opening failed for another reason, as on a full disk. The folder is to be kept.
+    WordIndexOpeningFailed = 3,
+    // The index is open, and a file that it does not name could not be removed.
+    WordIndexOpeningDoneWithFilesLeft = 4,
+} WordIndexOpening;
+
+// How a merge ended.
+typedef enum __attribute__((enum_extensibility(closed))) : int32_t {
+    WordIndexMergeEndMerged = 0,
+    // A commit meanwhile took one of the segments away, as when its last entry was removed.
+    // The index is as it was; the next merge is asked for again.
+    WordIndexMergeEndObsolete = 1,
+    WordIndexMergeEndFailed = 2,
+} WordIndexMergeEnd;
+
+// Opens the index in a folder, making it when the folder holds none, and removes the
+// files of segments in it that the index does not name. Returns NULL, with the reason in
+// `opening`, when that cannot be done.
+WordIndex *_Nullable word_index_open(const char *_Nonnull directory, WordIndexOpening *_Nonnull opening);
+// Closes the index. Changes that were not committed are lost. No merge may be under way:
+// it would go on to write in the folder.
 void word_index_close(WordIndex *_Nonnull index);
 
 // Queues an entry to be added. The text is UTF-8.
@@ -25,6 +49,26 @@ int32_t word_index_add(WordIndex *_Nonnull index, uint64_t identifier, const uin
 int32_t word_index_remove(WordIndex *_Nonnull index, const uint64_t *_Nonnull identifiers, size_t count);
 // Makes what was queued durable and visible to searches.
 int32_t word_index_commit(WordIndex *_Nonnull index);
+
+// Starts the next merge of the index's segments and gives it in `merge`, or NULL there when
+// the index needs none. No merge starts by itself, and one is finished before the next is
+// asked for. With `rewrites`, the segments that hold removed entries are written again
+// without them first: the words of a removed entry stay in the files until then.
+int32_t word_index_next_merge(WordIndex *_Nonnull index, bool rewrites, WordIndexMerge *_Nullable *_Nonnull merge);
+// Waits until a merge has ended, on any thread and while the index is used, and releases it.
+WordIndexMergeEnd word_index_finish_merge(WordIndexMerge *_Nonnull merge);
+// Makes what was queued durable and removes every file of a segment that the index does not
+// name then, such as those that merges replaced. No merge may be under way, and no other
+// call may use the index meanwhile. Returns 1 when that is done and a file could not be
+// removed, which says nothing against the index.
+int32_t word_index_remove_replaced_files(WordIndex *_Nonnull index);
+// After a failure: whether the index's files are damaged, so that the index has to be made
+// again. Reads all of them.
+bool word_index_is_damaged(WordIndex *_Nonnull index);
+
+// Whether any file in an index's folder holds a term (lower case, without accents), also
+// for entries that were removed: 1 or 0. For checks; a search does not tell.
+int32_t word_index_files_hold(const char *_Nonnull directory, const uint8_t *_Nonnull term, size_t length);
 
 // How many entries the index holds, as of the last commit.
 int64_t word_index_count(WordIndex *_Nonnull index);

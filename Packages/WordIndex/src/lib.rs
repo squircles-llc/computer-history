@@ -15,19 +15,26 @@
 //! applied to every language join words that are not related; this is Lucene's standard
 //! analysis for text of unknown language. Other forms of a word are found by meaning.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::Path;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use tantivy::collector::sort_key::{SortBySimilarityScore, SortByStaticFastValue};
 use tantivy::collector::{DocSetCollector, FilterCollector, TopDocs};
-use tantivy::directory::MmapDirectory;
+use tantivy::directory::error::{LockError, OpenReadError};
+use tantivy::directory::{CompositeFile, Directory, MmapDirectory};
+use tantivy::index::{SegmentComponent, SegmentId};
+use tantivy::merge_policy::{LogMergePolicy, MergePolicy, NoMergePolicy};
 use tantivy::query::{BooleanQuery, ConstScoreQuery, Occur, Query, RegexQuery, TermQuery, TermSetQuery};
 use tantivy::schema::{Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, FAST, INDEXED};
 use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, TextAnalyzer, Token, TokenFilter, TokenStream, Tokenizer};
-use tantivy::{doc, DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Searcher, Term};
+use tantivy::termdict::TermDictionary;
+use tantivy::{
+    doc, DocAddress, FutureResult, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Searcher, SegmentMeta, TantivyError, Term,
+};
 
 /// The design of the index: what its documents are, its fields and how text becomes
 /// terms. A folder written with another number is not opened. What the documents are is
@@ -44,15 +51,47 @@ const LONGEST_WORD: usize = 255;
 const LONGEST_PREFIX: usize = 5;
 /// Memory the writer may use before it writes a segment.
 const WRITER_MEMORY: usize = 20 << 20;
+/// How many entries one queued deletion names.
+const REMOVAL_BATCH: usize = 50_000;
+
 /// Segments are searched side by side on at most this many threads.
 const SEARCH_THREADS: usize = 8;
 
+/// How opening an index ended (`WordIndexOpening` in the C interface).
+#[repr(i32)]
+pub enum Opening {
+    Done = 0,
+    InUse = 1,
+    Unreadable = 2,
+    Failed = 3,
+    DoneWithFilesLeft = 4,
+}
+
+/// How a merge ended (`WordIndexMergeEnd` in the C interface).
+#[repr(i32)]
+pub enum MergeEnd {
+    Merged = 0,
+    Obsolete = 1,
+    Failed = 2,
+}
+
+/// A merge of segments that the engine works on, on threads of its own.
+pub struct Merge {
+    result: FutureResult<Option<SegmentMeta>>,
+    index: Index,
+    segments: Vec<SegmentId>,
+}
+
 pub struct WordIndex {
+    directory: PathBuf,
+    index: Index,
     writer: Mutex<IndexWriter>,
     reader: IndexReader,
     identifier: Field,
     text: Field,
     prefix: Field,
+    /// Whether a file that the index does not name could not be removed as it was opened.
+    holds_unnamed_files: bool,
 }
 
 /// Whether a character is written in Chinese, Japanese or Korean script: Han, kana or
@@ -335,10 +374,11 @@ impl WordIndex {
         let design = directory.join(DESIGN_FILE);
         match std::fs::read_to_string(&design) {
             Ok(found) if found == DESIGN => {}
-            Ok(_) => return Err(tantivy::TantivyError::SchemaError("the index is of another design".into())),
+            Ok(_) => return Err(TantivyError::SchemaError("the index is of another design".into())),
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
             // A folder with files of an index and no design is not ours to read either.
             Err(_) if directory.join("meta.json").exists() => {
-                return Err(tantivy::TantivyError::SchemaError("the index names no design".into()))
+                return Err(TantivyError::SchemaError("the index names no design".into()))
             }
             Err(_) => std::fs::write(&design, DESIGN)?,
         }
@@ -358,9 +398,16 @@ impl WordIndex {
         if threads > 1 {
             index.set_multithread_executor(threads)?;
         }
-        let writer = index.writer_with_num_threads(1, WRITER_MEMORY)?;
+        let writer: IndexWriter = index.writer_with_num_threads(1, WRITER_MEMORY)?;
+        // The caller starts each merge (`next_merge`), one at a time, and so knows when none
+        // is in work that began before a removal and still writes the words removed.
+        writer.set_merge_policy(Box::new(NoMergePolicy));
+        // The writer's lock is held and nothing was added yet, so a file that the index does
+        // not name was left by a process that stopped while it wrote, merged or removed files.
+        // One that stays, as when it may not be removed, says nothing of the index.
+        let holds_unnamed_files = !remove_unnamed_files(&index, directory)?;
         let reader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
-        Ok(WordIndex { writer: Mutex::new(writer), reader, identifier, text, prefix })
+        Ok(WordIndex { directory: directory.to_path_buf(), index, writer: Mutex::new(writer), reader, identifier, text, prefix, holds_unnamed_files })
     }
 
     fn writer(&self) -> std::sync::MutexGuard<'_, IndexWriter> {
@@ -371,6 +418,55 @@ impl WordIndex {
     fn commit(&self) -> tantivy::Result<()> {
         self.writer().commit()?;
         self.reader.reload()
+    }
+
+    /// Starts the next merge the index needs, if any. With `rewrites`, first each segment
+    /// that holds removed entries is written again without them: a removal only marks an
+    /// entry, and its words stay in the segment's files until then. After that the segments
+    /// are merged by size, as the engine does by itself.
+    fn next_merge(&self, rewrites: bool) -> tantivy::Result<Option<Merge>> {
+        let mut writer = self.writer();
+        let segments = writer.index().searchable_segment_metas()?;
+        let removed = segments.iter().filter(|segment| rewrites && segment.has_deletes()).min_by_key(|segment| segment.max_doc());
+        let next = match removed {
+            Some(segment) => Some(vec![segment.id()]),
+            None => LogMergePolicy::default().compute_merge_candidates(&segments).into_iter().next().map(|candidate| candidate.0),
+        };
+        Ok(next.map(|segments| Merge { result: writer.merge(&segments), index: self.index.clone(), segments }))
+    }
+
+    /// Leaves in the folder only the files that the index names. What was queued is
+    /// committed first, so that the index names every segment that the writer has, and the
+    /// reader lets go of the segments it had open. No merge may be under way. Returns whether
+    /// every other file could be removed.
+    fn remove_replaced_files(&self) -> tantivy::Result<bool> {
+        self.commit()?;
+        remove_unnamed_files(&self.index, &self.directory)
+    }
+
+    /// Whether a file that the index names is missing or does not hold what was written, by
+    /// the checksum in each. Other failures (a full disk, a file that may not be read) say
+    /// nothing of the files.
+    fn is_damaged(&self) -> bool {
+        loop {
+            let check = || -> tantivy::Result<bool> {
+                let _: IndexReader = self.index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
+                for file in required_files(&self.index)? {
+                    if !self.index.directory().validate_checksum(&file)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            };
+            let Ok(named) = named_files(&self.index) else { return check().is_err_and(|error| is_damage(&error)) };
+            if !check().unwrap_or_else(|error| is_damage(&error)) {
+                return false;
+            }
+            // The end of a merge may have taken the file away meanwhile.
+            if named_files(&self.index).is_ok_and(|now| now == named) {
+                return true;
+            }
+        }
     }
 
     fn identifiers_of(&self, searcher: &Searcher, addresses: impl Iterator<Item = DocAddress>) -> tantivy::Result<Vec<u64>> {
@@ -484,6 +580,115 @@ impl WordIndex {
     }
 }
 
+impl Merge {
+    /// Waits for the merge. A commit meanwhile takes a segment away when its last entry is
+    /// removed; the engine then refuses the merge of it with others, and nothing is wrong.
+    fn end(self) -> MergeEnd {
+        match self.result.wait() {
+            Ok(_) => MergeEnd::Merged,
+            Err(TantivyError::InvalidArgument(_)) => match self.index.searchable_segment_ids() {
+                Ok(named) if self.segments.iter().any(|segment| !named.contains(segment)) => MergeEnd::Obsolete,
+                _ => MergeEnd::Failed,
+            },
+            Err(_) => MergeEnd::Failed,
+        }
+    }
+}
+
+/// Whether an error says that the files cannot be read as an index of this design, and not
+/// that reading or writing them failed this time.
+fn is_damage(error: &TantivyError) -> bool {
+    let is_damage = |kind| matches!(kind, ErrorKind::InvalidData | ErrorKind::UnexpectedEof);
+    match error {
+        TantivyError::DataCorruption(_) | TantivyError::IncompatibleIndex(_) | TantivyError::SchemaError(_) => true,
+        TantivyError::OpenReadError(OpenReadError::FileDoesNotExist(_) | OpenReadError::IncompatibleIndex(_)) => true,
+        TantivyError::OpenReadError(OpenReadError::IoError { io_error, .. }) => is_damage(io_error.kind()),
+        TantivyError::IoError(error) => is_damage(error.kind()),
+        _ => false,
+    }
+}
+
+/// The files of the committed index's segments, with the generation of each one's marks of
+/// removed entries. Some need not exist.
+fn named_files(index: &Index) -> tantivy::Result<HashSet<PathBuf>> {
+    let mut files = index.load_metas()?.list_segment_files();
+    files.retain(|file| !file.to_string_lossy().ends_with(".temp"));
+    Ok(files)
+}
+
+/// The files that the committed index cannot be read without: every part of each segment, and
+/// its marks of removed entries when it has any. The engine opens a segment that lacks one of
+/// them, and fails when a search reads it.
+fn required_files(index: &Index) -> tantivy::Result<Vec<PathBuf>> {
+    use SegmentComponent::{Delete, FastFields, FieldNorms, Positions, Postings, Store, Terms};
+    let mut files = Vec::new();
+    for segment in index.load_metas()?.segments {
+        files.extend([Postings, Positions, Terms, Store, FastFields, FieldNorms].map(|part| segment.relative_path(part)));
+        if segment.has_deletes() {
+            files.push(segment.relative_path(Delete));
+        }
+    }
+    Ok(files)
+}
+
+/// Whether a file's name is one the engine gives to a part of a segment: the segment's
+/// identifier, then the part, for marks of removed entries with their generation.
+fn is_segment_file(name: &str) -> bool {
+    let Some((segment, part)) = name.split_once('.') else { return false };
+    let is_marks = |generation: &str| !generation.is_empty() && generation.bytes().all(|byte| byte.is_ascii_digit());
+    segment.len() == 32
+        && SegmentId::from_uuid_string(segment).is_ok()
+        && (["idx", "pos", "term", "store", "store.temp", "fast", "fieldnorm"].contains(&part)
+            || part.strip_suffix(".del").is_some_and(is_marks))
+}
+
+/// Removes every file of a segment that the committed index does not name. The engine does
+/// this only for the files on a list of its own, which a stopped process or a folder put
+/// back from a copy can leave without them. Returns whether all of them are gone.
+fn remove_unnamed_files(index: &Index, directory: &Path) -> tantivy::Result<bool> {
+    let named = named_files(index)?;
+    let Ok(files) = std::fs::read_dir(directory) else { return Ok(false) };
+    let mut are_gone = true;
+    for file in files {
+        let Ok(file) = file else {
+            are_gone = false;
+            continue;
+        };
+        let name = file.file_name();
+        if is_segment_file(&name.to_string_lossy()) && !named.contains(Path::new(&name)) {
+            match std::fs::remove_file(directory.join(&name)) {
+                Err(error) if error.kind() != ErrorKind::NotFound => are_gone = false,
+                _ => {}
+            }
+        }
+    }
+    Ok(are_gone)
+}
+
+/// Whether the dictionary of terms of any segment's file in a folder holds a term, also of
+/// segments that the index does not name. The dictionaries are read, because a search does
+/// not tell: it leaves out the entries removed, and the files are coded.
+fn files_hold(directory: &Path, term: &str) -> tantivy::Result<bool> {
+    let files = MmapDirectory::open(directory)?;
+    let index = Index::open(files)?;
+    let schema = index.schema();
+    let fields = [schema.get_field("text")?, schema.get_field("prefix")?];
+    for file in std::fs::read_dir(directory)? {
+        let name = PathBuf::from(file?.file_name());
+        if name.extension().is_none_or(|extension| extension != "term") {
+            continue;
+        }
+        let dictionaries = CompositeFile::open(&index.directory().open_read(&name)?)?;
+        for field in fields {
+            let Some(dictionary) = dictionaries.open_read(field) else { continue };
+            if TermDictionary::open(dictionary)?.get(term)?.is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Which lines of a text hold any of a query's words, by the same rules as the index.
 fn lines_holding(words: &str, prefix: bool, text: &str) -> Vec<u32> {
     let words = query_words(words, prefix);
@@ -522,19 +727,21 @@ unsafe fn give(found: &[u64], identifiers: *mut u64, capacity: usize) -> i64 {
 }
 
 /// # Safety
-/// `directory` is a C string; `in_use` points to a flag.
+/// `directory` is a C string; `opening` points to a place for the outcome.
 #[no_mangle]
-pub unsafe extern "C" fn word_index_open(directory: *const c_char, in_use: *mut bool) -> *mut WordIndex {
+pub unsafe extern "C" fn word_index_open(directory: *const c_char, opening: *mut Opening) -> *mut WordIndex {
     let directory = CStr::from_ptr(directory).to_string_lossy().into_owned();
-    *in_use = false;
-    match catch_unwind(AssertUnwindSafe(|| WordIndex::open(Path::new(&directory)))) {
-        Ok(Ok(index)) => Box::into_raw(Box::new(index)),
-        Ok(Err(tantivy::TantivyError::LockFailure(..))) => {
-            *in_use = true;
-            std::ptr::null_mut()
+    *opening = match catch_unwind(AssertUnwindSafe(|| WordIndex::open(Path::new(&directory)))) {
+        Ok(Ok(index)) => {
+            *opening = if index.holds_unnamed_files { Opening::DoneWithFilesLeft } else { Opening::Done };
+            return Box::into_raw(Box::new(index));
         }
-        _ => std::ptr::null_mut(),
-    }
+        Ok(Err(TantivyError::LockFailure(LockError::LockBusy, _))) => Opening::InUse,
+        Ok(Err(error)) if !is_damage(&error) => Opening::Failed,
+        // A fault while files are read comes of what is in them.
+        _ => Opening::Unreadable,
+    };
+    std::ptr::null_mut()
 }
 
 /// # Safety
@@ -564,9 +771,12 @@ pub unsafe extern "C" fn word_index_remove(index: *mut WordIndex, identifiers: *
     let index = &*index;
     let identifiers = std::slice::from_raw_parts(identifiers, count);
     guarded(-1, || {
+        // One deletion for many entries: the engine keeps a table for ranking with each one it
+        // queues, 1 KB, and keeps the queue after the commit.
         let writer = index.writer();
-        for identifier in identifiers {
-            writer.delete_term(Term::from_field_u64(index.identifier, *identifier));
+        for identifiers in identifiers.chunks(REMOVAL_BATCH) {
+            let removed = identifiers.iter().map(|identifier| Term::from_field_u64(index.identifier, *identifier));
+            writer.delete_query(Box::new(TermSetQuery::new(removed)))?;
         }
         Ok(0)
     })
@@ -578,6 +788,53 @@ pub unsafe extern "C" fn word_index_remove(index: *mut WordIndex, identifiers: *
 pub unsafe extern "C" fn word_index_commit(index: *mut WordIndex) -> i32 {
     let index = &*index;
     guarded(-1, || index.commit().map(|_| 0))
+}
+
+/// # Safety
+/// `index` is open; `merge` points to a place for a pointer.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_next_merge(index: *mut WordIndex, rewrites: bool, merge: *mut *mut Merge) -> i32 {
+    let index = &*index;
+    *merge = std::ptr::null_mut();
+    guarded(-1, || {
+        if let Some(next) = index.next_merge(rewrites)? {
+            *merge = Box::into_raw(Box::new(next));
+        }
+        Ok(0)
+    })
+}
+
+/// # Safety
+/// `merge` came from `word_index_next_merge` and is not used again.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_finish_merge(merge: *mut Merge) -> MergeEnd {
+    let merge = Box::from_raw(merge);
+    guarded(MergeEnd::Failed, || Ok(merge.end()))
+}
+
+/// # Safety
+/// `index` is open.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_is_damaged(index: *mut WordIndex) -> bool {
+    let index = &*index;
+    guarded(true, || Ok(index.is_damaged()))
+}
+
+/// # Safety
+/// `index` is open, and nothing else uses it now.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_remove_replaced_files(index: *mut WordIndex) -> i32 {
+    let index = &*index;
+    guarded(-1, || index.remove_replaced_files().map(|are_gone| if are_gone { 0 } else { 1 }))
+}
+
+/// # Safety
+/// `directory` is a C string; `term` points to `length` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_files_hold(directory: *const c_char, term: *const u8, length: usize) -> i32 {
+    let directory = CStr::from_ptr(directory).to_string_lossy().into_owned();
+    let term = text(term, length);
+    guarded(-1, || files_hold(Path::new(&directory), &term).map(i32::from))
 }
 
 /// # Safety

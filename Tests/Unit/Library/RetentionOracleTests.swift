@@ -85,7 +85,7 @@ import Testing
         Oracle.check("rows.windows", try world.rowCount("span", where: "startDate < ?") == 0)
         let stored = try await world.storedTexts()
         Oracle.check("stored.oldText", !stored.contains { $0.contains("bitterroot") })
-        Oracle.check("wordIndex.oldText", !world.holds("bitterroot", in: world.location.wordIndexDirectory))
+        Oracle.check("wordIndex.oldText", try !world.location.wordIndexFilesHold("bitterroot"))
         try await library.close()
     }
 
@@ -145,7 +145,7 @@ import Testing
         Oracle.check("rows.speech", try world.rowCount("span", where: "kind = 'speech' AND startDate < ?") == 0)
         let stored = try await world.storedTexts()
         Oracle.check("stored.oldSpeech", !stored.contains { $0.contains("mudwort") })
-        Oracle.check("wordIndex.oldSpeech", !world.holds("mudwort", in: world.location.wordIndexDirectory))
+        Oracle.check("wordIndex.oldSpeech", try !world.location.wordIndexFilesHold("mudwort"))
         try await library.close()
     }
 
@@ -209,7 +209,7 @@ import Testing
         let stored = try await world.storedTexts()
         Oracle.check("stored.oldWindowText", !stored.contains { $0.contains("bladderwort") })
         Oracle.check("bytes.oldTyping", !world.databaseHolds("figwort"))
-        Oracle.check("wordIndex.oldWindowText", !world.holds("bladderwort", in: world.location.wordIndexDirectory))
+        Oracle.check("wordIndex.oldWindowText", try !world.location.wordIndexFilesHold("bladderwort"))
         try await library.close()
     }
 
@@ -509,9 +509,10 @@ import Testing
         let reopened = try await RetentionWorld(reopening: copy)
         try await checkWhole("crash.beforeIndex", reopened, files: files, deleted: true, in: copy)
         Oracle.check("crash.beforeIndex.search", try await Oracle.all(reopened.found("bitterroot").isEmpty, !reopened.found("sandwort").isEmpty))
-        Oracle.check("crash.beforeIndex.wordIndex", !reopened.holds("bitterroot", in: copy.wordIndexDirectory))
+        // A launch takes the words out of the files in the background.
+        try await wait(until: "the files are without the deleted words") { (try? !copy.wordIndexFilesHold("bitterroot")) == true }
         try await reopened.library.purge(before: date).requireComplete()
-        Oracle.check("crash.beforeIndex.wordIndex.retried", !reopened.holds("bitterroot", in: copy.wordIndexDirectory))
+        Oracle.check("crash.beforeIndex.wordIndex.retried", try !copy.wordIndexFilesHold("bitterroot"))
         try await reopened.library.close()
         try await world.library.close()
     }

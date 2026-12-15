@@ -10,8 +10,8 @@ import OSLog
 /// The index is a folder beside the database, written by a search engine library
 /// (`Packages/WordIndex/` in the repository). It holds no text and is made from the entries: the
 /// database stays the only record. Before each answer the index is brought up to date with
-/// the entries, and a folder that cannot be read, or an engine that reports a failure, is
-/// answered by removing the folder and making the index again. While many entries are
+/// the entries, and a folder that is damaged is removed and the index made again. Any other
+/// failure leaves the folder as it was last committed. While many entries are
 /// being added, as when the index is made again, answers do not wait: they come from the
 /// entries added so far, and `progress` says how far that is.
 ///
@@ -19,21 +19,60 @@ import OSLog
 /// own, which run at the default quality of service; calls made from a task would be raised
 /// to the priority of a search that awaits them and wait on those threads from above.
 actor WordIndex {
-    /// The engine reported a failure. The index is made again at its next use.
+    /// The engine reported a failure.
     nonisolated struct Failure: Error {}
     /// Another process has the index open.
     nonisolated struct InUse: Error {}
+    /// The index is as it should be, and a file that it no longer names could not be removed.
+    /// It may hold words of deleted entries.
+    nonisolated struct FilesLeft: Error {}
     /// The index was given up after a failure while the work was under way.
     nonisolated struct GivenUp: Error {}
 
-    /// An open index. The engine may be used from any thread.
-    private nonisolated struct Engine: @unchecked Sendable {
-        let pointer: OpaquePointer
+    /// An open index: the engine's writer, with all that is true only as long as it is the
+    /// one in use. Giving it up ends everything in it together, and the next one starts with
+    /// nothing. The actor alone uses its state, and `engineThread` alone its pointer.
+    private nonisolated final class Engine: @unchecked Sendable {
+        /// `nil` once the index is closed.
+        private var pointer: OpaquePointer?
+        /// `nil` until the index was compared with the library once.
+        var marks: Marks?
+        /// Set when the files may hold words of entries that were removed, for the next round
+        /// of merges to write those segments again.
+        var holdsRemovedWords = false
+        /// The merges under way, from before the first is started until none writes in the
+        /// folder any more.
+        var merging: Task<Void, any Error>?
+
+        init(_ pointer: OpaquePointer) { self.pointer = pointer }
+
+        func use<T: Sendable>(_ body: @escaping @Sendable (OpaquePointer) throws -> T) async throws -> T {
+            try await WordIndex.engineThread.run {
+                guard let pointer = self.pointer else { throw GivenUp() }
+                return try body(pointer)
+            }
+        }
+
+        /// Closes the index after the uses handed over before. What is queued and not
+        /// committed is lost. No merge may be under way.
+        func close() {
+            WordIndex.engineThread.submit {
+                if let pointer = self.pointer { word_index_close(pointer) }
+                self.pointer = nil
+            }
+        }
     }
 
     /// The thread that every call into the engine runs on, at the quality of service of the
     /// engine's own threads.
-    private static let engineThread = EngineThread(name: "Word index", qualityOfService: .default)
+    static let engineThread = EngineThread(name: "Word index", qualityOfService: .default)
+    /// The thread that waits for the engine's merges, so that searches go on meanwhile.
+    private static let mergeThread = EngineThread(name: "Word index merges", qualityOfService: .default)
+
+    /// A merge the engine works on. It is finished once.
+    private nonisolated struct Merge: @unchecked Sendable {
+        let pointer: OpaquePointer
+    }
 
     /// What an index holds of the library, to tell when the library has moved on.
     nonisolated struct Marks: Sendable, Equatable {
@@ -54,38 +93,95 @@ actor WordIndex {
     /// How many entries are added between commits while many are added, so that an
     /// interrupted build does not start over.
     private static let commitInterval = 20_000
+    /// How long a merge that failed, as on a full disk, waits before it is tried again,
+    /// unless a deletion asks for it.
+    private static let mergePause: Duration = .seconds(600)
+    /// How long closing waits for a merge under way, which cannot be broken off. It is less
+    /// than the app has to quit in.
+    private static let closingLimit: Duration = .seconds(5)
 
     private let directory: URL
+    /// The index in use, and the only one whose state counts.
     private var engine: Engine?
     private var opening: Task<Engine, any Error>?
-    /// `nil` until the index was compared with the library once.
-    private var marks: Marks?
-    private var update: Task<Void, any Error>?
+    private var update: Task<Engine, any Error>?
+    /// Set after a merge failed. It holds for the next engine too.
+    private var mergesAgainAt: ContinuousClock.Instant?
+    /// The closing of an index that was given up: the folder is free after it.
+    private var release: Task<Void, Never>?
     /// Set while more entries are being added than an answer should wait for.
     private(set) var progress: Progress?
     private let logger = Logger(subsystem: "Library", category: "WordIndex")
     /// Set by `close`: the index is not opened again.
     private var isClosed = false
 
-    init(directory: URL) {
+    /// Awaited inside each merge, for a test to hold one.
+    private let duringMerge: (@Sendable () async -> Void)?
+
+    init(directory: URL, duringMerge: (@Sendable () async -> Void)? = nil) {
         self.directory = directory
+        self.duringMerge = duringMerge
     }
 
+    // A merge under way holds the actor, so none is when it goes.
     isolated deinit {
-        if let engine { Self.engineThread.submit { word_index_close(engine.pointer) } }
+        engine?.close()
     }
 
     /// Closes the index now rather than when it is released, so that its folder can be
-    /// opened again at once. What asks the index after finds it given up.
+    /// opened again at once. What asks the index after finds it given up. A merge under way
+    /// is waited for up to a limit; when it takes longer, the folder stays in use until the
+    /// merge has ended, or until the app has, and the next opening removes what it left.
     func close() async {
         isClosed = true
         update?.cancel()
         // An index being opened is closed once it is open.
-        var engine = self.engine
         if engine == nil, let opening { engine = try? await opening.value }
+        if let engine { giveUp(engine) }
+        guard let release else { return }
+        let (ends, end) = AsyncStream.makeStream(of: Void.self)
+        let released = Task {
+            await release.value
+            end.finish()
+        }
+        let limit = Task {
+            try await Task.sleep(for: Self.closingLimit)
+            end.finish()
+        }
+        for await _ in ends {}
+        released.cancel()
+        limit.cancel()
+    }
+
+    /// Gives an index up with all that is in it: what it has queued and not committed, its
+    /// marks and, once they have ended, its merges. The folder stays as it was last
+    /// committed, unless it is damaged; the next use opens it again and compares all of it
+    /// with the library.
+    private func giveUp(_ engine: Engine, removingFolder isDamaged: Bool = false) {
+        guard engine === self.engine else { return }
         self.engine = nil
-        // After any use under way: the engine's thread runs one call at a time.
-        if let engine { _ = try? await Self.engineThread.run { word_index_close(engine.pointer) } }
+        let merging = engine.merging
+        release = Task {
+            _ = await merging?.result
+            engine.close()
+            // After the closing: the engine's thread runs one call at a time.
+            try? await Self.engineThread.run { [directory] in
+                if isDamaged { try? FileManager.default.removeItem(at: directory) }
+            }
+        }
+        if isDamaged { logger.error("The word index is damaged and will be made again") }
+    }
+
+    /// Gives an index up after what changes it has failed, whatever the reason: the engine
+    /// may hold entries that were queued, or name segments otherwise than its files do, and
+    /// neither may come into a later commit. The folder goes only when it is damaged.
+    private func giveUp(_ engine: Engine, after error: any Error) async {
+        giveUp(engine, removingFolder: error is Failure ? await isDamaged(engine) : false)
+    }
+
+    /// After a failure, whether the files are the cause.
+    private func isDamaged(_ engine: Engine) async -> Bool {
+        (try? await engine.use { word_index_is_damaged($0) }) ?? false
     }
 
     /// The entries that hold every one of the words, best first by BM25: a rare word counts
@@ -97,11 +193,11 @@ actor WordIndex {
     /// - Parameter among: When given, only these entries are ranked, and the entries that
     ///   hold any word are given only when none of these holds every word.
     func entries(rankedBy terms: [String], limit: Int, among: IdentifierSet? = nil, in library: Library) async throws -> [Int64] {
-        try await prepareToAnswer(from: library)
+        let engine = try await engineToAnswer(from: library)
         let words = Array(terms.joined(separator: " ").utf8)
         guard among?.isEmpty != true else { return [] }
         let allowed = among?.words
-        return try await guarding { index in
+        return try await read(engine) { index in
             var found = [UInt64](repeating: 0, count: limit)
             let count = allowed.map { allowed in
                 word_index_search(index, words, words.count, true, allowed, allowed.count, &found, limit)
@@ -114,10 +210,10 @@ actor WordIndex {
     /// Which of the entries hold a word.
     func entries(holding term: String, asPrefix: Bool, among entryIDs: [Int64], in library: Library) async throws -> Set<Int64> {
         guard !entryIDs.isEmpty else { return [] }
-        try await prepareToAnswer(from: library)
+        let engine = try await engineToAnswer(from: library)
         let word = Array(term.utf8)
         let among = entryIDs.map(UInt64.init)
-        return try await guarding { index in
+        return try await read(engine) { index in
             var found = [UInt64](repeating: 0, count: among.count)
             let count = word_index_holding(index, word, word.count, asPrefix, among, among.count, &found)
             guard count >= 0 else { throw Failure() }
@@ -134,31 +230,112 @@ actor WordIndex {
         return count > 0 ? found.prefix(Int(count)).map(Int.init) : []
     }
 
-    /// Makes the index hold the library's entries as they are now. Calls are served one
-    /// after another, so that no entry is added twice.
+    /// Makes the index hold the library's entries as they are now.
     func bringUpToDate(with library: Library) async throws {
+        _ = try await engineUpToDate(with: library)
+    }
+
+    /// The index, holding the library's entries as they are now. Calls are served one after
+    /// another, so that no entry is added twice.
+    private func engineUpToDate(with library: Library) async throws -> Engine {
         let previous = update
         let task = Task {
             _ = await previous?.result
-            try await self.catchUp(with: library)
+            return try await self.catchUp(with: library)
         }
         update = task
-        try await task.value
+        return try await task.value
     }
 
-    /// Brings the index up to date before an answer, unless a long addition is under way.
-    private func prepareToAnswer(from library: Library) async throws {
-        if progress == nil { try await bringUpToDate(with: library) }
+    /// Makes the index hold the library's entries as they are now, and takes the words that
+    /// only deleted entries held out of its files. Done when recordings were deleted: an
+    /// entry removed is at once left out of every answer, but its words stay in the files
+    /// until the part of the index that holds them is written again, which takes seconds for
+    /// a large one. Searches go on meanwhile.
+    func removeDeletedWords(with library: Library) async throws {
+        let engine = try await engineUpToDate(with: library)
+        engine.holdsRemovedWords = true
+        try await merge(engine).value
     }
 
-    private func catchUp(with library: Library) async throws {
+    /// Merges the parts of an index, one merge at a time, until it needs no more, and then
+    /// removes the files that were replaced. A call while merges are under way joins them;
+    /// they look at `holdsRemovedWords` again at their end.
+    private func merge(_ engine: Engine) -> Task<Void, any Error> {
+        if let merging = engine.merging { return merging }
+        let task = Task {
+            defer { engine.merging = nil }
+            do {
+                repeat {
+                    let rewrites = engine.holdsRemovedWords
+                    engine.holdsRemovedWords = false
+                    var hasMerged = false
+                    while try await mergeNext(in: engine, rewrites: rewrites) { hasMerged = true }
+                    guard rewrites || hasMerged else { continue }
+                    // No merge is under way here, and the engine's thread runs one call at a
+                    // time, so no search has the old files open.
+                    try await change(engine) { index in
+                        let outcome = word_index_remove_replaced_files(index)
+                        guard outcome >= 0 else { throw Failure() }
+                        guard outcome == 0 else { throw FilesLeft() }
+                    }
+                } while engine.holdsRemovedWords
+                mergesAgainAt = nil
+            } catch let error as FilesLeft {
+                // The index goes on to answer. The files are tried again after the next merge or
+                // deletion, and when the index is next opened.
+                logger.error("A file that the word index replaced could not be removed")
+                throw error
+            } catch {
+                // The files say what is left to do, to the next index opened on them.
+                if error is Failure { mergesAgainAt = .now + Self.mergePause }
+                await giveUp(engine, after: error)
+                throw error
+            }
+        }
+        engine.merging = task
+        return task
+    }
+
+    /// Merges without anyone waiting for it, unless a merge failed a short time ago.
+    private func mergeInBackground(_ engine: Engine) {
+        if let mergesAgainAt, ContinuousClock.now < mergesAgainAt { return }
+        _ = merge(engine)
+    }
+
+    /// Does the next merge the index needs, and says whether there was one. A merge that was
+    /// started is always waited for, also when the index was given up meanwhile.
+    private func mergeNext(in engine: Engine, rewrites: Bool) async throws -> Bool {
+        guard engine === self.engine else { throw GivenUp() }
+        guard let merge = try await engine.use({ index in
+            var merge: OpaquePointer?
+            guard word_index_next_merge(index, rewrites, &merge) == 0 else { throw Failure() }
+            return merge.map(Merge.init)
+        }) else { return false }
+        await duringMerge?()
+        let end = try await Self.mergeThread.run { word_index_finish_merge(merge.pointer) }
+        // After an obsolete merge the segments are looked at again.
+        guard end != .failed else { throw Failure() }
+        return true
+    }
+
+    /// The index to answer from: brought up to date, unless a long addition is under way.
+    private func engineToAnswer(from library: Library) async throws -> Engine {
+        if progress != nil, let engine { return engine }
+        return try await engineUpToDate(with: library)
+    }
+
+    private func catchUp(with library: Library) async throws -> Engine {
         let current = try await library.entryMarks()
-        guard current != marks else { return }
+        if let engine, engine.marks == current {
+            if engine.holdsRemovedWords { mergeInBackground(engine) }
+            return engine
+        }
         defer { progress = nil }
+        let engine = try await open()
         do {
-            let engine = try await open()
             var lastIdentifier = current.lastIdentifier
-            if let marks, marks.removalCount == current.removalCount {
+            if let marks = engine.marks, marks.removalCount == current.removalCount {
                 // Identifiers only rise, so what is new is what lies above the last one held.
                 var added = 0
                 var last = marks.lastIdentifier
@@ -174,18 +351,25 @@ actor WordIndex {
             } else {
                 lastIdentifier = max(lastIdentifier, try await reconcile(engine, with: library, upTo: current.lastIdentifier))
             }
-            try await run(on: engine) { index in
+            try await change(engine) { index in
                 guard word_index_commit(index) == 0 else { throw Failure() }
             }
-            marks = Marks(lastIdentifier: lastIdentifier, removalCount: current.removalCount)
-        } catch let failure as Failure {
-            await discard()
-            throw failure
+            // The app may have stopped after recordings were deleted and before their words
+            // were out of the files. The files say so themselves, by the entries marked as
+            // removed, so they are looked at once each time the index is opened.
+            if engine.marks == nil { engine.holdsRemovedWords = true }
+            engine.marks = Marks(lastIdentifier: lastIdentifier, removalCount: current.removalCount)
+            mergeInBackground(engine)
+            return engine
+        } catch {
+            await giveUp(engine, after: error)
+            throw error
         }
     }
 
     /// Compares the identifiers in the index with the library's, removes what the library
-    /// no longer has and adds what the index lacks. Returns the highest identifier seen.
+    /// no longer has and adds what the index lacks. An entry that the index holds more than
+    /// once is removed and added again. Returns the highest identifier seen.
     private func reconcile(_ engine: Engine, with library: Library, upTo newest: Int64) async throws -> Int64 {
         let indexed = try await identifiers(in: engine).sorted()
         var place = 0
@@ -200,17 +384,16 @@ actor WordIndex {
                     extra.append(UInt64(indexed[place]))
                     place += 1
                 }
-                if place < indexed.count, indexed[place] == identifier {
-                    place += 1
-                } else {
-                    missing.append(identifier)
-                }
+                let first = place
+                while place < indexed.count, indexed[place] == identifier { place += 1 }
+                if place > first + 1 { extra.append(UInt64(identifier)) }
+                if place != first + 1 { missing.append(identifier) }
             }
             last = highest
         }
         extra += indexed[place...].map(UInt64.init)
         if !extra.isEmpty {
-            try await run(on: engine) { [extra] index in
+            try await change(engine) { [extra] index in
                 guard word_index_remove(index, extra, extra.count) == 0 else { throw Failure() }
             }
         }
@@ -231,7 +414,7 @@ actor WordIndex {
         guard let last = entries.last?.id else { return nil }
         let texts = entries.map { (id: UInt64($0.id), text: Array($0.words.utf8)) }
         let first = added
-        try await run(on: engine) { index in
+        try await change(engine) { index in
             for (offset, entry) in texts.enumerated() {
                 guard word_index_add(index, entry.id, entry.text, entry.text.count) == 0 else { throw Failure() }
                 if (first + offset + 1).isMultiple(of: Self.commitInterval) {
@@ -239,13 +422,15 @@ actor WordIndex {
                 }
             }
         }
+        // A long addition commits as it goes, and its segments are merged meanwhile.
+        if first / Self.commitInterval != (first + entries.count) / Self.commitInterval { mergeInBackground(engine) }
         added += entries.count
         progress?.addedCount = added
         return last
     }
 
     private func identifiers(in engine: Engine) async throws -> [Int64] {
-        try await run(on: engine) { index in
+        try await engine.use { index in
             let count = word_index_count(index)
             guard count >= 0 else { throw Failure() }
             var found = [UInt64](repeating: 0, count: Int(count))
@@ -255,6 +440,12 @@ actor WordIndex {
     }
 
     private func open() async throws -> Engine {
+        // An index that was given up has the folder until it is closed. Another may have been
+        // opened and given up during the wait.
+        while let release {
+            await release.value
+            if self.release == release { self.release = nil }
+        }
         guard !isClosed else { throw GivenUp() }
         if let engine { return engine }
         // Opening waits on the engine's thread, and the index may be opened only once.
@@ -271,50 +462,41 @@ actor WordIndex {
 
     private static func open(at directory: URL, logger: Logger) async throws -> Engine {
         let path = directory.path(percentEncoded: false)
-        let (opened, isInUse) = try await engineThread.run {
-            var isInUse = false
-            let opened = word_index_open(path, &isInUse).map(Engine.init)
-            return (opened, isInUse)
+        let open: @Sendable () -> (engine: Engine?, outcome: WordIndexOpening) = {
+            var outcome = WordIndexOpening.failed
+            let opened = word_index_open(path, &outcome).map(Engine.init)
+            return (opened, outcome)
         }
-        if let opened { return opened }
+        var opened = try await engineThread.run(open)
+        if opened.outcome == .unreadable {
+            // Another design, or damage: the index is made again from the entries.
+            logger.notice("The word index could not be read and is made again")
+            try? FileManager.default.removeItem(at: directory)
+            opened = try await engineThread.run(open)
+        }
         // The index of a library that another process has open is that process's to keep.
-        guard !isInUse else { throw InUse() }
-        // Another design, or damage: the index is made again from the entries.
-        logger.notice("The word index could not be opened and is made again")
-        try? FileManager.default.removeItem(at: directory)
-        let made = try await engineThread.run {
-            var isInUse = false
-            return word_index_open(path, &isInUse).map(Engine.init)
-        }
-        guard let made else { throw Failure() }
-        return made
+        if opened.outcome == .inUse { throw InUse() }
+        guard let engine = opened.engine else { throw Failure() }
+        if opened.outcome == .doneWithFilesLeft { logger.error("A file that the word index does not name could not be removed") }
+        return engine
     }
 
-    /// Runs a use of the engine on its thread. An engine that was given up in the meantime
-    /// is closed, or is about to be, and is not used.
-    private func run<T: Sendable>(on engine: Engine, _ use: @escaping @Sendable (OpaquePointer) throws -> T) async throws -> T {
-        guard engine.pointer == self.engine?.pointer else { throw GivenUp() }
-        return try await Self.engineThread.run { try use(engine.pointer) }
+    /// Runs what changes an index. When the index was given up meanwhile, what was done in it
+    /// is of no account, and this fails although the engine did not.
+    private func change(_ engine: Engine, _ use: @escaping @Sendable (OpaquePointer) throws -> Void) async throws {
+        guard engine === self.engine else { throw GivenUp() }
+        try await engine.use(use)
+        guard engine === self.engine else { throw GivenUp() }
     }
 
-    /// Runs a use of the engine; when it fails, the index is given up so that the next use
-    /// makes it again.
-    private func guarding<T: Sendable>(_ use: @escaping @Sendable (OpaquePointer) throws -> T) async throws -> T {
+    /// Runs a use of an index that changes nothing. When it fails and the files are damaged,
+    /// the index is given up and the next use makes it again.
+    private func read<T: Sendable>(_ engine: Engine, _ use: @escaping @Sendable (OpaquePointer) throws -> T) async throws -> T {
         do {
-            return try await run(on: try await open(), use)
+            return try await engine.use(use)
         } catch let failure as Failure {
-            await discard()
+            if await isDamaged(engine) { giveUp(engine, removingFolder: true) }
             throw failure
         }
-    }
-
-    private func discard() async {
-        logger.error("The word index failed and will be made again")
-        if let engine {
-            self.engine = nil
-            _ = try? await Self.engineThread.run { word_index_close(engine.pointer) }
-        }
-        marks = nil
-        try? FileManager.default.removeItem(at: directory)
     }
 }
