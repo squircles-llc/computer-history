@@ -69,6 +69,8 @@ nonisolated final class PermittedRows {
     private var isCurrent = false
     /// When a window of an excluded app was on screen: no picture of then is given.
     private var screenTime = Stretches()
+    /// The windows of excluded apps, by the rows of their spans.
+    private var windows = IdentifierSet()
     /// When an excluded app used a microphone or played sound, with the full uncertainty of
     /// each end. The tracks that hold every app together can have what it said.
     private var soundTime = Stretches()
@@ -91,6 +93,9 @@ nonisolated final class PermittedRows {
         try database.define(function: "screenHeldExcludedApp", argumentCount: 1) { [unowned self] call in
             call.answer(screenTime.holding(call.double(0)) == nil ? 0 : 1)
         }
+        try database.define(function: "isWindowOfExcludedApp", argumentCount: 1) { [unowned self] call in
+            call.answer(!call.isNull(0) && windows.contains(call.integer(0)) ? 1 : 0)
+        }
         try database.define(function: "soundHeldExcludedApp", argumentCount: 2) { [unowned self] call in
             call.answer(soundTime.meets(from: call.double(0), to: call.isNull(1) ? .infinity : call.double(1)) ? 1 : 0)
         }
@@ -106,13 +111,13 @@ nonisolated final class PermittedRows {
             isCurrent = false
             call.answerNull()
         }
-        try database.define(function: "textAdded", argumentCount: 2) { [unowned self] call in
-            note(frame: call.isNull(0) ? nil : call.integer(0), span: call.isNull(1) ? nil : call.integer(1))
-            call.answerNull()
-        }
-        try database.define(function: "textRemoved", argumentCount: 0) { [unowned self] call in
-            addedText = nil
-            call.answerNull()
+        for (name, rows) in [
+            ("noteFrame", \.frames), ("noteSpan", \.spans), ("noteReading", \.readings), ("noteEntry", \.entries), ("notePicture", \.pictures),
+        ] as [(String, WritableKeyPath<ChangedText, Set<Int64>>)] {
+            try database.define(function: name, argumentCount: 1) { [unowned self] call in
+                note(call.integer(0), in: rows)
+                call.answerNull()
+            }
         }
         let reading = { (row: String) in "json_extract(\(row).value, '$.reading')" }
         // The times of an app hardly change once it is excluded, since it is not recorded.
@@ -125,18 +130,19 @@ nonisolated final class PermittedRows {
             CREATE TEMP TRIGGER deletedPeriod_insert AFTER INSERT ON main.deletedPeriod BEGIN SELECT excludedTimesChanged(); END;
             CREATE TEMP TRIGGER deletedPeriod_delete AFTER DELETE ON main.deletedPeriod BEGIN SELECT excludedTimesChanged(); END;
             CREATE TEMP TRIGGER excludedTime_delete AFTER DELETE ON main.span WHEN \(noted("OLD")) BEGIN SELECT excludedTimesChanged(); END;
-            CREATE TEMP TRIGGER frameText_insert AFTER INSERT ON main.frame WHEN NEW.readingID IS NOT NULL BEGIN SELECT textAdded(NEW.id, NULL); END;
-            CREATE TEMP TRIGGER frameText_add AFTER UPDATE OF readingID ON main.frame WHEN OLD.readingID IS NULL AND NEW.readingID IS NOT NULL
-                BEGIN SELECT textAdded(NEW.id, NULL); END;
+            CREATE TEMP TRIGGER frameText_insert AFTER INSERT ON main.frame WHEN NEW.readingID IS NOT NULL BEGIN SELECT noteFrame(NEW.id); END;
             CREATE TEMP TRIGGER frameText_update AFTER UPDATE OF readingID, date, windowSpanID ON main.frame
-                WHEN OLD.readingID IS NOT NULL AND (OLD.readingID IS NOT NEW.readingID OR OLD.date != NEW.date OR OLD.windowSpanID IS NOT NEW.windowSpanID)
-                BEGIN SELECT textRemoved(); END;
-            CREATE TEMP TRIGGER frameText_delete AFTER DELETE ON main.frame WHEN OLD.readingID IS NOT NULL BEGIN SELECT textRemoved(); END;
-            CREATE TEMP TRIGGER framePicture_insert AFTER INSERT ON main.framePicture BEGIN SELECT textAdded(NEW.frameID, NULL); END;
-            CREATE TEMP TRIGGER framePicture_delete AFTER DELETE ON main.framePicture BEGIN SELECT textRemoved(); END;
-            CREATE TEMP TRIGGER spanText_insert AFTER INSERT ON main.span WHEN \(reading("NEW")) IS NOT NULL BEGIN SELECT textAdded(NULL, NEW.id); END;
-            CREATE TEMP TRIGGER spanText_update AFTER UPDATE OF value ON main.span WHEN \(reading("OLD")) IS NOT \(reading("NEW")) BEGIN SELECT textRemoved(); END;
-            CREATE TEMP TRIGGER spanText_delete AFTER DELETE ON main.span WHEN \(reading("OLD")) IS NOT NULL BEGIN SELECT textRemoved(); END;
+                WHEN OLD.readingID IS NOT NEW.readingID OR OLD.date != NEW.date OR OLD.windowSpanID IS NOT NEW.windowSpanID
+                BEGIN SELECT noteFrame(NEW.id); SELECT noteReading(OLD.readingID) WHERE OLD.readingID IS NOT NULL; END;
+            CREATE TEMP TRIGGER frameText_delete AFTER DELETE ON main.frame WHEN OLD.readingID IS NOT NULL BEGIN SELECT noteReading(OLD.readingID); END;
+            CREATE TEMP TRIGGER framePicture_insert AFTER INSERT ON main.framePicture BEGIN SELECT noteFrame(NEW.frameID); END;
+            CREATE TEMP TRIGGER framePicture_delete AFTER DELETE ON main.framePicture BEGIN SELECT notePicture(OLD.pictureID); END;
+            CREATE TEMP TRIGGER spanText_insert AFTER INSERT ON main.span WHEN \(reading("NEW")) IS NOT NULL BEGIN SELECT noteSpan(NEW.id); END;
+            CREATE TEMP TRIGGER spanText_update AFTER UPDATE OF kind, startDate, endDate, identifier, value ON main.span
+                WHEN \(reading("OLD")) IS NOT \(reading("NEW")) OR (OLD.kind = '\(SpanRecord.speechKind)' AND \(reading("OLD")) IS NOT NULL)
+                BEGIN SELECT noteSpan(NEW.id); SELECT noteReading(\(reading("OLD"))) WHERE \(reading("OLD")) IS NOT NULL; END;
+            CREATE TEMP TRIGGER spanText_delete AFTER DELETE ON main.span WHEN \(reading("OLD")) IS NOT NULL BEGIN SELECT noteReading(\(reading("OLD"))); END;
+            CREATE TEMP TRIGGER passageText_delete AFTER DELETE ON main.readingPassage WHEN OLD.entryID IS NOT NULL BEGIN SELECT noteEntry(OLD.entryID); END;
             """
         )
         database.authorize(Self.allows)
@@ -177,10 +183,7 @@ nonisolated final class PermittedRows {
         ("event", "SELECT * FROM main.event AS item WHERE NOT \(RecordedApp.sql("item"))"),
         (
             "frame",
-            """
-            SELECT * FROM main.frame AS item WHERE NOT screenHeldExcludedApp(item.date)
-                AND NOT EXISTS (SELECT 1 FROM main.span AS record WHERE record.id = item.windowSpanID AND \(RecordedApp.sql("record")))
-            """
+            "SELECT * FROM main.frame AS item WHERE NOT screenHeldExcludedApp(item.date) AND NOT isWindowOfExcludedApp(item.windowSpanID)"
         ),
         ("sound", "SELECT * FROM main.sound AS item WHERE NOT isExcludedApp(item.bundleID)"),
         ("conversation", "SELECT * FROM main.conversation AS item WHERE NOT isExcludedApp(item.app)"),
@@ -252,30 +255,45 @@ nonisolated final class PermittedRows {
 
     // MARK: Text
 
-    /// The frames and spans whose text or pictures were added since `takeAddedText` was last
-    /// called. `nil` when something else of them changed, or more than is worth keeping apart.
-    private var addedText: (frames: [Int64], spans: [Int64])?
-    private static let mostAddedText = 100_000
+    /// What of the text and pictures changed: the frames and spans that got some, and the
+    /// readings, entries and pictures that lost a place where they were shown.
+    struct ChangedText {
+        var frames = Set<Int64>(), spans = Set<Int64>(), readings = Set<Int64>(), entries = Set<Int64>(), pictures = Set<Int64>()
 
-    private func note(frame: Int64?, span: Int64?) {
-        guard let count = addedText.map({ $0.frames.count + $0.spans.count }) else { return }
-        guard count < Self.mostAddedText else { return addedText = nil }
-        if let frame, addedText?.frames.last != frame { addedText?.frames.append(frame) }
-        if let span { addedText?.spans.append(span) }
+        var count: Int { frames.count + spans.count + readings.count + entries.count + pictures.count }
     }
 
-    func takeAddedText() -> (frames: [Int64], spans: [Int64])? {
-        defer { addedText = ([], []) }
-        return addedText
+    /// What changed since `beginNotingText` and was not taken. `nil` when that is not known:
+    /// nobody asked, a change was undone, or there is more than is worth keeping apart.
+    private(set) var changedText: ChangedText?
+    private static let mostChangedText = 100_000
+
+    func beginNotingText() { changedText = ChangedText() }
+
+    private func note(_ row: Int64, in rows: WritableKeyPath<ChangedText, Set<Int64>>) {
+        guard let count = changedText?.count else { return }
+        if count < Self.mostChangedText { changedText?[keyPath: rows].insert(row) } else { changedText = nil }
+    }
+
+    /// Takes at most `limit` of the rows that changed.
+    func takeChangedText(atMost limit: Int) -> ChangedText {
+        var taken = ChangedText()
+        for rows in [\.frames, \.spans, \.readings, \.entries, \.pictures] as [WritableKeyPath<ChangedText, Set<Int64>>] {
+            for row in (changedText?[keyPath: rows] ?? []).prefix(limit - taken.count) {
+                taken[keyPath: rows].insert(row)
+                changedText?[keyPath: rows].remove(row)
+            }
+        }
+        return taken
     }
 
     // MARK: Times
 
     /// Gathers the times again when they are next needed: what they were
-    /// read from was undone. So was some of the text added.
+    /// read from was undone. So was some of the changed text.
     func forget() {
         isCurrent = false
-        addedText = nil
+        changedText = nil
     }
 
     /// Whether the library holds anything of the apps hidden from whoever asks.
@@ -313,22 +331,27 @@ nonisolated final class PermittedRows {
             // recorded end is less certain than a checkpoint of the log, so nothing vouches for
             // those until that much later.
             let deleted = try database.query("SELECT MAX(endDate) FROM deletedPeriod") { $0.isNull(0) ? nil : $0.double(0) }.first ?? nil
-            func stretches(_ condition: String, margin: String) throws -> Stretches {
+            func stretches(_ condition: String, margin: String, rows: inout IdentifierSet) throws -> Stretches {
                 var stretches = Stretches()
                 if let deleted { stretches.add(from: -.infinity, to: deleted + ActivityRecorder.checkpointInterval) }
                 _ = try database.query(
                     """
-                    SELECT startDate - \(margin) AS start, endDate + \(margin) FROM span WHERE \(condition) ORDER BY start
+                    SELECT startDate - \(margin) AS start, endDate + \(margin), id FROM span WHERE \(condition) ORDER BY start
                     """, [names]
-                ) { stretches.add(from: $0.double(0), to: $0.isNull(1) ? .infinity : $0.double(1)) }
+                ) {
+                    stretches.add(from: $0.double(0), to: $0.isNull(1) ? .infinity : $0.double(1))
+                    rows.insert($0.integer(2))
+                }
                 return stretches
             }
             let named = "json_extract(value, '$.bundleID') IN (SELECT value FROM json_each(?1))"
-            screenTime = try stretches("\(named) AND kind = '\(SpanRecord.windowKind)'", margin: "0")
+            windows = IdentifierSet()
+            screenTime = try stretches("\(named) AND kind = '\(SpanRecord.windowKind)'", margin: "0", rows: &windows)
             // A process that names no app of its own is of the app it names by its identifier.
+            var uses = IdentifierSet()
             soundTime = try stretches(
                 "kind IN ('\(AudioStateSource.inputUseKind)', '\(AudioStateSource.outputUseKind)') AND (\(named) OR \(RecordedApp.sql("span")))",
-                margin: "resolution"
+                margin: "resolution", rows: &uses
             )
             gatherings += 1
             isCurrent = true

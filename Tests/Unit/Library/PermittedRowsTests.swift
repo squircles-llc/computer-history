@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import App
 
@@ -294,8 +295,10 @@ import Testing
         let ruled = /\b(?:FROM|JOIN)\s+(?:main\.)?(?:span|event|frame|sound|conversation|interaction|interactionParticipant|importOrigin)\b/
         let new = try await library.preparedStatements().subtracting(before).filter { $0.contains(ruled) }
         #expect(!new.isEmpty)
-        // The gate reads the excluded app's own records, to judge by them.
-        for sql in new where !sql.contains("AS NOT MATERIALIZED") {
+        // The gate reads the excluded app's own records, to judge by them. Where a part of a
+        // table ends is a count of its keys alone.
+        let ends = /^SELECT (id|readingID) FROM \w+ WHERE \1 > \?1 ORDER BY \1 LIMIT 1 OFFSET \?2$/
+        for sql in new where !sql.contains("AS NOT MATERIALIZED") && sql.wholeMatch(of: ends) == nil {
             #expect(sql.contains("FROM span") && (sql.contains("kind IN") || sql.contains("$.bundleID")), "\(sql)")
         }
     }
@@ -389,8 +392,8 @@ import Testing
         let (library, device) = try await makeLibrary()
         try await store(generate(seed: 3, device: device), givenOnly: false, in: library, device: device)
         func identifiers(_ apps: Set<String>) async throws -> [[Int64]] {
-            try await asAgent(library, hiding: apps) { library in
-                let scope = try #require(try library.scope(of: SearchQuery(text: "harbor"), periods: nil, withPictures: false))
+            try await Library.$hiddenApps.withValue(ExcludedApps(apps)) {
+                let scope = try #require(try await library.scope(of: SearchQuery(text: "harbor"), periods: nil, withPictures: false))
                 return [scope.readings.identifiers, scope.entries.identifiers]
             }
         }
@@ -430,6 +433,119 @@ import Testing
         #expect(try await check("a sentence") == count + 3)
         try await library.purge(before: date(1_000)).requireComplete()
         #expect(try await check("after a deletion") < count)
+        try await library.close()
+    }
+
+    private func permittedText(
+        of library: Library, hiding apps: Set<String> = apps, partSize: Int = 1_000_000, pause: @Sendable () async throws -> Void = {}
+    ) async throws -> [[Int64]] {
+        try await Library.$hiddenApps.withValue(ExcludedApps(apps)) {
+            let scope = try #require(try await library.scopeOfPermittedText(withPictures: true, partSize: partSize, pause: pause))
+            return [scope.readings.identifiers, scope.entries.identifiers, try #require(scope.pictures).identifiers]
+        }
+    }
+
+    /// Changes of every kind to what a library shows, one after another.
+    private actor Changes {
+        private let library: Library
+        private let device: Int64
+        private let frameCount: Int, spanCount: Int
+        private var random: Records.Generator
+        private var next = Int64(10_000)
+        private let words = Records.words + ["quokka", "numbat", "bilby"]
+        private(set) var count = 0
+
+        init(library: Library, device: Int64, seed: UInt64, frameCount: Int, spanCount: Int) {
+            (self.library, self.device, self.frameCount, self.spanCount) = (library, device, frameCount, spanCount)
+            random = Records.Generator(state: seed &* 977)
+        }
+
+        private func date(_ seconds: Double) -> Date { Date(timeIntervalSinceReferenceDate: 800_000_000 + seconds) }
+
+        func make(_ number: Int) async throws {
+            // As the recorder does, also while an agent's call is waiting.
+            try await Library.$hiddenApps.withValue(nil) { for _ in 0..<number { try await change() } }
+        }
+
+        private func change() async throws {
+            count += 1
+            let frame = Int64.random(in: 1...Int64(frameCount), using: &random), word = words.randomElement(using: &random)!
+            let picture = Int64.random(in: 1...12, using: &random), span = Int64.random(in: 1...Int64(spanCount), using: &random)
+            next += 1
+            switch Int.random(in: 0..<8, using: &random) {
+            case 0, 1:
+                let text = TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: word)])
+                try await library.setReading(text, forFrame: frame)
+            case 2: try await library.setNoText(forFrame: frame)
+            case 3:
+                _ = try await library.insert(SpanRecord(
+                    id: next, kind: WindowContentSource.kind, deviceID: device, startDate: date(Double(next) - 9_500), endDate: date(Double(next) - 9_499),
+                    resolution: 0, identifier: nil,
+                    value: StateReading.encoded(WindowContentValue(bundleID: next % 3 == 0 ? PermittedRowsTests.vault : "com.example.Editor", elementCount: 1)), source: "test"
+                ), text: TextReading(windowLines: [word]))
+            case 4: try await library.read { try $0.testDatabase().run("DELETE FROM span WHERE id = ? AND kind != 'window'", span) }
+            case 5: try await library.read { try $0.testDatabase().run("INSERT OR IGNORE INTO framePicture (frameID, pictureID, box) VALUES (?, ?, x'')", frame, picture) }
+            case 6: try await library.read { try $0.testDatabase().run("DELETE FROM framePicture WHERE pictureID = ?", picture) }
+            default: try await library.deleteReplacedText()
+            }
+        }
+    }
+
+    /// The text is worked out in parts, and the library is recorded to, and changed in every
+    /// way, between them. The outcome is that of one part, and so is what is corrected later.
+    @Test(.timeLimit(.minutes(2)), arguments: 1...8 as ClosedRange<UInt64>)
+    func whatChangesWhileThePermittedTextIsWorkedOutIsCorrected(seed: UInt64) async throws {
+        let (library, device) = try await makeLibrary()
+        let records = generate(seed: seed, device: device)
+        try await store(records, givenOnly: false, in: library, device: device)
+        try await library.read { library in
+            for id in 1...12 { try library.testDatabase().run("INSERT INTO picture (id, hash) VALUES (?, ?)", Int64(id), Data([UInt8(id)])) }
+        }
+        let changes = Changes(library: library, device: device, seed: seed, frameCount: records.frames.count, spanCount: records.spans.count)
+        try await changes.make(40)
+        for partSize in [7, 50] {
+            let kept = try await permittedText(of: library, partSize: partSize) {
+                // Not for ever, since each change is one more to correct.
+                if await changes.count < 400 { try await changes.make(1) }
+            }
+            // Another set of apps makes the library forget it.
+            _ = try await permittedText(of: library, hiding: [Self.vault, "com.example.other"])
+            let again = try await permittedText(of: library)
+            #expect(kept == again)
+            try await changes.make(20)
+            let corrected = try await permittedText(of: library, partSize: 3)
+            _ = try await permittedText(of: library, hiding: [Self.vault, "com.example.other"])
+            #expect(try await permittedText(of: library) == corrected)
+        }
+        #expect(await changes.count > 150)
+        try await library.close()
+    }
+
+    /// The work begins again when the times of an excluded app change. It does not go on for
+    /// ever when they change each time.
+    @Test(.timeLimit(.minutes(1))) func thePermittedTextIsWorkedOutAgainWhenTheHiddenTimesChange() async throws {
+        let (library, device) = try await makeLibrary()
+        try await store(generate(seed: 2, device: device), givenOnly: false, in: library, device: device)
+        let pauses = Atomic(0)
+        @Sendable func hide(_ place: Int) async throws {
+            _ = try await library.insert(window(
+                Int64(20_000 + place), Self.vault, from: Double(place * 10), to: Double(place * 10 + 5), isFront: false, device: device
+            ))
+        }
+        let before = try await permittedText(of: library)
+        _ = try await permittedText(of: library, hiding: ["com.example.other", Self.vault])
+        let text = try await permittedText(of: library, partSize: 20) {
+            if pauses.add(1, ordering: .relaxed).newValue == 12 { for place in 0..<40 { try await hide(place) } }
+        }
+        _ = try await permittedText(of: library, hiding: ["com.example.other", Self.vault])
+        #expect(try await permittedText(of: library) == text)
+        #expect(text != before)
+        _ = try await permittedText(of: library, hiding: ["com.example.other", Self.vault])
+        await #expect(throws: (any Error).self) {
+            _ = try await permittedText(of: library, hiding: [Self.vault], partSize: 20) {
+                try await hide(1_000 + pauses.add(1, ordering: .relaxed).newValue)
+            }
+        }
         try await library.close()
     }
 
