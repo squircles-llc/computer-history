@@ -14,8 +14,6 @@ nonisolated struct ImportBoundaries: Sendable {
         self.observedAt = observedAt
     }
 
-    var isEmpty: Bool { allDevices.isEmpty && localPlays.isEmpty && byApp.isEmpty }
-
     /// Adjacent spans across launches and overlapping switches make one stretch.
     private static func append(_ interval: DateInterval, to intervals: inout [DateInterval]) {
         if let last = intervals.last, last.end >= interval.start {

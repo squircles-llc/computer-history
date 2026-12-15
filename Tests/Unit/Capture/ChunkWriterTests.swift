@@ -180,4 +180,37 @@ import VideoToolbox
         #expect(try await writer.finish() > 0)
         #expect(try await ChunkRecovery.measure(url).frameCount == 12)
     }
+    /// A movie holds no frame only if its file shows it: it is missing or empty, or it ends
+    /// before the movie's header.
+    @Test func aLengthOfZeroIsNotTakenForAnEmptyMovie() async throws {
+        let missing = TemporaryFolder.current.appending(path: "ChunkWriterTests-\(UUID().uuidString).mov")
+        #expect(try await ChunkRecovery.measure(missing).frameCount == 0)
+        try FileManager.default.createDirectory(at: TemporaryFolder.current, withIntermediateDirectories: true)
+        func measure(_ data: Data) async throws -> Int {
+            // The system can keep what it read of a file by its name.
+            let url = TemporaryFolder.current.appending(path: "ChunkWriterTests-\(UUID().uuidString).mov")
+            try data.write(to: url)
+            return try await ChunkRecovery.measure(url).frameCount
+        }
+        func box(_ type: String, _ content: Data, length: Int? = nil) -> Data {
+            withUnsafeBytes(of: UInt32(length ?? content.count + 8).bigEndian) { Data($0) } + Data(type.utf8) + content
+        }
+        #expect(try await measure(Data()) == 0)
+        #expect(try await measure(box("ftyp", Data("qt  ".utf8)) + box("mdat", Data(count: 100), length: 5_000)) == 0)
+        await #expect(throws: (any Error).self) { try await measure(box("ftyp", Data("qt  ".utf8)) + box("mdat", Data(count: 100), length: 3)) }
+
+        // A whole movie whose header counts time so fast that its length rounds to no frame.
+        let movie = TemporaryFolder.current.appending(path: "ChunkWriterTests-\(UUID().uuidString).mov")
+        let writer = try await ChunkWriter(url: movie, width: 640, height: 360)
+        _ = try await writer.append(TestImages.pixelBuffer(lines: ["One"], width: 640, height: 360))
+        _ = try await writer.finish()
+        var data = try Data(contentsOf: movie)
+        #expect(try await measure(data) == 1)
+        for type in ["mvhd", "mdhd"] {
+            // The header made with the first frame is still there, as part of the content.
+            let found = try #require(data.range(of: Data(type.utf8), options: .backwards))
+            data.replaceSubrange(found.lowerBound + 16..<found.lowerBound + 20, with: Data([0x7F, 0xFF, 0xFF, 0xFF]))
+        }
+        await #expect(throws: ChunkRecovery.Failure.self) { try await measure(data) }
+    }
 }

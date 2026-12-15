@@ -103,7 +103,7 @@ import Testing
         held.release()
         for end in ends { await end.value }
         #expect(try await library.identifierSeeds().frame == 1)
-        #expect(try await library.unsealedChunks().isEmpty)
+        #expect(try library.unsealedChunks().isEmpty)
         #expect(controller.state == .paused)
         try await library.close()
     }
@@ -163,13 +163,13 @@ import Testing
         held.release()
         await first.value
         #expect(pipeline.unreadableFrom == start - 600)
-        #expect(try await library.unsealedChunks().map(\.id) == [2])
+        #expect(try library.unsealedChunks().map(\.id) == [2])
         clock.advance(to: origin.advanced(by: .seconds(359)))
         #expect(pipeline.sealOverdue() == nil)
         clock.advance(to: origin.advanced(by: .seconds(360)))
         await pipeline.sealOverdue()?.value
         #expect(pipeline.unreadableFrom == .distantFuture)
-        #expect(try await library.unsealedChunks().isEmpty)
+        #expect(try library.unsealedChunks().isEmpty)
         #expect(pipeline.sealOverdue() == nil)
         await indexer.drain()
         try await library.close()
@@ -185,14 +185,14 @@ import Testing
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Main"]), displayID: 1, date: Date()))
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Gone"]), displayID: 2, date: Date()))
         await pipeline.sealChunks(except: [1, 2])
-        #expect(try await library.unsealedChunks().count == 2)
+        #expect(try library.unsealedChunks().count == 2)
         await pipeline.sealChunks(except: [1])
-        let open = try await library.unsealedChunks()
+        let open = try library.unsealedChunks()
         #expect(open.count == 1)
         // Display 1's chunk was made first.
         #expect(open.first?.id == (try await library.identifierSeeds()).chunk - 1)
         await pipeline.seal()
-        #expect(try await library.unsealedChunks().isEmpty)
+        #expect(try library.unsealedChunks().isEmpty)
         try await library.close()
     }
 }

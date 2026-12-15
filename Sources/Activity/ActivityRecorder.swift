@@ -664,7 +664,7 @@ actor ActivityRecorder {
         guard !pending.isEmpty else { return }
         defer { publish() }
         while let transition = pending.first {
-            let result = try await library.recordActivity(transition, deviceID: deviceID, open: spanIDs, after: gathered?.commit)
+            let result = try await library.recordActivity(transition, deviceID: deviceID, open: spanIDs, after: gathered?.commit, wasLost: hasLostTransitions)
             if let commit = result.commit {
                 if gathered?.commit !== commit { gathered = Gathered(commit: commit, previous: spanIDs) }
                 gathered?.transitions.append(transition)
@@ -674,17 +674,7 @@ actor ActivityRecorder {
             spanIDs = result.ids
             pending.removeFirst()
         }
-        if hasLostTransitions {
-            // What was lost once is saved before anything more is read. Otherwise it would be
-            // lost again with more and more after it, for as long as nothing can be saved.
-            do {
-                try await library.commit()
-            } catch {
-                takeBackLostTransitions()
-                throw error
-            }
-            hasLostTransitions = false
-        }
+        hasLostTransitions = false
         failure = nil
     }
 

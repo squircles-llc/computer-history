@@ -2,6 +2,7 @@ import CryptoKit
 import CWordIndex
 import Foundation
 import OSLog
+import SQLite3
 import Synchronization
 import zlib
 
@@ -110,9 +111,7 @@ actor Library {
     /// Replacements are written before any row names them. A deferred sweep
     /// can run while the actor waits for the writer.
     private var filesBeingWritten: Set<String> = []
-    /// The chunks whose movies are being written. Every other one that is not sealed is
-    /// finished and waits to be sealed.
-    private var chunksBeingWritten: Set<Int64> = []
+    /// Every chunk that is not sealed is here or is being written.
     nonisolated let waitingChunks = Mutex(WaitingChunks())
     /// The attempt to seal them that is under way.
     private var sealing: Task<Void, Never>?
@@ -163,7 +162,7 @@ actor Library {
     /// - Parameter device: The Mac the library is on, for rows a migration writes.
     /// - Parameter commitInterval: How long a change waits for its commit; `nil` to leave every
     ///   commit to the caller of `commit()`.
-    /// - Parameter sealRetryInterval: How long `sealFinishedChunks()` does nothing after it failed.
+    /// - Parameter sealRetryInterval: How long a chunk that could not be sealed is not tried again.
     init(
         location: LibraryLocation, device: DeviceIdentity = .current, commitInterval: Duration? = Library.standardCommitInterval,
         sealRetryInterval: Duration = Library.standardSealRetryInterval,
@@ -222,8 +221,10 @@ actor Library {
         // had emptied the log.
         try Self.giveBackFreePages(of: database)
         if try !database.checkpoint(.truncate) { logger.notice("The log of writes is being read and was not emptied at open") }
-        let oldest = try Self.oldestWaitingChunk(in: database, writing: [])
-        waitingChunks.withLock { $0.earliest = oldest }
+        let unsealed = try database.query("SELECT id, startDate, relativePath FROM chunk WHERE isSealed = 0") {
+            ($0.integer(0), WaitingChunks.Chunk(startDate: $0.date(1), relativePath: $0.text(2)))
+        }
+        waitingChunks.withLock { $0.chunks = Dictionary(uniqueKeysWithValues: unsealed) }
         // Only the library's own isolation uses the connection.
         database.whenUndone = { [weak self] error in self?.assumeIsolated { $0.changesWereUndone(by: error) } }
     }
@@ -1999,8 +2000,8 @@ actor Library {
         /// With the changes that come within `commitInterval` of the first of them, in one
         /// transaction: what the recorder writes all the time. The change can be lost after
         /// the call returned. So only what is safe then is gathered: what the recorders write,
-        /// who are told of a loss (`ActivityCommit`), what is read from a frame and noted in
-        /// the frame's own row, and what the next pass finds missing in the library itself.
+        /// who are told of a loss (`ActivityCommit`), and what is read from a frame and noted in
+        /// the frame's own row.
         case gathered
         /// Before the call returns, in a transaction of its own after the changes gathered so
         /// far are committed in theirs, so that a failure undoes nothing else and is thrown to
@@ -2021,10 +2022,11 @@ actor Library {
     ///
     /// Each commit writes every page it changed to the log of writes, whole, and the pages
     /// the recorder changes are few and the same from one change to the next: the ends of
-    /// the tables and of their indexes. So the changes are gathered into one transaction
+    /// the tables and of their indexes. So its changes are gathered into one transaction
     /// that is committed `commitInterval` after its first change, which writes each of those
-    /// pages once for all of them. The library reads through the same connection and sees
-    /// every change at once, committed or not.
+    /// pages once for all of them. Only what the recorders write is gathered
+    /// (`Commit.gathered`); every other change is committed when this returns. The library
+    /// reads through the same connection and sees every change at once, committed or not.
     private func change<T>(
         commit: Commit = .atOnce, checkpointIfDue: Bool = true, importing revision: Int? = nil, scope: ScopeChange = .any, _ body: () throws -> T
     ) throws -> T {
@@ -2214,32 +2216,22 @@ actor Library {
                 chunk.id, chunk.relativePath, Int64(chunk.displayID), chunk.width, chunk.height, chunk.startDate, chunk.scale
             )
         }
-        chunksBeingWritten.insert(chunk.id)
     }
 
     /// The movie of a chunk is written to its end. Its frames can be read once the chunk is
-    /// sealed, which is done now or, when that fails, by `sealFinishedChunks()`.
+    /// sealed, which is done now or, when that fails, by a later `sealFinishedChunks()`.
     /// - Parameter content: What the movie holds; `nil` when its writer failed and cannot say.
     func finish(_ chunk: ChunkRecord, holding content: (frameCount: Int, byteCount: Int64)?) async {
-        if let content {
-            do {
-                try seal(chunk.id, holding: content)
-            } catch {
-                logger.error("Could not seal chunk \(chunk.id): \(String(describing: error))")
-                chunksWait(from: chunk.startDate, after: error)
-            }
-        } else {
-            chunksBeingWritten.remove(chunk.id)
-            chunksWait(from: chunk.startDate, after: nil)
-            await sealFinishedChunks()
+        waitingChunks.withLock {
+            $0.chunks[chunk.id] = WaitingChunks.Chunk(startDate: chunk.startDate, relativePath: chunk.relativePath, content: content)
         }
+        await sealFinishedChunks()
     }
 
-    /// Seals every chunk that waits for it, also from earlier runs. Whoever asks while an
-    /// attempt is under way waits for that one, and after one that failed nothing is tried
-    /// for `sealRetryInterval`, however many ask.
+    /// Seals the chunks that wait for it, also from earlier runs. One that could not be sealed
+    /// is not tried again for `sealRetryInterval`, however many ask.
     func sealFinishedChunks() async {
-        if let sealing { return await sealing.value }
+        while let sealing { await sealing.value }
         guard waitingChunks.withLock({ $0.canBeTried }) else { return }
         let attempt = Task {
             await trySealingChunks()
@@ -2250,58 +2242,50 @@ actor Library {
     }
 
     private func trySealingChunks() async {
-        var unknown: Set<Int64> = []
-        do {
-            // One that is finished during this attempt is part of it.
-            while let chunk = try unsealedChunks().first(where: { !chunksBeingWritten.contains($0.id) && !unknown.contains($0.id) }) {
-                let content: (frameCount: Int, byteCount: Int64)
-                do {
-                    content = try await ChunkRecovery.measure(location.chunkURL(relativePath: chunk.relativePath))
-                } catch {
-                    // Nothing is known of the movie, so nothing of it is changed.
-                    logger.error("Could not read what chunk \(chunk.id) holds: \(String(describing: error))")
-                    unknown.insert(chunk.id)
-                    continue
+        // Those that failed least often come first, so that none keeps the others waiting.
+        let due = waitingChunks.withLock { $0.chunks }.filter(\.value.canBeTried)
+            .sorted { ($0.value.failureCount, $0.value.startDate) < ($1.value.failureCount, $1.value.startDate) }
+        for (id, chunk) in due {
+            do {
+                var content = chunk.content
+                if content == nil {
+                    // Without a row to name one, nothing can show what the movie holds.
+                    let hasFrames = try !database.query("SELECT 1 FROM frame WHERE chunkID = ? LIMIT 1", [id]) { $0.integer(0) }.isEmpty
+                    let measured = hasFrames ? try await ChunkRecovery.measure(location.chunkURL(relativePath: chunk.relativePath)) : (0, 0)
+                    waitingChunks.withLock { $0.chunks[id]?.content = measured }
+                    content = measured
                 }
-                try seal(chunk.id, holding: content)
+                // Everything can have been deleted while the movie was read.
+                guard let content, waitingChunks.withLock({ $0.chunks[id] != nil }) else { continue }
+                try sealChunk(id: id, frameCount: content.frameCount, byteCount: content.byteCount)
+            } catch let error as RecordingsDeletion {
+                // The chunk held no frame and its row is gone. Its file is listed to be removed.
+                logger.error("Could not remove the file of chunk \(id): \(String(describing: error))")
+            } catch {
+                logger.error("Could not seal chunk \(id): \(String(describing: error))")
+                let stopsEveryChange = Self.stopsEveryChange(error)
+                waitingChunks.withLock { waiting in
+                    waiting.chunks[id]?.failure = error
+                    waiting.chunks[id]?.failureCount += 1
+                    for other in stopsEveryChange ? Array(waiting.chunks.keys) : [id] {
+                        waiting.chunks[other]?.retryDate = .now + sealRetryInterval
+                    }
+                }
+                if stopsEveryChange { return }
             }
-            let oldest = try Self.oldestWaitingChunk(in: database, writing: chunksBeingWritten)
-            waitingChunks.withLock { $0 = WaitingChunks(earliest: oldest, retryDate: unknown.isEmpty ? nil : .now + sealRetryInterval) }
-        } catch {
-            // What stops one stops the others.
-            logger.error("Could not seal the finished chunks: \(String(describing: error))")
-            chunksWait(from: .distantFuture, after: error)
         }
     }
 
-    private func chunksWait(from date: Date, after failure: (any Error)?) {
-        waitingChunks.withLock { waiting in
-            waiting.earliest = min(waiting.earliest, date)
-            guard let failure else { return }
-            waiting.failure = failure
-            waiting.retryDate = .now + sealRetryInterval
-        }
-    }
-
-    private func seal(_ id: Int64, holding content: (frameCount: Int, byteCount: Int64)) throws {
-        do {
-            try sealChunk(id: id, frameCount: content.frameCount, byteCount: content.byteCount)
-        } catch let error as RecordingsDeletion {
-            // The chunk held no frame and its row is gone. Its file is listed to be removed.
-            logger.error("Could not remove the file of chunk \(id): \(String(describing: error))")
-        }
-    }
-
-    private static func oldestWaitingChunk(in database: SQLiteDatabase, writing: Set<Int64>) throws -> Date {
-        try database.query(
-            "SELECT MIN(startDate) FROM chunk WHERE isSealed = 0 AND id NOT IN (SELECT value FROM json_each(?))", [jsonArray(Array(writing))]
-        ) { $0.isNull(0) ? .distantFuture : $0.date(0) }.first ?? .distantFuture
+    /// Whether the database can take no change now, whatever the change is.
+    private static func stopsEveryChange(_ error: any Error) -> Bool {
+        if error is LibraryClosedError { return true }
+        guard let code = (error as? SQLiteError)?.code else { return false }
+        return [SQLITE_BUSY, SQLITE_READONLY, SQLITE_IOERR, SQLITE_FULL, SQLITE_CANTOPEN, SQLITE_NOTADB].contains(code & 0xFF)
     }
 
     /// Marks a chunk as finished and readable. Frame rows beyond what the file actually
     /// holds are dropped, so every remaining frame row is guaranteed to have an image.
     func sealChunk(id: Int64, frameCount: Int, byteCount: Int64) throws {
-        chunksBeingWritten.remove(id)
         try change {
             if let first = try database.query(
                 "SELECT startDate FROM chunk WHERE id = ?", [id], map: { $0.date(0) }
@@ -2322,11 +2306,8 @@ actor Library {
                 )
             }
         }
+        waitingChunks.withLock { $0.chunks[id] = nil }
         if frameCount == 0 { try removeEmptyRecordingFiles() }
-    }
-
-    func unsealedChunks() throws -> [(id: Int64, relativePath: String)] {
-        try database.query("SELECT id, relativePath FROM chunk WHERE isSealed = 0") { ($0.integer(0), $0.text(1)) }
     }
 
     /// A frame and an uncommitted window share this connection. A rollback between
@@ -5855,13 +5836,16 @@ actor Library {
 
     /// Ordinary observations share the recorder's transaction. A recording rule and
     /// its cuts to imported states commit together before a pass may use them.
+    /// - Parameter wasLost: Whether the changes were lost once. They are committed when this
+    ///   returns: with more and more after them they would be lost again for as long as nothing
+    ///   can be saved.
     func recordActivity(
-        _ transition: ActivityRecorder.Transition, deviceID: Int64, open: [StateReading: Int64], after previous: ActivityCommit?
+        _ transition: ActivityRecorder.Transition, deviceID: Int64, open: [StateReading: Int64], after previous: ActivityCommit?, wasLost: Bool = false
     ) throws -> (ids: [StateReading: Int64], commit: ActivityCommit?) {
         // Another writer could lose the transaction between preparing this change and
         // reaching the library. The next attempt starts with the lost changes.
         guard previous?.outcome != .rolledBack else { throw ActivityWriteLost() }
-        let immediate = transition.reconcileImports || transition.checkpoint != nil
+        let immediate = wasLost || transition.reconcileImports || transition.checkpoint != nil
         // The nested calls report the dates of the spans they change. Import
         // boundaries and the separation of plays can also change older spans.
         let changesPast = transition.reconcileImports || transition.ends.contains { $0.reading.kind == SpanRecord.nowPlayingKind }
@@ -6223,26 +6207,36 @@ actor Library {
     /// alias of one device, the one the system's messaging identifier names when it gives one,
     /// and this Mac's own is an alias of the row `thisDeviceID`. Two rows that turn out to be
     /// one device by those identifiers become one, with all that was recorded of either.
-    /// Writes only what differs. Each pass does this again from what the library holds.
+    /// The pass goes on from the numbers of the devices, so what differs is committed when
+    /// this returns. Most passes find nothing that differs.
     func noteSyncPeers(_ peers: [BiomeStore.Peer], thisDeviceID: Int64, revision: Int) throws {
         let known = try devices()
         let aliases = Dictionary(known.flatMap { device in device.aliases.map { ($0.syncIdentifier, (device: device, alias: $0)) } }) { first, _ in first }
-        // The pass goes on with the number of a device that is new.
-        let isNew = peers.contains { aliases[$0.identifier] == nil }
-        try change(commit: isNew ? .atOnce : .gathered, importing: revision) {
+        func alias(of peer: BiomeStore.Peer) -> DeviceRecord.Alias {
+            DeviceRecord.Alias(
+                syncIdentifier: peer.identifier, platform: peer.platform, systemBuild: peer.systemBuild, lastSyncDate: peer.lastSyncDate
+            )
+        }
+        func device(of peer: BiomeStore.Peer) throws -> Int64? {
+            if peer.isThisDevice { return thisDeviceID }
+            if let messaging = peer.messagingIdentifier,
+               let id = try database.query("SELECT id FROM device WHERE messagingIdentifier = ?", [messaging], map: { $0.integer(0) }).first {
+                return id
+            }
+            return aliases[peer.identifier]?.device.id
+        }
+        let differs = try peers.contains { peer in
+            guard let current = aliases[peer.identifier] else { return true }
+            let isNamed = peer.isThisDevice || peer.messagingIdentifier == nil || current.device.messagingIdentifier != nil
+            return try !isNamed || current.alias != alias(of: peer) || current.device.id != device(of: peer)
+        }
+        guard differs else { return }
+        try change(importing: revision) {
             for peer in peers {
-                let current = aliases[peer.identifier]
-                let alias = DeviceRecord.Alias(
-                    syncIdentifier: peer.identifier, platform: peer.platform, systemBuild: peer.systemBuild, lastSyncDate: peer.lastSyncDate
-                )
-                var target: Int64
-                if peer.isThisDevice {
-                    target = thisDeviceID
-                } else if let messaging = peer.messagingIdentifier,
-                          let id = try database.query("SELECT id FROM device WHERE messagingIdentifier = ?", [messaging], map: { $0.integer(0) }).first {
-                    target = id
-                } else if let current {
-                    target = current.device.id
+                let current = aliases[peer.identifier], alias = alias(of: peer)
+                let target: Int64
+                if let known = try device(of: peer) {
+                    target = known
                 } else {
                     try database.run("INSERT INTO device DEFAULT VALUES")
                     target = try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
@@ -6861,13 +6855,36 @@ actor Library {
     }
 
     /// A pause can resume an earlier state. Turning off its source ends it even
-    /// if the system never sends another record for that device. Each pass does this again
-    /// from what the library holds.
+    /// if the system never sends another record for that device. The pass goes on from the
+    /// states, so what changes is committed when this returns. Most passes change nothing.
     func prepareImportedStates(deviceID: Int64, pauses: RecordingPauses, boundaries: ImportBoundaries, revision: Int?) throws {
         let cut = try Self.cutStates(in: database)
         let resume = cut?.date == pauses.ongoingSince ? nil : cut
-        guard resume != nil || !boundaries.isEmpty || !pauses.ended.isEmpty || pauses.ongoingSince != nil else { return }
-        try change(commit: .gathered, importing: revision) {
+        typealias OpenState = (id: Int64, device: Int64, kind: String, start: Date, app: String?)
+        func openStates() throws -> [OpenState] {
+            try database.query(
+                """
+                SELECT id, deviceID, kind, startDate, json_extract(value, '$.bundleID') FROM span INDEXED BY span_open
+                WHERE endDate IS NULL AND \(Self.importedSource)
+                """
+            ) { ($0.integer(0), $0.integer(1), $0.text(2), $0.date(3), $0.optionalText(4)) }
+        }
+        // This Mac's pauses leave out what every device reported in them.
+        func isInEndedPause(_ state: OpenState) -> Bool { pauses.ended.last.map { state.start < $0.end } ?? false }
+        /// When a switch or an exclusion ended the state.
+        func boundary(of state: OpenState) -> Date? {
+            let intervals = boundaries.intervals(
+                forLocalPlay: state.device == deviceID && state.kind == SpanRecord.nowPlayingKind, pausedSince: pauses.ongoingSince
+            )
+            let turnedOff = intervals.first { $0.end > state.start }?.start
+            let excluded = boundaries.exclusions(of: state.app).first { $0.end > state.start }?.start
+            return [turnedOff, excluded].compactMap({ $0 }).min()
+        }
+        let changes = try openStates().contains { state in
+            isInEndedPause(state) || boundary(of: state) != nil || pauses.ongoingSince.map { state.start < $0 } ?? false
+        }
+        guard resume != nil || changes else { return }
+        try change(importing: revision) {
             recordingChanged()
             var touched: [Int64] = []
             if let resume {
@@ -6878,23 +6895,10 @@ actor Library {
                 }
                 try database.run("DELETE FROM property WHERE name = ?", Self.cutStatesProperty)
             }
-            let open = try database.query(
-                """
-                SELECT id, deviceID, kind, startDate, json_extract(value, '$.bundleID') FROM span INDEXED BY span_open
-                WHERE endDate IS NULL AND \(Self.importedSource)
-                """
-            ) { (id: $0.integer(0), device: $0.integer(1), kind: $0.text(2), start: $0.date(3), app: $0.optionalText(4)) }
             var removedPlay = false
-            for state in open {
-                let local = state.device == deviceID
-                // This Mac's pauses leave out what every device reported in them.
-                if let last = pauses.ended.last, state.start < last.end { touched.append(state.id) }
-                let intervals = boundaries.intervals(
-                    forLocalPlay: local && state.kind == SpanRecord.nowPlayingKind, pausedSince: pauses.ongoingSince
-                )
-                let turnedOff = intervals.first { $0.end > state.start }?.start
-                let excluded = boundaries.exclusions(of: state.app).first { $0.end > state.start }?.start
-                guard let boundary = [turnedOff, excluded].compactMap({ $0 }).min() else { continue }
+            for state in try openStates() {
+                if isInEndedPause(state) { touched.append(state.id) }
+                guard let boundary = boundary(of: state) else { continue }
                 if boundary <= state.start {
                     try database.run("DELETE FROM span WHERE id = ?", state.id)
                     if state.kind == SpanRecord.nowPlayingKind { removedPlay = true }
@@ -7426,6 +7430,7 @@ actor Library {
             blocks.forgetAll()
             progressChanges = nil
             entryRemovalCount += 1
+            waitingChunks.withLock { $0.chunks = [:] }
         }
         return await finishDeletingRecordings(deleted: deleted, rewriting: cutoff == nil ? .all : .old)
     }

@@ -241,7 +241,7 @@ import Testing
         await indexer.drain()
         #expect(await reader.readings == 1)
         #expect(try await library.textProgress() == (read: 0, total: 1))
-        let movie = try #require(try await library.unsealedChunks().first)
+        let movie = try #require(try library.unsealedChunks().first)
         for seconds in [298, 300, 302] {
             clock.advance(to: origin.advanced(by: .seconds(seconds)))
             for image in await recorder.takeImages().values { await image.value }
@@ -293,9 +293,9 @@ import Testing
         cancelled.cancel()
         #expect(!(await cancelled.value))
         #expect(!(await controller.readWaitingFrames { true }))
-        #expect(try await library.unsealedChunks().count == 1)
+        #expect(try library.unsealedChunks().count == 1)
         #expect(await controller.readWaitingFrames { false })
-        #expect(try await library.unsealedChunks().isEmpty)
+        #expect(try library.unsealedChunks().isEmpty)
         #expect(try await library.textProgress() == (read: 1, total: 1))
         await controller.shutDown()
         try await library.close()

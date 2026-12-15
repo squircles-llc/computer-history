@@ -4,14 +4,26 @@ import Foundation
 /// The chunks whose movies are finished and that are not sealed, as anyone can ask without
 /// waiting for the library.
 nonisolated struct WaitingChunks {
-    /// The start of the oldest one: frames from then on may be unreadable.
-    var earliest = Date.distantFuture
-    /// Why their rows could not be written at the last attempt.
-    var failure: (any Error)?
-    /// When they may be tried again after an attempt that left some.
-    var retryDate: ContinuousClock.Instant?
+    struct Chunk {
+        let startDate: Date
+        let relativePath: String
+        /// What the movie holds, once it is known.
+        var content: (frameCount: Int, byteCount: Int64)?
+        /// Why the last attempt failed. It stays until the chunk is sealed or gone.
+        var failure: (any Error)?
+        var failureCount = 0
+        var retryDate: ContinuousClock.Instant?
 
-    var canBeTried: Bool { earliest < .distantFuture && (retryDate.map { $0 <= .now } ?? true) }
+        var canBeTried: Bool { retryDate.map { $0 <= .now } ?? true }
+    }
+
+    /// By their identifiers.
+    var chunks: [Int64: Chunk] = [:]
+
+    /// The start of the oldest one: frames from then on may be unreadable.
+    var earliest: Date { chunks.values.map(\.startDate).min() ?? .distantFuture }
+    var failure: (any Error)? { chunks.values.filter { $0.failure != nil }.min { $0.startDate < $1.startDate }?.failure }
+    var canBeTried: Bool { chunks.values.contains(where: \.canBeTried) }
 }
 
 /// One movie file holding consecutive frames of a single display.

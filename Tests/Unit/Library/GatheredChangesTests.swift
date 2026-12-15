@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Synchronization
 import Testing
@@ -96,8 +97,8 @@ import Testing
         var all: [CapturePipeline.Storage] { states.withLock { $0 } }
     }
 
-    private func sample(_ text: String, after seconds: TimeInterval) -> CaptureSample {
-        CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: [text]), displayID: 1, date: start.addingTimeInterval(seconds))
+    private func sample(_ text: String, after seconds: TimeInterval, of displayID: CGDirectDisplayID = 1) -> CaptureSample {
+        CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: [text]), displayID: displayID, date: start.addingTimeInterval(seconds))
     }
 
     /// Submits a sample and returns once its row is in the transaction under way. A library
@@ -223,7 +224,7 @@ import Testing
         let lost = sample("One", after: 0)
         try await gather(lost, as: 1, by: recorder, in: library, seenFrom: database)
         await recorder.pipeline.seal()
-        #expect(try await library.unsealedChunks().isEmpty)
+        #expect(try library.unsealedChunks().isEmpty)
         #expect(recorder.reported.all == [.notStoring(nil)])
         #expect(lost.outcome.didFail)
         await recorder.stop()
@@ -241,7 +242,7 @@ import Testing
         await recorder.pipeline.seal()
         #expect(recorder.reported.all == [.notStoring(nil)])
         #expect(try count("frame", in: database) == 1)
-        #expect(try await library.unsealedChunks().count == 1)
+        #expect(try library.unsealedChunks().count == 1)
         #expect(recorder.pipeline.unreadableFrom == start)
         // A later frame that is saved does not make the first one readable.
         try await gather(sample("Two", after: 2), as: 2, by: recorder, in: library, seenFrom: database)
@@ -257,10 +258,10 @@ import Testing
         } else {
             await recorder.pipeline.seal(through: start)
         }
-        #expect(try await library.unsealedChunks().map(\.id) == [2])
+        #expect(try library.unsealedChunks().map(\.id) == [2])
         #expect(recorder.reported.all == [.notStoring(nil), .storing])
         await recorder.stop()
-        #expect(try await library.unsealedChunks().isEmpty)
+        #expect(try library.unsealedChunks().isEmpty)
         try await library.close()
     }
 
@@ -278,7 +279,7 @@ import Testing
         try database.execute("DROP TRIGGER stop")
         for _ in 0..<3 { await recorder.pipeline.seal() }
         #expect(recorder.pipeline.sealOverdue() == nil)
-        #expect(try await library.unsealedChunks().count == 1)
+        #expect(try library.unsealedChunks().count == 1)
         await recorder.stop()
         try await library.close()
     }
@@ -301,7 +302,7 @@ import Testing
         try await library.commit()
         try database.execute("DROP TRIGGER stop")
         await recorder.pipeline.seal(through: start)
-        #expect(try await library.unsealedChunks().isEmpty)
+        #expect(try library.unsealedChunks().isEmpty)
         #expect(try await library.frame(at: start)?.id == 1)
         #expect(recorder.pipeline.storage == .storing)
         await recorder.stop()
@@ -327,12 +328,177 @@ import Testing
         let library = try Library(location: earlier.location, commitInterval: nil, sealRetryInterval: .zero)
         await library.sealFinishedChunks()
         #expect(try count("frame", in: database) == 1)
-        #expect(try await library.unsealedChunks().count == 1)
+        #expect(try library.unsealedChunks().count == 1)
         #expect(FileManager.default.fileExists(atPath: movie.path))
+        let storage = FrameStorage(library: library)
+        #expect(storage.state == .notStoring(.notPermitted))
+        // It can be read again, and now its row cannot be written: the warning stays.
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: movie.path)
+        try database.execute("CREATE TRIGGER stop BEFORE UPDATE OF isSealed ON chunk BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END")
         await library.sealFinishedChunks()
-        #expect(try await library.unsealedChunks().isEmpty)
+        #expect(storage.state == .notStoring(nil))
+        try database.execute("DROP TRIGGER stop")
+        await library.sealFinishedChunks()
+        #expect(storage.state == .storing)
+        #expect(try library.unsealedChunks().isEmpty)
         #expect(try await library.frame(at: start)?.id == 1)
+        try await library.close()
+    }
+
+    private func chunk(_ id: Int64) -> ChunkRecord {
+        ChunkRecord(id: id, relativePath: "\(id).mov", displayID: 1, width: 10, height: 10, startDate: start.addingTimeInterval(Double(id)))
+    }
+
+    /// One movie that can never be sealed holds up none of the others. Only what stops every
+    /// change ends an attempt.
+    @Test(arguments: [false, true]) func aMovieThatCannotBeSealedHoldsUpNoOther(isEveryChangeStopped: Bool) async throws {
+        let (library, database) = try await makeLibrary(sealRetryInterval: .seconds(3600))
+        for id: Int64 in 1...3 {
+            try await library.insert(chunk(id))
+            try await library.insert(FrameRecord(id: id, date: chunk(id).startDate, chunkID: id, chunkIndex: 0, windowSpanID: nil))
+        }
+        try await library.commit()
+        if isEveryChangeStopped {
+            try database.execute("BEGIN IMMEDIATE")
+            for id: Int64 in 1...3 { await library.finish(chunk(id), holding: (1, 10)) }
+            // Each was tried when it was finished, and nothing is tried again before its time.
+            try database.execute("COMMIT")
+            #expect(library.waitingChunks.withLock { $0.chunks.count } == 3)
+        } else {
+            try database.execute("CREATE TRIGGER stop BEFORE UPDATE OF isSealed ON chunk WHEN NEW.id = 1 BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+            for id: Int64 in 1...3 { await library.finish(chunk(id), holding: (1, 10)) }
+            #expect(try library.unsealedChunks().map(\.id) == [1])
+            #expect(library.waitingChunks.withLock { $0.earliest } == chunk(1).startDate)
+        }
+        await library.sealFinishedChunks()
+        #expect(try library.unsealedChunks().count == (isEveryChangeStopped ? 3 : 1))
+        try await library.close()
+
+        // At the next launch those of the earlier run are all tried.
+        let next = try Library(location: library.location, commitInterval: nil, sealRetryInterval: .seconds(3600))
+        for id: Int64 in 1...3 { next.waitingChunks.withLock { $0.chunks[id]?.content = (1, 10) } }
+        if isEveryChangeStopped { try database.execute("BEGIN IMMEDIATE") }
+        await next.sealFinishedChunks()
+        if isEveryChangeStopped {
+            try database.execute("COMMIT")
+            // The first showed that nothing can be changed.
+            #expect(next.waitingChunks.withLock { $0.chunks.values.map(\.failureCount).sorted() } == [0, 0, 1])
+        } else {
+            #expect(try next.unsealedChunks().map(\.id) == [1])
+        }
+        try await next.close()
+    }
+
+    /// What the writer of a movie said is true at the next attempt too. Nothing else is asked.
+    @Test func aMovieIsNotMeasuredWhenItsWriterSaidWhatItHolds() async throws {
+        let (library, database) = try await makeLibrary()
+        try await library.insert(chunk(1))
+        for id: Int64 in 1...3 {
+            try await library.insert(FrameRecord(id: id, date: start.addingTimeInterval(Double(id)), chunkID: 1, chunkIndex: Int(id - 1), windowSpanID: nil))
+        }
+        try await library.commit()
+        try database.execute("CREATE TRIGGER stop BEFORE UPDATE OF isSealed ON chunk BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+        await library.finish(chunk(1), holding: (3, 10))
+        #expect(try library.unsealedChunks().count == 1)
+        try database.execute("DROP TRIGGER stop")
+        // There is no file: measured, the movie would hold nothing.
+        await library.sealFinishedChunks()
+        #expect(try library.unsealedChunks().isEmpty)
+        #expect(try count("frame", in: database) == 3)
+        try await library.close()
+    }
+
+    @Test func deletingAllLeavesNoMovieWaiting() async throws {
+        let (library, database) = try await makeLibrary()
+        try await library.insert(chunk(1))
+        try database.execute("CREATE TRIGGER stop BEFORE UPDATE OF isSealed ON chunk BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+        await library.finish(chunk(1), holding: (3, 10))
+        let storage = FrameStorage(library: library)
+        #expect(storage.state == .notStoring(nil))
+        #expect(await library.deleteAll().commit == .complete)
+        #expect(storage.state == .storing)
+        #expect(library.waitingChunks.withLock { $0.earliest } == .distantFuture)
+        try await library.close()
+    }
+
+    /// The display whose frames are lost can be gone. Then an image of another one, which need
+    /// not have changed, shows that images are saved again.
+    @Test func aLossHasTheImageOfEveryDisplayTakenAgain() async throws {
+        let (library, database) = try await makeLibrary()
+        let recorder = try await makeRecorder(for: library)
+        try await library.commit()
+        let remaining = sample("One", after: 0)
+        try await gather(remaining, as: 1, by: recorder, in: library, seenFrom: database)
+        try await library.commit()
+        try database.execute("CREATE TRIGGER stop BEFORE INSERT ON event BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END")
+        let gone = sample("Two", after: 2, of: 2)
+        try await gather(gone, as: 2, by: recorder, in: library, seenFrom: database)
+        #expect(!remaining.outcome.didFail)
+        await #expect(throws: SQLiteError.self) {
+            try await library.insert(EventRecord(kind: "test", deviceID: 1, date: start, identifier: nil, value: "{}", source: "Tests"))
+        }
+        #expect(gone.outcome.didFail)
+        #expect(remaining.outcome.didFail)
+        await recorder.pipeline.sealChunks(except: [1])
+        #expect(recorder.reported.all == [.notStoring(nil)])
+        let again = sample("One", after: 4)
+        try await gather(again, as: 3, by: recorder, in: library, seenFrom: database)
+        try await library.commit()
+        #expect(recorder.reported.all == [.notStoring(nil), .storing])
+        await recorder.stop()
+        try await library.close()
+    }
+
+    /// Changes of the activity log that were lost once are committed by the call that writes
+    /// them again, so nothing can come between the two.
+    @Test func changesWrittenAgainAreCommittedByTheSameCall() async throws {
+        let (library, database) = try await makeLibrary()
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        let span = SpanRecord(kind: "test", deviceID: device, startDate: start, endDate: nil, resolution: 0, value: "{}", source: "Tests")
+        let reading = StateReading(kind: "test", value: "{}")
+        let transition = ActivityRecorder.Transition(starts: [(reading, span, false)])
+        let result = try await library.recordActivity(transition, deviceID: device, open: [:], after: nil, wasLost: true)
+        #expect(result.commit == nil)
+        #expect(try database.query("SELECT id FROM span") { $0.integer(0) } == [result.ids[reading]])
+        try await library.close()
+    }
+
+    /// The importer goes on from the devices and the states it finds, and moves its place in
+    /// the imported files. A pass that finds nothing new commits nothing of what is gathered.
+    @Test func whatTheImporterGoesOnFromIsCommitted() async throws {
+        let (library, database) = try await makeLibrary()
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        let revision = library.importRevision.current
+        func peer(_ identifier: String, messaging: String?) -> BiomeStore.Peer {
+            BiomeStore.Peer(identifier: identifier, isThisDevice: false, messagingIdentifier: messaging, platform: "iPhone", systemBuild: "1", lastSyncDate: start)
+        }
+        func aliases() throws -> [Int64] { try database.query("SELECT deviceID FROM deviceAlias ORDER BY syncIdentifier") { $0.integer(0) } }
+        try await library.noteSyncPeers([peer("a", messaging: nil), peer("b", messaging: nil)], thisDeviceID: device, revision: revision)
+        let apart = try aliases()
+        #expect(Set(apart).count == 2)
+        let state = try await library.insert(SpanRecord(
+            kind: SpanRecord.nowPlayingKind, deviceID: apart[0], startDate: start, endDate: nil, resolution: 0,
+            value: StateReading.encoded(NowPlayingValue(bundleID: "player", title: "Song")), source: "Biome.Test"
+        ))
+        // Both are known, and turn out to be one device.
+        let merged = [peer("a", messaging: "one"), peer("b", messaging: "one")]
+        try await library.noteSyncPeers(merged, thisDeviceID: device, revision: revision)
+        #expect(Set(try aliases()).count == 1)
+        #expect(try database.query("SELECT deviceID FROM span WHERE id = ?", [state]) { $0.integer(0) } == [try #require(aliases().first)])
+
+        let pause = DateInterval(start: start.addingTimeInterval(10), duration: 10)
+        try await library.prepareImportedStates(
+            deviceID: device, pauses: RecordingPauses(ended: [pause]), boundaries: ImportBoundaries(observedAt: start), revision: revision
+        )
+        #expect(try database.query("SELECT COUNT(*) FROM span WHERE endDate IS NULL AND startDate < ?", [pause.end]) { $0.integer(0) } == [0])
+
+        try await library.insert(chunk(1))
+        let commit = try await library.insert(FrameRecord(id: 1, date: start, chunkID: 1, chunkIndex: 0, windowSpanID: nil))
+        try await library.noteSyncPeers(merged, thisDeviceID: device, revision: revision)
+        try await library.prepareImportedStates(
+            deviceID: device, pauses: RecordingPauses(ended: [pause]), boundaries: ImportBoundaries(observedAt: start), revision: revision
+        )
+        #expect(commit.outcome == .gathering)
         try await library.close()
     }
 

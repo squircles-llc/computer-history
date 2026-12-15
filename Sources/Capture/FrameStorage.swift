@@ -1,3 +1,4 @@
+import CoreGraphics
 import Synchronization
 
 /// Whether the frames captured are saved: the one place that judges it. The end of each
@@ -10,6 +11,8 @@ nonisolated final class FrameStorage: Sendable {
         var losses = 0
         var isLosing = false
         var reason: StorageFailure?
+        /// The last image captured of each display.
+        var latest: [CGDirectDisplayID: CaptureSample.Outcome] = [:]
         var told = CapturePipeline.Storage.storing
         var observer: (@Sendable () -> Void)?
     }
@@ -44,29 +47,35 @@ nonisolated final class FrameStorage: Sendable {
         observer?()
     }
 
-    /// What a frame captured now is told apart by from one captured before the last loss.
-    var moment: Int { values.withLock { $0.losses } }
+    /// An image was captured. Returns what tells it apart from one captured before a later loss.
+    func captured(_ sample: CaptureSample) -> Int {
+        values.withLock { values in
+            values.latest[sample.displayID] = sample.outcome
+            return values.losses
+        }
+    }
 
-    /// Frames could not be stored, or were lost after it.
+    /// Frames could not be stored, or were lost after it. Only an image captured from now on can
+    /// show that images are saved again, so one is taken of every display, changed or not. The
+    /// display whose frames were lost may be gone.
     func lost(_ error: any Error) {
         values.withLock { values in
             values.losses += 1
             values.isLosing = true
             values.reason = StorageFailure(error) ?? values.reason
+            values.latest.values.forEach { $0.fail() }
         }
         tellIfChanged()
     }
 
-    /// A frame captured at `moment` is saved. Returns `false` when it was captured before the
-    /// last loss, and so does not show that what is captured now is saved.
-    func saved(capturedAt moment: Int) -> Bool {
-        let isLater = values.withLock { values in
-            guard moment == values.losses else { return false }
+    /// A frame captured at `moment` is saved. One captured before the last loss does not show
+    /// that what is captured now is saved.
+    func saved(capturedAt moment: Int) {
+        values.withLock { values in
+            guard moment == values.losses else { return }
             values.isLosing = false
             values.reason = nil
-            return true
         }
-        if isLater { tellIfChanged() }
-        return isLater
+        tellIfChanged()
     }
 }

@@ -14,7 +14,6 @@ actor CapturePipeline {
         let record: ChunkRecord
         let writer: ChunkWriter
         let deadline: Duration
-        var lastInChunk: CaptureSample.Outcome?
     }
 
     /// A chunk is sealed once it holds this many frames or has been open this long.
@@ -93,7 +92,7 @@ actor CapturePipeline {
             return
         }
         let captured = elapsed()
-        let moment = frames.moment
+        let moment = frames.captured(sample)
         let observation = frontWindow(sample.date)
         work.add { await self.store(sample, at: captured, moment: moment, observation: observation) }
     }
@@ -146,7 +145,6 @@ actor CapturePipeline {
             case .notStored(let error): throw error
             }
         } catch {
-            sample.outcome.fail()
             logger.error("Failed to record frame: \(error.localizedDescription)")
             frames.lost(error)
         }
@@ -204,16 +202,9 @@ actor CapturePipeline {
             commit = try await library.insert(frame(restored.spanID))
         }
         sample.outcome.inserted(in: commit)
-        commit.whenEnded { [frames, outcome = sample.outcome] loss in
-            if let loss {
-                frames.lost(loss)
-            } else if !frames.saved(capturedAt: moment) {
-                // Only an image taken now can show that images are saved again.
-                outcome.fail()
-            }
+        commit.whenEnded { [frames] loss in
+            if let loss { frames.lost(loss) } else { frames.saved(capturedAt: moment) }
         }
-        // All seals run on the same ordered queue, so this is still the chunk we appended to.
-        openChunks[sample.displayID]?.lastInChunk = sample.outcome
         indexer.enqueue(
             frameID: id, displayID: sample.displayID, pixelBuffer: sample.pixelBuffer,
             frontWindow: window?.frame.map { Self.unitRect(of: $0, in: CGDisplayBounds(sample.displayID)) }
@@ -271,7 +262,6 @@ actor CapturePipeline {
             // The frames that reached the disk before the failure stay. The others are lost.
             logger.error("Failed to finish chunk \(open.record.id): \(error.localizedDescription)")
             frames.lost(error)
-            open.lastInChunk?.fail()
             await library.finish(open.record, holding: nil)
         }
         frames.tellIfChanged()

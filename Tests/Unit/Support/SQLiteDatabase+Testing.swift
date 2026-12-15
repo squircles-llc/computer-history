@@ -13,3 +13,10 @@ extension SQLiteDatabase {
         return database
     }
 }
+
+extension Library {
+    /// The chunks that are being written or wait to be sealed. Their rows are always committed.
+    nonisolated func unsealedChunks() throws -> [(id: Int64, relativePath: String)] {
+        try SQLiteDatabase.beside(self).query("SELECT id, relativePath FROM chunk WHERE isSealed = 0") { ($0.integer(0), $0.text(1)) }
+    }
+}

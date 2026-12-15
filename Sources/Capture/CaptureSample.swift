@@ -42,7 +42,9 @@ nonisolated struct CaptureSample: Sendable {
         }
 
         func inserted(in commit: Library.ActivityCommit) {
-            state.withLock { $0 = .inserted(commit) }
+            state.withLock {
+                if case .pending = $0 { $0 = .inserted(commit) }
+            }
         }
     }
 }

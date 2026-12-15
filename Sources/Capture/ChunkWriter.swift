@@ -238,7 +238,8 @@ nonisolated enum ChunkRecovery {
     enum Failure: Error { case unknownLength }
 
     /// How many frames the movie at `url` holds, as far as it was written, and its size. A
-    /// file that is not there, or that ends before the movie's header does, holds none.
+    /// file that is not there, or that ends before the movie's header does, holds none. The
+    /// header is written with the first frame, so a movie with one holds some.
     /// - Throws: When that cannot be said now, for one because the disk gives an error. The
     ///   movie can be whole then.
     static func measure(_ url: URL) async throws -> (frameCount: Int, byteCount: Int64) {
@@ -248,7 +249,9 @@ nonisolated enum ChunkRecovery {
         guard try hasMovieHeader(url, byteCount: bytes) else { return (0, bytes) }
         let duration = try await AVURLAsset(url: url).load(.duration)
         guard duration.isNumeric else { throw Failure.unknownLength }
-        return (Int((duration.seconds * Double(ChunkRecord.frameRate)).rounded()), bytes)
+        let frameCount = Int((duration.seconds * Double(ChunkRecord.frameRate)).rounded())
+        guard frameCount > 0 else { throw Failure.unknownLength }
+        return (frameCount, bytes)
     }
 
     /// Whether the file holds a whole movie header. A QuickTime file is a row of boxes, each
@@ -260,12 +263,16 @@ nonisolated enum ChunkRecovery {
         let end = UInt64(byteCount)
         while start + 8 <= end {
             try file.seek(toOffset: start)
-            guard let head = try file.read(upToCount: 16), head.count >= 8 else { return false }
+            // The size says that these bytes are there.
+            let headLength = Int(min(16, end - start))
+            guard let head = try file.read(upToCount: headLength), head.count == headLength else { throw CocoaError(.fileReadUnknown) }
             func number(_ bytes: Data) -> UInt64 { bytes.reduce(0) { $0 << 8 | UInt64($1) } }
             var length = number(head.prefix(4))
             // A length of 1 says that the length follows the type, and 0 that the box is the last.
             if length == 1, head.count == 16 { length = number(head.suffix(8)) } else if length == 0 { length = end - start }
-            guard length >= 8, length <= end - start else { return false }
+            guard length >= 8 else { throw CocoaError(.fileReadCorruptFile) }
+            // The file ends within this box.
+            guard length <= end - start else { return false }
             if head.dropFirst(4).prefix(4) == Data("moov".utf8) { return true }
             start += length
         }

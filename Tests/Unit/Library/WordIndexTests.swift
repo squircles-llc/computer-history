@@ -37,7 +37,7 @@ struct WordIndexTests {
 
     private func makeLibrary(in directory: URL) async throws -> Library {
         let library = try Library(location: LibraryLocation(directory: directory))
-        if try await library.frame(id: 1) == nil, try await library.unsealedChunks().isEmpty, try await library.identifierSeeds().chunk == 0 {
+        if try await library.frame(id: 1) == nil, try library.unsealedChunks().isEmpty, try await library.identifierSeeds().chunk == 0 {
             try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
             try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
         }
