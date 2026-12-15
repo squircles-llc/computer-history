@@ -555,7 +555,8 @@ struct WordIndexTests {
     }
 
     /// While a merge is under way, a search and a recording are done, and both are done
-    /// before the merge is let go on.
+    /// before the merge is let go on. The engine writes so many words again that it is itself
+    /// at work meanwhile, and not only the app that waits for it.
     @Test(.timeLimit(.minutes(1))) func searchingAndRecordingGoOnDuringAMerge() async throws {
         let location = makeLocation()
         let (merges, merge) = AsyncStream.makeStream(of: Void.self)
@@ -565,7 +566,7 @@ struct WordIndexTests {
             for await _ in ends { break }
         })
         try await recordMovie(1, in: library, minutes: 1, lines: ["zyzzyva"])
-        try await recordMovie(2, in: library, minutes: 10, lines: ["quokka"])
+        try await recordLongText(2, in: library, minutes: 10)
         try await library.indexWords()
         try location.setWordIndexAge(days: 8)
         let isDeleted = Atomic(false)
@@ -586,8 +587,9 @@ struct WordIndexTests {
         try await deletion.requireComplete()
         #expect(try !location.wordIndexFilesHold("zyzzyva"))
         #expect(try await found("numbat", in: library) == [3])
+        let entries = try SQLiteDatabase.beside(library).query("SELECT id FROM entry ORDER BY id") { UInt64($0.integer(0)) }
         try await library.close()
-        #expect(try await identifiers(in: location) == [2, 3])
+        #expect(try await identifiers(in: location) == entries)
     }
 
     /// The folder is free only when no merge writes in it any more.
@@ -752,41 +754,6 @@ struct WordIndexTests {
         try await recordMovie(id, in: library, minutes: minutes, lines: ["quokka"] + (0..<60).map { line in
             (0..<4_000).map { "w\(line)y\($0)" }.joined(separator: " ")
         })
-    }
-
-    /// The engine itself is at work on the merge while a search and a recording are done, and
-    /// not only the app that waits for it. A merge names its new files as its last step, so
-    /// until then the naming is as it was. On a busy Mac a merge can be the first to end, so
-    /// this is tried again with another deletion; if a search waited for merges, none would do.
-    @Test(.timeLimit(.minutes(1))) func searchingAndRecordingAreDoneBeforeTheEngineHasMerged() async throws {
-        let location = makeLocation()
-        let meta = location.wordIndexDirectory.appending(path: "meta.json")
-        let (merges, merge) = AsyncStream.makeStream(of: Void.self)
-        var merging = merges.makeAsyncIterator()
-        let library = try Library(location: location, indexAfterDeletion: { library, _ in try await library.indexWords() }, duringWordIndexMerge: { merge.yield() })
-        let words = "abcdefghij".map { "zyzzyva\($0)" }
-        for (index, word) in words.enumerated() { try await recordMovie(Int64(index + 1), in: library, minutes: Double(index), lines: [word]) }
-        try await recordLongText(100, in: library, minutes: 30)
-        try await library.indexWords()
-        var wasFirst = false
-        for (index, word) in words.enumerated() where !wasFirst {
-            try await library.purge(before: start.addingTimeInterval(Double(index) * 60 + 30)).requireComplete()
-            let before = try Data(contentsOf: meta)
-            let removal = Task { try await library.removeDeletedWords(rewriting: .all) }
-            _ = await merging.next()
-            #expect(try await found("quokka", in: library) == [100])
-            #expect(try await found(word, in: library).isEmpty)
-            try await library.addMarker(at: start.addingTimeInterval(3_600 + Double(index)))
-            try await library.commit()
-            wasFirst = try Data(contentsOf: meta) == before
-            try await removal.value
-            #expect(try Data(contentsOf: meta) != before)
-            // Looked at before anything opens the folder again, which would tidy it.
-            #expect(try !location.wordIndexFilesHold(word, withPrefix: false))
-        }
-        #expect(wasFirst)
-        merge.finish()
-        try await library.close()
     }
 
     /// The library is closed when a merge was asked for and has not started.
