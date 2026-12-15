@@ -175,19 +175,22 @@ extension SettingsCatalog {
     }
 
     /// Tells, in one alert, why recordings that the user asked to delete are left: of this
-    /// deletion and of every earlier request not told yet. "Try Again" runs them again; a
-    /// deletion that deleted nothing is asked for again (`retrying`).
+    /// deletion, which has only those that its request could not keep, and of every request
+    /// whose problems the user was not told of. They count as told once the user answered.
+    /// "Try Again" runs the requests again; one that could not be stored is asked for again
+    /// (`retrying`).
     static func tellDeletionProblems(
         after deletion: RecordingsDeletion = RecordingsDeletion(), retrying: @escaping () async -> RecordingsDeletion = { RecordingsDeletion() },
         services: AppServices, strings s: SettingsStrings, ask: @MainActor (NSAlert) async -> NSApplication.ModalResponse
     ) async {
         var deletion = deletion
         while true {
-            let told = (try? await services.library.tellDeletionProblems()) ?? []
-            let problems = deletion.problems + told
+            let untold = (try? await services.library.untoldDeletionProblems()) ?? []
+            let problems = deletion.problems + untold.flatMap(\.problems)
             guard !problems.isEmpty else { return }
-            let alert = deletionAlert(for: problems, someDeleted: deletion.deleted != .zero, strings: s)
-            guard await ask(alert) == .alertSecondButtonReturn else { return }
+            let answer = await ask(deletionAlert(for: problems, strings: s))
+            try? await services.library.markTold(untold)
+            guard answer == .alertSecondButtonReturn else { return }
             if deletion.problem == .notDeleted {
                 deletion = await retrying()
             } else {
@@ -197,7 +200,7 @@ extension SettingsCatalog {
         }
     }
 
-    static func deletionAlert(for problems: [RecordingsDeletion.Problem], someDeleted: Bool, strings s: SettingsStrings) -> NSAlert {
+    static func deletionAlert(for problems: [RecordingsDeletion.Problem], strings s: SettingsStrings) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.addButton(withTitle: s(.ok))
@@ -206,7 +209,7 @@ extension SettingsCatalog {
             alert.messageText = LocalizedText.sentences(reasons(problems, strings: s))
             return alert
         }
-        alert.messageText = problems.contains(.notDeleted) && !someDeleted
+        alert.messageText = problems.contains(.notDeleted)
             ? s(.init("The Recordings Couldn’t Be Deleted", comment: "In Settings, General: the title of the alert when no recordings could be deleted."))
             : s(.init("Some Recordings Couldn’t Be Deleted", comment: "In Settings, General: the title of the alert when deleting recordings succeeded only in part."))
         alert.informativeText = LocalizedText.sentences(reasons(problems, strings: s))
@@ -226,8 +229,6 @@ extension SettingsCatalog {
                 s(.init("Pictures that were still being saved are deleted when you try again.", comment: "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because pictures of the screen were still being saved."))
             case .soundBeingRecorded:
                 s(.init("Sound that was still being recorded is deleted when you try again.", comment: "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because sound was still being recorded."))
-            case .statesStillHold:
-                s(.init("Activity that hasn’t ended yet is deleted when you try again after it ends.", comment: "In Settings, General: in the alert shown when part of the recordings of apps just excluded couldn’t be deleted, because some of their activity (an open window, something still playing) has not ended yet."))
             case .filesNotRemoved:
                 s(.init("Some recording files couldn’t be removed.", comment: "In Settings, General: the alert when files remain on disk after deleting recordings."))
             case .spaceNotReclaimed:

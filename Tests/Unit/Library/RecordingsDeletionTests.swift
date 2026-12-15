@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import App
 
@@ -27,7 +28,7 @@ import Testing
         try database.execute("""
             INSERT INTO storeApplication (bundleID, storefront, askedDate, expiryDate, name)
                 VALUES ('com.example.notes', 'us', 0, 1, 'Notes');
-            CREATE TRIGGER stop BEFORE DELETE ON storeApplication BEGIN SELECT RAISE(\(action), 'stopped'); END;
+            CREATE TRIGGER stop BEFORE DELETE ON soundFile BEGIN SELECT RAISE(\(action), 'stopped'); END;
             """)
         let failure = await library.deleteAll()
         #expect(failure.problem == .notDeleted && failure.deleted == .zero)
@@ -153,7 +154,7 @@ import Testing
         try database.execute("DROP TRIGGER stop")
         try FileManager.default.removeItem(at: folder)
         // The same request goes on, with nothing more to clear.
-        let again = await library.runDeletions()
+        let again = try await library.runDeletions()
         #expect(again.count == 1)
         try #require(again.values.first).requireComplete()
         #expect(try database.query("SELECT path FROM fileToRemove") { $0.text(0) }.isEmpty)
@@ -166,10 +167,18 @@ import Testing
         let other = WordIndex(directory: library.location.wordIndexDirectory)
         try await other.bringUpToDate(with: library)
         let failure = await library.deleteAll()
-        #expect(failure.deleted.frames == 1 && failure.problem == .searchIndexNotUpdated)
+        #expect(failure.deleted.frames == 1 && failure.problems == [.searchIndexNotUpdated])
         for file in [movie, audio] { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+        // The problem is kept with the request, whose rows are gone, to be told.
+        #expect(try await library.untoldDeletionProblems().map(\.problems) == [[.searchIndexNotUpdated]])
+        #expect(try await library.pendingDeletions().map(\.rowsGone) == [true])
         await other.close()
-        try #require(await library.runDeletions().values.first).requireComplete()
+        // Try Again only finishes the clean-up.
+        try await library.retryDeletions()
+        let retry = try #require(try await library.runDeletions().values.first)
+        try retry.requireComplete()
+        #expect(retry.deleted == .zero)
+        #expect(try await library.pendingDeletions().isEmpty)
         try await library.close()
     }
 
@@ -363,76 +372,181 @@ import Testing
         try await Library.open(at: { location }, device: { DeviceIdentity(identifier: "TEST", model: "Test1,1") })
     }
 
-    /// Where the app can end in a deletion.
-    enum End: CaseIterable {
-        /// The request is stored and nothing else is done.
-        case beforeTheRows
-        /// The rows are gone and the list of files cannot be shortened.
-        case amongTheFiles
-        /// Everything but the word index and the space is done.
-        case beforeTheWordIndex
-    }
-
-    /// The app ends after each step of a deletion. The next opening goes on with the same
-    /// request: the records of all recordings are cleared before anything records again, and
-    /// the first pass of the runner finishes the rest.
-    @Test(arguments: Kind.allCases.filter { $0 != .age }, End.allCases) func theAppEndsAfterEachStep(_ kind: Kind, _ end: End) async throws {
-        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
-        let library = try Library(location: location, indexAfterDeletion: { library, rewrites in
-            if end == .beforeTheWordIndex { await library.endDeletions() } else { try await library.removeDeletedWords(rewriting: rewrites) }
-        })
-        let files = try await recordApp(in: library)
-        let apps: Set<String>? = kind == .all ? nil : ["excluded"]
-        switch end {
-        case .beforeTheRows:
-            _ = try await library.requestDeletion(ofApps: apps)
-        case .amongTheFiles:
-            let database = try SQLiteDatabase(url: location.databaseURL)
-            try database.execute("CREATE TRIGGER stop BEFORE DELETE ON fileToRemove BEGIN SELECT RAISE(ABORT, 'stopped'); END")
-            let deletion = kind == .all ? await library.deleteAll() : await library.deleteRecordings(ofApps: ["excluded"])
-            #expect(deletion.problem == .filesNotRemoved)
-            try database.execute("DROP TRIGGER stop")
-        case .beforeTheWordIndex:
-            _ = kind == .all ? await library.deleteAll() : await library.deleteRecordings(ofApps: ["excluded"])
+    /// Records a window of the app "excluded" from `date` for a minute, a sealed movie of
+    /// `chunk` with one frame of it and its file, and a sound of the app and its file.
+    private func recordLater(_ chunk: Int64, at date: Date, in library: Library) async throws -> [URL] {
+        try await library.insert(frontWindow(
+            id: chunk, bundleID: "excluded", appName: "Excluded", windowTitle: "later", url: nil, displayID: 1,
+            startDate: date, endDate: date.addingTimeInterval(60)
+        ))
+        let path = library.location.chunkRelativePath(id: chunk, startDate: date)
+        try await library.insert(ChunkRecord(id: chunk, relativePath: path, displayID: 1, width: 10, height: 10, startDate: date))
+        try await library.insert(FrameRecord(id: chunk, date: date.addingTimeInterval(1), chunkID: chunk, chunkIndex: 0, windowSpanID: chunk))
+        try await library.sealChunk(id: chunk, frameCount: 1, byteCount: 1)
+        let sound = try await library.beginSound(.application("excluded"), at: date)
+        try await library.endSound(id: sound.id, at: date.addingTimeInterval(1), byteCount: 1)
+        let files = [library.location.chunkURL(relativePath: path), library.location.soundURL(relativePath: sound.relativePath)]
+        for file in files {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([1]).write(to: file)
         }
-        try await library.close()
-
-        let reopened = try await open(location)
-        let database = try SQLiteDatabase(url: location.databaseURL)
-        // A request for all recordings is cleared by the opening itself.
-        if kind == .all { #expect(try await reopened.frame(id: 1) == nil) }
-        let results = await reopened.runDeletions()
-        #expect(results.count == 1)
-        try #require(results.values.first).requireComplete()
-        #expect(try await reopened.frame(id: 1) == nil)
-        #expect(try await !reopened.holdsRecordings(ofApps: ["excluded"]))
-        for file in files { #expect(!FileManager.default.fileExists(atPath: file.path)) }
-        #expect(try database.query("SELECT (SELECT COUNT(*) FROM deletion) + (SELECT COUNT(*) FROM fileToRemove)") { $0.integer(0) } == [0])
-        try await reopened.close()
+        try await library.commit()
+        return files
     }
 
-    /// Clearing the records of all recordings fails at the opening that goes on with the
-    /// request: recording may begin, nothing is deleted, and the request tells it once and is
-    /// not tried again.
-    @Test func clearingThatFailsAtOpeningIsToldOnce() async throws {
+    /// The movies and sounds on the disk that no row names.
+    private func unnamedFiles(in location: LibraryLocation) throws -> [String] {
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        let named = Set(
+            try database.query("SELECT relativePath FROM chunk") { location.chunkURL(relativePath: $0.text(0)).standardizedFileURL.path }
+                + database.query("SELECT relativePath FROM soundFile") { location.soundURL(relativePath: $0.text(0)).standardizedFileURL.path }
+        )
+        var unnamed: [String] = []
+        for folder in [location.chunksDirectory, location.soundsDirectory] {
+            let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey])
+            while let file = files?.nextObject() as? URL {
+                guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
+                if !named.contains(file.standardizedFileURL.path) { unnamed.append(file.path) }
+            }
+        }
+        return unnamed
+    }
+
+    /// The app ends, or the Mac stops, after any step of a deletion: inside the pages of rows,
+    /// after the records of all recordings were cleared, during the clean-up of the indexes and
+    /// of the space, at the emptying of the log, and after the request was noted. The folder as
+    /// it was at that step is opened again and something is recorded after the request. The
+    /// next pass finishes the request, keeps what was recorded after it, and leaves no file
+    /// that no row names.
+    @Test(arguments: [Kind.all, .app]) func aDeletionCutOffAfterAnyStepFinishesAndKeepsLaterRecordings(_ kind: Kind) async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
         let library = try Library(location: location)
         let files = try await recordApp(in: library)
-        _ = try await library.requestDeletion(ofApps: nil)
+        try await event(InputEventRecorder.typedTextKind, app: "excluded", at: start + 2, in: library)
+        try await library.commit()
+        let taken = Mutex<[(step: Library.DeletionStep, copy: LibraryLocation)]>([])
+        await library.endDeletions { step in
+            let copy = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+            do {
+                try FileManager.default.copyItem(at: location.directory, to: copy.directory)
+            } catch {
+                Issue.record(error)
+            }
+            taken.withLock { $0.append((step, copy)) }
+            return false
+        }
+        let deletion = kind == .all ? await library.deleteAll() : await library.deleteRecordings(ofApps: ["excluded"])
+        try deletion.requireComplete()
+        try await library.close()
+        let steps = Set(taken.withLock { $0.map(\.step) })
+        let expected: Set<Library.DeletionStep> = kind == .all
+            ? [.clear, .files, .orphans, .index, .vacuum, .log, .note]
+            : [.chunk, .sound, .page, .files, .orphans, .index, .vacuum, .log, .note]
+        #expect(steps.isSuperset(of: expected), "\(steps)")
+        for (step, copy) in taken.withLock({ $0 }) {
+            let reopened = try await open(copy)
+            let later = try await recordLater(100, at: Date().addingTimeInterval(60), in: reopened)
+            for result in try await reopened.runDeletions().values { try result.requireComplete() }
+            #expect(try await reopened.frame(id: 1) == nil, "\(step)")
+            #expect(try await reopened.frame(id: 100) != nil, "\(step)")
+            #expect(try await reopened.holdsRecordings(ofApps: ["excluded"]), "\(step)")
+            for file in files { #expect(!FileManager.default.fileExists(atPath: copy.directory.appending(path: file.path.replacingOccurrences(of: location.directory.path, with: "")).path), "\(step)") }
+            for file in later { #expect(FileManager.default.fileExists(atPath: file.path), "\(step)") }
+            #expect(try unnamedFiles(in: copy).isEmpty, "\(step)")
+            let database = try SQLiteDatabase(url: copy.databaseURL)
+            #expect(try database.query("SELECT (SELECT COUNT(*) FROM deletion) + (SELECT COUNT(*) FROM fileToRemove)") { $0.integer(0) } == [0], "\(step)")
+            #expect(try database.query("SELECT COUNT(*) FROM event") { $0.integer(0) } == [0], "\(step)")
+            try await reopened.close()
+        }
+    }
+
+    private func event(_ kind: String, app: String, at date: Date, in library: Library) async throws {
+        try await library.insert(EventRecord(
+            kind: kind, deviceID: try await library.deviceID(identifier: "test-device", model: "Test"),
+            date: date, identifier: nil, value: "{\"bundleID\":\"\(app)\"}", source: "Tests"
+        ))
+    }
+
+    /// Clearing the records of all recordings fails, and so does noting that it failed. What is
+    /// recorded after the request is never deleted: a request deletes only what was recorded
+    /// before it, however often it runs.
+    @Test func aRequestThatFailsTwiceNeverDeletesWhatCameAfterIt() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+        let library = try Library(location: location)
+        let files = try await recordApp(in: library)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try database.execute("""
+            CREATE TRIGGER stop BEFORE DELETE ON frame BEGIN SELECT RAISE(ABORT, 'stopped'); END;
+            CREATE TRIGGER stopNote BEFORE UPDATE ON deletion BEGIN SELECT RAISE(ABORT, 'stopped'); END;
+            """)
+        let failure = await library.deleteAll()
+        #expect(failure.problem == .notDeleted && failure.deleted == .zero)
+        #expect(try database.query("SELECT COUNT(*) FROM deletion WHERE problem IS NULL") { $0.integer(0) } == [1])
+        let later = try await recordLater(100, at: Date().addingTimeInterval(1), in: library)
+        try database.execute("DROP TRIGGER stop; DROP TRIGGER stopNote")
+        for result in try await library.runDeletions().values { try result.requireComplete() }
+        #expect(try await library.frame(id: 1) == nil)
+        #expect(try await library.frame(id: 100) != nil)
+        for file in files { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+        for file in later { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        try await library.close()
+    }
+
+    /// The log of writes cannot be put on the disk after a deletion committed. The deletion
+    /// stands; only its files wait, and nothing else that writes fails for it. The next pass
+    /// removes them.
+    @Test func aDeletionThatCommittedStandsWhenItsFilesMustWait() async throws {
+        let (library, movie, audio) = try await make()
+        let log = URL(filePath: library.location.databaseURL.path + "-wal")
+        try await library.commit()
+        // The log can be written but not opened to be read, as the library opens it to put it on the disk.
+        try FileManager.default.setAttributes([.posixPermissions: 0o200], ofItemAtPath: log.path)
+        let deletion = await library.deleteAll()
+        #expect(deletion.problem == .filesNotRemoved && deletion.deleted.frames == 1 && deletion.deleted.sounds == 1)
+        for file in [movie, audio] { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        let sound = try await library.beginSound(.system, at: Date())
+        try await library.endSound(id: sound.id, at: Date().addingTimeInterval(1), byteCount: 0)
+        #expect(try await library.frame(id: 1) == nil)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
+        for result in try await library.runDeletions().values { try result.requireComplete() }
+        for file in [movie, audio] { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+        try await library.close()
+    }
+
+    /// Clearing the records of all recordings fails at the pass at launch: the request keeps
+    /// its problem, which is told once, until the user answers. Try Again clears what was
+    /// recorded before the request, and nothing recorded since.
+    @Test func clearingThatFailsAtLaunchIsToldAndTryAgainClears() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+        let library = try Library(location: location)
+        let files = try await recordApp(in: library)
+        _ = try await library.requestDeletion(ofApps: nil, at: Date())
         try await library.close()
         let database = try SQLiteDatabase(url: location.databaseURL)
         try database.execute("CREATE TRIGGER stop BEFORE DELETE ON frame BEGIN SELECT RAISE(ABORT, 'stopped'); END")
 
         let reopened = try await open(location)
-        #expect(try await reopened.frame(id: 1) != nil)
-        #expect(await reopened.runDeletions().isEmpty)
-        #expect(try await reopened.tellDeletionProblems() == [.notDeleted])
-        #expect(try await reopened.tellDeletionProblems().isEmpty)
-        try database.execute("DROP TRIGGER stop")
-        #expect(await reopened.runDeletions().isEmpty)
-        #expect(try await reopened.frame(id: 1) != nil)
-        for file in files { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        #expect(try await reopened.runDeletions().values.map(\.problem) == [.notDeleted])
+        let later = try await recordLater(100, at: Date().addingTimeInterval(1), in: reopened)
+        let untold = try await reopened.untoldDeletionProblems()
+        #expect(untold.map(\.problems) == [[.notDeleted]])
+        // The app ends before the alert is answered: it is told again.
         try await reopened.close()
+        let again = try await open(location)
+        #expect(try await again.untoldDeletionProblems() == untold)
+        try await again.markTold(untold)
+        #expect(try await again.untoldDeletionProblems().isEmpty)
+        // The same problem in a later pass is not told again.
+        _ = try await again.runDeletions()
+        #expect(try await again.untoldDeletionProblems().isEmpty)
+        try database.execute("DROP TRIGGER stop")
+        try await again.retryDeletions()
+        for result in try await again.runDeletions().values { try result.requireComplete() }
+        #expect(try await again.frame(id: 1) == nil)
+        #expect(try await again.frame(id: 100) != nil)
+        for file in files { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+        for file in later { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        try await again.close()
     }
 
     /// The activity log could not commit what it held: the records of the apps stay, as the
@@ -441,14 +555,39 @@ import Testing
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
         let library = try Library(location: location)
         _ = try await recordApp(in: library)
-        let id = try await library.requestDeletion(ofApps: ["excluded"])
-        let held = await library.runDeletions(mayDeleteRecordsOfApps: false)
+        let id = try await library.requestDeletion(ofApps: ["excluded"], at: Date())
+        let held = try await library.runDeletions(mayDeleteRecordsOfApps: false)
         #expect(held[id]?.problem == .recordsNotDeleted && held[id]?.deleted == .zero)
         #expect(try await library.holdsRecordings(ofApps: ["excluded"]))
         try await library.retryDeletions()
-        try #require(await library.runDeletions()[id]).requireComplete()
+        try #require(try await library.runDeletions()[id]).requireComplete()
         #expect(try await !library.holdsRecordings(ofApps: ["excluded"]))
         try await library.close()
+    }
+
+    /// The run before ended with a use of the microphone open. Until the activity log has ended
+    /// it at launch, the use takes in all later sound, so the records of apps wait.
+    @Test func theRecordsOfAppsWaitForTheLaunchRecoveryOfTheActivityLog() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+        let library = try Library(location: location)
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        _ = try await library.recordTestSound(.microphone, at: start, samples: [Float](repeating: 0.25, count: 10 * SoundTrack.sampleRate))
+        try await library.insert(SpanRecord(
+            kind: AudioStateSource.inputUseKind, deviceID: device, startDate: start + 2, endDate: nil, resolution: 0,
+            identifier: "1", value: #"{"bundleID":"excluded"}"#, source: "test"
+        ))
+        try await library.close()
+        let reopened = try await open(location)
+        let id = try await reopened.requestDeletion(ofApps: ["excluded"], at: Date())
+        #expect(try await reopened.runDeletions()[id]?.problem == .recordsNotDeleted)
+        #expect(try await reopened.sounds(from: start, to: start + 10).map(\.endDate) == [start + 10])
+        try await reopened.resumeActivity(at: start + 20, deviceID: device, isPaused: false, source: "test", application: .current)
+        try await reopened.retryDeletions()
+        try #require(try await reopened.runDeletions()[id]).requireComplete()
+        let kept = try await reopened.sounds(from: start, to: start + 10).filter { $0.track == .microphone }
+        // The use ended at the last moment the run before was heard of; the sound after it stays.
+        #expect(kept.count == 2 && kept.last.flatMap(\.endDate) == start + 10, "\(kept.map { [$0.startDate.timeIntervalSince(start), $0.endDate?.timeIntervalSince(start)] })")
+        try await reopened.close()
     }
 
     /// Several requests that left something are told in one alert, each reason once, and not
@@ -462,29 +601,33 @@ import Testing
         #expect(await library.deleteRecordings(ofApps: ["excluded"]).problem == .filesNotRemoved)
         _ = try await recordApp(in: library)
         #expect(await library.deleteAll().problem == .filesNotRemoved)
-        let problems = try await library.tellDeletionProblems()
+        let untold = try await library.untoldDeletionProblems()
+        let problems = untold.flatMap(\.problems)
         #expect(problems == [.filesNotRemoved, .filesNotRemoved])
-        let alert = SettingsCatalog.deletionAlert(for: problems, someDeleted: true, strings: .app)
+        let alert = SettingsCatalog.deletionAlert(for: problems, strings: .app)
         #expect(alert.messageText == "Some Recordings Couldn’t Be Deleted")
         #expect(alert.informativeText == "Some recording files couldn’t be removed.")
         #expect(alert.buttons.map(\.title) == ["OK", "Try Again"])
+        try await library.markTold(untold)
         // Told once; the same problem in a later pass is not told again.
-        _ = await library.runDeletions()
-        #expect(try await library.tellDeletionProblems().isEmpty)
+        _ = try await library.runDeletions()
+        #expect(try await library.untoldDeletionProblems().isEmpty)
         try database.execute("DROP TRIGGER stop")
         try await library.retryDeletions()
-        #expect(await library.runDeletions().values.allSatisfy(\.isComplete))
+        #expect(try await library.runDeletions().values.allSatisfy(\.isComplete))
         #expect(try database.query("SELECT COUNT(*) FROM deletion") { $0.integer(0) } == [0])
         try await library.close()
     }
 
     /// The log of writes is cut short before it is emptied after an app's deletion: the read
-    /// error is told, and not taken for a reader that holds the log. Another program's write
+    /// error is told as space not given back, and not taken for a reader that holds the log. Another program's write
     /// first makes the library read the pages again.
     @Test func aReadErrorWhileTheLogIsEmptiedIsTold() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
         let log = URL(filePath: location.databaseURL.path + "-wal")
+        let isCut = Mutex(false)
         let library = try Library(location: location, indexAfterDeletion: { _, _ in
+            guard !isCut.withLock({ was in defer { was = true }; return was }) else { return }
             let other = try SQLiteDatabase(url: location.databaseURL)
             try other.execute("INSERT OR REPLACE INTO property (name, value) VALUES ('written', 'elsewhere')")
             let handle = try FileHandle(forWritingTo: log)
@@ -493,7 +636,8 @@ import Testing
         })
         _ = try await recordApp(in: library)
         let deletion = await library.deleteRecordings(ofApps: ["excluded"])
-        #expect(!deletion.isComplete && deletion.deleted.frames == 1)
+        // The cut log leaves the library unreadable, so the note of the request fails too.
+        #expect(deletion.problems == [.spaceNotReclaimed, .recordsNotDeleted] && deletion.deleted.frames == 1, "\(deletion)")
         try? await library.close()
     }
 }

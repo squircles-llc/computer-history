@@ -67,7 +67,7 @@ struct PictureStorageTests {
         let reopened = try Library(location: location)
         await reopened.sealFinishedChunks()
         // The pass of retention at launch goes on with the requests and finishes what is left.
-        _ = await reopened.runDeletions()
+        _ = try await reopened.runDeletions()
         _ = await reopened.purge(before: .distantPast)
         #expect(try Data(contentsOf: folder.appending(path: "identifiers")).count == 16)
         try await reopened.preparePictures(for: provenance, ranges: .exact(dimension: 2))

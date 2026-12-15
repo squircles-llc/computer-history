@@ -121,17 +121,67 @@ import Testing
         #expect(answers.alerts.last?.buttons.map(\.title) == ["OK", "Try Again"])
     }
 
+    /// The run before ended while Notes used the microphone, and the activity log cannot end
+    /// that use at launch. Until it has, the use takes in all later sound, so the records of
+    /// Notes wait and the alert says so. Once the log has ended it, Try Again deletes them and
+    /// keeps the sound after the use.
+    @Test func theRecordsOfAnAppWaitUntilTheActivityLogHasEndedTheRunBefore() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "ExcludedAppsDeletionTests-\(UUID().uuidString)"))
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let before = try Library(location: location)
+        let device = try await before.deviceID(identifier: DeviceIdentity.current.identifier, model: DeviceIdentity.current.model)
+        _ = try await before.recordTestSound(.microphone, at: start, samples: [Float](repeating: 0.25, count: 10 * SoundTrack.sampleRate))
+        try await before.insert(SpanRecord(
+            kind: AudioStateSource.inputUseKind, deviceID: device, startDate: start + 2, endDate: nil, resolution: 0,
+            identifier: "1", value: #"{"bundleID":"com.example.notes"}"#, source: "ActivityRecorder"
+        ))
+        try await before.close()
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try database.execute("CREATE TRIGGER stop BEFORE UPDATE OF endDate ON span WHEN OLD.endDate IS NULL BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+        let library = try Library(location: location)
+        let answers = Answers()
+        var system = SystemSources.test()
+        system.settings.ask = { alert, _ in answers.ask(alert) }
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ExcludedAppsDeletionTests-\(UUID().uuidString)")))
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        services.activity.start()
+        await services.activity.settle()
+        func microphone() async throws -> [[TimeInterval?]] {
+            try await library.sounds(from: start, to: start + 10).filter { $0.track == .microphone }.map {
+                [$0.startDate.timeIntervalSince(start), $0.endDate?.timeIntervalSince(start)]
+            }
+        }
+        // Try Again once the log has ended the use; OK after that.
+        var tries = 0
+        answers.answer = { alert in
+            guard alert.messageText == "Some Recordings Couldn’t Be Deleted" else { return 0 }
+            tries += 1
+            try? database.execute("DROP TRIGGER stop")
+            services.activity.readNow()
+            return 1
+        }
+        let deletion = await services.deleteRecordings(ofApps: ["com.example.notes"])
+        #expect(try await microphone() == [[0, 10]])
+        await SettingsCatalog.tellDeletionProblems(after: deletion, services: services, strings: .app) { answers.ask($0) }
+        #expect(tries == 1)
+        #expect(try await library.pendingDeletions().isEmpty)
+        let kept = try await microphone()
+        #expect(kept.count == 2 && kept.last?.last == 10, "\(kept)")
+        await services.activity.shutDown()
+        try await library.close()
+    }
+
     @Test func onlyDeferredPictureCleanupRemainsAfterTheAppsRowsAreGone() {
-        let alert = SettingsCatalog.deletionAlert(for: [.pictureDataNotRemoved, .pictureDataNotRemoved], someDeleted: true, strings: .app)
+        let alert = SettingsCatalog.deletionAlert(for: [.pictureDataNotRemoved, .pictureDataNotRemoved], strings: .app)
         #expect(alert.buttons.map(\.title) == ["OK"])
         #expect(alert.messageText == "Some picture data couldn’t be removed.")
         #expect(alert.informativeText.isEmpty)
     }
 
     @Test func whatCouldNotBeDeletedIsSaidOnceForEachReason() {
-        let reasons = SettingsCatalog.reasons([.statesStillHold, .recordsNotDeleted, .pictureDataNotRemoved, .statesStillHold], strings: .app)
+        let reasons = SettingsCatalog.reasons([.soundBeingRecorded, .recordsNotDeleted, .pictureDataNotRemoved, .soundBeingRecorded], strings: .app)
         #expect(reasons == [
-            "Activity that hasn’t ended yet is deleted when you try again after it ends.",
+            "Sound that was still being recorded is deleted when you try again.",
             "An unexpected error occurred.",
             "Some picture data couldn’t be removed.",
         ])

@@ -406,7 +406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stage?.later { [foreground] in _ = foreground.runModal(LibraryOpenAlert(error, folder: LibraryLocation.standard.directory).make()) }
         case "pictureCleanup" where words.count == 1:
             guard let window = settingsWindowController.window, window.isVisible else { return "pictureCleanup, with Settings open" }
-            let alert = SettingsCatalog.deletionAlert(for: [.pictureDataNotRemoved], someDeleted: true, strings: .app)
+            let alert = SettingsCatalog.deletionAlert(for: [.pictureDataNotRemoved], strings: .app)
             Task { [services] in _ = await services!.settingsSystem.ask(alert, window) }
         case "excluded":
             // The offer to delete what was recorded of an app just excluded, on Settings' window,

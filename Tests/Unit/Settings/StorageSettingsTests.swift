@@ -160,6 +160,16 @@ import Testing
         let services = try await make(alerts)
         let (_, window) = settingsPane(.general, services: services)
         defer { window.close() }
+        // Text whose entries the deletion takes out of the vectors.
+        let device = try await services.library.deviceID(identifier: "test", model: "Test")
+        try await services.library.insert(
+            SpanRecord(
+                kind: WindowContentSource.kind, deviceID: device, startDate: Date(timeIntervalSince1970: 10), endDate: Date(timeIntervalSince1970: 20),
+                resolution: 0, value: StateReading.encoded(WindowContentValue(bundleID: "notes", elementCount: 1)), source: "Tests"
+            ),
+            text: TextReading(source: .accessibility, passages: [.init(part: .frontWindow, text: "window text")])
+        )
+        try await services.library.commit()
         // Both folders are behind a link that cannot be followed, even by the owner.
         let vectors = services.library.location.vectorsDirectory
         try FileManager.default.createSymbolicLink(atPath: vectors.path, withDestinationPath: vectors.lastPathComponent)
@@ -315,18 +325,70 @@ import Testing
         try await library.close()
     }
 
+    /// A Delete All that quitting cut off fails to clear at the pass at launch. The alert at
+    /// launch says so, and its Try Again clears what was recorded before the request.
+    @Test func theLaunchAlertsTryAgainClearsAfterAFailedClear() async throws {
+        let alerts = Alerts()
+        let services = try await make(alerts)
+        let library = services.library
+        _ = try await library.requestDeletion(ofApps: nil, at: Date())
+        let database = try SQLiteDatabase(url: library.location.databaseURL)
+        try database.execute("CREATE TRIGGER stop BEFORE DELETE ON event BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+        await services.startRetention().value
+        #expect(try database.query("SELECT COUNT(*) FROM event") { $0.integer(0) } == [1])
+        alerts.response = { alert in
+            guard alerts.shown.count == 1 else { return .alertFirstButtonReturn }
+            try? database.execute("DROP TRIGGER stop")
+            return .alertSecondButtonReturn
+        }
+        await SettingsCatalog.tellDeletionProblems(services: services, strings: .app) { alert in
+            alerts.shown.append(alert)
+            return await alerts.response?(alert) ?? .alertFirstButtonReturn
+        }
+        #expect(alerts.shown.map(\.messageText) == ["The Recordings Couldn’t Be Deleted"])
+        #expect(try database.query("SELECT COUNT(*) FROM event") { $0.integer(0) } == [0])
+        #expect(try await library.pendingDeletions().isEmpty)
+        await services.activity.shutDown()
+        await services.capture.shutDown()
+        await services.audio.stop()
+        try await library.close()
+    }
+
+    /// A library of the version before requests were kept lists files to remove. Opened with
+    /// recordings kept forever, the pass at launch removes them.
+    @Test func thePassAtLaunchRemovesListedFilesWhenRecordingsAreKeptForever() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "StorageSettingsTests-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.directory, withIntermediateDirectories: true)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try Library.migrate(database, at: location, through: "windowsInTheDateIndex", device: DeviceIdentity(identifier: "example", model: "Test1,1"))
+        let movie = location.chunkURL(relativePath: "2026-12/11/9-left.mov")
+        try FileManager.default.createDirectory(at: movie.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: movie)
+        try database.run("INSERT INTO fileToRemove (path) VALUES (?)", location.pathInLibrary(ofChunk: "2026-12/11/9-left.mov"))
+        let library = try await Library.open(at: { location }, device: { DeviceIdentity(identifier: "example", model: "Test1,1") })
+        var system = SystemSources.test()
+        system.settings.ask = { _, _ in .alertFirstButtonReturn }
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "StorageSettingsTests-\(UUID().uuidString)")))
+        preferences.retentionPeriod = .forever
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        await services.startRetention().value
+        #expect(!FileManager.default.fileExists(atPath: movie.path))
+        #expect(try database.query("SELECT COUNT(*) FROM fileToRemove") { $0.integer(0) } == [0])
+        try await library.close()
+    }
+
     @Test(arguments: [false, true]) func deletionHoldsAllRecordersAcrossWakeAndPreferenceChanges(quitting: Bool) async throws {
         let held = TestSuspension()
         defer { held.release() }
-        let passes = Mutex(0)
         var system = SystemSources.test()
         system.screen.displays = { _ in
             [CaptureDisplay(id: 1, scale: 1, menuBarHeight: 0) { try ScreenImage(TestImages.screenImage()) }]
         }
-        let services = try await make(Alerts(), system: system) { library, _ in
-            passes.withLock { $0 += 1 }
-            await held.suspendOnce()
-            try await library.indexWords()
+        let services = try await make(Alerts(), system: system)
+        // Held once the records are cleared, before recording begins again.
+        await services.library.endDeletions { step in
+            if step == .clear { await held.suspendOnce() }
+            return false
         }
         services.preferences.audioRecording = .on
         services.activity.start()

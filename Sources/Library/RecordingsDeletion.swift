@@ -32,9 +32,6 @@ nonisolated struct RecordingsDeletion: Error, Sendable {
         /// Frames in a movie that capture is still writing.
         case chunksBeingWritten
         case soundBeingRecorded
-        /// States of the apps that still hold (a window still open, something still playing):
-        /// they go once the activity log ends them.
-        case statesStillHold
         case recordsNotDeleted
         case filesNotRemoved
         case spaceNotReclaimed
@@ -49,6 +46,10 @@ nonisolated struct RecordingsDeletion: Error, Sendable {
     init(deleted: Counts = Counts(), problem: Problem? = nil) {
         self.deleted = deleted
         if let problem { problems = [problem] }
+    }
+
+    init(problems: [Problem]) {
+        for problem in problems { note(problem) }
     }
 
     /// The first reason.

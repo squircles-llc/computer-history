@@ -1,5 +1,6 @@
 import CoreVideo
 import Foundation
+import Synchronization
 import Testing
 @testable import App
 
@@ -272,7 +273,8 @@ struct AppRecordingsDeletionTests {
     /// state by the app it names, a click stored before clicks named their app by the element
     /// clicked, a launch by its identifier, input that names no app by when the app was in
     /// front, what played by the app it played for. The stretches in which the app used sound
-    /// stay, for playback silences it by them, and a state that still holds stays and is said.
+    /// stay, for playback silences it by them, and a state that still holds is kept from the
+    /// moment of the request on.
     @Test(.timeLimit(.minutes(1))) func recordsGoByEveryWayTheyNameTheirApp() async throws {
         let location = makeLocation()
         let library = try Library(location: location)
@@ -302,7 +304,7 @@ struct AppRecordingsDeletionTests {
         let deletion = await library.deleteRecordings(ofApps: ["com.example.vault"])
 
         #expect(deletion.deleted == RecordingsDeletion.Counts(frames: 0, spans: 1, events: 4))
-        #expect(deletion.problem == .statesStillHold)
+        #expect(deletion.isComplete)
         try await library.commit()
         let database = try SQLiteDatabase(url: location.databaseURL)
         #expect(try database.query("SELECT value FROM event") { $0.text(0) } == [#"{"text":"typed elsewhere"}"#])
@@ -320,7 +322,7 @@ struct AppRecordingsDeletionTests {
         func plan(_ query: String) throws -> [String] {
             try database.query("EXPLAIN QUERY PLAN " + query, ["[\"excluded\"]"]) { $0.text(3) }
         }
-        let frames = try plan(Library.frames(showingApps: "?1"))
+        let frames = try plan(Library.frames(showingApps: "?1", before: "?2"))
         #expect(frames.contains { $0.contains("SEARCH frame USING INDEX frame_windowSpanID (windowSpanID=?)") })
         #expect(frames.contains { $0.contains("SEARCH frame USING COVERING INDEX frame_date (date>? AND date<?)") || $0.contains("SEARCH frame USING INDEX frame_date (date>? AND date<?)") })
         #expect(!frames.contains { $0.contains("SCAN frame") || $0.contains("SEARCH window") })
@@ -464,31 +466,65 @@ struct AppRecordingsDeletionTests {
         try await library.close()
     }
 
-    /// A microphone use that ends while its sound is cut. Whenever the end comes, before the
-    /// cut is put in place or after, nothing that the microphones recorded while the app used
-    /// one stays: the cut looks at the uses again in the change that puts it in place.
-    @Test(.timeLimit(.minutes(1)), arguments: 0..<4) func aMicrophoneUseThatEndsWhileItsSoundIsCutLeavesNothingOfIt(_ delay: Int) async throws {
+    /// A microphone use that ends while its sound is cut, after the parts to keep are written
+    /// and before they are put in place. The change that puts them in place looks at the uses
+    /// again, and the sound is cut again: what was recorded before and after the use stays, and
+    /// nothing of the use. A sound whose file is gone keeps what was said on both sides.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aMicrophoneUseThatEndsWhileItsSoundIsCutKeepsBothSides(fileIsGone: Bool) async throws {
         let location = makeLocation()
         let library = try Library(location: location)
         let device = try await library.deviceID(identifier: "test-device", model: "Test")
-        _ = try await library.recordTestSound(.microphone, at: start, samples: [Float](repeating: 0.25, count: 60 * SoundTrack.sampleRate))
+        let sound: SoundRecord
+        if fileIsGone {
+            sound = try await library.beginSound(.microphone, at: start)
+            try await library.endSound(id: sound.id, at: start + 60, byteCount: 1)
+            try await library.storeTestSpeech(
+                [(10, "before"), (24, "during"), (45, "after")].map { HeardSpeech(startDate: start + $0.0, endDate: start + $0.0 + 2, text: $0.1) },
+                forSound: sound.id, deviceID: device
+            )
+        } else {
+            sound = try await library.recordTestSound(.microphone, at: start, samples: [Float](repeating: 0.25, count: 60 * SoundTrack.sampleRate))
+        }
         let use = StateReading(kind: AudioStateSource.inputUseKind, identifier: "1", value: ["bundleID": "first"])
         let span = SpanRecord(
             kind: use.kind, deviceID: device, startDate: start + 20, endDate: nil, resolution: 0, identifier: use.identifier, value: use.value, source: "test"
         )
         let open = try await library.recordActivity(.init(starts: [(use, span, false)]), deviceID: device, open: [:], after: nil)
         try await library.commit()
-        async let deletion = library.deleteRecordings(ofApps: ["first"])
-        for _ in 0..<delay { await Task.yield() }
-        _ = try await library.recordActivity(.init(ends: [(use, start + 30, 0)]), deviceID: device, open: open.ids, after: open.commit)
-        try await library.commit()
-        #expect(await deletion.problem == nil)
-        let kept = try await library.sounds(from: start, to: start + 60).filter { $0.track == .microphone }
-        #expect(!kept.isEmpty)
-        for sound in kept {
-            let end = try #require(sound.endDate)
-            #expect(end <= start + 20.01 || sound.startDate >= start + 29.99, "\(sound.startDate.timeIntervalSince(start))–\(end.timeIntervalSince(start))")
+        let ended = Mutex(false)
+        let start = start
+        await library.endDeletions { step in
+            guard step == .soundWritten, !ended.withLock({ was in defer { was = true }; return was }) else { return false }
+            do {
+                _ = try await library.recordActivity(.init(ends: [(use, start + 30, 0)]), deviceID: device, open: open.ids, after: open.commit)
+                try await library.commit()
+            } catch {
+                Issue.record(error)
+            }
+            return false
         }
+        try await library.deleteRecordings(ofApps: ["first"]).requireComplete()
+        #expect(ended.withLock { $0 })
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        if fileIsGone {
+            #expect(try await found("during", in: library).isEmpty)
+            let said = try database.query(
+                """
+                SELECT sound.startDate, sound.endDate FROM span JOIN sound ON sound.id = json_extract(span.value, '$.sound')
+                WHERE span.kind = 'speech' ORDER BY span.startDate
+                """
+            ) { [$0.date(0), $0.date(1)] }
+            #expect(said == [[start, start + 20], [start + 30, start + 60]])
+        } else {
+            let kept = try await library.sounds(from: start, to: start + 60).filter { $0.track == .microphone }.map {
+                [$0.startDate.timeIntervalSince(start), $0.endDate.map { $0.timeIntervalSince(start) } ?? -1]
+            }
+            #expect(kept.count == 2, "\(kept)")
+            if kept.count == 2 {
+                #expect(kept[0][0] == 0 && abs(kept[0][1] - 20) < 0.1 && abs(kept[1][0] - 30) < 0.1 && kept[1][1] == 60, "\(kept)")
+            }
+        }
+        #expect(sound.id > 0)
         try await library.close()
     }
 
