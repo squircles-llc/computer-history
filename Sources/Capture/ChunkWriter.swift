@@ -235,24 +235,40 @@ nonisolated final class ChunkWriter {
 }
 
 nonisolated enum ChunkRecovery {
-    /// Seals chunks left open by a crash or forced quit, keeping the frames that reached disk.
-    static func sealInterruptedChunks(in library: Library) async {
-        for chunk in (try? await library.unsealedChunks()) ?? [] {
-            let url = library.location.chunkURL(relativePath: chunk.relativePath)
-            let (frameCount, byteCount) = await measure(url)
-            try? await library.sealChunk(id: chunk.id, frameCount: frameCount, byteCount: byteCount)
-        }
-        // Sealing deletes the frames that did not reach the disk; a deletion of recordings
-        // that was stopped leaves rows that nothing shows as well.
-        try? await library.deleteOrphanedRowsIfNoted()
+    enum Failure: Error { case unknownLength }
+
+    /// How many frames the movie at `url` holds, as far as it was written, and its size. A
+    /// file that is not there, or that ends before the movie's header does, holds none.
+    /// - Throws: When that cannot be said now, for one because the disk gives an error. The
+    ///   movie can be whole then.
+    static func measure(_ url: URL) async throws -> (frameCount: Int, byteCount: Int64) {
+        let bytes: Int64
+        do { bytes = try ChunkRecord.byteCount(at: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile { return (0, 0) }
+        guard try hasMovieHeader(url, byteCount: bytes) else { return (0, bytes) }
+        let duration = try await AVURLAsset(url: url).load(.duration)
+        guard duration.isNumeric else { throw Failure.unknownLength }
+        return (Int((duration.seconds * Double(ChunkRecord.frameRate)).rounded()), bytes)
     }
 
-    /// How many frames the movie at `url` holds, as far as it was written, and its size.
-    static func measure(_ url: URL) async -> (frameCount: Int, byteCount: Int64) {
-        let bytes = try? ChunkRecord.byteCount(at: url)
-        if bytes == 0 { return (0, 0) }
-        let duration = (try? await AVURLAsset(url: url).load(.duration)) ?? .zero
-        let frameCount = duration.isNumeric ? Int((duration.seconds * Double(ChunkRecord.frameRate)).rounded()) : 0
-        return (frameCount, bytes ?? 0)
+    /// Whether the file holds a whole movie header. A QuickTime file is a row of boxes, each
+    /// with its length and its type before its content.
+    private static func hasMovieHeader(_ url: URL, byteCount: Int64) throws -> Bool {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var start: UInt64 = 0
+        let end = UInt64(byteCount)
+        while start + 8 <= end {
+            try file.seek(toOffset: start)
+            guard let head = try file.read(upToCount: 16), head.count >= 8 else { return false }
+            func number(_ bytes: Data) -> UInt64 { bytes.reduce(0) { $0 << 8 | UInt64($1) } }
+            var length = number(head.prefix(4))
+            // A length of 1 says that the length follows the type, and 0 that the box is the last.
+            if length == 1, head.count == 16 { length = number(head.suffix(8)) } else if length == 0 { length = end - start }
+            guard length >= 8, length <= end - start else { return false }
+            if head.dropFirst(4).prefix(4) == Data("moov".utf8) { return true }
+            start += length
+        }
+        return false
     }
 }

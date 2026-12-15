@@ -10,9 +10,9 @@ import Testing
 
     enum Work: CaseIterable { case age, all, app, marker, entries }
 
-    private func makeLibrary(commitInterval: Duration? = nil) async throws -> (Library, SQLiteDatabase) {
+    private func makeLibrary(commitInterval: Duration? = nil, sealRetryInterval: Duration = .zero) async throws -> (Library, SQLiteDatabase) {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "GatheredChanges-\(UUID().uuidString)"))
-        let library = try Library(location: location, commitInterval: commitInterval)
+        let library = try Library(location: location, commitInterval: commitInterval, sealRetryInterval: sealRetryInterval)
         let database = try SQLiteDatabase.beside(library)
         // A row of this table can be written, and then the transaction cannot be committed.
         try database.execute("CREATE TABLE uncommittable (chunkID INTEGER REFERENCES chunk(id) DEFERRABLE INITIALLY DEFERRED)")
@@ -85,7 +85,9 @@ import Testing
             library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: clock, work: work
         ) { _ in Task { .observed(nil) } }
         let recorder = Recorder(pipeline: pipeline, indexer: indexer, work: work)
-        pipeline.observeStorage { [reported = recorder.reported] storage in reported.states.withLock { $0.append(storage) } }
+        pipeline.observeStorage { [weak pipeline, reported = recorder.reported] in
+            if let pipeline { reported.states.withLock { $0.append(pipeline.storage) } }
+        }
         return recorder
     }
 
@@ -179,9 +181,9 @@ import Testing
         try await library.close()
     }
 
-    /// A later frame can be on its way when the loss is told. It is in a transaction of its
-    /// own, which can be lost as well.
-    @Test func aLossToldAfterALaterFrameIsStoredCounts() async throws {
+    /// A frame captured before the loss can be stored after it. That it is saved does not show
+    /// that what is captured now is, so the image is taken again and says it.
+    @Test func aFrameCapturedBeforeALossDoesNotEndTheWarning() async throws {
         let (library, database) = try await makeLibrary()
         let recorder = try await makeRecorder(for: library)
         try await library.commit()
@@ -189,7 +191,8 @@ import Testing
         try await gather(sample("One", after: 0), as: 1, by: recorder, in: library, seenFrom: database)
         let (held, release) = AsyncStream<Void>.makeStream()
         recorder.work.add { for await _ in held {} }
-        recorder.pipeline.submit(sample("Two", after: 2))
+        let earlier = sample("Two", after: 2)
+        recorder.pipeline.submit(earlier)
         await #expect(throws: SQLiteError.self) {
             try await library.insert(EventRecord(kind: "test", deviceID: 1, date: start, identifier: nil, value: "{}", source: "Tests"))
         }
@@ -197,8 +200,32 @@ import Testing
         await recorder.work.add {}.value
         #expect(recorder.reported.all == [.notStoring(nil)])
         try await library.commit()
-        await recorder.work.add {}.value
+        #expect(try count("frame", in: database) == 1)
+        #expect(recorder.reported.all == [.notStoring(nil)])
+        #expect(earlier.outcome.didFail)
+        let later = sample("Three", after: 4)
+        try await gather(later, as: 3, by: recorder, in: library, seenFrom: database)
+        #expect(recorder.reported.all == [.notStoring(nil)])
+        try await library.commit()
         #expect(recorder.reported.all == [.notStoring(nil), .storing])
+        #expect(!later.outcome.didFail)
+        await recorder.stop()
+        try await library.close()
+    }
+
+    /// The commit before a seal can lose the frames, and the seal can then succeed. Nobody is
+    /// told in between that frames are saved.
+    @Test func aSealAfterALossDoesNotEndTheWarning() async throws {
+        let (library, database) = try await makeLibrary()
+        let recorder = try await makeRecorder(for: library)
+        try await library.commit()
+        try database.execute("CREATE TRIGGER refuse AFTER INSERT ON frame BEGIN INSERT INTO uncommittable VALUES (-1); END")
+        let lost = sample("One", after: 0)
+        try await gather(lost, as: 1, by: recorder, in: library, seenFrom: database)
+        await recorder.pipeline.seal()
+        #expect(try await library.unsealedChunks().isEmpty)
+        #expect(recorder.reported.all == [.notStoring(nil)])
+        #expect(lost.outcome.didFail)
         await recorder.stop()
         try await library.close()
     }
@@ -207,8 +234,7 @@ import Testing
     /// by itself, and nobody is told that all is well before that.
     @Test(arguments: [false, true]) func aChunkThatCouldNotBeSealedIsSealedLater(onItsTurn: Bool) async throws {
         let (library, database) = try await makeLibrary()
-        let clock = TestClock()
-        let recorder = try await makeRecorder(for: library, clock: clock)
+        let recorder = try await makeRecorder(for: library)
         try await library.commit()
         try database.execute("CREATE TRIGGER stop BEFORE UPDATE OF isSealed ON chunk BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END")
         try await gather(sample("One", after: 0), as: 1, by: recorder, in: library, seenFrom: database)
@@ -220,7 +246,6 @@ import Testing
         // A later frame that is saved does not make the first one readable.
         try await gather(sample("Two", after: 2), as: 2, by: recorder, in: library, seenFrom: database)
         try await library.commit()
-        await recorder.work.add {}.value
         #expect(recorder.reported.all == [.notStoring(nil)])
 
         // Another connection writes only while the library has no transaction.
@@ -228,17 +253,94 @@ import Testing
         try await library.commit()
         try database.execute("DROP TRIGGER stop")
         if onItsTurn {
-            #expect(recorder.pipeline.sealOverdue() == nil)
-            clock.pass(.seconds(10))
             try await #require(recorder.pipeline.sealOverdue()).value
-            #expect(try await library.unsealedChunks().map(\.id) == [2])
         } else {
             await recorder.pipeline.seal(through: start)
-            #expect(try await library.unsealedChunks().map(\.id) == [2])
         }
+        #expect(try await library.unsealedChunks().map(\.id) == [2])
         #expect(recorder.reported.all == [.notStoring(nil), .storing])
         await recorder.stop()
         #expect(try await library.unsealedChunks().isEmpty)
+        try await library.close()
+    }
+
+    /// However many wait for the frames of finished movies, what failed is not tried again at once.
+    @Test func thoseWhoWaitDoNotRepeatAFailedSeal() async throws {
+        let (library, database) = try await makeLibrary(sealRetryInterval: .seconds(3600))
+        let recorder = try await makeRecorder(for: library)
+        try await library.commit()
+        try database.execute("CREATE TRIGGER stop BEFORE UPDATE OF isSealed ON chunk BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END")
+        try await gather(sample("One", after: 0), as: 1, by: recorder, in: library, seenFrom: database)
+        await recorder.pipeline.seal()
+        await recorder.indexer.drain()
+        try await library.commit()
+        // It could be sealed now, but nothing is tried before its time.
+        try database.execute("DROP TRIGGER stop")
+        for _ in 0..<3 { await recorder.pipeline.seal() }
+        #expect(recorder.pipeline.sealOverdue() == nil)
+        #expect(try await library.unsealedChunks().count == 1)
+        await recorder.stop()
+        try await library.close()
+    }
+
+    /// A movie left by an earlier run that cannot be sealed at launch is sealed in this one.
+    @Test func aChunkThatCouldNotBeSealedAtLaunchIsSealedLater() async throws {
+        let (earlier, database) = try await makeLibrary()
+        let first = try await makeRecorder(for: earlier)
+        try await earlier.commit()
+        try database.execute("CREATE TRIGGER stop BEFORE UPDATE OF isSealed ON chunk BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END")
+        try await gather(sample("One", after: 0), as: 1, by: first, in: earlier, seenFrom: database)
+        await first.stop()
+        try await earlier.close()
+
+        let library = try Library(location: earlier.location, commitInterval: nil, sealRetryInterval: .zero)
+        await library.sealFinishedChunks()
+        let recorder = try await makeRecorder(for: library)
+        #expect(recorder.pipeline.unreadableFrom == start)
+        #expect(recorder.pipeline.storage == .notStoring(nil))
+        try await library.commit()
+        try database.execute("DROP TRIGGER stop")
+        await recorder.pipeline.seal(through: start)
+        #expect(try await library.unsealedChunks().isEmpty)
+        #expect(try await library.frame(at: start)?.id == 1)
+        #expect(recorder.pipeline.storage == .storing)
+        await recorder.stop()
+        try await library.close()
+    }
+
+    /// A movie that cannot be read now may be whole. Nothing of it is removed, and it is read
+    /// again at the next attempt.
+    @Test func aMovieThatCannotBeMeasuredKeepsItsFrames() async throws {
+        let (earlier, database) = try await makeLibrary()
+        let first = try await makeRecorder(for: earlier)
+        try await earlier.commit()
+        try database.execute("CREATE TRIGGER stop BEFORE UPDATE OF isSealed ON chunk BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END")
+        try await gather(sample("One", after: 0), as: 1, by: first, in: earlier, seenFrom: database)
+        await first.stop()
+        try await earlier.close()
+        try database.execute("DROP TRIGGER stop")
+        let path = try #require(try database.query("SELECT relativePath FROM chunk") { $0.text(0) }.first)
+        let movie = earlier.location.chunkURL(relativePath: path)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: movie.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: movie.path) }
+
+        let library = try Library(location: earlier.location, commitInterval: nil, sealRetryInterval: .zero)
+        await library.sealFinishedChunks()
+        #expect(try count("frame", in: database) == 1)
+        #expect(try await library.unsealedChunks().count == 1)
+        #expect(FileManager.default.fileExists(atPath: movie.path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: movie.path)
+        await library.sealFinishedChunks()
+        #expect(try await library.unsealedChunks().isEmpty)
+        #expect(try await library.frame(at: start)?.id == 1)
+        try await library.close()
+    }
+
+    /// What a caller keeps in memory or goes on from is committed when the call returns.
+    @Test func aDeviceIsSavedBeforeItsNumberIsUsed() async throws {
+        let (library, database) = try await makeLibrary()
+        let id = try await library.deviceID(identifier: "other", model: "Test")
+        #expect(try database.query("SELECT id FROM device WHERE identifier = 'other'") { $0.integer(0) } == [id])
         try await library.close()
     }
 

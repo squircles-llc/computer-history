@@ -20,7 +20,7 @@ nonisolated struct CaptureSample: Sendable {
     final class Outcome: Sendable {
         private enum State {
             case pending
-            case inserted(Library.ActivityCommit, index: Int)
+            case inserted(Library.ActivityCommit)
             case failed
         }
 
@@ -30,25 +30,19 @@ nonisolated struct CaptureSample: Sendable {
             state.withLock {
                 switch $0 {
                 case .pending: false
-                case .inserted(let commit, _): commit.outcome == .rolledBack
+                case .inserted(let commit): commit.outcome == .rolledBack
                 case .failed: true
                 }
             }
         }
 
+        /// Has the display's image taken again, even if it has not changed.
         func fail() {
             state.withLock { $0 = .failed }
         }
 
-        func inserted(in commit: Library.ActivityCommit, at index: Int) {
-            state.withLock { $0 = .inserted(commit, index: index) }
-        }
-
-        /// A writer that failed to finish can still have saved part of the movie.
-        func recovered(frameCount: Int) {
-            state.withLock {
-                if case .inserted(_, let index) = $0, index >= frameCount { $0 = .failed }
-            }
+        func inserted(in commit: Library.ActivityCommit) {
+            state.withLock { $0 = .inserted(commit) }
         }
     }
 }

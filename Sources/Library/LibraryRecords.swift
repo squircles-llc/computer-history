@@ -1,6 +1,19 @@
 import CoreGraphics
 import Foundation
 
+/// The chunks whose movies are finished and that are not sealed, as anyone can ask without
+/// waiting for the library.
+nonisolated struct WaitingChunks {
+    /// The start of the oldest one: frames from then on may be unreadable.
+    var earliest = Date.distantFuture
+    /// Why their rows could not be written at the last attempt.
+    var failure: (any Error)?
+    /// When they may be tried again after an attempt that left some.
+    var retryDate: ContinuousClock.Instant?
+
+    var canBeTried: Bool { earliest < .distantFuture && (retryDate.map { $0 <= .now } ?? true) }
+}
+
 /// One movie file holding consecutive frames of a single display.
 nonisolated struct ChunkRecord: Sendable {
     /// Frames are stored at this nominal rate, so frame `n` sits at `n / frameRate` seconds.

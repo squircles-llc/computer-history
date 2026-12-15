@@ -8,6 +8,9 @@ nonisolated struct FrontWindow: Sendable {
     enum Observation: Sendable {
         case observed(FrontWindow?)
         case invalidated
+        /// The activity log cannot store what it observes, so the frame has no window to be
+        /// stored with either.
+        case notStored(any Error)
     }
 
     let spanID: Int64

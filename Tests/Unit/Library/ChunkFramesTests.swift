@@ -32,7 +32,7 @@ import Testing
         let frames = try await ChunkFrames([0, 4], ofChunkAt: url)
         #expect(try await frames.next() == nil)
         #expect(frames.missing == [0, 4])
-        let measured = await ChunkRecovery.measure(url)
+        let measured = try await ChunkRecovery.measure(url)
         #expect(measured.frameCount == 0 && measured.byteCount == 0)
     }
 

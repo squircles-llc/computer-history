@@ -36,9 +36,9 @@ import Testing
         }
     }
 
-    private func makeSetup() throws -> Setup {
+    private func makeSetup(commitInterval: Duration? = Library.standardCommitInterval) throws -> Setup {
         let folder = TemporaryFolder.current.appending(path: "Import-\(UUID().uuidString)")
-        let library = try Library(location: LibraryLocation(directory: folder.appending(path: "Library")), device: mac)
+        let library = try Library(location: LibraryLocation(directory: folder.appending(path: "Library")), device: mac, commitInterval: commitInterval)
         let fixture = BiomeFixture(directory: folder.appending(path: "Biome"))
         let settings = Settings()
         let importer = BiomeImporter(
@@ -100,6 +100,40 @@ import Testing
         #expect(this.syncIdentifier == "THIS-MAC-SYNC")
         #expect(this.platform == "MacPortable")
         #expect(devices.count == 2)
+    }
+
+    /// The place in a file moves on only with records that are saved. A run of records that
+    /// is lost is read again.
+    @Test func recordsThatCouldNotBeSavedAreReadAgain() async throws {
+        var setup = try makeSetup(commitInterval: nil)
+        let library = setup.library
+        // The device is known from before.
+        try setup.fixture.write([Fixture.notification(from: "com.example.app", at: at(-60))], to: .notificationUsage, device: phone)
+        _ = await setup.importer.read()
+        try await library.commit()
+        let count = 600
+        try setup.fixture.write((0..<count).map {
+            Fixture.appInFocus("com.apple.mobilesafari", starting: $0.isMultiple(of: 2), at: at(TimeInterval($0)))
+        }, to: .appInFocus, device: phone)
+        let database = try SQLiteDatabase.beside(library)
+        try database.execute("""
+            CREATE TABLE uncommittable (id INTEGER REFERENCES chunk(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER refuse AFTER INSERT ON span WHEN NEW.startDate = \(at(0).timeIntervalSince1970)
+            BEGIN INSERT INTO uncommittable VALUES (-1); END
+            """)
+        // A commit waits behind each run of records, before the next one.
+        setup.importer = BiomeImporter(
+            library: library, recorder: ReadyImportLog(), store: setup.fixture.store, device: mac, isOn: { true }, cutoff: { nil }, now: { [now] in now },
+            beforeBatchCommit: { _ in Task(priority: .userInitiated) { try? await library.commit() } }
+        )
+        _ = await setup.importer.read()
+        try? await library.commit()
+        try database.execute("DROP TRIGGER refuse")
+        _ = await setup.importer.read()
+        let focus = try await spans(library, SpanRecord.appFocusKind)
+        #expect(focus.count == count / 2)
+        #expect(focus.first?.startDate == at(0))
+        try await library.close()
     }
 
     @Test func whatPlayedBecomesSpansThatEndWhenItStopsOrChanges() async throws {

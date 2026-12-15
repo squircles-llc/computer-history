@@ -110,6 +110,13 @@ actor Library {
     /// Replacements are written before any row names them. A deferred sweep
     /// can run while the actor waits for the writer.
     private var filesBeingWritten: Set<String> = []
+    /// The chunks whose movies are being written. Every other one that is not sealed is
+    /// finished and waits to be sealed.
+    private var chunksBeingWritten: Set<Int64> = []
+    nonisolated let waitingChunks = Mutex(WaitingChunks())
+    /// The attempt to seal them that is under way.
+    private var sealing: Task<Void, Never>?
+    private let sealRetryInterval: Duration
     private var sweepDue = true
     struct LibraryClosedError: LocalizedError {
         var errorDescription: String? { "The library was closed." }
@@ -122,6 +129,8 @@ actor Library {
     /// seconds when it stops without notice. Chromium's history database commits at the
     /// same interval.
     static let standardCommitInterval: Duration = .seconds(10)
+    /// How long after finished chunks could not be sealed they are tried again at the earliest.
+    static let standardSealRetryInterval: Duration = .seconds(10)
     /// The log of writes is moved into the database file once it holds this many pages:
     /// SQLite's own default.
     private static let checkpointPageCount = 1_000
@@ -135,7 +144,11 @@ actor Library {
         let executor = QueueTaskExecutor(label: "Library.open")
         return try await withTaskExecutorPreference(executor) {
             let library = try Library(location: location(), device: device())
-            await ChunkRecovery.sealInterruptedChunks(in: library)
+            // Those left open by a crash or a forced quit keep the frames that reached the disk.
+            await library.sealFinishedChunks()
+            // Sealing deletes the frames that did not reach the disk; a deletion of recordings
+            // that was stopped leaves rows that nothing shows as well.
+            try? await library.deleteOrphanedRowsIfNoted()
             await SoundRecorder.endInterruptedSounds(in: library)
             return library
         }
@@ -150,14 +163,17 @@ actor Library {
     /// - Parameter device: The Mac the library is on, for rows a migration writes.
     /// - Parameter commitInterval: How long a change waits for its commit; `nil` to leave every
     ///   commit to the caller of `commit()`.
+    /// - Parameter sealRetryInterval: How long `sealFinishedChunks()` does nothing after it failed.
     init(
         location: LibraryLocation, device: DeviceIdentity = .current, commitInterval: Duration? = Library.standardCommitInterval,
+        sealRetryInterval: Duration = Library.standardSealRetryInterval,
         indexAfterDeletion: @escaping @Sendable (Library, WordIndexRewrites) async throws -> Void = { try await $0.removeDeletedWords(rewriting: $1) },
         duringWordIndexMerge: (@Sendable () async -> Void)? = nil
     ) throws {
         self.indexAfterDeletion = indexAfterDeletion
         self.location = location
         self.commitInterval = commitInterval
+        self.sealRetryInterval = sealRetryInterval
         try FileManager.default.createDirectory(at: location.directory, withIntermediateDirectories: true)
         lock = try LibraryLock(directory: location.directory)
         // Hold the same lock across both connections so no other build can
@@ -206,6 +222,8 @@ actor Library {
         // had emptied the log.
         try Self.giveBackFreePages(of: database)
         if try !database.checkpoint(.truncate) { logger.notice("The log of writes is being read and was not emptied at open") }
+        let oldest = try Self.oldestWaitingChunk(in: database, writing: [])
+        waitingChunks.withLock { $0.earliest = oldest }
         // Only the library's own isolation uses the connection.
         database.whenUndone = { [weak self] error in self?.assumeIsolated { $0.changesWereUndone(by: error) } }
     }
@@ -1979,12 +1997,14 @@ actor Library {
     /// When a change is committed.
     private enum Commit {
         /// With the changes that come within `commitInterval` of the first of them, in one
-        /// transaction: what the recorder writes all the time.
+        /// transaction: what the recorder writes all the time. The change can be lost after
+        /// the call returned. So only what is safe then is gathered: what the recorders write,
+        /// who are told of a loss (`ActivityCommit`), what is read from a frame and noted in
+        /// the frame's own row, and what the next pass finds missing in the library itself.
         case gathered
         /// Before the call returns, in a transaction of its own after the changes gathered so
-        /// far are committed in theirs, so that a failure undoes nothing else: a change that a
-        /// file outside the database depends on, that the user made by hand, or that deletes
-        /// or prepares much.
+        /// far are committed in theirs, so that a failure undoes nothing else and is thrown to
+        /// the caller: every other change. Its caller may go on to the next thing after it.
         case atOnce
     }
 
@@ -2006,13 +2026,15 @@ actor Library {
     /// pages once for all of them. The library reads through the same connection and sees
     /// every change at once, committed or not.
     private func change<T>(
-        commit: Commit = .gathered, checkpointIfDue: Bool = true, importing revision: Int? = nil, scope: ScopeChange = .any, _ body: () throws -> T
+        commit: Commit = .atOnce, checkpointIfDue: Bool = true, importing revision: Int? = nil, scope: ScopeChange = .any, _ body: () throws -> T
     ) throws -> T {
         // A callback that outlives shutdown, such as a catalog lookup,
         // must not write after another copy can have the library.
         guard !isClosed else { throw LibraryClosedError() }
+        // A part of another change is committed with it.
+        let isPart = isChanging
         // When this fails the change is not made: it can refer to rows that are gone.
-        if commit == .atOnce { try self.commit(checkpointIfDue: false) }
+        if commit == .atOnce, !isPart { try self.commit(checkpointIfDue: false) }
         if let filter = periodFilter {
             switch scope {
             case .any: periodFilter = nil
@@ -2027,7 +2049,6 @@ actor Library {
         if began {
             try database.run("BEGIN IMMEDIATE")
         }
-        let isPart = isChanging
         isChanging = true
         defer { isChanging = isPart }
         let result: T
@@ -2057,19 +2078,23 @@ actor Library {
             }
             throw error
         }
+        guard !isPart else { return result }
         if commit == .atOnce {
             try self.commit(checkpointIfDue: checkpointIfDue)
-        } else if !isPart, gathered == nil {
+        } else if gathered == nil {
             gathered = ActivityCommit()
-            if let commitInterval {
-                commitTask = Task { [weak self] in
-                    guard (try? await Task.sleep(for: commitInterval)) != nil else { return }
-                    // What wrote the changes is told of a failure.
-                    try? await self?.commit()
-                }
-            }
+            commitLater()
         }
         return result
+    }
+
+    private func commitLater() {
+        guard let commitInterval else { return }
+        commitTask = Task { [weak self] in
+            guard (try? await Task.sleep(for: commitInterval)) != nil else { return }
+            // What wrote the changes is told of a failure.
+            try? await self?.commit()
+        }
     }
 
     /// Every end of a transaction that undoes it comes here from the connection, before
@@ -2095,6 +2120,10 @@ actor Library {
             try keepUp()
             try database.run("COMMIT")
         } catch {
+            defer {
+                // The changes are still there when they could not even be undone.
+                if gathered != nil { commitLater() }
+            }
             try database.rollBack(because: error)
             throw error
         }
@@ -2179,18 +2208,101 @@ actor Library {
     func insert(_ chunk: ChunkRecord) throws {
         // The chunk's file is made next. Its row is committed first, so that a file is never
         // without the row by which it is found again after the app stopped without notice.
-        try change(commit: .atOnce) {
+        try change {
             try database.run(
                 "INSERT INTO chunk (id, relativePath, displayID, width, height, startDate, scale) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 chunk.id, chunk.relativePath, Int64(chunk.displayID), chunk.width, chunk.height, chunk.startDate, chunk.scale
             )
         }
+        chunksBeingWritten.insert(chunk.id)
+    }
+
+    /// The movie of a chunk is written to its end. Its frames can be read once the chunk is
+    /// sealed, which is done now or, when that fails, by `sealFinishedChunks()`.
+    /// - Parameter content: What the movie holds; `nil` when its writer failed and cannot say.
+    func finish(_ chunk: ChunkRecord, holding content: (frameCount: Int, byteCount: Int64)?) async {
+        if let content {
+            do {
+                try seal(chunk.id, holding: content)
+            } catch {
+                logger.error("Could not seal chunk \(chunk.id): \(String(describing: error))")
+                chunksWait(from: chunk.startDate, after: error)
+            }
+        } else {
+            chunksBeingWritten.remove(chunk.id)
+            chunksWait(from: chunk.startDate, after: nil)
+            await sealFinishedChunks()
+        }
+    }
+
+    /// Seals every chunk that waits for it, also from earlier runs. Whoever asks while an
+    /// attempt is under way waits for that one, and after one that failed nothing is tried
+    /// for `sealRetryInterval`, however many ask.
+    func sealFinishedChunks() async {
+        if let sealing { return await sealing.value }
+        guard waitingChunks.withLock({ $0.canBeTried }) else { return }
+        let attempt = Task {
+            await trySealingChunks()
+            sealing = nil
+        }
+        sealing = attempt
+        await attempt.value
+    }
+
+    private func trySealingChunks() async {
+        var unknown: Set<Int64> = []
+        do {
+            // One that is finished during this attempt is part of it.
+            while let chunk = try unsealedChunks().first(where: { !chunksBeingWritten.contains($0.id) && !unknown.contains($0.id) }) {
+                let content: (frameCount: Int, byteCount: Int64)
+                do {
+                    content = try await ChunkRecovery.measure(location.chunkURL(relativePath: chunk.relativePath))
+                } catch {
+                    // Nothing is known of the movie, so nothing of it is changed.
+                    logger.error("Could not read what chunk \(chunk.id) holds: \(String(describing: error))")
+                    unknown.insert(chunk.id)
+                    continue
+                }
+                try seal(chunk.id, holding: content)
+            }
+            let oldest = try Self.oldestWaitingChunk(in: database, writing: chunksBeingWritten)
+            waitingChunks.withLock { $0 = WaitingChunks(earliest: oldest, retryDate: unknown.isEmpty ? nil : .now + sealRetryInterval) }
+        } catch {
+            // What stops one stops the others.
+            logger.error("Could not seal the finished chunks: \(String(describing: error))")
+            chunksWait(from: .distantFuture, after: error)
+        }
+    }
+
+    private func chunksWait(from date: Date, after failure: (any Error)?) {
+        waitingChunks.withLock { waiting in
+            waiting.earliest = min(waiting.earliest, date)
+            guard let failure else { return }
+            waiting.failure = failure
+            waiting.retryDate = .now + sealRetryInterval
+        }
+    }
+
+    private func seal(_ id: Int64, holding content: (frameCount: Int, byteCount: Int64)) throws {
+        do {
+            try sealChunk(id: id, frameCount: content.frameCount, byteCount: content.byteCount)
+        } catch let error as RecordingsDeletion {
+            // The chunk held no frame and its row is gone. Its file is listed to be removed.
+            logger.error("Could not remove the file of chunk \(id): \(String(describing: error))")
+        }
+    }
+
+    private static func oldestWaitingChunk(in database: SQLiteDatabase, writing: Set<Int64>) throws -> Date {
+        try database.query(
+            "SELECT MIN(startDate) FROM chunk WHERE isSealed = 0 AND id NOT IN (SELECT value FROM json_each(?))", [jsonArray(Array(writing))]
+        ) { $0.isNull(0) ? .distantFuture : $0.date(0) }.first ?? .distantFuture
     }
 
     /// Marks a chunk as finished and readable. Frame rows beyond what the file actually
     /// holds are dropped, so every remaining frame row is guaranteed to have an image.
     func sealChunk(id: Int64, frameCount: Int, byteCount: Int64) throws {
-        try change(commit: .atOnce) {
+        chunksBeingWritten.remove(id)
+        try change {
             if let first = try database.query(
                 "SELECT startDate FROM chunk WHERE id = ?", [id], map: { $0.date(0) }
             ).first { recordingChanged(from: first, pictures: true) }
@@ -2223,7 +2335,7 @@ actor Library {
     @discardableResult
     func insert(_ frame: FrameRecord, observedUnder commit: ActivityCommit? = nil) throws -> ActivityCommit {
         guard commit?.outcome != .rolledBack else { throw ActivityWriteLost() }
-        try change(scope: .from(frame.date)) {
+        try change(commit: .gathered, scope: .from(frame.date)) {
             try database.run(
                 "INSERT INTO frame (id, date, chunkID, chunkIndex, windowSpanID) VALUES (?, ?, ?, ?, ?)",
                 frame.id, frame.date, frame.chunkID, frame.chunkIndex, frame.windowSpanID
@@ -2480,7 +2592,7 @@ actor Library {
     /// when the frame was deleted while it was read, which leaves the text unstored.
     @discardableResult
     func setReading(_ reading: TextReading, forFrame frameID: Int64) throws -> Int64? {
-        try change(scope: .frame(frameID)) {
+        try change(commit: .gathered, scope: .frame(frameID)) {
             guard try frameExists(frameID) else { return nil }
             let id = try Self.store(reading, under: try Self.description(ofFrame: frameID, in: database), in: database, hashes: hashes)
             try show(readingID: id, inFrame: frameID)
@@ -2507,7 +2619,7 @@ actor Library {
 
     /// Notes that a frame was read and has no text: text it showed before goes.
     func setNoText(forFrame frameID: Int64) throws {
-        try change(scope: .frame(frameID)) { try show(readingID: nil, inFrame: frameID) }
+        try change(commit: .gathered, scope: .frame(frameID)) { try show(readingID: nil, inFrame: frameID) }
     }
 
     /// Notes that reading a frame was given up, or that it cannot be read. Text it showed
@@ -2519,14 +2631,14 @@ actor Library {
         case .read: "0"
         case .notRead, .unreadable: "textTries"
         }
-        try change { try database.run("UPDATE frame SET textState = ?, textTries = \(tries) WHERE id = ?", state.rawValue, frameID) }
+        try change(commit: .gathered) { try database.run("UPDATE frame SET textState = ?, textTries = \(tries) WHERE id = ?", state.rawValue, frameID) }
     }
 
     /// Notes the text state of frames that were looked up in the chunk file at
     /// `chunkRelativePath` and decoded from it. A frame whose chunk was written again since is
     /// in another file (`deleteRecordings(ofApps:)`) and keeps its state.
     func setTextState(_ state: TextState, forFrames frameIDs: [Int64], readFrom chunkRelativePath: String) throws {
-        try change {
+        try change(commit: .gathered) {
             try database.run(
                 "UPDATE frame SET textState = ? WHERE id IN (SELECT value FROM json_each(?)) AND \(Self.isInChunkFile("?"))",
                 state.rawValue, Self.jsonArray(frameIDs), chunkRelativePath
@@ -2606,7 +2718,7 @@ actor Library {
     func prepareText(for provenance: String) throws {
         let current = try database.query("SELECT value FROM property WHERE name = 'textProvenance'") { $0.text(0) }.first
         guard current != provenance else { return }
-        try change(commit: .atOnce) {
+        try change {
             // A frame whose reading did not finish waits already.
             try database.run("UPDATE frame SET textState = ? WHERE textState = ?", TextState.notRead.rawValue, TextState.read.rawValue)
             try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('textProvenance', ?)", provenance)
@@ -2695,7 +2807,7 @@ actor Library {
 
     /// Adds a marker at a moment. A marker belongs to its time; what it shows is the frame found there.
     func addMarker(at date: Date) throws {
-        try change(commit: .atOnce) {
+        try change {
             recordingChanged(from: date)
             try database.run("INSERT OR IGNORE INTO marker (date) VALUES (?)", date)
         }
@@ -2703,7 +2815,7 @@ actor Library {
 
     /// Deletes the marker at exactly `date`, the marker's own time, which is what it is known by.
     func deleteMarker(at date: Date) throws {
-        try change(commit: .atOnce) {
+        try change {
             recordingChanged(from: date)
             try database.run("DELETE FROM marker WHERE date = ?", date)
         }
@@ -2719,7 +2831,7 @@ actor Library {
     /// the range holds none. Reading and writing are one change, so what it did follows from
     /// what the library holds after every toggle asked for before it.
     func toggleMarker(at date: Date, within range: ClosedRange<Date>) throws -> MarkerChange {
-        try change(commit: .atOnce) {
+        try change {
             recordingChanged(from: min(date, range.lowerBound))
             let held = try database.query(
                 "SELECT date FROM marker WHERE date >= ? AND date <= ?", [range.lowerBound, range.upperBound]
@@ -5297,7 +5409,7 @@ actor Library {
         let current = try database.query("SELECT value FROM property WHERE name = 'pictureProvenance'") { $0.text(0) }.first
         if current != name {
             pictureVectors = nil
-            try change(commit: .atOnce) {
+            try change {
                 try database.execute("DELETE FROM picture")
                 try hashes.pictures.rowsWereDeleted()
                 try database.run("UPDATE frame SET pictureState = ? WHERE pictureState != ?", FramePictureState.notLookedAt.rawValue, FramePictureState.notLookedAt.rawValue)
@@ -5331,7 +5443,7 @@ actor Library {
         let lost = known.subtracting(stored)
         guard !lost.isEmpty else { return }
         logger.error("\(lost.count) pictures had no vector and are made again.")
-        try change(commit: .atOnce) {
+        try change {
             for id in lost {
                 try database.run(
                     "UPDATE frame SET pictureState = ? WHERE id IN (SELECT frameID FROM framePicture WHERE pictureID = ?)",
@@ -5370,7 +5482,7 @@ actor Library {
         guard let pictureVectors = try pictureVectorsInUse() else { throw PictureStorageError.notPrepared }
         let vectorSize = pictureVectors.dimension
         guard pictures.allSatisfy({ $0.vector == nil || $0.vector?.count == vectorSize }) else { throw PictureStorageError.vectorOfAnotherSize }
-        try change(scope: .frame(frameID)) {
+        try change(commit: .gathered, scope: .frame(frameID)) {
             // Pictures of a frame deleted while they were found are not stored.
             guard try frameExists(frameID) else { return }
             var state = FramePictureState.lookedAt
@@ -5403,14 +5515,14 @@ actor Library {
     }
 
     func setPictureState(_ state: FramePictureState, forFrame frameID: Int64) throws {
-        try change { try database.run("UPDATE frame SET pictureState = ? WHERE id = ?", state.rawValue, frameID) }
+        try change(commit: .gathered) { try database.run("UPDATE frame SET pictureState = ? WHERE id = ?", state.rawValue, frameID) }
     }
 
     /// Notes the picture state of frames that were looked up in the chunk file at
     /// `chunkRelativePath` and decoded from it. A frame whose chunk was written again since is
     /// in another file (`deleteRecordings(ofApps:)`) and keeps its state.
     func setPictureState(_ state: FramePictureState, forFrames frameIDs: [Int64], readFrom chunkRelativePath: String) throws {
-        try change {
+        try change(commit: .gathered) {
             try database.run(
                 "UPDATE frame SET pictureState = ? WHERE id IN (SELECT value FROM json_each(?)) AND \(Self.isInChunkFile("?"))",
                 state.rawValue, Self.jsonArray(frameIDs), chunkRelativePath
@@ -5500,7 +5612,7 @@ actor Library {
     /// Stores the row of a track's sound file that is about to be written, and returns it
     /// with the place of its file.
     func beginSound(_ track: SoundTrack, at startDate: Date) throws -> SoundRecord {
-        let sound = try change(commit: .atOnce) {
+        let sound = try change {
             try database.run("INSERT INTO soundFile (relativePath) VALUES ('')")
             let fileID = try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
             let relativePath = location.soundRelativePath(id: fileID, startDate: startDate)
@@ -5521,7 +5633,7 @@ actor Library {
 
     /// Notes that a sound file is complete on disk.
     func endSound(id: Int64, at endDate: Date, byteCount: Int64) throws {
-        try change(commit: .atOnce) {
+        try change {
             try database.run("UPDATE sound SET endDate = MAX(?, startDate) WHERE id = ?", endDate, id)
             try database.run("UPDATE soundFile SET byteCount = ? WHERE id = (SELECT fileID FROM sound WHERE id = ?)", byteCount, id)
         }
@@ -5535,7 +5647,7 @@ actor Library {
     /// Recovery can outlive a deletion. Only a still unfinished sound at the same
     /// path can be the one whose file was empty.
     func deleteEmptySound(_ sound: SoundRecord) throws {
-        try change(commit: .atOnce) {
+        try change {
             guard try database.query(
                 "SELECT 1 FROM \(Self.soundJoin) WHERE sound.id = ? AND soundFile.relativePath = ? AND sound.endDate IS NULL",
                 [sound.id, sound.relativePath], map: { _ in true }
@@ -5640,7 +5752,7 @@ actor Library {
         let name = provenance.description
         let current = try database.query("SELECT value FROM property WHERE name = 'speechProvenance'") { $0.text(0) }.first
         guard current != name else { return }
-        try change(commit: .atOnce) {
+        try change {
             try database.run("DELETE FROM soundWindow")
             try database.run("UPDATE sound SET textState = ? WHERE track != 'played' AND textState != ?", TextState.notRead.rawValue, TextState.notRead.rawValue)
             try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('speechProvenance', ?)", name)
@@ -5734,8 +5846,11 @@ actor Library {
     /// The row of a Mac the app records on, made on first use. It is known by the identifier
     /// of its hardware; its name is a value that changes and is recorded in spans.
     func deviceID(identifier: String, model: String) throws -> Int64 {
-        try change { try database.run("INSERT OR IGNORE INTO device (identifier, model) VALUES (?, ?)", identifier, model) }
-        return try database.query("SELECT id FROM device WHERE identifier = ?", [identifier]) { $0.integer(0) }.first ?? 0
+        if let id = try database.query("SELECT id FROM device WHERE identifier = ?", [identifier], map: { $0.integer(0) }).first { return id }
+        return try change {
+            try database.run("INSERT INTO device (identifier, model) VALUES (?, ?)", identifier, model)
+            return try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
+        }
     }
 
     /// Ordinary observations share the recorder's transaction. A recording rule and
@@ -5791,7 +5906,7 @@ actor Library {
     private func continueSpan(as span: SpanRecord) throws -> Int64? {
         guard let earlier = try earlierRunsSpan(of: span), let end = earlier.endDate, earlier.value == span.value,
               span.startDate < earlier.startDate.addingTimeInterval(Self.onsetPrecision) else { return nil }
-        try change(scope: .from(end)) {
+        try change(commit: .gathered, scope: .from(end)) {
             recordingChanged(from: end)
             try database.run("UPDATE span SET endDate = NULL WHERE id = ?", earlier.id)
         }
@@ -5814,7 +5929,7 @@ actor Library {
     ///   keeps once and the span's value names.
     @discardableResult
     func insert(_ span: SpanRecord, text: TextReading? = nil, artwork: Artwork? = nil) throws -> Int64 {
-        try change(scope: .from(span.startDate)) {
+        try change(commit: .gathered, scope: .from(span.startDate)) {
             recordingChanged(from: span.startDate)
             var value = span.value
             if span.kind == SpanRecord.windowKind {
@@ -5852,7 +5967,7 @@ actor Library {
 
     /// Ends a span. Its resolution becomes the coarser of its start's and its end's.
     func endSpan(id: Int64, at date: Date, resolution: TimeInterval) throws {
-        try change(scope: .from(date)) {
+        try change(commit: .gathered, scope: .from(date)) {
             recordingChanged(from: date)
             try database.run(
                 "UPDATE span SET endDate = MAX(?, startDate), resolution = MAX(resolution, ?) WHERE id = ? AND endDate IS NULL",
@@ -5863,7 +5978,7 @@ actor Library {
 
     /// Stores events that belong together: all of them, or none.
     func insert(_ events: [EventRecord]) throws {
-        try change(scope: .none) {
+        try change(commit: .gathered, scope: .none) {
             for event in events {
                 recordingChanged(from: event.date)
                 try database.run(
@@ -5875,7 +5990,7 @@ actor Library {
     }
 
     func insert(_ event: EventRecord) throws {
-        try change(scope: .none) {
+        try change(commit: .gathered, scope: .none) {
             recordingChanged(from: event.date)
             try database.run(
                 "INSERT INTO event (kind, deviceID, date, identifier, value, source) VALUES (?, ?, ?, ?, ?, ?)",
@@ -5887,7 +6002,7 @@ actor Library {
     /// Notes that the activity log was writing at `checkpoint`, for `resumeActivity` to
     /// find after a launch.
     func setActivityCheckpoint(_ checkpoint: ActivityCheckpoint) throws {
-        try change(scope: .none) {
+        try change(commit: .gathered, scope: .none) {
             try database.run(
                 "INSERT OR REPLACE INTO property (name, value) VALUES ('activityCheckpoint', ?)",
                 "\(checkpoint.date.timeIntervalSince1970) \(checkpoint.resolution)"
@@ -5920,7 +6035,7 @@ actor Library {
         at date: Date, deviceID: Int64, isPaused: Bool, turnedOff: Set<RecordingSwitch> = [], source: String, otherSources: [String] = [],
         excludedApps: ExcludedApps = .none, application: ApplicationIdentity
     ) throws {
-        try change(commit: .atOnce) {
+        try change {
             recordingChanged()
             let checkpoint = try activityCheckpoint()
             // The first source read can suspend or fail after this run has opened spans.
@@ -6108,11 +6223,13 @@ actor Library {
     /// alias of one device, the one the system's messaging identifier names when it gives one,
     /// and this Mac's own is an alias of the row `thisDeviceID`. Two rows that turn out to be
     /// one device by those identifiers become one, with all that was recorded of either.
-    /// Writes only what differs.
+    /// Writes only what differs. Each pass does this again from what the library holds.
     func noteSyncPeers(_ peers: [BiomeStore.Peer], thisDeviceID: Int64, revision: Int) throws {
         let known = try devices()
         let aliases = Dictionary(known.flatMap { device in device.aliases.map { ($0.syncIdentifier, (device: device, alias: $0)) } }) { first, _ in first }
-        try change(importing: revision) {
+        // The pass goes on with the number of a device that is new.
+        let isNew = peers.contains { aliases[$0.identifier] == nil }
+        try change(commit: isNew ? .atOnce : .gathered, importing: revision) {
             for peer in peers {
                 let current = aliases[peer.identifier]
                 let alias = DeviceRecord.Alias(
@@ -6163,7 +6280,7 @@ actor Library {
 
     /// Sets the name the user gives a device; `nil` or an empty name takes it away.
     func setLabel(_ label: String?, forDevice id: Int64) throws {
-        try change(commit: .atOnce) {
+        try change {
             try database.run("UPDATE device SET label = NULLIF(?, '') WHERE id = ?", label, id)
             guard database.changedRowCount == 1 else { throw DeviceNotFound() }
         }
@@ -6744,12 +6861,13 @@ actor Library {
     }
 
     /// A pause can resume an earlier state. Turning off its source ends it even
-    /// if the system never sends another record for that device.
+    /// if the system never sends another record for that device. Each pass does this again
+    /// from what the library holds.
     func prepareImportedStates(deviceID: Int64, pauses: RecordingPauses, boundaries: ImportBoundaries, revision: Int?) throws {
         let cut = try Self.cutStates(in: database)
         let resume = cut?.date == pauses.ongoingSince ? nil : cut
         guard resume != nil || !boundaries.isEmpty || !pauses.ended.isEmpty || pauses.ongoingSince != nil else { return }
-        try change(importing: revision) {
+        try change(commit: .gathered, importing: revision) {
             recordingChanged()
             var touched: [Int64] = []
             if let resume {
@@ -7294,7 +7412,7 @@ actor Library {
         guard !isClosed else { return .failed(LibraryClosedError()) }
         let deleted: RecordingsDeletion.Counts
         do {
-            deleted = try change(commit: .atOnce, checkpointIfDue: false) {
+            deleted = try change(checkpointIfDue: false) {
                 recordingChanged()
                 let counts: RecordingsDeletion.Counts
                 if let cutoff { counts = try deleteRows(before: cutoff) } else { counts = try deleteAllRows() }
@@ -7652,7 +7770,7 @@ actor Library {
                 "SELECT COUNT(*) FROM sound WHERE endDate IS NULL AND (\(Self.isSoundOfApps("?1")) OR \(Self.isMicrophone(heardByApps: "?1")))", [apps]
             ) { Int($0.integer(0)) }.first ?? 0
             if open > 0 { problems.append(.soundBeingRecorded(soundCount: open)) }
-            count += try change(commit: .atOnce) {
+            count += try change {
                 let ids = try database.query(
                     "SELECT id FROM sound WHERE endDate IS NOT NULL AND \(Self.isSoundOfApps("?1"))", [apps]
                 ) { $0.integer(0) }
@@ -7736,7 +7854,7 @@ actor Library {
         let parts = kept.map { _ in newFile() }
         let rewrites = others.map { ($0, newFile()) }
         let paths = parts.map(\.path) + rewrites.map(\.1.path)
-        try change(commit: .atOnce) {
+        try change {
             for path in paths { try noteRemoval(ofFileAt: path) }
         }
         filesBeingWritten.formUnion(paths)
@@ -7752,7 +7870,7 @@ actor Library {
                 trackIndex: other.trackIndex, of: source, ranges: [0..<Int.max], to: [location.soundURL(relativePath: file.relativePath)]
             ).first ?? nil
         }
-        try change(commit: .atOnce) {
+        try change {
             guard !isClosed else { throw LibraryClosedError() }
             let current = try database.query(
                 "SELECT \(Self.soundColumns) FROM \(Self.soundJoin) WHERE soundFile.relativePath = ? ORDER BY sound.id",
@@ -7954,7 +8072,7 @@ actor Library {
         let kept = chunk.frames.filter { !chunk.deleted.contains($0.id) }
         let path = location.pathInLibrary(ofChunk: chunk.relativePath)
         guard !kept.isEmpty else {
-            try change(commit: .atOnce) {
+            try change {
                 recordingChanged()
                 guard try chunkOfApps(chunk.id, apps: apps) == chunk else { throw ChunkChangedError() }
                 try database.run("DELETE FROM frame WHERE chunkID = ?", chunk.id)
@@ -7976,7 +8094,7 @@ actor Library {
                 kept.map(\.index), ofChunkAt: location.chunkURL(relativePath: chunk.relativePath),
                 to: location.chunkURL(relativePath: rewritten), width: chunk.width, height: chunk.height
             )
-            try change(commit: .atOnce) {
+            try change {
                 // A library closed meanwhile may have given its folder to another, which removed
                 // the new file as one that no row names.
                 guard !isClosed else { throw LibraryClosedError() }
@@ -7993,7 +8111,7 @@ actor Library {
                 try noteOrphanedRows()
             }
         } catch {
-            if !isClosed { try change(commit: .atOnce) { try noteRemoval(ofFileAt: rewrittenPath) } }
+            if !isClosed { try change { try noteRemoval(ofFileAt: rewrittenPath) } }
             throw error
         }
     }
@@ -8005,7 +8123,7 @@ actor Library {
     /// and its device may never send an end. Its file's cursor stays past its start.
     private func deleteRecords(ofApps apps: String) throws -> RecordingsDeletion.Counts {
         importRevision.invalidate()
-        return try change(commit: .atOnce) {
+        return try change {
             recordingChanged()
             // A frame of another display than the app's window, taken while that window was in
             // front, shows other apps. It points to no window from now on, as a frame taken
@@ -8088,7 +8206,7 @@ actor Library {
     }
 
     func finishedEntryRemoval(_ token: String) throws {
-        try change(commit: .atOnce) {
+        try change {
             try database.run("DELETE FROM property WHERE name = 'entryVectorsLeft' AND value = ?", token)
         }
     }
@@ -8098,7 +8216,7 @@ actor Library {
     func deleteOrphanedRowsIfNoted() throws(RecordingsDeletion.Problem) {
         do {
             guard try !database.query("SELECT 1 FROM property WHERE name = ?", [Self.orphanedRowsProperty], map: { $0.integer(0) }).isEmpty else { return }
-            try change(commit: .atOnce) { _ = try deleteOrphanedRows() }
+            try change { _ = try deleteOrphanedRows() }
         } catch {
             throw .recordsNotDeleted(error: error)
         }
@@ -8116,7 +8234,7 @@ actor Library {
             let kept = Set(try database.query("SELECT id FROM picture") { $0.integer(0) })
             try VectorStore.removeUnreferenced(in: location.pictureVectorsDirectory, keeping: kept)
         }
-        try change(commit: .atOnce) { try database.run("DELETE FROM property WHERE name = ?", Self.orphanedRowsProperty) }
+        try change { try database.run("DELETE FROM property WHERE name = ?", Self.orphanedRowsProperty) }
     }
 
     /// A frame can detach its former reading and, through it, its document,

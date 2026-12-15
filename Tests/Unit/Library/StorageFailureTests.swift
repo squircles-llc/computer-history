@@ -60,7 +60,9 @@ import Testing
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
         let reported = Mutex<[CapturePipeline.Storage]>([])
-        pipeline.observeStorage { storage in reported.withLock { $0.append(storage) } }
+        pipeline.observeStorage { [weak pipeline] in
+            if let pipeline { reported.withLock { $0.append(pipeline.storage) } }
+        }
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: location.chunksDirectory.path)
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["One"]), displayID: 1, date: Date()))
         await pipeline.seal()

@@ -108,7 +108,7 @@ import Testing
         try await library.close()
     }
 
-    @Test(.timeLimit(.minutes(1))) func anInsertedSampleCanStillLoseItsRowOrItsEndOfTheMovie() async throws {
+    @Test(.timeLimit(.minutes(1))) func anInsertedSampleCanStillLoseItsRowOrItsPicture() async throws {
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Lost")), commitInterval: nil)
         let start = Date()
         try await library.insert(ChunkRecord(id: 1, relativePath: "test.mov", displayID: 1, width: 400, height: 300, startDate: start))
@@ -118,18 +118,17 @@ import Testing
             FrameRecord(id: Int64(index + 1), date: start + Double(index), chunkID: 1, chunkIndex: index, windowSpanID: nil)
         }
         let saved = CaptureSample.Outcome()
-        saved.inserted(in: try await library.insert(frame(0)), at: 0)
+        saved.inserted(in: try await library.insert(frame(0)))
         let lostTail = CaptureSample.Outcome()
-        lostTail.inserted(in: try await library.insert(frame(1)), at: 1)
+        lostTail.inserted(in: try await library.insert(frame(1)))
         try await library.commit()
         let lostRow = CaptureSample.Outcome()
-        lostRow.inserted(in: try await library.insert(frame(2)), at: 2)
+        lostRow.inserted(in: try await library.insert(frame(2)))
         #expect(!lostRow.didFail)
         await #expect(throws: SQLiteError.self) { try await library.insert(frame(3)) }
         #expect(lostRow.didFail)
         #expect(!lostTail.didFail)
-        saved.recovered(frameCount: 1)
-        lostTail.recovered(frameCount: 1)
+        lostTail.fail()
         #expect(!saved.didFail)
         #expect(lostTail.didFail)
         try await library.close()

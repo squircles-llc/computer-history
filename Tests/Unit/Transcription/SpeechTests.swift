@@ -7,10 +7,10 @@ import os
 /// What was heard, in the library: sounds, the speech transcribed from them, and how both
 /// are found, kept and deleted.
 @Suite(.temporaryFolder) struct SpeechTests {
-    private func makeLibrary() throws -> (library: Library, location: LibraryLocation) {
+    private func makeLibrary(commitInterval: Duration? = Library.standardCommitInterval) throws -> (library: Library, location: LibraryLocation) {
         let directory = TemporaryFolder.current.appending(path: "SpeechTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
-        return (try Library(location: location), location)
+        return (try Library(location: location, commitInterval: commitInterval), location)
     }
 
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -274,6 +274,42 @@ import os
             #expect(span.0 == wanted.0)
             #expect(abs(span.1 - wanted.1) < 0.01 && abs(span.2 - wanted.2) < 0.01 && abs(span.3 - wanted.3) < 0.01)
         }
+    }
+
+    /// The place in a sound moves on only with speech that is saved. A window whose speech is
+    /// lost is transcribed again.
+    @Test(.timeLimit(.minutes(1))) func speechThatCouldNotBeSavedIsTranscribedAgain() async throws {
+        let (library, location) = try makeLibrary(commitInterval: .zero)
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let seconds = 90
+        let samples = (0..<(seconds * SoundTrack.sampleRate)).map { Float(sin(Double($0) * 0.3)) * 0.5 }
+        try await library.recordTestSound(.system, at: start, samples: samples)
+        try await library.commit()
+        let database = try SQLiteDatabase.beside(library)
+        try database.execute("""
+            CREATE TABLE uncommittable (id INTEGER REFERENCES chunk(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER refuse AFTER INSERT ON span WHEN NEW.kind = '\(SpanRecord.speechKind)' AND NEW.startDate = \(start.timeIntervalSince1970)
+            BEGIN INSERT INTO uncommittable VALUES (-1); END
+            """)
+        let indexer = SpeechIndexer(library: library, clock: TestClock()) { _ in
+            SpeechIndexer.Engines(
+                transcriber: ScriptedTranscriber { _ in Transcript(text: "Something was said.", words: []) },
+                echoCanceller: EchoCancellationTests.MarkingCanceller()
+            )
+        }
+        indexer.setModel((location.directory, testSpeechProvenance))
+        _ = await indexer.readWaitingSounds(shouldDefer: { false })
+        try? await library.commit()
+        try database.execute("DROP TRIGGER refuse")
+        _ = await indexer.readWaitingSounds(shouldDefer: { false })
+
+        #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
+        let spans = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
+        #expect(spans.count > 1)
+        #expect(spans.map(\.startDate).min() == start)
+        let heard = spans.reduce(0) { $0 + ($1.endDate ?? $1.startDate).timeIntervalSince($1.startDate) }
+        #expect(abs(heard - Double(seconds)) < 1)
+        try await library.close()
     }
 
     /// A transcriber caught in a loop until it draws its tokens at 0.4 or above.

@@ -17,19 +17,11 @@ actor CapturePipeline {
         var lastInChunk: CaptureSample.Outcome?
     }
 
-    private struct FinishedChunk {
-        let record: ChunkRecord
-        let frameCount: Int
-        let byteCount: Int64
-    }
-
     /// A chunk is sealed once it holds this many frames or has been open this long.
     private static let maximumChunkFrameCount = 150
     private static let maximumChunkDuration: TimeInterval = 300
     /// Samples waiting beyond this are dropped rather than queued without bound.
     private static let maximumPendingSampleCount = 4
-    /// How long after a finished chunk could not be sealed it is tried again.
-    private static let sealRetryDelay: Duration = .seconds(10)
 
     /// Chunk age does not run backward if the system date changes.
     private nonisolated let elapsed: @Sendable () -> Duration
@@ -48,40 +40,24 @@ actor CapturePipeline {
         var overdueSeal: Task<Void, Never>?
     }
     private let pending = Mutex(Pending())
-    nonisolated var unreadableFrom: Date { pending.withLock { $0.earliest } }
+    nonisolated var unreadableFrom: Date {
+        min(pending.withLock { $0.earliest }, library.waitingChunks.withLock { $0.earliest })
+    }
     private let logger = Logger(subsystem: "Capture", category: "CapturePipeline")
     /// Whether frames are stored, and why not.
     nonisolated enum Storage: Equatable, Sendable {
         case storing
-        /// A frame could not be stored, for the reason its error says, if it says one, and no
-        /// later one is known to be saved, or a finished chunk is not sealed.
+        /// A frame could not be stored, for the reason its error says, if it says one, and none
+        /// captured since is known to be saved, or a finished chunk cannot be sealed.
         case notStoring(StorageFailure?)
     }
 
-    /// Called when `storage` changes.
-    private let storageObserver = Mutex<(@Sendable (Storage) -> Void)?>(nil)
-    private var storage = Storage.storing {
-        didSet {
-            guard storage != oldValue else { return }
-            storageObserver.withLock { $0 }?(storage)
-        }
-    }
+    private let frames: FrameStorage
+    nonisolated var storage: Storage { frames.state }
 
     private var nextChunkID: Int64
     private var nextFrameID: Int64
     private var openChunks: [CGDirectDisplayID: OpenChunk] = [:]
-    /// A frame stored is saved only once the transaction that holds it is committed. The last
-    /// frame of each transaction whose end has not been told here, by a number of its own.
-    private var lastFrames: [Int: Int64] = [:]
-    private var transaction: (commit: Library.ActivityCommit?, number: Int) = (nil, 0)
-    private var lastSavedFrame: Int64 = 0
-    /// The last frame taken when storing failed. Later frames that are stored say nothing, on
-    /// a full disk for one, until a commit saves one of them.
-    private var lastFrameAtFailure: Int64?
-    /// The chunks whose movies are finished and whose rows do not say so yet. Their frames
-    /// cannot be read until they do.
-    private var unsealedChunks: [FinishedChunk] = []
-    private var sealRetry: Duration?
 
     /// - Parameter frontWindow: Reports the window in front at the time a sample was taken.
     init(
@@ -91,6 +67,7 @@ actor CapturePipeline {
         let start = clock.now
         elapsed = { start.duration(to: clock.now) }
         self.library = library
+        frames = FrameStorage(library: library)
         self.indexer = indexer
         self.work = work
         self.frontWindow = frontWindow
@@ -98,9 +75,9 @@ actor CapturePipeline {
         nextFrameID = seeds.frame + 1
     }
 
-    /// Sets who is told when frames stop being stored, why, and when they are stored again.
-    nonisolated func observeStorage(_ observer: @escaping @Sendable (Storage) -> Void) {
-        storageObserver.withLock { $0 = observer }
+    /// Sets who is told that `storage` changed.
+    nonisolated func observeStorage(_ observer: @escaping @Sendable () -> Void) {
+        frames.observe(observer)
     }
 
     /// Accepts a captured sample. Callable from any thread; never blocks.
@@ -116,8 +93,9 @@ actor CapturePipeline {
             return
         }
         let captured = elapsed()
+        let moment = frames.moment
         let observation = frontWindow(sample.date)
-        work.add { await self.store(sample, at: captured, observation: observation) }
+        work.add { await self.store(sample, at: captured, moment: moment, observation: observation) }
     }
 
     /// Has the pictures of the frames to come found by `indexer`, or by nobody.
@@ -138,7 +116,7 @@ actor CapturePipeline {
     @discardableResult
     nonisolated func sealOverdue() -> Task<Void, Never>? {
         pending.withLock { pending in
-            guard let deadline = pending.nextDeadline, elapsed() >= deadline else { return nil }
+            guard pending.nextDeadline.map({ elapsed() >= $0 }) ?? false || library.waitingChunks.withLock({ $0.canBeTried }) else { return nil }
             if let seal = pending.overdueSeal { return seal }
             // OrderedTasks only submits work under its lock. The work itself, including
             // clearing this task, takes the pending lock after submission.
@@ -153,44 +131,24 @@ actor CapturePipeline {
         while let oldest = openChunks.min(by: { $0.value.deadline < $1.value.deadline }), oldest.value.deadline <= elapsed() {
             await sealChunk(of: oldest.key)
         }
-        if let sealRetry, sealRetry <= elapsed() { await sealFinishedChunks() }
+        await sealFinishedChunks()
         updateUnreadableFrom()
         pending.withLock { $0.overdueSeal = nil }
     }
 
-    private func store(_ sample: CaptureSample, at captured: Duration, observation: Task<FrontWindow.Observation, Never>) async {
+    private func store(_ sample: CaptureSample, at captured: Duration, moment: Int, observation: Task<FrontWindow.Observation, Never>) async {
         pending.withLock { $0.count -= 1 }
         defer { updateUnreadableFrom() }
-        guard case .observed(let window) = await observation.value else {
-            sample.outcome.fail()
-            return
-        }
         do {
-            try await record(sample, at: captured, window: window)
+            switch await observation.value {
+            case .observed(let window): try await record(sample, at: captured, moment: moment, window: window)
+            case .invalidated: sample.outcome.fail()
+            case .notStored(let error): throw error
+            }
         } catch {
             sample.outcome.fail()
             logger.error("Failed to record frame: \(error.localizedDescription)")
-            storingFailed(error, at: nextFrameID - 1)
-        }
-    }
-
-    private func storingFailed(_ error: any Error, at lastFrame: Int64) {
-        lastFrameAtFailure = max(lastFrameAtFailure ?? 0, lastFrame)
-        storage = .notStoring(StorageFailure(error))
-    }
-
-    /// The frames of a transaction are saved, or lost with the error that undid it.
-    private func transactionEnded(_ number: Int, undoneBy loss: (any Error)?) {
-        guard let lastFrame = lastFrames.removeValue(forKey: number) else { return }
-        if let loss {
-            // It can be told late, after a later frame was saved.
-            if lastFrame > lastSavedFrame { storingFailed(loss, at: lastFrame) }
-            return
-        }
-        lastSavedFrame = max(lastSavedFrame, lastFrame)
-        if let lastFrameAtFailure, lastSavedFrame > lastFrameAtFailure {
-            self.lastFrameAtFailure = nil
-            if unsealedChunks.isEmpty { storage = .storing }
+            frames.lost(error)
         }
     }
 
@@ -205,22 +163,22 @@ actor CapturePipeline {
         for (displayID, chunk) in openChunks where !kept.contains(displayID) && chunk.record.startDate <= date {
             await sealChunk(of: displayID)
         }
-        if !unsealedChunks.isEmpty { await sealFinishedChunks() }
+        await sealFinishedChunks()
         updateUnreadableFrom()
     }
 
     /// Only this ordered work can change the open chunks. A sample submitted during
     /// that work can move the boundary back. Leave it there until the last one is stored.
     private func updateUnreadableFrom() {
-        let earliest = (openChunks.values.map(\.record.startDate) + unsealedChunks.map(\.record.startDate)).min() ?? .distantFuture
-        let deadline = (openChunks.values.map(\.deadline) + (sealRetry.map { [$0] } ?? [])).min()
+        let earliest = openChunks.values.map(\.record.startDate).min() ?? .distantFuture
+        let deadline = openChunks.values.map(\.deadline).min()
         pending.withLock {
             if $0.count == 0 { $0.earliest = earliest }
             $0.nextDeadline = deadline
         }
     }
 
-    private func record(_ sample: CaptureSample, at captured: Duration, window: FrontWindow?) async throws {
+    private func record(_ sample: CaptureSample, at captured: Duration, moment: Int, window: FrontWindow?) async throws {
         let observed = try await window?.afterRollbackIfNeeded()
         let chunk = try await chunk(for: sample, at: captured)
         let index: Int
@@ -245,16 +203,15 @@ actor CapturePipeline {
             guard let restored = try await observed?.afterRollbackIfNeeded() else { throw Library.ActivityWriteLost() }
             commit = try await library.insert(frame(restored.spanID))
         }
-        sample.outcome.inserted(in: commit, at: index)
-        if commit !== transaction.commit {
-            let number = transaction.number + 1
-            transaction = (commit, number)
-            commit.whenEnded { [weak self] loss in
-                guard let self else { return }
-                work.add { await self.transactionEnded(number, undoneBy: loss) }
+        sample.outcome.inserted(in: commit)
+        commit.whenEnded { [frames, outcome = sample.outcome] loss in
+            if let loss {
+                frames.lost(loss)
+            } else if !frames.saved(capturedAt: moment) {
+                // Only an image taken now can show that images are saved again.
+                outcome.fail()
             }
         }
-        lastFrames[transaction.number] = id
         // All seals run on the same ordered queue, so this is still the chunk we appended to.
         openChunks[sample.displayID]?.lastInChunk = sample.outcome
         indexer.enqueue(
@@ -298,8 +255,7 @@ actor CapturePipeline {
         do {
             writer = try await ChunkWriter(url: library.location.chunkURL(relativePath: record.relativePath), width: width, height: height)
         } catch {
-            unsealedChunks.append(FinishedChunk(record: record, frameCount: 0, byteCount: 0))
-            await sealFinishedChunks()
+            await library.finish(record, holding: (0, 0))
             throw error
         }
         let open = OpenChunk(record: record, writer: writer, deadline: captured + .seconds(Self.maximumChunkDuration))
@@ -309,39 +265,21 @@ actor CapturePipeline {
 
     private func sealChunk(of displayID: CGDirectDisplayID) async {
         guard let open = openChunks.removeValue(forKey: displayID) else { return }
-        var frameCount = open.writer.frameCount
-        let byteCount: Int64
         do {
-            byteCount = try await open.writer.finish()
+            await library.finish(open.record, holding: (open.writer.frameCount, try await open.writer.finish()))
         } catch {
-            // The frames that reached the disk before the failure stay. The others are lost,
-            // which the frames recorded until then did not tell.
+            // The frames that reached the disk before the failure stay. The others are lost.
             logger.error("Failed to finish chunk \(open.record.id): \(error.localizedDescription)")
-            storingFailed(error, at: nextFrameID - 1)
-            (frameCount, byteCount) = await ChunkRecovery.measure(library.location.chunkURL(relativePath: open.record.relativePath))
-            open.lastInChunk?.recovered(frameCount: frameCount)
+            frames.lost(error)
+            open.lastInChunk?.fail()
+            await library.finish(open.record, holding: nil)
         }
-        unsealedChunks.append(FinishedChunk(record: open.record, frameCount: frameCount, byteCount: byteCount))
-        await sealFinishedChunks()
+        frames.tellIfChanged()
     }
 
-    /// Seals the finished chunks, also those that could not be sealed before.
+    /// Seals the finished chunks that could not be sealed before.
     private func sealFinishedChunks() async {
-        var failed: [FinishedChunk] = []
-        for chunk in unsealedChunks {
-            do {
-                try await library.sealChunk(id: chunk.record.id, frameCount: chunk.frameCount, byteCount: chunk.byteCount)
-            } catch let error as RecordingsDeletion {
-                // The chunk held no frame and its row is gone. The library has its file listed.
-                logger.error("Failed to remove the file of chunk \(chunk.record.id): \(error.localizedDescription)")
-            } catch {
-                logger.error("Failed to seal chunk \(chunk.record.id): \(error.localizedDescription)")
-                storage = .notStoring(StorageFailure(error))
-                failed.append(chunk)
-            }
-        }
-        unsealedChunks = failed
-        sealRetry = failed.isEmpty ? nil : elapsed() + Self.sealRetryDelay
-        if failed.isEmpty, lastFrameAtFailure == nil { storage = .storing }
+        await library.sealFinishedChunks()
+        frames.tellIfChanged()
     }
 }

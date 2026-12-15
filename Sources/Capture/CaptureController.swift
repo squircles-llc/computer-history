@@ -69,9 +69,6 @@ final class CaptureController {
     private let clock: any Clock<Duration>
     /// Whether images of the screen are being taken, whatever becomes of them.
     private var isTakingImages = false
-    /// Whether frames are stored, as the pipeline said last. It can say so while capture
-    /// starts or is stopped, and does not say it again.
-    private var storage = CapturePipeline.Storage.storing
     /// How long after capture could not start it is tried again.
     private static let retryDelay: Duration = .seconds(30)
     private let logger = Logger(subsystem: "Capture", category: "CaptureController")
@@ -100,8 +97,8 @@ final class CaptureController {
         self.clock = clock
         indexer = TextIndexer(library: library, clock: clock, reader: textReader)
         pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds, clock: clock, frontWindow: frontWindow)
-        pipeline.observeStorage { [weak self] storage in
-            Task { @MainActor in self?.storageDidChange(storage) }
+        pipeline.observeStorage { [weak self] in
+            Task { @MainActor in self?.storageDidChange() }
         }
         recorder = ScreenRecorder(
             clock: clock, displays: screen.displays,
@@ -294,13 +291,12 @@ final class CaptureController {
     }
 
     /// Frames stopped being stored, or are stored again, while images are taken.
-    private func storageDidChange(_ storage: CapturePipeline.Storage) {
-        self.storage = storage
+    private func storageDidChange() {
         if isTakingImages { showTakingImages() }
     }
 
     private func showTakingImages() {
-        state = switch storage {
+        state = switch pipeline.storage {
         case .storing: .capturing
         case .notStoring(let failure): .couldNotSave(failure)
         }

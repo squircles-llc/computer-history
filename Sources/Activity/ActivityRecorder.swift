@@ -135,7 +135,10 @@ actor ActivityRecorder {
     /// made between the first attempt and the first successful read.
     private var startChanges: [(choices: RecordingConfiguration, date: Date)] = []
     private static let pendingLimit = 64
-    private var loggedFailure = false
+    /// Changes were lost with their transaction and are not saved yet.
+    private var hasLostTransitions = false
+    /// Why the log could not write, until it can.
+    private var failure: (any Error)?
     private var sound: [StateReading] = []
     private var tracker = SpanTracker()
     private var spanIDs: [StateReading: Int64] = [:]
@@ -301,6 +304,8 @@ actor ActivityRecorder {
     }
 
     private func windowForFrame(_ windows: any StateSource, at date: Date, revision: Int) async -> FrontWindow.Observation {
+        // A log that failed to start, or had to stop, stores no window, and so no frame.
+        if !isRunning, let failure { return .notStored(failure) }
         guard revision == applied.revision, isRunning, isCurrent, !applied.isPaused, !applied.turnedOff.contains(.screen),
               date >= windowBoundary, date >= (lastWritten[.kind(SpanRecord.windowKind)] ?? .distantPast), !displaysAreAsleep() else { return .invalidated }
         do {
@@ -326,7 +331,7 @@ actor ActivityRecorder {
             return isCurrent ? .observed(nil) : .invalidated
         } catch {
             reportFailure(error)
-            return .invalidated
+            return .notStored(error)
         }
     }
 
@@ -422,10 +427,12 @@ actor ActivityRecorder {
                 startChanges.removeAll()
                 pending.removeAll()
                 gathered = nil
+                hasLostTransitions = false
                 tracker = SpanTracker()
                 spanIDs.removeAll()
                 lastWritten.removeAll()
-                loggedFailure = false
+                // A log that had to stop still cannot write.
+                if isRunning { failure = nil }
                 resumed = Date()
             case .stop(let date):
                 pollingTask?.cancel()
@@ -486,6 +493,7 @@ actor ActivityRecorder {
             otherSources: Self.otherSources, excludedApps: applied.excludedApps, application: application
         )
         startingAt = nil
+        failure = nil
         runStart = now
         lastCheckpoint = now
         isRunning = true
@@ -519,10 +527,10 @@ actor ActivityRecorder {
             updateListeners()
             publish()
             logger.fault("Activity log stopped until next launch: \(String(describing: error))")
-        } else if !loggedFailure {
+        } else if failure == nil {
             logger.error("Activity log waiting to retry a write: \(String(describing: error))")
         }
-        loggedFailure = true
+        failure = error
     }
 
     private func isListening(_ source: any StateSource) -> Bool {
@@ -652,16 +660,7 @@ actor ActivityRecorder {
     /// polling waits for a successful retry before collecting another observation.
     private func writePending() async throws {
         guard let deviceID else { return }
-        if let gathered {
-            switch gathered.commit.outcome {
-            case .gathering: break
-            case .committed: self.gathered = nil
-            case .rolledBack:
-                pending.insert(contentsOf: gathered.transitions, at: 0)
-                spanIDs = gathered.previous
-                self.gathered = nil
-            }
-        }
+        takeBackLostTransitions()
         guard !pending.isEmpty else { return }
         defer { publish() }
         while let transition = pending.first {
@@ -675,7 +674,28 @@ actor ActivityRecorder {
             spanIDs = result.ids
             pending.removeFirst()
         }
-        loggedFailure = false
+        if hasLostTransitions {
+            // What was lost once is saved before anything more is read. Otherwise it would be
+            // lost again with more and more after it, for as long as nothing can be saved.
+            do {
+                try await library.commit()
+            } catch {
+                takeBackLostTransitions()
+                throw error
+            }
+            hasLostTransitions = false
+        }
+        failure = nil
+    }
+
+    /// Changes that were lost with their transaction wait to be written again.
+    private func takeBackLostTransitions() {
+        guard let gathered, gathered.commit.outcome != .gathering else { return }
+        self.gathered = nil
+        guard gathered.commit.outcome == .rolledBack else { return }
+        pending.insert(contentsOf: gathered.transitions, at: 0)
+        spanIDs = gathered.previous
+        hasLostTransitions = true
     }
 
     private func isExcluded(_ reading: StateReading) -> Bool {

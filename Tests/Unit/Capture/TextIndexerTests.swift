@@ -252,7 +252,7 @@ import Testing
         #expect(images.withLock { $0 } == 4)
         #expect(try await library.identifierSeeds().chunk == movie.id)
         let url = library.location.chunkURL(relativePath: movie.relativePath)
-        #expect(await ChunkRecovery.measure(url).frameCount == 1)
+        #expect(try await ChunkRecovery.measure(url).frameCount == 1)
         #expect(try await library.textProgress() == (read: 0, total: 1))
         #expect(await reader.readings == 1)
         #expect(await indexer.readWaitingFrames())

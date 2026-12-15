@@ -207,6 +207,82 @@ import Testing
         await recorder.stop()
     }
 
+    /// While nothing can be saved, what was lost is written again and nothing more is read, so
+    /// that it does not grow. Only changes of the rules add to it, up to a limit.
+    @Test(.timeLimit(.minutes(1))) func changesThatCannotBeSavedDoNotGrow() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString))
+        let library = try Library(location: location, commitInterval: nil)
+        let source = Source()
+        let recorder = ActivityRecorder(library: library, sources: [source], device: device, clock: TestClock()) { false }
+        let database = try SQLiteDatabase.beside(library)
+        try database.execute("""
+            CREATE TABLE uncommittable (id INTEGER REFERENCES chunk(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER refuse AFTER INSERT ON span WHEN NEW.kind = 'test' BEGIN INSERT INTO uncommittable VALUES (-1); END
+            """)
+        recorder.start(at: Date(timeIntervalSince1970: 1_000_000))
+        for number in 0..<5 {
+            source.readings = [StateReading(kind: "test", identifier: "\(number)")]
+            recorder.refresh()
+            await recorder.drain()
+            _ = try? await library.commit()
+        }
+        try database.execute("DROP TRIGGER refuse")
+        recorder.refresh()
+        await recorder.drain()
+        #expect(recorder.status.isRunning)
+        let saved = try await library.spans(from: .distantPast, to: .distantFuture, kinds: ["test"])
+        #expect(saved.map(\.identifier) == ["0", "4"])
+
+        try await library.commit()
+        try database.execute("CREATE TRIGGER refuse AFTER INSERT ON span BEGIN INSERT INTO uncommittable VALUES (-1); END")
+        for number in 0..<70 {
+            recorder.configure(isPaused: number.isMultiple(of: 2), excludedBundleIDs: [])
+            await recorder.drain()
+            _ = try? await library.commit()
+        }
+        try database.execute("DROP TRIGGER refuse")
+        recorder.refresh()
+        await recorder.drain()
+        #expect(!recorder.status.isRunning, "The log stopped at the limit.")
+        await recorder.stop()
+    }
+
+    /// No frame is stored while the log cannot start. That shows like any other failure to
+    /// save, and ends when the log has started.
+    @Test(.timeLimit(.minutes(1))) func framesThatWaitForTheLogToStartAreToldAsNotSaved() async throws {
+        let (library, _) = try makeLibrary()
+        let source = Source()
+        let recorder = ActivityRecorder(library: library, sources: [source], device: device, clock: TestClock()) { false }
+        let database = try SQLiteDatabase.beside(library)
+        try database.execute("""
+            CREATE TRIGGER refuse BEFORE INSERT ON property WHEN NEW.name = 'activityCheckpoint'
+            BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END
+            """)
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) {
+            recorder.frontWindow(source, at: $0)
+        }
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        recorder.start(at: start)
+        let refused = CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["One"]), displayID: 1, date: start.addingTimeInterval(1))
+        pipeline.submit(refused)
+        await pipeline.seal()
+        #expect(refused.outcome.didFail)
+        #expect(pipeline.storage == .notStoring(nil))
+
+        try database.execute("DROP TRIGGER refuse")
+        recorder.refresh()
+        await recorder.drain()
+        let saved = CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Two"]), displayID: 1, date: start.addingTimeInterval(3))
+        pipeline.submit(saved)
+        await pipeline.seal()
+        #expect(!saved.outcome.didFail)
+        #expect(pipeline.storage == .storing)
+        await indexer.drain()
+        await recorder.stop()
+        try await library.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func deletingAfterAFailedStopDoesNotRecreateTheOldCheckpoint() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString))
         let library = try Library(location: location, commitInterval: .zero)

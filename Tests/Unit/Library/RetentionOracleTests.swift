@@ -50,7 +50,7 @@ import Testing
             "\(grays)"
         )
         Oracle.check("movie.crossing.keptText", try await world.found("toadflax") == [world.at(0)])
-        let frameCount = await ChunkRecovery.measure(crossing).frameCount
+        let frameCount = try await ChunkRecovery.measure(crossing).frameCount
         Oracle.check("movie.crossing.file", frameCount == 2, "the file holds \(frameCount) frames")
         Oracle.check("movie.after.file", world.fileExists(after) && world.fileExists(crossing))
 

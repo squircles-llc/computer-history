@@ -40,7 +40,7 @@ nonisolated enum ChunkRewrite {
             let byteCount = try await writer?.finish() ?? 0
             writer = nil
             // What was written is read back before the old file can go.
-            let found = await ChunkRecovery.measure(destination).frameCount
+            let found = try await ChunkRecovery.measure(destination).frameCount
             guard found == indexes.count else { throw Failure.writtenFrameCount(expected: indexes.count, found: found) }
             return byteCount
         } catch {
