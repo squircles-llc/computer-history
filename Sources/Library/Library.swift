@@ -7764,11 +7764,12 @@ actor Library {
     }
 
     /// One turn of deleting what was recorded before `cutoff`: the rows of `count` movies at
-    /// most, then of the sounds, the states and the events, 200 rows for each movie at most in
-    /// all, then the markers. The files that the rows named are listed, and the stretch before
-    /// the cutoff is noted deleted, in the same change. The library can be read after each turn,
-    /// and a turn done again finds what is left. Nothing is deleted while a request for apps is
-    /// not done: its records are found by what the old recordings hold.
+    /// most, then the markers, then the rows of the sounds, the states and the events, 200 rows
+    /// for each movie at most in all. The files that the rows named are listed, and the stretch
+    /// before the cutoff is noted deleted, in the same change. The library can be read after each
+    /// turn, and a turn done again finds what is left. A state that tells which app a recording
+    /// that is left is of stays with it (`isEvidence`): a deletion of the apps' recordings that
+    /// is not done yet finds that recording by it, and playback silences an excluded app by it.
     ///
     /// With `requests`, of all recordings, capture is stopped and everything recorded before the
     /// cutoff goes: a movie that capture did not seal, a sound that ended at it, what was said,
@@ -7779,10 +7780,6 @@ actor Library {
     func deleteRows(before cutoff: Date, atMost count: Int, clearing requests: [Int64]? = nil) throws -> (deleted: RecordingsDeletion.Counts, hasMore: Bool) {
         try change(checkpointIfDue: false) {
             let isClearing = requests != nil
-            guard try isClearing || database.query("SELECT 1 FROM deletion WHERE apps IS NOT NULL AND rowsGone = 0 LIMIT 1", map: { _ in true }).isEmpty else {
-                logger.notice("Old recordings wait for a deletion of the recordings of apps")
-                return (.zero, false)
-            }
             recordingChanged()
             // A movie that holds later frames too keeps the earlier ones: it could not be written again without them.
             let chunks = try database.query(
@@ -7811,6 +7808,12 @@ actor Library {
             }
             var hasMore = chunks.count > count
             var left = count * 200
+            if !hasMore && !isClearing {
+                // A marker goes with the recordings it marked: one from before the cutoff with no
+                // frame left at or before it.
+                try database.run("DELETE FROM marker WHERE date < ?1 AND date < COALESCE((SELECT MIN(date) FROM frame), ?1)", cutoff)
+                deleted.markers = database.changedRowCount
+            }
             if !hasMore {
                 // With the old recordings a sound that ends at the cutoff and what was said
                 // stay, as they always have (`RetentionKnownFaults`).
@@ -7821,12 +7824,13 @@ actor Library {
                 deleted.sounds = sounds.count
                 left -= sounds.count
                 // Events, and spans that ended before the cutoff. The span of a window stays while
-                // a remaining frame shows that window.
+                // a remaining frame shows that window. With the old recordings a span stays while
+                // a recording it tells about is left (`isEvidence`).
                 try database.run(
                     """
                     DELETE FROM span WHERE id IN (
-                        SELECT id FROM span WHERE startDate < ?1 AND (endDate < ?1 OR (?3 AND endDate = ?1)) AND (?3 OR kind != 'speech')
-                            AND NOT EXISTS (SELECT 1 FROM frame WHERE windowSpanID = span.id) LIMIT ?2
+                        SELECT id FROM span AS old WHERE startDate < ?1 AND (endDate < ?1 OR (?3 AND endDate = ?1)) AND (?3 OR kind != 'speech')
+                            AND NOT EXISTS (SELECT 1 FROM frame WHERE windowSpanID = old.id) AND (?3 OR NOT \(Self.isEvidence("old"))) LIMIT ?2
                     )
                     """,
                     cutoff, left, isClearing
@@ -7870,11 +7874,6 @@ actor Library {
                         """,
                         Self.jsonArray(requests ?? []), cutoff
                     )
-                } else {
-                    // A marker goes with the recordings it marked: one from before the cutoff with no
-                    // frame left at or before it.
-                    try database.run("DELETE FROM marker WHERE date < ?1 AND date < COALESCE((SELECT MIN(date) FROM frame), ?1)", cutoff)
-                    deleted.markers = database.changedRowCount
                 }
             }
             // Noted with the first rows that go: the agents are not told what the rows held.
@@ -8373,9 +8372,11 @@ actor Library {
     }
 
     /// The stretches of a sound of the microphones, in samples from its start, in which one of
-    /// the apps used a microphone before `limit`, padded by each use's resolution.
+    /// the apps used a microphone before `limit` and before the sound's end, padded by each
+    /// use's resolution.
     private func microphoneCuts(of sound: SoundRecord, apps: String, until limit: Date) throws -> [Range<Int>] {
         let rate = Double(SoundTrack.sampleRate)
+        let limit = min(limit, sound.endDate ?? limit)
         return try database.query(
             """
             SELECT MAX(use.startDate - use.resolution, ?2), MIN(COALESCE(use.endDate, 1e300) + use.resolution, ?3) FROM span AS use
@@ -8443,7 +8444,7 @@ actor Library {
         var kept: [Range<Int>] = []
         var from = 0
         for stretch in stretches {
-            if stretch.lowerBound > from { kept.append(from..<min(stretch.lowerBound, length)) }
+            if stretch.lowerBound > from { kept.append(from..<max(from, min(stretch.lowerBound, length))) }
             from = max(from, stretch.upperBound)
         }
         if from < length { kept.append(from..<Int.max) }
@@ -8607,6 +8608,25 @@ actor Library {
             """
             : "frame.windowSpanID = \(window).id AND frame.date < \(before)"
         return "\(taken) AND \(isOnDisplay("chunk.displayID", window: window))"
+    }
+
+    /// The SQL that holds when the span `span` tells which app a recording that is left is of:
+    /// a window, for the frames taken on its display while it was on screen, the markers of its
+    /// stretch and, when in front, a selection that names no app; a use of a microphone or an
+    /// output, for the sound of its stretch. Each is padded by the span's resolution, as when the
+    /// recordings of apps are deleted and when playback silences an excluded app.
+    private static func isEvidence(_ span: String) -> String {
+        let end = "COALESCE(\(span).endDate, 1e300) + \(span).resolution"
+        return """
+        ((\(span).kind = '\(SpanRecord.windowKind)' AND (
+            EXISTS (SELECT 1 FROM frame CROSS JOIN chunk ON chunk.id = frame.chunkID WHERE \(shows(span, before: "1e300", byTime: true)))
+            OR EXISTS (SELECT 1 FROM marker WHERE marker.date >= \(span).startDate - \(span).resolution AND marker.date < \(end))
+            OR (json_extract(\(span).value, '$.isFront') AND EXISTS (SELECT 1 FROM span AS chosen
+                WHERE chosen.kind = '\(SelectionStateSource.kind)' AND json_extract(chosen.value, '$.bundleID') IS NULL
+                    AND chosen.startDate >= \(span).startDate AND chosen.startDate < COALESCE(\(span).endDate, 1e300)))))
+        OR (\(span).kind IN ('\(AudioStateSource.inputUseKind)', '\(AudioStateSource.outputUseKind)') AND EXISTS (SELECT 1 FROM sound
+            WHERE sound.startDate < \(end) AND COALESCE(sound.endDate, 1e300) > \(span).startDate - \(span).resolution)))
+        """
     }
 
     /// The SQL that holds when a row of `marker` falls in a stretch when a window of one of the

@@ -528,6 +528,83 @@ struct AppRecordingsDeletionTests {
         try await library.close()
     }
 
+    /// A deletion of an app that keeps failing does not stop the deletion of old recordings.
+    /// What is kept because it runs past the cutoff keeps the states that say it is of the app,
+    /// and only those: when the deletion of the app is done at last, it still finds the frame
+    /// taken while the app's window was on screen and the stretch of sound in which the app used
+    /// the microphone. Once the sound of that stretch is gone, its state goes with the next pass.
+    @Test(.timeLimit(.minutes(1))) func oldRecordingsGoWhileADeletionOfAppsFailsAndKeepWhatFindsItsRecords() async throws {
+        let location = makeLocation()
+        let library = try Library(location: location)
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        try await window(3, app: "first", display: 1, minutes: -5, in: library)
+        try await window(1, app: "first", display: 1, minutes: 0, in: library)
+        try await window(2, app: "kept", display: 1, minutes: 1, in: library)
+        // Frame 1 is taken while the window of the app is on the display, frame 40 after the cutoff.
+        try await chunk(1, display: 1, frames: [(1, 20, nil, "shown"), (40, 60, 2, "later")], in: library, location: location)
+        let rate = SoundTrack.sampleRate
+        let old = try await library.recordTestSound(.microphone, at: start - 200, samples: [Float](repeating: 0.25, count: 60 * rate))
+        let heard = try await library.recordTestSound(.microphone, at: start, samples: [Float](repeating: 0.25, count: 120 * rate))
+        for (from, to) in [(-190.0, -180.0), (10, 20)] {
+            try await library.insert(SpanRecord(
+                kind: AudioStateSource.inputUseKind, deviceID: device, startDate: start + from, endDate: start + to, resolution: 0,
+                identifier: "1", value: #"{"bundleID":"first"}"#, source: "test"
+            ))
+        }
+        let request = try await library.requestDeletion(ofApps: ["first"], at: Date())
+        #expect(try await library.runDeletions(mayDeleteRecordsOfApps: false)[request]?.problems == [.recordsNotDeleted])
+
+        let cutoff = start + 90
+        try await library.purge(before: cutoff).requireComplete()
+        try await library.commit()
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        func spans() throws -> [[Double]] {
+            try database.query("SELECT startDate, endDate FROM span WHERE kind IN ('window', ?) ORDER BY startDate", [AudioStateSource.inputUseKind]) {
+                [$0.date(0).timeIntervalSince(start), $0.date(1).timeIntervalSince(start)]
+            }
+        }
+        #expect(try database.query("SELECT id FROM sound ORDER BY id") { $0.integer(0) } == [heard.id])
+        #expect(old.id != heard.id)
+        #expect(try database.query("SELECT id FROM frame ORDER BY id") { $0.integer(0) } == [1, 40])
+        // The old window and use go; the window of frame 1's time and the use within the kept sound stay.
+        #expect(try spans() == [[0, 60], [10, 20], [60, 120]])
+        #expect(try await library.runDeletions(mayDeleteRecordsOfApps: false)[request]?.problems == [.recordsNotDeleted])
+
+        try #require(try await library.runDeletions()[request]?.isComplete == true)
+        try await library.commit()
+        #expect(try database.query("SELECT id FROM frame ORDER BY id") { $0.integer(0) } == [40])
+        let kept = try await library.sounds(from: start, to: start + 120).filter { $0.track == .microphone }.map {
+            [$0.startDate.timeIntervalSince(start), $0.endDate.map { $0.timeIntervalSince(start) } ?? -1]
+        }
+        #expect(kept.count == 2 && abs(kept[0][1] - 10) < 0.1 && abs(kept[1][0] - 20) < 0.1 && kept[1][1] == 120, "\(kept)")
+        #expect(try spans() == [[10, 20], [60, 120]])
+
+        // The use's stretch of sound is gone, and the use goes with the next pass.
+        try await library.purge(before: cutoff).requireComplete()
+        try await library.commit()
+        #expect(try spans() == [[60, 120]])
+        try await library.close()
+    }
+
+    /// Uses of a microphone after a sound ended cut nothing of it.
+    @Test(.timeLimit(.minutes(1))) func usesOfAMicrophoneAfterASoundCutNothingOfIt() async throws {
+        let library = try Library(location: makeLocation())
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        _ = try await library.recordTestSound(.microphone, at: start, samples: [Float](repeating: 0.25, count: 60 * SoundTrack.sampleRate))
+        for (from, to) in [(10.0, 20.0), (100, 110), (130, 140)] {
+            try await library.insert(SpanRecord(
+                kind: AudioStateSource.inputUseKind, deviceID: device, startDate: start + from, endDate: start + to, resolution: 0,
+                identifier: "1", value: #"{"bundleID":"first"}"#, source: "test"
+            ))
+        }
+        try await library.deleteRecordings(ofApps: ["first"]).requireComplete()
+        let kept = try await library.sounds(from: start, to: start + 60).map {
+            [$0.startDate.timeIntervalSince(start), $0.endDate.map { $0.timeIntervalSince(start) } ?? -1]
+        }
+        #expect(kept.count == 2 && kept[0][0] == 0 && abs(kept[0][1] - 10) < 0.1 && abs(kept[1][0] - 20) < 0.1 && kept[1][1] == 60, "\(kept)")
+        try await library.close()
+    }
+
     /// A movie that holds a picture no row names (written before the app stopped) is written
     /// again with only the pictures of the frames that stay.
     @Test(.timeLimit(.minutes(1))) func aMovieWithMorePicturesThanRowsKeepsOnlyTheFramesThatStay() async throws {

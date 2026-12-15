@@ -266,8 +266,10 @@ struct ExcludedAppAnswersTests {
 
     // MARK: After a deletion
 
-    /// Deleting old recordings takes the excluded app's use of sound and its window along, and
-    /// keeps a picture and a sentence from just after. Nothing says any more whose they are.
+    /// Deleting old recordings keeps a picture and a sentence from just after, and the sounds
+    /// that hold the excluded app's use of sound keep that use. Agents get no picture, and no
+    /// speech of the microphones or of every app together, until a minute after the time up to
+    /// which recordings were deleted: only an app's own track says whose it is.
     @Test(.timeLimit(.minutes(1))) func noPictureOrSpeechOfTheRoomIsGivenFromBeforeTheLogIsComplete() async throws {
         let (library, device) = try await makeLibrary()
         for (id, first, until) in [(Int64(1), 0.0, 44.0), (2, 44, 150), (3, 150, 250)] {
@@ -293,8 +295,9 @@ struct ExcludedAppAnswersTests {
         #expect(try answer(await closed.call("moment", arguments: shown))["passage"]?["first"]?.string == AgentTools.format(date(0)))
 
         let deletion = await library.purge(before: date(43))
-        #expect(deletion.isComplete && deletion.deleted.spans > 0)
-        #expect(try await library.spans(from: date(0), to: date(200), kinds: [AudioStateSource.outputUseKind]).isEmpty)
+        try deletion.requireComplete()
+        // The use of sound stays with the sounds that are kept, which hold its time.
+        #expect(try await library.spans(from: date(0), to: date(200), kinds: [AudioStateSource.outputUseKind]).count == 1)
         func moment(_ tools: AgentTools, _ seconds: Double) async throws -> JSONValue {
             try answer(await tools.call("moment", arguments: ["link": .string(LibraryLink.format(date(seconds)))]))
         }

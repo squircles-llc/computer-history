@@ -412,7 +412,8 @@ import Testing
         return unnamed
     }
 
-    /// The app ends, or the Mac stops, after any step of a deletion: inside the pages of rows,
+    /// The app ends, or the Mac stops, after any step of a deletion: once the request is stored
+    /// and before anything else, inside the pages of rows,
     /// after the records of all recordings were cleared, during the clean-up of the indexes and
     /// of the space, at the emptying of the log, and after the request was noted. The folder as
     /// it was at that step is opened again and something is recorded after the request. The
@@ -424,8 +425,9 @@ import Testing
         let files = try await recordApp(in: library)
         try await event(InputEventRecorder.typedTextKind, app: "excluded", at: start + 2, in: library)
         try await library.commit()
-        let taken = Mutex<[(step: Library.DeletionStep, copy: LibraryLocation)]>([])
-        await library.endDeletions { step in
+        // A step of nil is the request stored, before the pass.
+        let taken = Mutex<[(step: Library.DeletionStep?, copy: LibraryLocation)]>([])
+        @Sendable func take(_ step: Library.DeletionStep?) {
             let copy = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
             do {
                 try FileManager.default.copyItem(at: location.directory, to: copy.directory)
@@ -433,17 +435,24 @@ import Testing
                 Issue.record(error)
             }
             taken.withLock { $0.append((step, copy)) }
+        }
+        await library.endDeletions { step in
+            take(step)
             return false
         }
-        let deletion = kind == .all ? await library.deleteAll() : await library.deleteRecordings(ofApps: ["excluded"])
-        try deletion.requireComplete()
+        let id = try await library.requestDeletion(ofApps: kind == .all ? nil : ["excluded"], at: Date())
+        try await library.commit()
+        take(nil)
+        try #require(try await library.runDeletions()[id]).requireComplete()
         try await library.close()
-        let steps = Set(taken.withLock { $0.map(\.step) })
+        let steps = Set(taken.withLock { $0.compactMap(\.step) })
         let expected: Set<Library.DeletionStep> = kind == .all
             ? [.clear, .files, .orphans, .index, .vacuum, .log, .note]
             : [.chunk, .sound, .page, .files, .orphans, .index, .vacuum, .log, .note]
         #expect(steps.isSuperset(of: expected), "\(steps)")
-        for (step, copy) in taken.withLock({ $0 }) {
+        #expect(taken.withLock { $0.first?.step == nil })
+        for (taken, copy) in taken.withLock({ $0 }) {
+            let step = taken.map { "\($0)" } ?? "stored"
             let reopened = try await open(copy)
             let later = try await recordLater(100, at: Date().addingTimeInterval(60), in: reopened)
             for result in try await reopened.runDeletions().values { try result.requireComplete() }

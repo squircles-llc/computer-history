@@ -591,6 +591,36 @@ import Testing
         #expect(level(without, seconds: 4.1...5.5) > 0.3)
     }
 
+    /// Old recordings are deleted up to a moment inside a sound of every app together. The
+    /// sound is kept whole, and so is the stretch before that moment in which an excluded app
+    /// played: playback still silences it.
+    @Test(.timeLimit(.minutes(1))) func aKeptSoundStaysSilentWhereAnExcludedAppPlayedBeforeTheCutoff() async throws {
+        let directory = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let block = Int(PlaybackTime.sample(at: Self.start)) / PlaybackTime.blockLength + 1
+        let soundStart = PlaybackTime.date(ofSample: Double(block * PlaybackTime.blockLength)).addingTimeInterval(2)
+        let tone = Self.tone(sampleCount: Self.rate)
+        try await library.recordTestSound(.mixed, at: soundStart, samples: Array([[Float]](repeating: tone, count: 4).joined()))
+        let deviceID = try await library.deviceID(identifier: "test-device", model: "Test")
+        _ = try await library.insert(SpanRecord(
+            kind: AudioStateSource.outputUseKind, deviceID: deviceID, startDate: soundStart.addingTimeInterval(1),
+            endDate: soundStart.addingTimeInterval(2), resolution: 0, identifier: "com.example.player",
+            value: #"{"bundleID":"com.example.player"}"#, source: "test"
+        ))
+        try await library.purge(before: soundStart.addingTimeInterval(3)).requireComplete()
+
+        func level(_ samples: [Float], seconds: ClosedRange<Double>) -> Float {
+            let range = Int(seconds.lowerBound * Double(Self.rate))..<Int(seconds.upperBound * Double(Self.rate))
+            return (samples[range].reduce(0) { $0 + $1 * $1 } / Float(range.count)).squareRoot()
+        }
+        let source = LibrarySound(library: library) { ["com.example.player"] }
+        let samples = try #require(await source.block(block))
+        #expect(level(samples, seconds: 2.2...2.9) > 0.3)
+        #expect(level(samples, seconds: 3.01...3.99) == 0)
+        #expect(level(samples, seconds: 4.1...5.5) > 0.3)
+        try await library.close()
+    }
+
     /// A canceller that takes out exactly the echo of a reference heard `EchoCancellation.margin`
     /// after it, as the reference comes moved by its delay less that margin; its output is
     /// whole after `settlingLength`, before which it gives silence, as a canceller's first
