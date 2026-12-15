@@ -184,6 +184,60 @@ struct ExcludedAppAnswersTests {
         }
     }
 
+    /// Three visits match, and the first is hidden with another moment of its own that is not.
+    /// That moment takes no place of a visit that leads on its own.
+    @Test(.timeLimit(.minutes(1))) func anotherMomentOfAHiddenVisitTakesNoOtherVisitsPlace() async throws {
+        let (library, device) = try await makeLibrary()
+        for id in 1...3 as ClosedRange<Int64> {
+            let first = Double(id - 1) * 30
+            try await record([(id, first, first + 30)], movie: id, app: "com.example.App\(id)", title: "Window \(id)", in: library)
+        }
+        let sound = try await library.beginSound(.microphone, at: start)
+        try await library.endSound(id: sound.id, at: date(90), byteCount: 1)
+        try await library.storeTestSpeech([5, 35, 45, 65].map {
+            HeardSpeech(startDate: date($0), endDate: date($0 + 2), text: "harbor \(Int($0))")
+        }, forSound: sound.id, deviceID: device)
+        let found = try await library.search(SearchQuery(text: "harbor"))
+        let shared = try #require(found.first { $0.others.count == 1 })
+        try await store(
+            AudioStateSource.inputUseKind, from: shared.date.timeIntervalSince(start), to: shared.date.timeIntervalSince(start) + 1,
+            value: ["bundleID": Self.vault], in: library, device: device
+        )
+        let gate = AgentGate(excluded: ExcludedApps([Self.vault]))
+        let order = [found.filter { $0.id != shared.id }[0], shared, found.filter { $0.id != shared.id }[1]]
+        func ids(_ limit: Int) async throws -> [SearchResult.ID] {
+            try await library.read { library in try gate.pass(order, limit: limit, in: library).map(\.item.id) }
+        }
+        #expect(try await ids(2) == [order[0].id, order[2].id])
+        #expect(try await ids(3) == [order[0].id, shared.others[0].id, order[2].id])
+    }
+
+    /// The sentence was transcribed again after the search: its row can hold other words, which
+    /// may be given where the first ones may not.
+    @Test(.timeLimit(.minutes(1))) func aResultIsGivenOnlyWithWhatItsSentenceSaysNow() async throws {
+        let (library, device) = try await makeLibrary()
+        try await record([(1, 0, 60)], in: library)
+        try await store(AudioStateSource.inputUseKind, from: 13, to: 20, value: ["bundleID": Self.vault], in: library, device: device)
+        let sound = try await library.beginSound(.microphone, at: start)
+        try await library.endSound(id: sound.id, at: date(60), byteCount: 1)
+        try await library.storeTestSpeech([HeardSpeech(startDate: date(10), endDate: date(14), text: "harbor secret")], forSound: sound.id, deviceID: device)
+        let old = try #require(try await library.search(SearchQuery(text: "harbor")).first)
+        #expect(old.passageID != nil)
+        let isReplaced = try await library.setSpeech(
+            [HeardSpeech(startDate: date(10), endDate: date(11), text: "lantern")], in: 0..<60 * SoundTrack.sampleRate, of: sound, deviceID: device,
+            provenance: testSpeechProvenance, source: "test"
+        )
+        #expect(isReplaced)
+        let new = try #require(try await library.search(SearchQuery(text: "lantern")).first)
+        // The row is the same one.
+        #expect(new.id == old.id)
+        let gate = AgentGate(excluded: ExcludedApps([Self.vault]))
+        let given = try await library.read { library in
+            (try gate.pass([old], limit: 1, in: library).count, try gate.pass([new], limit: 1, in: library).count)
+        }
+        #expect(given == (0, 1))
+    }
+
     // MARK: Passages
 
     /// The library's first and last times count every sentence. The passage was typed too, and
@@ -224,7 +278,53 @@ struct ExcludedAppAnswersTests {
         #expect(refused["isError"] == true)
         #expect(refused["content"]?.array?.count == 1)
         #expect(refused["content"]?.array?.first?["text"] == "Nothing in the library has this link any more.")
-        #expect(await closed.call("moment_image", arguments: ["link": link])["isError"] == true)
+        #expect(await closed.call("moment_image", arguments: ["link": link]) == refused)
+    }
+
+    /// The excluded app's visit has no picture, so its moment would be the picture before it,
+    /// which shows another app.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aSiteAPageAndAFileOfAnExcludedAppAreUnknown(hasPicture: Bool) async throws {
+        let (library, device) = try await makeLibrary()
+        try await record([(1, 0, 30)], in: library)
+        func visit(_ app: String, _ site: String, from first: TimeInterval) async throws -> Int64 {
+            try await library.insert(SpanRecord(
+                kind: SpanRecord.windowKind, deviceID: device, startDate: date(first), endDate: date(first + 5), resolution: 0, identifier: nil,
+                value: StateReading.encoded(WindowValue(
+                    bundleID: app, applicationName: "App", title: "harbor", url: "https://\(site)/page",
+                    document: "/tmp/\(site)", displayID: 1, frame: nil, isFront: true
+                )), source: "test"
+            ))
+        }
+        _ = try await visit("com.example.Browser", "shared.test", from: 32)
+        let hidden = [try await visit(Self.vault, "only-hidden.test", from: 40), try await visit(Self.vault, "shared.test", from: 50)]
+        if hasPicture {
+            try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: date(40)))
+            for (index, window) in hidden.enumerated() {
+                try await library.insert(FrameRecord(
+                    id: Int64(index) + 2, date: date(40 + Double(index) * 10), chunkID: 2, chunkIndex: index, windowSpanID: window
+                ))
+            }
+            try await library.sealChunk(id: 2, frameCount: 2, byteCount: 1)
+        }
+        let open = tools(library, excluding: []), closed = tools(library, excluding: [Self.vault])
+        func links(_ site: String) -> [JSONValue] {
+            [LibraryLink.site(host: site), .page(address: "https://\(site)/page"), .file(path: "/tmp/\(site)")].map {
+                .string($0.url(scheme: "test-links").absoluteString)
+            }
+        }
+        for tool in ["moment", "moment_image"] {
+            for (link, unknown) in zip(links("only-hidden.test"), links("never.test")) {
+                let refusal = await closed.call(tool, arguments: ["link": link])
+                #expect(refusal["content"]?.array?.first?["text"] == "Nothing in the library has this link any more.")
+                #expect(await closed.call(tool, arguments: ["link": unknown]) == refusal)
+            }
+        }
+        for link in links("only-hidden.test") { #expect(await open.call("moment", arguments: ["link": link])["isError"] == false) }
+        // The other app's visit is still found, at its own moment.
+        for link in links("shared.test") {
+            let moment = try answer(await closed.call("moment", arguments: ["link": link]))
+            #expect(moment["time"]?.string == AgentTools.format(date(0)))
+        }
     }
 
     // MARK: The app of a record
@@ -267,6 +367,29 @@ struct ExcludedAppAnswersTests {
         #expect(try await times("harbor", in: tools(library, excluding: [Self.vault])) == [])
     }
 
+    /// A process of an excluded app used sound for another app. The record is of the other app,
+    /// and says what the excluded one did.
+    @Test(.timeLimit(.minutes(1))) func anExcludedProcessThatWorksForAnotherAppIsNotNamed() async throws {
+        let (library, device) = try await makeLibrary()
+        try await record([(1, 0, 100)], in: library)
+        let use = try #require(try await library.insert(SpanRecord(
+            kind: AudioStateSource.outputUseKind, deviceID: device, startDate: date(30), endDate: date(45), resolution: 0, identifier: Self.vault,
+            value: #"{"bundleID":"com.example.Player","name":"Vault Helper"}"#, source: "test"
+        )) as Int64?)
+        let span = try #require(try await library.spans(from: date(31), to: date(31), kinds: [AudioStateSource.outputUseKind]).first { $0.id == use })
+        let asked: [(String, [String: JSONValue])] = [
+            ("moment", ["link": .string(LibraryLink.format(date(31)))]),
+            ("moment", ["link": .string(LibraryLink.span(span.uuid).url(scheme: "test-links").absoluteString)]),
+            ("timeline", ["from": .string(AgentTools.format(date(0))), "to": .string(AgentTools.format(date(60))), "include": ["states"]]),
+        ]
+        for (tool, arguments) in asked {
+            let open = await tools(library, excluding: []).call(tool, arguments: arguments)["content"]?.array?.first?["text"]?.string
+            let closed = await tools(library, excluding: [Self.vault]).call(tool, arguments: arguments)["content"]?.array?.first?["text"]?.string
+            #expect(open?.contains("Vault") == true)
+            #expect(closed?.localizedCaseInsensitiveContains("vault") == false)
+        }
+    }
+
     // MARK: As if never recorded
 
     /// An excluded app, and a site that only it showed, are answered as those never recorded.
@@ -303,6 +426,13 @@ struct ExcludedAppAnswersTests {
             #expect(try answer(await closed.call("search", arguments: ["apps": [.string(name)]])) == ["results": []])
         }
         #expect(try await open.search(["apps": ["Vault"]])["results"]?.array?.count == 1)
+        // Words that need the word index are not looked for where a site is unknown, so a
+        // fault of the index does not tell the two apart.
+        try await library.close()
+        #expect(await closed.call("search", arguments: ["query": "harbor"])["isError"] == true)
+        for site in ["vault.example.com", "nowhere.example.com"] {
+            #expect(try answer(await closed.call("search", arguments: ["query": "harbor", "sites": [.string(site)]])) == ["results": []])
+        }
     }
 
     /// The first recording can be of an excluded app.

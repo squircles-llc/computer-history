@@ -17,7 +17,13 @@ nonisolated enum RecordedApp {
     /// The kinds whose identifier is that of a process.
     private static let processKinds: Set<String> = [AudioStateSource.inputUseKind, AudioStateSource.outputUseKind]
 
-    /// Whether a record of the kind names an excluded app, its value at any depth.
+    /// Whether a record of the kind says anything of an excluded app: it is of one, or it is a
+    /// use of sound by a process of one, which worked for another app.
+    static func mentionsExcluded(kind: String, identifier: String?, value: String, by excluded: ExcludedApps) -> Bool {
+        processKinds.contains(kind) && excluded.isExcluded(identifier) || isExcluded(kind: kind, identifier: identifier, value: value, by: excluded)
+    }
+
+    /// Whether a record of the kind is of an excluded app, which its value names at any depth.
     static func isExcluded(kind: String, identifier: String?, value: String, by excluded: ExcludedApps) -> Bool {
         guard excluded != .none else { return false }
         if identifiedKinds.contains(kind), excluded.isExcluded(identifier) { return true }

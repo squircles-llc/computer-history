@@ -2724,6 +2724,9 @@ actor Library {
 
     // MARK: Reading
 
+    /// Reads several things in one visit, between two changes of the library.
+    func read<Answer: Sendable>(_ body: @Sendable (isolated Library) throws -> Answer) rethrows -> Answer { try body(self) }
+
     /// How many columns `frameColumns` has. Columns a query adds come after them.
     private static let frameColumnCount: Int32 = 10
     private static let frameColumns = """
@@ -6880,7 +6883,9 @@ actor Library {
     /// own time; the last frame of a window span, or the last instant it held (the present while it
     /// holds); the last moment a passage was there; the last moment a window of the app,
     /// site, page or file was in front. `nil` when the library holds nothing it names.
-    func date(of link: LibraryLink) throws -> Date? {
+    /// - Parameter excluded: Apps whose windows are passed over: a site, a page or a file
+    ///   then stands for the last window of another app that showed it.
+    func date(of link: LibraryLink, excluding excluded: ExcludedApps = .none) throws -> Date? {
         switch link {
         case .moment(let date):
             return date
@@ -6895,17 +6900,23 @@ actor Library {
             return try lastFrontWindow("json_extract(value, '$.bundleID') = ? AND json_extract(value, '$.isFront') = 1", bundleID)
         case .site(let host):
             return try lastFrontWindow(
-                "\(Self.isFrontWindow) AND instr(lower(json_extract(value, '$.url')), ?) > 0", host
+                "\(Self.isFrontWindow) AND instr(lower(json_extract(value, '$.url')), ?) > 0", host, excluding: excluded
             ) { $0.url.flatMap(SiteRecord.host(of:)) == host }
         case .page(let address):
-            return try lastFrontWindow("\(Self.isFrontWindow) AND json_extract(value, '$.url') = ?", address)
+            return try lastFrontWindow("\(Self.isFrontWindow) AND json_extract(value, '$.url') = ?", address, excluding: excluded)
         case .file(let path):
-            return try lastFrontWindow("\(Self.isFrontWindow) AND json_extract(value, '$.document') = ?", path)
+            return try lastFrontWindow("\(Self.isFrontWindow) AND json_extract(value, '$.document') = ?", path, excluding: excluded)
         }
     }
 
     /// A passage by the hash of its text, with the first and last moments it was there.
     func passage(hash: Data, excluding excluded: ExcludedApps = .none) throws -> PassageRecord? {
+        try passageWithMoments(hash: hash, excluding: excluded)?.passage
+    }
+
+    /// The same, with the last moment that each text holding the passage was there outside the
+    /// excluded apps. A sentence is judged by its own track alone, and not by who used sound then.
+    func passageWithMoments(hash: Data, excluding excluded: ExcludedApps) throws -> (passage: PassageRecord, moments: [SearchMoment])? {
         guard let id = try hashes.passages.row(withHash: hash),
               let text = try database.query("SELECT \(BlockedColumn.passageText.value(of: "?1"))", [id], map: { $0.text(0) }).first
         else { return nil }
@@ -6930,17 +6941,11 @@ actor Library {
                 if let date = earliest?.date { first = min(first ?? date, date) }
             }
         }
-        return PassageRecord(id: id, hash: hash, text: text, firstDate: first, lastDate: last)
-    }
-
-    /// For each text that holds a passage, the last moment it was there outside the excluded
-    /// apps. A sentence is judged by its own track alone, and not by who used sound then.
-    func moments(ofPassage id: Int64, excluding excluded: ExcludedApps) throws -> [SearchMoment] {
-        Array(try moments(of: readings(ofPassage: id), windows: WindowCondition(excluded: excluded)).values)
+        return (PassageRecord(id: id, hash: hash, text: text, firstDate: first, lastDate: last), Array(latest.values))
     }
 
     /// The readings that hold a passage: through its entries, and as a part of a window's description.
-    private func readings(ofPassage id: Int64) throws -> [Int64] {
+    func readings(ofPassage id: Int64) throws -> [Int64] {
         try database.query(
             """
             \(EntryUseIndex.eachPart { "SELECT use.readingID FROM entry JOIN \($0) AS use ON use.entryID = entry.id WHERE entry.passageID = ?1" })
@@ -7047,8 +7052,9 @@ actor Library {
     ///   - condition: What the window spans must meet, in SQL, with one parameter.
     ///   - matches: What the window must also meet, for what SQL can only narrow.
     private func lastFrontWindow(
-        _ condition: String, _ value: String, where matches: ((WindowValue) -> Bool)? = nil
+        _ condition: String, _ value: String, excluding excluded: ExcludedApps = .none, where matches: ((WindowValue) -> Bool)? = nil
     ) throws -> Date? {
+        let matches = excluded == .none ? matches : { window in !excluded.isExcluded(window.bundleID) && matches?(window) != false }
         // Without a further test, the newest span that meets the condition is the one.
         let spans = try database.query(
             "SELECT id, endDate, value FROM span WHERE kind = 'window' AND \(condition) ORDER BY startDate DESC LIMIT ?",
