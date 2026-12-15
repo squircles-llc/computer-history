@@ -2277,7 +2277,15 @@ actor Library {
                     content = measured
                 }
                 // Everything can have been deleted while the movie was read.
-                guard let content, waitingChunks.withLock({ $0.chunks[id] != nil }) else { continue }
+                guard var content, waitingChunks.withLock({ $0.chunks[id] != nil }) else { continue }
+                if let kept = try framesToKeep(inChunk: id, holding: content.frameCount) {
+                    do { content = try await removePicturesWithoutRow(fromChunk: id, at: chunk.relativePath, holding: content.frameCount, keeping: kept) }
+                    // A full disk is not the movie's fault, nor is the database's.
+                    catch where !(error is SQLiteError || error is LibraryClosedError || error is ChunkChangedError) && StorageFailure(error) == nil {
+                        couldNotMeasure(chunk: id, error)
+                        continue
+                    }
+                }
                 try sealChunk(id: id, frameCount: content.frameCount, byteCount: content.byteCount)
             } catch let error as RecordingsDeletion {
                 // The chunk held no frame and its row is gone. Its file is listed to be removed.
@@ -2295,6 +2303,43 @@ actor Library {
                 if stopsEveryChange { return }
             }
         }
+    }
+
+    /// The frames that a finished movie of `frameCount` pictures keeps, when it also holds
+    /// pictures that no row names; `nil` when it holds none of those.
+    private func framesToKeep(inChunk id: Int64, holding frameCount: Int) throws -> [FrameInChunk]? {
+        let kept = try database.query(
+            "SELECT id, chunkIndex FROM frame WHERE chunkID = ? AND chunkIndex < ? ORDER BY chunkIndex", [id, frameCount]
+        ) { FrameInChunk(id: $0.integer(0), index: Int($0.integer(1))) }
+        return kept.count == frameCount ? nil : kept
+    }
+
+    /// Writes the movie of a finished chunk again without the pictures that no row names. They
+    /// are there when the app stopped, or a change was undone, between the movie's write and
+    /// the commit of their rows. Nothing could show them, and no deletion would find them.
+    /// - Returns: What the new movie holds.
+    private func removePicturesWithoutRow(
+        fromChunk id: Int64, at relativePath: String, holding frameCount: Int, keeping kept: [FrameInChunk]
+    ) async throws -> (frameCount: Int, byteCount: Int64) {
+        // Sealed with none, the movie goes with its row.
+        guard !kept.isEmpty else { return (0, 0) }
+        guard let (width, height) = try database.query(
+            "SELECT width, height FROM chunk WHERE id = ?", [id], map: { (Int($0.integer(0)), Int($0.integer(1))) }
+        ).first else { throw ChunkChangedError() }
+        let written = try await rewriteMovie(ofChunk: id, at: relativePath, width: width, height: height, keeping: kept) {
+            guard try framesToKeep(inChunk: id, holding: frameCount) == kept else { throw ChunkChangedError() }
+            // Rows of pictures that did not reach the disk.
+            try database.run("DELETE FROM frame WHERE chunkID = ? AND chunkIndex >= ?", id, frameCount)
+            if database.changedRowCount > 0 { try noteOrphanedRows() }
+        }
+        waitingChunks.withLock {
+            $0.chunks[id]?.relativePath = written.relativePath
+            $0.chunks[id]?.content = (kept.count, written.byteCount)
+        }
+        logger.notice("Removed \(frameCount - kept.count) pictures without a row from chunk \(id).")
+        // The chunk's row names the new movie already. An old one that stays is removed later.
+        for problem in removeUnnamedFiles() { logger.error("Could not remove the old file of chunk \(id): \(String(describing: problem))") }
+        return (kept.count, written.byteCount)
     }
 
     private func couldNotMeasure(chunk id: Int64, _ error: any Error) {
@@ -8106,6 +8151,12 @@ actor Library {
         """
     }
 
+    /// A frame's row and the place of its picture in the chunk's movie.
+    private struct FrameInChunk: Equatable {
+        let id: Int64
+        let index: Int
+    }
+
     /// How the frames of one chunk stand to apps whose recordings are deleted.
     private struct ChunkOfApps: Equatable {
         let id: Int64
@@ -8114,15 +8165,9 @@ actor Library {
         let width: Int
         let height: Int
         /// Every frame of the chunk, in the order it holds them.
-        let frames: [(id: Int64, index: Int)]
+        let frames: [FrameInChunk]
         /// The frames that show one of the apps (`frames(showingApps:inChunk:)`).
         let deleted: Set<Int64>
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.id == rhs.id && lhs.relativePath == rhs.relativePath && lhs.isSealed == rhs.isSealed
-                && lhs.width == rhs.width && lhs.height == rhs.height && lhs.deleted == rhs.deleted
-                && lhs.frames.elementsEqual(rhs.frames) { $0.id == $1.id && $0.index == $1.index }
-        }
     }
 
     /// What became of the frames of apps in one chunk.
@@ -8153,7 +8198,7 @@ actor Library {
             "SELECT relativePath, isSealed, width, height FROM chunk WHERE id = ?", [id],
             map: { ($0.text(0), $0.integer(1) != 0, Int($0.integer(2)), Int($0.integer(3))) }
         ).first else { return nil }
-        var frames: [(id: Int64, index: Int)] = []
+        var frames: [FrameInChunk] = []
         var deleted = Set<Int64>()
         for (frame, index, isOfApps) in try database.query(
             """
@@ -8163,7 +8208,7 @@ actor Library {
             [id, apps],
             map: { ($0.integer(0), Int($0.integer(1)), $0.integer(2) != 0) }
         ) {
-            frames.append((frame, index))
+            frames.append(FrameInChunk(id: frame, index: index))
             if isOfApps { deleted.insert(frame) }
         }
         return ChunkOfApps(id: id, relativePath: relativePath, isSealed: isSealed, width: width, height: height, frames: frames, deleted: deleted)
@@ -8207,7 +8252,22 @@ actor Library {
             }
             return
         }
-        let rewritten = location.chunkRelativePath(rewriting: chunk.relativePath, id: chunk.id)
+        _ = try await rewriteMovie(ofChunk: chunk.id, at: chunk.relativePath, width: chunk.width, height: chunk.height, keeping: kept) {
+            recordingChanged()
+            guard try chunkOfApps(chunk.id, apps: apps) == chunk else { throw ChunkChangedError() }
+            try database.run("DELETE FROM frame WHERE id IN (SELECT value FROM json_each(?))", Self.jsonArray(Array(chunk.deleted)))
+            try noteOrphanedRows()
+        }
+    }
+
+    /// Writes the movie of a chunk again with the frames `kept` alone, in a new file, and has
+    /// the chunk's rows name it.
+    /// - Parameter deletion: Deletes the rows of the other frames, in the change that names the
+    ///   new file. It throws when the chunk is no longer as it was.
+    private func rewriteMovie(
+        ofChunk id: Int64, at relativePath: String, width: Int, height: Int, keeping kept: [FrameInChunk], deletion: () throws -> Void
+    ) async throws -> (relativePath: String, byteCount: Int64) {
+        let rewritten = location.chunkRelativePath(rewriting: relativePath, id: id)
         let rewrittenPath = location.pathInLibrary(ofChunk: rewritten)
         // A deferred sweep must spare the new file until the row names it.
         // After a crash the opening walk finds any unfinished replacement.
@@ -8216,25 +8276,23 @@ actor Library {
         do {
             // The actor is free while the file is written: capture and the indexers go on.
             let byteCount = try await ChunkRewrite.write(
-                kept.map(\.index), ofChunkAt: location.chunkURL(relativePath: chunk.relativePath),
-                to: location.chunkURL(relativePath: rewritten), width: chunk.width, height: chunk.height
+                kept.map(\.index), ofChunkAt: location.chunkURL(relativePath: relativePath),
+                to: location.chunkURL(relativePath: rewritten), width: width, height: height
             )
             try change {
                 // A library closed meanwhile may have given its folder to another, which removed
                 // the new file as one that no row names.
                 guard !isClosed else { throw LibraryClosedError() }
-                recordingChanged()
-                guard try chunkOfApps(chunk.id, apps: apps) == chunk else { throw ChunkChangedError() }
-                try database.run("DELETE FROM frame WHERE id IN (SELECT value FROM json_each(?))", Self.jsonArray(Array(chunk.deleted)))
+                try deletion()
                 for (index, frame) in kept.enumerated() where frame.index != index {
                     try database.run("UPDATE frame SET chunkIndex = ? WHERE id = ?", index, frame.id)
                 }
                 try database.run(
-                    "UPDATE chunk SET relativePath = ?, frameCount = ?, byteCount = ? WHERE id = ?", rewritten, kept.count, byteCount, chunk.id
+                    "UPDATE chunk SET relativePath = ?, frameCount = ?, byteCount = ? WHERE id = ?", rewritten, kept.count, byteCount, id
                 )
-                try noteRemoval(ofFileAt: path)
-                try noteOrphanedRows()
+                try noteRemoval(ofFileAt: location.pathInLibrary(ofChunk: relativePath))
             }
+            return (rewritten, byteCount)
         } catch {
             if !isClosed { try change { try noteRemoval(ofFileAt: rewrittenPath) } }
             throw error

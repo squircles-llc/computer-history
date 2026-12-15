@@ -34,7 +34,7 @@ nonisolated struct MeasuringAttempts {
 nonisolated struct WaitingChunks {
     struct Chunk {
         let startDate: Date
-        let relativePath: String
+        var relativePath: String
         /// What the movie holds, once it is known.
         var content: (frameCount: Int, byteCount: Int64)?
         /// Whether an earlier run of the app left it. That its movie cannot be read then says

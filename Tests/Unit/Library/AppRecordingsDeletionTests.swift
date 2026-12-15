@@ -16,28 +16,8 @@ struct AppRecordingsDeletionTests {
         LibraryLocation(directory: TemporaryFolder.current.appending(path: "AppRecordingsDeletionTests-\(UUID().uuidString)"))
     }
 
-    /// A frame of one grey, which a decoded frame is told by.
-    private func frame(grey level: Int) -> CVReadOnlyPixelBuffer {
-        TestImages.pixelBuffer(width: width, height: height) { context in
-            context.setFillColor(CGColor(gray: CGFloat(level) / 255, alpha: 1))
-            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        }
-    }
-
-    /// The greys of the frames of a chunk's file, in its order.
-    private func greys(ofChunkAt url: URL, count: Int) async throws -> [Int] {
-        let frames = try await ChunkFrames(Array(0..<count + 1), ofChunkAt: url)
-        var greys: [Int] = []
-        while let frame = try await frames.next() {
-            greys.append(frame.pixelBuffer.withUnsafeBuffer { buffer in
-                CVPixelBufferLockBaseAddress(buffer, .readOnly)
-                defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-                let row = CVPixelBufferGetBaseAddress(buffer)!.advanced(by: CVPixelBufferGetBytesPerRow(buffer) * height / 2)
-                return Int(row.load(fromByteOffset: width / 2 * 4 + 1, as: UInt8.self))
-            })
-        }
-        return greys
-    }
+    private func frame(grey level: Int) -> CVReadOnlyPixelBuffer { TestImages.grey(level, width: width, height: height) }
+    private func greys(ofChunkAt url: URL, count: Int) async throws -> [Int] { try await TestImages.greys(ofChunkAt: url, count: count) }
 
     /// A window in front of `app` on `display`, from `minutes` after the start for a minute.
     private func window(_ id: Int64, app: String, display: UInt32, minutes: Double, in library: Library) async throws {

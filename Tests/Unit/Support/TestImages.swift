@@ -38,6 +38,30 @@ enum TestImages {
         init(_ lines: [FrameContent.Line]) { self.lines = lines }
     }
 
+    /// A frame of one grey, which a decoded frame is told by.
+    static func grey(_ level: Int, width: Int, height: Int) -> CVReadOnlyPixelBuffer {
+        pixelBuffer(width: width, height: height) { context in
+            context.setFillColor(CGColor(gray: CGFloat(level) / 255, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        }
+    }
+
+    /// The greys of the frames of a chunk's file, in its order: `count` of them, and one more
+    /// when the file holds more.
+    static func greys(ofChunkAt url: URL, count: Int) async throws -> [Int] {
+        let frames = try await ChunkFrames(Array(0..<count + 1), ofChunkAt: url)
+        var greys: [Int] = []
+        while let frame = try await frames.next() {
+            greys.append(frame.pixelBuffer.withUnsafeBuffer { buffer in
+                CVPixelBufferLockBaseAddress(buffer, .readOnly)
+                defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+                let row = CVPixelBufferGetBaseAddress(buffer)!.advanced(by: CVPixelBufferGetBytesPerRow(buffer) * (CVPixelBufferGetHeight(buffer) / 2))
+                return Int(row.load(fromByteOffset: CVPixelBufferGetWidth(buffer) / 2 * 4 + 1, as: UInt8.self))
+            })
+        }
+        return greys
+    }
+
     /// A white screen with whatever `draw` adds, in a context whose origin is bottom-left.
     static func pixelBuffer(width: Int = 1920, height: Int = 1080, draw: (CGContext) -> Void) -> CVReadOnlyPixelBuffer {
         var buffer: CVPixelBuffer?

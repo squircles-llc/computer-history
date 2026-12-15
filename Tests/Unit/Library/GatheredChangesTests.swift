@@ -346,6 +346,67 @@ import Testing
         try await library.close()
     }
 
+    /// The app can stop, or a change be undone, after a movie took a picture and before the
+    /// picture's row was committed. The movie is sealed without such pictures, and each row
+    /// that is left names its own.
+    @Test(arguments: [false, true]) func aMovieIsSealedWithThePicturesThatRowsName(cannotBeWritten: Bool) async throws {
+        let (library, database) = try await makeLibrary()
+        let first = chunk(1), path = library.location.chunkURL(relativePath: first.relativePath)
+        let writer = try await ChunkWriter(url: path, width: 320, height: 192)
+        for index in 0..<6 { _ = try await writer.append(TestImages.grey(40 + index * 30, width: 320, height: 192)) }
+        let byteCount = try await writer.finish()
+        let written = try await TestImages.greys(ofChunkAt: path, count: 6)
+        try await library.insert(ChunkRecord(id: 1, relativePath: first.relativePath, displayID: 1, width: 320, height: 192, startDate: start))
+        // Pictures 1, 4 and 5 have no row, and the row for 9 has no picture.
+        for (id, index) in [(1, 0), (2, 2), (3, 3), (4, 9)] as [(Int64, Int)] {
+            try await library.insert(FrameRecord(id: id, date: start.addingTimeInterval(Double(index)), chunkID: 1, chunkIndex: index, windowSpanID: nil))
+        }
+        try await library.commit()
+        let folder = path.deletingLastPathComponent()
+        if cannotBeWritten { try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path) }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        await library.finish(first, holding: (6, byteCount))
+        if cannotBeWritten {
+            // The folder is at fault, so the movie is not set aside, however often it is tried.
+            for _ in 0..<4 { await library.sealFinishedChunks() }
+            #expect(try library.unsealedChunks().count == 1)
+            #expect(try count("frame", in: database) == 4)
+            #expect(FrameStorage(library: library).state == .notStoring(.notPermitted))
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            await library.sealFinishedChunks()
+        }
+        #expect(try library.unsealedChunks().isEmpty)
+        #expect(FrameStorage(library: library).state == .storing)
+        let rows = try database.query("SELECT id, chunkIndex FROM frame ORDER BY id") { [$0.integer(0), $0.integer(1)] }
+        #expect(rows == [[1, 0], [2, 1], [3, 2]])
+        let (relativePath, frameCount, bytes) = try #require(try database.query("SELECT relativePath, frameCount, byteCount FROM chunk") {
+            ($0.text(0), $0.integer(1), $0.integer(2))
+        }.first)
+        let movie = library.location.chunkURL(relativePath: relativePath)
+        let measured = try await ChunkRecovery.measure(movie)
+        #expect(measured.frameCount == 3 && frameCount == 3 && measured.byteCount == bytes)
+        // The old movie is gone, and the pictures are those the rows had. Encoded once more, a
+        // picture decodes to nearly the same pixels.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [movie.lastPathComponent])
+        let greys = try await TestImages.greys(ofChunkAt: movie, count: 3)
+        #expect(greys.count == 3 && zip(greys, [written[0], written[2], written[3]]).allSatisfy { abs($0 - $1) <= 2 }, "\(greys) of \(written)")
+        try await library.close()
+    }
+
+    /// None of a movie's pictures has a row: the movie goes.
+    @Test func aMovieWhosePicturesHaveNoRowGoes() async throws {
+        let (library, database) = try await makeLibrary()
+        let path = library.location.chunkURL(relativePath: chunk(1).relativePath)
+        let writer = try await ChunkWriter(url: path, width: 400, height: 300)
+        _ = try await writer.append(TestImages.pixelBuffer(lines: ["One"], width: 400, height: 300))
+        let byteCount = try await writer.finish()
+        try await library.insert(chunk(1))
+        await library.finish(chunk(1), holding: (1, byteCount))
+        #expect(try count("chunk", in: database) == 0)
+        #expect(!FileManager.default.fileExists(atPath: path.path))
+        try await library.close()
+    }
+
     /// A movie that can never be read is set aside: it ends no movie being written and warns
     /// of nothing, and the next launch tries it again.
     @Test func aMovieThatCannotBeReadIsSetAside() async throws {
@@ -484,6 +545,11 @@ import Testing
     @Test func deletingAllLeavesNoMovieWaiting() async throws {
         let (library, database) = try await makeLibrary()
         try await library.insert(chunk(1))
+        // Each picture has its row, so that only the trigger stops the seal.
+        for id: Int64 in 1...3 {
+            try await library.insert(FrameRecord(id: id, date: start.addingTimeInterval(Double(id)), chunkID: 1, chunkIndex: Int(id - 1), windowSpanID: nil))
+        }
+        try await library.commit()
         try database.execute("CREATE TRIGGER stop BEFORE UPDATE OF isSealed ON chunk BEGIN SELECT RAISE(ABORT, 'stopped'); END")
         await library.finish(chunk(1), holding: (3, 10))
         let storage = FrameStorage(library: library)
