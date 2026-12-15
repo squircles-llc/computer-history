@@ -15,38 +15,8 @@ import Testing
         let ends = Mutex(0)
         /// The starts of which the app closed both of its ends.
         let closed = Mutex(0)
-        /// For each start by its number, how far its thread has come, and its four
-        /// descriptors in the order of the process's end of the questions, the app's end
-        /// of them, the app's end of the answers and the process's end of them, each
-        /// with what it named when it was made.
-        private let progress = Mutex<[Int: (stage: String, ends: [(number: Int32, object: String)])]>([:])
-
-        /// What a descriptor names now: the kind and the system's own number of the open
-        /// pipe or socket. The same number can come to name another object when something
-        /// in the process closes a descriptor that is not its own.
-        private static func object(of descriptor: Int32) -> String {
-            var socket = socket_fdinfo()
-            if proc_pidfdinfo(getpid(), descriptor, PROC_PIDFDSOCKETINFO, &socket, Int32(MemoryLayout<socket_fdinfo>.size)) > 0 {
-                return "socket \(String(socket.psi.soi_so, radix: 16))"
-            }
-            var pipe = pipe_fdinfo()
-            if proc_pidfdinfo(getpid(), descriptor, PROC_PIDFDPIPEINFO, &pipe, Int32(MemoryLayout<pipe_fdinfo>.size)) > 0 {
-                return "pipe \(String(pipe.pipeinfo.pipe_handle, radix: 16))"
-            }
-            return fcntl(descriptor, F_GETFD) == -1 ? "closed" : "another kind of file"
-        }
-
-        /// Where each start stands, for a wait that did not end: how far its thread came,
-        /// and whether each descriptor still names what it named.
-        private var state: String {
-            progress.withLock { $0 }.sorted { $0.key < $1.key }.map { number, start in
-                let ends = zip(["process reads questions", "app writes questions", "app reads answers", "process writes answers"], start.ends).map { name, end in
-                    let now = Self.object(of: end.number)
-                    return "\(name): \(end.number), was \(end.object), is \(now == end.object ? "the same" : now)"
-                }
-                return "start \(number) \(start.stage); " + ends.joined(separator: "; ")
-            }.joined(separator: ". ")
-        }
+        /// For each start whose thread has not ended, by its number, how far it has come.
+        private let stages = Mutex<[Int: String]>([:])
 
         /// Waits until the process was started and the app closed both of its ends of every start.
         func waitUntilClosed(sourceLocation: SourceLocation = #_sourceLocation) async throws {
@@ -55,7 +25,8 @@ import Testing
                     starts.withLock { $0 } > 0 && closed.withLock { $0 } == starts.withLock { $0 }
                 }
             } catch {
-                Issue.record("The pipes when the wait ended: \(state)", sourceLocation: sourceLocation)
+                let stages = stages.withLock { $0 }.sorted { $0.key < $1.key }.map { "start \($0.key) \($0.value)" }
+                Issue.record("When the wait ended: \(stages.joined(separator: "; "))", sourceLocation: sourceLocation)
                 throw error
             }
         }
@@ -79,9 +50,8 @@ import Testing
                 let number = starts.withLock { $0 += 1; return $0 }
                 var toService: [Int32] = [0, 0], fromService: [Int32] = [0, 0]
                 precondition(pipe(&toService) == 0 && socketpair(AF_UNIX, SOCK_STREAM, 0, &fromService) == 0)
-                let made = (toService + fromService).map { (number: $0, object: Self.object(of: $0)) }
-                progress.withLock { $0[number] = ("reads the questions", made) }
-                let comes: @Sendable (String) -> Void = { [self] stage in progress.withLock { $0[number]?.stage = stage } }
+                let comes: @Sendable (String) -> Void = { [self] stage in stages.withLock { $0[number] = stage } }
+                comes("reads the questions")
                 let (input, output) = (toService[0], fromService[1])
                 _ = fcntl(output, F_SETNOSIGPIPE, 1)
                 startThread { [self] in
@@ -92,17 +62,21 @@ import Testing
                         guard let outcome = outcome(request.question) else { continue }
                         _ = AccessibilityChannel.write(AccessibilityChannel.Reply(number: request.number, outcome: outcome), to: output)
                     }
-                    // The process goes away: its answers end. The app then closes where it
-                    // wrote the questions, and where it read the answers.
-                    let isShutDown = shutdown(output, SHUT_WR) == 0
-                    comes("has ended its answers\(isShutDown ? "" : " (error \(errno))") and waits for the app to close the questions")
+                    // The process goes away. The app then closes where it wrote the
+                    // questions, and where it read the answers. Its answers end with a
+                    // message of no length, which is no message and ends the reading as the
+                    // end of a pipe does. `shutdown` does not do here: macOS does not always
+                    // wake a thread that begins to read the other end at that moment.
+                    var end: UInt32 = 0
+                    _ = write(output, &end, MemoryLayout.size(ofValue: end))
+                    comes("has ended its answers and waits for the app to close the questions")
                     var byte: UInt8 = 0
                     while read(input, &byte, 1) > 0 {}
                     comes("waits for the app to close the answers")
                     while read(output, &byte, 1) > 0 {}
-                    comes("closes its ends")
                     close(input)
                     close(output)
+                    stages.withLock { $0[number] = nil }
                     closed.withLock { $0 += 1 }
                 }
                 return AccessibilityRun.Started(name: "test \(number)", questions: toService[1], answers: fromService[0]) { [self] in
@@ -609,6 +583,23 @@ import Testing
         #expect(clock.now() >= end)
         signal.signal()
         #expect(clock.waits(signal, clock.now() + .seconds(600)))
+    }
+
+    /// The test's own process is seen to end by whoever reads its answers, also when the
+    /// reading begins in the same moment.
+    @Test func theEndOfTheTestsProcessIsAlwaysSeen() async throws {
+        let service = Service { _ in .permitted }
+        for _ in 0..<400 {
+            for _ in 0..<20 {
+                let started = try service.launch.start()
+                startThread {
+                    #expect(AccessibilityChannel.read(AccessibilityChannel.Reply.self, from: started.answers) == nil)
+                    close(started.answers)
+                }
+                close(started.questions)
+            }
+            try await service.waitUntilClosed()
+        }
     }
 
     /// The messages keep every part of a question and an answer, also several in a row.
