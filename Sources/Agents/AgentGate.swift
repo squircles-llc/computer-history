@@ -65,15 +65,25 @@ nonisolated struct AgentGate: Sendable {
     }
 
     /// Whether a picture may be given: no excluded app was in front or had a window on
-    /// screen as it was taken.
+    /// screen as it was taken, and the log can still say so.
     func passes(_ frame: FrameReference, in library: isolated Library) throws -> Bool {
-        guard !excluded.isExcluded(frame.bundleID) else { return false }
+        guard !excluded.isExcluded(frame.bundleID), try frame.date >= beginningOfCompleteLog(in: library) else { return false }
         return try library.excludedWindow(from: frame.date, to: frame.date, excluding: excluded.identifiers) == nil
+    }
+
+    /// When the log begins to tell everything about the excluded apps. Deleting old recordings
+    /// takes their windows and their uses of sound along up to a time, while a picture or a
+    /// sentence from just before it can stay. No recorded end is less certain than a
+    /// checkpoint of the log, so one that went can have lasted that much longer.
+    private func beginningOfCompleteLog(in library: isolated Library) throws -> Date {
+        guard excluded != .none, let end = try library.deletedPeriods().map(\.end).max() else { return .distantPast }
+        return end.addingTimeInterval(ActivityRecorder.checkpointInterval)
     }
 
     /// What is held about a moment, as an agent may be given it.
     struct PassedMoment: Sendable {
-        /// The moment's picture, also when it may not be given.
+        /// The moment's picture, also when an excluded app hides it. There is none where the
+        /// log no longer says who was on screen.
         let picture: MomentRecord.Frame?
         let isPictureHidden: Bool
         let windows: [Passed<(span: SpanRecord, value: WindowValue)>]
@@ -91,9 +101,11 @@ nonisolated struct AgentGate: Sendable {
         let moment = try library.moment(at: date)
         // A still can be older than the moment. What was on screen when it was taken decides for it.
         var isHidden = moment.windows.contains { excluded.isExcluded($0.value.bundleID) }
-        if let frame = moment.frame?.reference, !isHidden { isHidden = try !passes(frame, in: library) }
+        var picture = moment.frame
+        if let frame = picture?.reference, try frame.date < beginningOfCompleteLog(in: library) { picture = nil }
+        if let frame = picture?.reference, !isHidden { isHidden = try !passes(frame, in: library) }
         return PassedMoment(
-            picture: moment.frame, isPictureHidden: isHidden,
+            picture: picture, isPictureHidden: isHidden,
             windows: try pass(moment.windows, of: \.span, in: library),
             windowText: try pass([moment.windowText].compactMap(\.self), of: \.span, in: library).first,
             states: try pass(moment.spans.filter { $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind }, in: library),
@@ -116,15 +128,21 @@ nonisolated struct AgentGate: Sendable {
         return passed.sorted { $0.place < $1.place }.map { Passed($0.result) }
     }
 
-    /// The last of the moments of a passage at which an agent may be shown it, and whether
-    /// it was ever spoken; `nil` when there is none. What was typed or shown is judged by the
-    /// library's query, and a sentence here as well.
-    func last(of moments: [SearchMoment], in library: isolated Library) throws -> (date: Date, isSpoken: Bool)? {
-        guard excluded != .none else { return moments.map(\.date).max().map { ($0, false) } }
+    /// The last of the moments of a passage at which an agent may be shown it, and whether the
+    /// passage's own times may be given with it; `nil` when there is none. What was typed or
+    /// shown is judged by the library's query, and a sentence and a picture's text here as well.
+    /// The passage's times count every sentence and picture, also those that are not given.
+    func last(
+        of passage: PassageRecord, at moments: [SearchMoment], in library: isolated Library
+    ) throws -> (date: Date, givesPassageTimes: Bool)? {
+        guard excluded != .none else { return moments.map(\.date).max().map { ($0, true) } }
+        let beginning = try beginningOfCompleteLog(in: library)
         let last = try moments.filter { moment in
-            try moment.speechID.map { try sentence($0, at: moment.date, in: library) != nil } ?? true
+            if let id = moment.speechID { return try sentence(id, at: moment.date, in: library) != nil }
+            return moment.source != .recognition || moment.date >= beginning
         }.map(\.date).max()
-        return last.map { ($0, moments.contains { $0.speechID != nil }) }
+        let isWhole = moments.allSatisfy { $0.speechID == nil } && passage.firstDate.map { $0 >= beginning } != false
+        return last.map { ($0, isWhole) }
     }
 
     private func passes(_ result: SearchResult, in library: isolated Library) throws -> Bool {
@@ -162,10 +180,11 @@ nonisolated struct AgentGate: Sendable {
         let uses = try library.spans(
             from: start.addingTimeInterval(-margin), to: end.addingTimeInterval(margin),
             kinds: [AudioStateSource.inputUseKind, AudioStateSource.outputUseKind]
-        ).filter(isExcluded)
-        return Library.merged(uses.map { use in
+        ).filter(isExcluded).map { use in
             let start = use.startDate.addingTimeInterval(-use.resolution)
             return DateInterval(start: start, end: max(start, use.endDate?.addingTimeInterval(use.resolution) ?? .distantFuture))
-        })
+        }
+        // Where the log no longer says who used sound, any excluded app can have.
+        return Library.merged(try uses + [DateInterval(start: .distantPast, end: beginningOfCompleteLog(in: library))])
     }
 }

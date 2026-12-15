@@ -264,6 +264,69 @@ struct ExcludedAppAnswersTests {
         }
     }
 
+    // MARK: After a deletion
+
+    /// Deleting old recordings takes the excluded app's use of sound and its window along, and
+    /// keeps a picture and a sentence from just after. Nothing says any more whose they are.
+    @Test(.timeLimit(.minutes(1))) func noPictureOrSpeechOfTheRoomIsGivenFromBeforeTheLogIsComplete() async throws {
+        let (library, device) = try await makeLibrary()
+        for (id, first, until) in [(Int64(1), 0.0, 44.0), (2, 44, 150), (3, 150, 250)] {
+            try await record([(id, first, until)], movie: id, title: "Window \(id)", in: library)
+            try await library.setReading(
+                TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "picture \(id)"), .init(part: .frontWindow, text: "shown")]),
+                forFrame: id
+            )
+        }
+        for (track, words) in [(SoundTrack.microphone, "harbor"), (.mixed, "lantern"), (.application("com.example.Player"), "ferry")] {
+            let sound = try await library.beginSound(track, at: start)
+            try await library.endSound(id: sound.id, at: date(200), byteCount: 1)
+            try await library.storeTestSpeech([40, 101, 160].map {
+                HeardSpeech(startDate: date($0), endDate: date($0 + 4), text: "\(words) \(Int($0))")
+            }, forSound: sound.id, deviceID: device)
+        }
+        try await store(AudioStateSource.outputUseKind, from: 39, to: 42, value: ["bundleID": Self.vault], in: library, device: device)
+        let open = tools(library, excluding: []), closed = tools(library, excluding: [Self.vault])
+        func passage(_ words: String) async throws -> [String: JSONValue] {
+            ["link": try #require(try await open.search(["query": .string(words)])["results"]?.array?.first?["passage"]?["link"])]
+        }
+        let shown = try await passage("shown"), old = try await passage("picture 2"), new = try await passage("picture 3")
+        #expect(try answer(await closed.call("moment", arguments: shown))["passage"]?["first"]?.string == AgentTools.format(date(0)))
+
+        let deletion = await library.purge(before: date(43))
+        #expect(deletion.commit == .complete && deletion.deleted.spans > 0)
+        #expect(try await library.spans(from: date(0), to: date(200), kinds: [AudioStateSource.outputUseKind]).isEmpty)
+        func moment(_ tools: AgentTools, _ seconds: Double) async throws -> JSONValue {
+            try answer(await tools.call("moment", arguments: ["link": .string(LibraryLink.format(date(seconds)))]))
+        }
+        // Until a minute after the time up to which recordings were deleted: 103 seconds.
+        for (seconds, speech, picture) in [(44.0, [40.0], nil), (102, [101], nil), (161, [160, 160, 160], 150.0)] as [(Double, [Double], Double?)] {
+            let found = try await moment(closed, seconds)
+            #expect(found["speech"]?.array?.compactMap { $0["start"]?.string } == speech.map { AgentTools.format(date($0)) })
+            #expect(found["screen"]?["time"]?.string == picture.map { AgentTools.format(date($0)) })
+            if picture == nil { #expect(found["screen"] == "No screen was recorded at or near this moment.") }
+            #expect(found["windows"]?.array?.count == 1)
+            let all = try await moment(open, seconds)
+            #expect(all["speech"]?.array?.count == 3 && all["screen"]?["time"] != nil)
+        }
+        for words in ["harbor", "lantern"] {
+            #expect(try await times("\(words) 101", in: closed).allSatisfy { $0 == AgentTools.format(date(160)) })
+            #expect(try await times(words, in: open).contains(AgentTools.format(date(101))))
+        }
+        #expect(try await times("picture 2", in: open) == [AgentTools.format(date(44))])
+        #expect(try await times("picture 2", in: closed) == [])
+        let picture = await closed.call("moment_image", arguments: ["link": .string(LibraryLink.format(date(50)))])
+        #expect(picture["content"]?.array?.first?["text"] == "No screen was recorded at or near this moment.")
+
+        // A passage of such a picture is not known. One that a later picture shows too comes
+        // without its first time.
+        #expect(await closed.call("moment", arguments: old)["content"]?.array?.first?["text"] == "Nothing in the library has this link any more.")
+        #expect(try answer(await closed.call("moment", arguments: new))["passage"]?["first"]?.string == AgentTools.format(date(150)))
+        let both = try answer(await closed.call("moment", arguments: shown))
+        #expect(both["time"]?.string == AgentTools.format(date(150)))
+        #expect(both["passage"]?.object?.keys.sorted() == ["link", "text"])
+        #expect(try answer(await open.call("moment", arguments: shown))["passage"]?["first"]?.string == AgentTools.format(date(44)))
+    }
+
     // MARK: Windows
 
     /// The link's moment is the window's last picture. An excluded window was open behind it.

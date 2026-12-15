@@ -542,9 +542,8 @@ nonisolated struct AgentTools: Sendable {
             span = passed
         case .passage(let hash):
             guard let found = try library.passageWithMoments(hash: hash, excluding: gate.excluded),
-                  let last = try gate.last(of: found.moments, in: library) else { throw Refusal.gone }
-            // The library's times count sentences that an excluded app can have said.
-            return (last.date, nil, found.passage, !last.isSpoken)
+                  let last = try gate.last(of: found.passage, at: found.moments, in: library) else { throw Refusal.gone }
+            return (last.date, nil, found.passage, last.givesPassageTimes)
         case .app(let bundleID):
             guard !gate.excluded.isExcluded(bundleID) else { throw Refusal.gone }
         case .moment, .site, .page, .file:
