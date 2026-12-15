@@ -165,7 +165,7 @@ import Testing
         let directory = PeopleDirectory(library: library, contacts: ContactBook(lookup: lookup), mayReadContacts: { true })
         let excluded = ExcludedApps(["com.example.chat"], counterparts: { _ in [] })
         #expect(try await directory.people().first?.card?.identifier == lee.identifier)
-        let visible = try await directory.people(excluding: excluded)
+        let visible = try await Library.$hiddenApps.withValue(excluded) { try await directory.people() }
         #expect(visible.count == 1)
         #expect(visible.first?.personHandles == [PersonHandle(identifier: number, app: nil)])
         #expect(visible.first?.card == nil)

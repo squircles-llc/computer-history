@@ -352,7 +352,9 @@ actor WordIndex {
         return try await engineUpToDate(with: library)
     }
 
+    /// Reads the whole library, whoever's search asks for the index.
     private func catchUp(with library: Library) async throws -> Engine {
+        guard Library.hiddenApps == nil else { return try await Library.$hiddenApps.withValue(nil) { try await catchUp(with: library) } }
         let current = try await library.entryMarks()
         if let engine, engine.marks == current {
             if engine.rewrites != .none { mergeInBackground(engine) }

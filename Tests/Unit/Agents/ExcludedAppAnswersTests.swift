@@ -184,9 +184,31 @@ struct ExcludedAppAnswersTests {
         }
     }
 
-    /// Three visits match, and the first is hidden with another moment of its own that is not.
-    /// That moment takes no place of a visit that leads on its own.
-    @Test(.timeLimit(.minutes(1))) func anotherMomentOfAHiddenVisitTakesNoOtherVisitsPlace() async throws {
+    /// Sentences of one visit match, and the library gives no more moments than were asked
+    /// for. The only one that may be given is the last of them, and it is found at any limit.
+    @Test(.timeLimit(.minutes(1))) func theOnlyPermittedSentenceIsFoundAtAnyLimit() async throws {
+        let (library, device) = try await makeLibrary()
+        try await record([(1, 0, 400)], in: library)
+        let sound = try await library.beginSound(.microphone, at: start)
+        try await library.endSound(id: sound.id, at: date(400), byteCount: 1)
+        // The shorter the sentence, the better it matches.
+        try await library.storeTestSpeech((0..<12).map { index in
+            HeardSpeech(
+                startDate: date(Double(index) * 30), endDate: date(Double(index) * 30 + 4),
+                text: "harbor" + (0...index).map { " word\(index)x\($0)" }.joined()
+            )
+        }, forSound: sound.id, deviceID: device)
+        try await store(AudioStateSource.inputUseKind, from: 0, to: 320, value: ["bundleID": Self.vault], in: library, device: device)
+        let closed = tools(library, excluding: [Self.vault])
+        for limit in [1, 2, 20] as [Int64] {
+            #expect(try await times("harbor", in: closed, ["limit": .integer(limit)]) == [AgentTools.format(date(330))], "\(limit)")
+        }
+        #expect(try await times("harbor", in: tools(library, excluding: []), ["limit": 1]) == [AgentTools.format(date(0))])
+    }
+
+    /// What is hidden takes no place of what may be given: another visit, or another moment of
+    /// its own visit.
+    @Test(.timeLimit(.minutes(1))) func whatIsHiddenTakesNoPlaceInTheResults() async throws {
         let (library, device) = try await makeLibrary()
         for id in 1...3 as ClosedRange<Int64> {
             let first = Double(id - 1) * 30
@@ -197,19 +219,16 @@ struct ExcludedAppAnswersTests {
         try await library.storeTestSpeech([5, 35, 45, 65].map {
             HeardSpeech(startDate: date($0), endDate: date($0 + 2), text: "harbor \(Int($0))")
         }, forSound: sound.id, deviceID: device)
-        let found = try await library.search(SearchQuery(text: "harbor"))
-        let shared = try #require(found.first { $0.others.count == 1 })
-        try await store(
-            AudioStateSource.inputUseKind, from: shared.date.timeIntervalSince(start), to: shared.date.timeIntervalSince(start) + 1,
-            value: ["bundleID": Self.vault], in: library, device: device
-        )
-        let gate = AgentGate(excluded: ExcludedApps([Self.vault]))
-        let order = [found.filter { $0.id != shared.id }[0], shared, found.filter { $0.id != shared.id }[1]]
-        func ids(_ limit: Int) async throws -> [SearchResult.ID] {
-            try await library.read { library in try gate.pass(order, limit: limit, in: library).map(\.item.id) }
+        for hidden in [5.0, 35, 45, 65] {
+            let app = "com.example.Hidden\(Int(hidden))"
+            try await store(AudioStateSource.inputUseKind, from: hidden, to: hidden + 1, value: ["bundleID": app], in: library, device: device)
+            let closed = tools(library, excluding: [app])
+            let all = try await times("harbor", in: closed)
+            #expect(all.count == (hidden == 5 || hidden == 65 ? 2 : 3) && !all.contains(AgentTools.format(date(hidden))))
+            for limit in 1...3 {
+                #expect(try await times("harbor", in: closed, ["limit": .integer(Int64(limit))]) == Array(all.prefix(limit)), "\(hidden) \(limit)")
+            }
         }
-        #expect(try await ids(2) == [order[0].id, order[2].id])
-        #expect(try await ids(3) == [order[0].id, shared.others[0].id, order[2].id])
     }
 
     /// The sentence was transcribed again after the search: its row can hold other words, which
@@ -231,7 +250,7 @@ struct ExcludedAppAnswersTests {
         let new = try #require(try await library.search(SearchQuery(text: "lantern")).first)
         // The row is the same one.
         #expect(new.id == old.id)
-        let gate = AgentGate(excluded: ExcludedApps([Self.vault]))
+        let gate = Library.$hiddenApps.withValue(ExcludedApps([Self.vault])) { AgentGate() }
         let given = try await library.read { library in
             (try gate.pass([old], limit: 1, in: library).count, try gate.pass([new], limit: 1, in: library).count)
         }
@@ -240,9 +259,9 @@ struct ExcludedAppAnswersTests {
 
     // MARK: Passages
 
-    /// The library's first and last times count every sentence. The passage was typed too, and
-    /// leads there when its last sentence is hidden.
-    @Test(.timeLimit(.minutes(1))) func aSpokenPassageComesWithoutItsTimes() async throws {
+    /// The passage was shown too, and leads there when its last sentence is hidden. Its times
+    /// count what may be given.
+    @Test(.timeLimit(.minutes(1))) func theTimesOfASpokenPassageCountNoHiddenSentence() async throws {
         let (library, device) = try await makeLibrary()
         try await record([(1, 0, 20), (2, 20, 100)], in: library)
         try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "harbor")]), forFrame: 1)
@@ -259,7 +278,8 @@ struct ExcludedAppAnswersTests {
         for seconds in [40.0, 0] {
             let moment = try answer(await closed.call("moment", arguments: ["link": link]))
             #expect(moment["time"]?.string == AgentTools.format(date(seconds)))
-            #expect(moment["passage"]?.object?.keys.sorted() == ["link", "text"])
+            #expect(moment["passage"]?["first"]?.string == AgentTools.format(date(0)))
+            #expect(moment["passage"]?["last"]?.string == AgentTools.format(date(seconds)))
             try await store(AudioStateSource.inputUseKind, from: 39, to: 43, value: ["bundleID": Self.vault], in: library, device: device)
         }
     }
@@ -316,35 +336,37 @@ struct ExcludedAppAnswersTests {
             #expect(try await times(words, in: open).contains(AgentTools.format(date(101))))
         }
         #expect(try await times("picture 2", in: open) == [AgentTools.format(date(44))])
-        #expect(try await times("picture 2", in: closed) == [])
+        #expect(try await times("picture 2", in: closed) == [AgentTools.format(date(150))])
         let picture = await closed.call("moment_image", arguments: ["link": .string(LibraryLink.format(date(50)))])
         #expect(picture["content"]?.array?.first?["text"] == "No screen was recorded at or near this moment.")
 
-        // A passage of such a picture is not known. One that a later picture shows too comes
-        // without its first time.
+        // A passage of such a picture is not known. One that a later picture shows too is
+        // first there.
         #expect(await closed.call("moment", arguments: old)["content"]?.array?.first?["text"] == "Nothing in the library has this link any more.")
         #expect(try answer(await closed.call("moment", arguments: new))["passage"]?["first"]?.string == AgentTools.format(date(150)))
         let both = try answer(await closed.call("moment", arguments: shown))
         #expect(both["time"]?.string == AgentTools.format(date(150)))
-        #expect(both["passage"]?.object?.keys.sorted() == ["link", "text"])
+        #expect(both["passage"]?["first"]?.string == AgentTools.format(date(150)))
         #expect(try answer(await open.call("moment", arguments: shown))["passage"]?["first"]?.string == AgentTools.format(date(44)))
     }
 
     // MARK: Windows
 
-    /// The link's moment is the window's last picture. An excluded window was open behind it.
-    @Test(.timeLimit(.minutes(1))) func aLinkToAWindowIsRefusedWhenItsPictureIsHidden() async throws {
+    /// The window is of a permitted app, and its picture shows an excluded window behind it.
+    /// The window is given, and no picture.
+    @Test(.timeLimit(.minutes(1))) func aLinkToAWindowGivesItWithoutAHiddenPicture() async throws {
         let (library, device) = try await makeLibrary()
         try await record([(1, 0, 60)], in: library)
         try await showVault(from: 0, to: 10, in: library, device: device)
         let window = try #require(try await library.spans(from: date(20), to: date(20), kinds: [SpanRecord.windowKind]).first)
         let closed = tools(library, excluding: [Self.vault])
         let link = JSONValue.string(LibraryLink.span(window.uuid).url(scheme: "test-links").absoluteString)
-        let refused = await closed.call("moment", arguments: ["link": link])
-        #expect(refused["isError"] == true)
-        #expect(refused["content"]?.array?.count == 1)
-        #expect(refused["content"]?.array?.first?["text"] == "Nothing in the library has this link any more.")
-        #expect(await closed.call("moment_image", arguments: ["link": link]) == refused)
+        let moment = try answer(await closed.call("moment", arguments: ["link": link]))
+        #expect(moment["span"]?["bundleID"] == "com.example.Editor")
+        #expect(moment["screen"] == "No screen was recorded at or near this moment.")
+        let refused = await closed.call("moment_image", arguments: ["link": link])
+        #expect(refused["isError"] == true && refused["content"]?.array?.count == 1)
+        #expect(refused["content"]?.array?.first?["text"] == "No screen was recorded at or near this moment.")
     }
 
     /// The excluded app's visit has no picture, so its moment would be the picture before it,
@@ -550,13 +572,5 @@ struct ExcludedAppAnswersTests {
         #expect(withAgent.isStrictSuperset(of: own))
         #expect(try await ask(library) == before)
         #expect(try await library.preparedStatements() == withAgent)
-    }
-}
-
-private extension Library {
-    /// The SQL of every statement the library has prepared so far.
-    func preparedStatements() throws -> Set<String> {
-        let database = try #require(Mirror(reflecting: self).descendant("database") as? SQLiteDatabase)
-        return Set(try #require(Mirror(reflecting: database).descendant("preparedStatements") as? [String: OpaquePointer]).keys)
     }
 }

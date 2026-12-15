@@ -1,17 +1,18 @@
 import Foundation
 
-/// The last check of the spans and events the tools give an agent while apps are excluded.
+/// The last check of what the tools give an agent while apps are excluded.
 ///
-/// The library's queries leave out what shows an excluded app. They do not know what one can
-/// have said on a track that names no app. The gate judges a whole item, such as a complete
-/// sentence, whatever part of it the agent asked for. The tools describe only what it has
+/// The library's queries choose among the permitted rows alone (`PermittedRows`). The gate
+/// judges each item once more, by another way: in Swift, and by the records of the excluded
+/// apps themselves, which it reads as the user does. The tools describe only what it has
 /// passed (`Passed`), which nothing else can make.
 ///
 /// A sentence can be transcribed again at any time, and its row can then hold other words.
 /// So what is given is read in the same visit to the library (`Library.read(_:)`) as what it
 /// is judged by.
 nonisolated struct AgentGate: Sendable {
-    let excluded: ExcludedApps
+    /// The apps hidden from whoever asks.
+    let excluded = Library.hiddenApps ?? .none
 
     /// An item an agent may be given.
     struct Passed<Item: Sendable>: Sendable {
@@ -67,8 +68,11 @@ nonisolated struct AgentGate: Sendable {
     /// Whether a picture may be given: no excluded app was in front or had a window on
     /// screen as it was taken, and the log can still say so.
     func passes(_ frame: FrameReference, in library: isolated Library) throws -> Bool {
+        guard excluded != .none else { return true }
         guard !excluded.isExcluded(frame.bundleID), try frame.date >= beginningOfCompleteLog(in: library) else { return false }
-        return try library.excludedWindow(from: frame.date, to: frame.date, excluding: excluded.identifiers) == nil
+        return try !Library.$hiddenApps.withValue(nil) {
+            try library.spans(from: frame.date, to: frame.date, kinds: [SpanRecord.windowKind])
+        }.contains(where: isExcluded)
     }
 
     /// When the log begins to tell everything about the excluded apps. Deleting old recordings
@@ -82,10 +86,7 @@ nonisolated struct AgentGate: Sendable {
 
     /// What is held about a moment, as an agent may be given it.
     struct PassedMoment: Sendable {
-        /// The moment's picture, also when an excluded app hides it. There is none where the
-        /// log no longer says who was on screen.
-        let picture: MomentRecord.Frame?
-        let isPictureHidden: Bool
+        let picture: Passed<MomentRecord.Frame>?
         let windows: [Passed<(span: SpanRecord, value: WindowValue)>]
         let windowText: Passed<MomentRecord.WindowText>?
         let states: [Passed<SpanRecord>]
@@ -94,18 +95,12 @@ nonisolated struct AgentGate: Sendable {
         let markers: [Date]
     }
 
-    /// Only what names an excluded app is left out, and what one can have said. What names
-    /// no app (a key, typed text, what was selected or copied) is given, also while an
-    /// excluded app was on screen.
+    /// What names no app (a key, typed text, what was selected or copied) is given, also
+    /// while an excluded app was on screen.
     func moment(at date: Date, in library: isolated Library) throws -> PassedMoment {
         let moment = try library.moment(at: date)
-        // A still can be older than the moment. What was on screen when it was taken decides for it.
-        var isHidden = moment.windows.contains { excluded.isExcluded($0.value.bundleID) }
-        var picture = moment.frame
-        if let frame = picture?.reference, try frame.date < beginningOfCompleteLog(in: library) { picture = nil }
-        if let frame = picture?.reference, !isHidden { isHidden = try !passes(frame, in: library) }
         return PassedMoment(
-            picture: picture, isPictureHidden: isHidden,
+            picture: try moment.frame.flatMap { try passes($0.reference, in: library) ? Passed($0) : nil },
             windows: try pass(moment.windows, of: \.span, in: library),
             windowText: try pass([moment.windowText].compactMap(\.self), of: \.span, in: library).first,
             states: try pass(moment.spans.filter { $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind }, in: library),
@@ -113,52 +108,25 @@ nonisolated struct AgentGate: Sendable {
         )
     }
 
-    /// The results of a search that may be given, at most `limit`. Where the one that leads
-    /// the moments of a visit may not be, the first of them that may takes its place, when
-    /// there is room for more than the results that lead on their own.
+    /// The results of a search that may be given, at most `limit`.
     func pass(_ results: [SearchResult], limit: Int, in library: isolated Library) throws -> [Passed<SearchResult>] {
-        var passed: [(place: Int, result: SearchResult)] = []
-        var hidden: [Int] = []
-        for (place, result) in results.enumerated() where passed.count < limit {
-            if try passes(result, in: library) { passed.append((place, result)) } else { hidden.append(place) }
+        var passed: [Passed<SearchResult>] = []
+        for result in results where passed.count < limit {
+            if try passes(result, in: library) { passed.append(Passed(result)) }
         }
-        for place in hidden where passed.count < limit {
-            if let other = try results[place].others.first(where: { try passes($0, in: library) }) { passed.append((place, other)) }
-        }
-        return passed.sorted { $0.place < $1.place }.map { Passed($0.result) }
-    }
-
-    /// The last of the moments of a passage at which an agent may be shown it, and whether the
-    /// passage's own times may be given with it; `nil` when there is none. What was typed or
-    /// shown is judged by the library's query, and a sentence and a picture's text here as well.
-    /// The passage's times count every sentence and picture, also those that are not given.
-    func last(
-        of passage: PassageRecord, at moments: [SearchMoment], in library: isolated Library
-    ) throws -> (date: Date, givesPassageTimes: Bool)? {
-        guard excluded != .none else { return moments.map(\.date).max().map { ($0, true) } }
-        let beginning = try beginningOfCompleteLog(in: library)
-        let last = try moments.filter { moment in
-            if let id = moment.speechID { return try sentence(id, at: moment.date, in: library) != nil }
-            return moment.source != .recognition || moment.date >= beginning
-        }.map(\.date).max()
-        let isWhole = moments.allSatisfy { $0.speechID == nil } && passage.firstDate.map { $0 >= beginning } != false
-        return last.map { ($0, isWhole) }
+        return passed
     }
 
     private func passes(_ result: SearchResult, in library: isolated Library) throws -> Bool {
         if excluded.isExcluded(result.interaction?.value.bundleID) { return false }
         if let frame = result.frame, try !passes(frame, in: library) { return false }
         guard case .speech(let id) = result.id, excluded != .none else { return true }
-        guard let sentence = try sentence(id, at: result.date, in: library) else { return false }
+        let sentences = try library.spans(from: result.date, to: result.date, kinds: [SpanRecord.speechKind]).filter { $0.id == id }
+        guard let sentence = try pass(sentences, in: library).first else { return false }
         // The passage is given with the result, so it has to be what this sentence says now.
         guard let passage = result.passageID else { return true }
         let reading = (try? JSONDecoder().decode(SpeechValue.self, from: Data(sentence.item.value.utf8)))?.reading
         return try reading.map { try library.readings(ofPassage: passage).contains($0) } ?? false
-    }
-
-    /// The sentence `id`, when it is being said at `date` and may be given.
-    private func sentence(_ id: Int64, at date: Date, in library: isolated Library) throws -> Passed<SpanRecord>? {
-        try pass(library.spans(from: date, to: date, kinds: [SpanRecord.speechKind]).filter { $0.id == id }, in: library).first
     }
 
     private func isExcluded(_ span: SpanRecord) -> Bool {
@@ -177,10 +145,12 @@ nonisolated struct AgentGate: Sendable {
     private func excludedSoundTime(from start: Date, to end: Date, in library: isolated Library) throws -> [DateInterval] {
         // No recorded start or end is less certain than a checkpoint of the log.
         let margin = ActivityRecorder.checkpointInterval
-        let uses = try library.spans(
-            from: start.addingTimeInterval(-margin), to: end.addingTimeInterval(margin),
-            kinds: [AudioStateSource.inputUseKind, AudioStateSource.outputUseKind]
-        ).filter(isExcluded).map { use in
+        let uses = try Library.$hiddenApps.withValue(nil) {
+            try library.spans(
+                from: start.addingTimeInterval(-margin), to: end.addingTimeInterval(margin),
+                kinds: [AudioStateSource.inputUseKind, AudioStateSource.outputUseKind]
+            )
+        }.filter(isExcluded).map { use in
             let start = use.startDate.addingTimeInterval(-use.resolution)
             return DateInterval(start: start, end: max(start, use.endDate?.addingTimeInterval(use.resolution) ?? .distantFuture))
         }

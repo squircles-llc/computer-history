@@ -17,6 +17,29 @@ nonisolated enum RecordedApp {
     /// The kinds whose identifier is that of a process.
     private static let processKinds: Set<String> = [AudioStateSource.inputUseKind, AudioStateSource.outputUseKind]
 
+    /// What names the app of a record of the kind, among its identifier, the app its value
+    /// names and the other apps there.
+    static func names(kind: String, identifier: String?, bundleID: String?, others: [String?]) -> [String] {
+        var names = ([bundleID] + others).compactMap(\.self)
+        // A blank name is no name.
+        let isNamed = !processKinds.contains(kind) || ExcludedApps.reportedIdentifier(bundleID) != nil
+        if let identifier, identifiedKinds.contains(kind) || !isNamed { names.append(identifier) }
+        return names
+    }
+
+    /// The SQL that holds when `row`, a span or an event, is of an excluded app. It reads
+    /// the fields that the app writes. An element that was clicked names its own app.
+    static func sql(_ row: String) -> String {
+        let fields = ["bundleID", "parentBundleID", "target.bundleID"].map { "json_extract(\(row).value, '$.\($0)')" }
+        return "isOfExcludedApp(\(row).kind, \(row).identifier, \(fields.joined(separator: ", ")))"
+    }
+
+    /// The SQL that holds when `row`, a span, says anything of an excluded app (`mentionsExcluded`).
+    static func sql(mentionedIn row: String) -> String {
+        let kinds = processKinds.sorted().map { "'\($0)'" }.joined(separator: ", ")
+        return "(\(sql(row)) OR \(row).kind IN (\(kinds)) AND isExcludedApp(\(row).identifier))"
+    }
+
     /// Whether a record of the kind says anything of an excluded app: it is of one, or it is a
     /// use of sound by a process of one, which worked for another app.
     static func mentionsExcluded(kind: String, identifier: String?, value: String, by excluded: ExcludedApps) -> Bool {
@@ -26,19 +49,14 @@ nonisolated enum RecordedApp {
     /// Whether a record of the kind is of an excluded app, which its value names at any depth.
     static func isExcluded(kind: String, identifier: String?, value: String, by excluded: ExcludedApps) -> Bool {
         guard excluded != .none else { return false }
-        if identifiedKinds.contains(kind), excluded.isExcluded(identifier) { return true }
         let json = value.contains("undleID") ? try? JSONDecoder().decode(JSONValue.self, from: Data(value.utf8)) : nil
-        // A blank name is no name.
-        if processKinds.contains(kind), ExcludedApps.reportedIdentifier(json?["bundleID"]?.string) == nil, excluded.isExcluded(identifier) { return true }
-        guard let json else { return false }
-        func holds(_ value: JSONValue) -> Bool {
+        func held(in value: JSONValue) -> [String?] {
             switch value {
-            case .object(let object):
-                ["bundleID", "parentBundleID"].contains { excluded.isExcluded(object[$0]?.string) } || object.values.contains(where: holds)
-            case .array(let array): array.contains(where: holds)
-            default: false
+            case .object(let object): ["bundleID", "parentBundleID"].map { object[$0]?.string } + object.values.flatMap(held)
+            case .array(let array): array.flatMap(held)
+            default: []
             }
         }
-        return holds(json)
+        return names(kind: kind, identifier: identifier, bundleID: json?["bundleID"]?.string, others: json.map(held) ?? []).contains(where: excluded.isExcluded)
     }
 }

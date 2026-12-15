@@ -10,10 +10,8 @@ nonisolated struct PeopleDirectory: Sendable {
     let mayReadContacts: @Sendable () -> Bool
 
     /// The people, the most recent first.
-    /// - Parameter excluded: Apps whose interactions say nothing of anyone, as when they
-    ///   were never recorded (`Library.personHandles(excluding:)`).
-    func people(excluding excluded: ExcludedApps = .none) async throws -> [Person] {
-        let handles = try await library.personHandles(excluding: excluded)
+    func people() async throws -> [Person] {
+        let handles = try await library.personHandles()
         let cards = mayReadContacts() && !handles.isEmpty ? await contacts.cards(handles) : [:]
         return Person.people(of: handles, cards: cards)
     }

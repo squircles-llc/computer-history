@@ -438,8 +438,8 @@ import Testing
 
         let window = try #require(try await library.spans(from: .distantPast, to: .distantFuture).first { $0.kind == SpanRecord.windowKind })
         #expect(window.endDate == Library.firstMoment(after: last))
-        #expect(try await library.excludedWindow(from: last, to: last, excluding: ["private"]) == start)
-        #expect(try await library.excludedWindow(from: last.addingTimeInterval(0.001), to: last.addingTimeInterval(1), excluding: ["private"]) == nil)
+        #expect(try await library.spans(from: last, to: last, kinds: [SpanRecord.windowKind]).map(\.startDate) == [start])
+        #expect(try await library.spans(from: last.addingTimeInterval(0.001), to: last.addingTimeInterval(1), kinds: [SpanRecord.windowKind]).isEmpty)
     }
 
     /// A run that wrote after its last checkpoint ran until the last thing it wrote: the

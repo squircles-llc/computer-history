@@ -141,9 +141,9 @@ struct SearchScopeTests {
         try await library.sealChunk(id: 1, frameCount: 2, byteCount: 1)
         try await library.sealChunk(id: 2, frameCount: 1, byteCount: 1)
         let period = DateInterval(start: date(70), end: date(105))
-        var query = SearchQuery(period: period, excluded: ExcludedApps(["private"]))
-        #expect(try await library.search(query, limit: 1).map(\.id) == [.frame(3)])
-        #expect(try await library.search(query).map(\.id) == [.frame(3), .frame(2)])
+        var query = SearchQuery(period: period)
+        #expect(try await library.search(query, limit: 1, hiding: ["private"]).map(\.id) == [.frame(3)])
+        #expect(try await library.search(query, hiding: ["private"]).map(\.id) == [.frame(3), .frame(2)])
         let device = try await library.deviceID(identifier: "test-device", model: "Test")
         let behind = WindowValue(
             bundleID: "Private", applicationName: "Private", title: nil, url: nil, displayID: 2, frame: nil, isFront: false
@@ -154,19 +154,16 @@ struct SearchScopeTests {
                 resolution: 0, identifier: nil, value: StateReading.encoded(behind), source: "test"
             ))
         }
-        #expect(try await library.search(query, limit: 1).map(\.id) == [.frame(1)])
-        let permitted = try await library.search(query).compactMap(\.frame)
+        #expect(try await library.search(query, limit: 1, hiding: ["private"]).map(\.id) == [.frame(1)])
+        let permitted = try await library.search(query, hiding: ["private"]).compactMap(\.frame)
         #expect(permitted.map(\.id) == [1, 3])
         #expect(permitted.map(\.date) == [date(100), date(90)])
         #expect(permitted.compactMap(\.displayID) == [1, 2])
         query.period = DateInterval(start: date(71), end: date(90))
-        #expect(try await library.search(query, limit: 1).map(\.id) == [.frame(3)])
-        query.excluded = ExcludedApps(["editor"])
-        #expect(try await library.search(query, limit: 1).isEmpty)
+        #expect(try await library.search(query, limit: 1, hiding: ["private"]).map(\.id) == [.frame(3)])
+        #expect(try await library.search(query, limit: 1, hiding: ["editor"]).isEmpty)
         query.period = DateInterval(start: date(70), end: date(70))
-        query.excluded = ExcludedApps(["private"])
-        #expect(try await library.search(query).isEmpty)
-        query.excluded = .none
+        #expect(try await library.search(query, hiding: ["private"]).isEmpty)
         #expect(try await library.search(query).map(\.id) == [.frame(2)])
     }
 
@@ -195,11 +192,11 @@ struct SearchScopeTests {
                 resolution: 0, identifier: nil, value: StateReading.encoded(behind), source: "test"
             ))
         }
-        var query = SearchQuery(period: DateInterval(start: date(2.25), end: date(10.25)), excluded: ExcludedApps(["private"]))
-        #expect(try await library.search(query, limit: 2).map(\.id) == [.frame(11), .frame(10)])
-        #expect(try await library.search(query, limit: 3).map(\.id) == [.frame(11), .frame(10), .frame(3)])
+        var query = SearchQuery(period: DateInterval(start: date(2.25), end: date(10.25)))
+        #expect(try await library.search(query, limit: 2, hiding: ["private"]).map(\.id) == [.frame(11), .frame(10)])
+        #expect(try await library.search(query, limit: 3, hiding: ["private"]).map(\.id) == [.frame(11), .frame(10), .frame(3)])
         query.period = DateInterval(start: date(2.25), end: date(8.25))
-        #expect(try await library.search(query, limit: 2).map(\.id) == [.frame(9), .frame(3)])
+        #expect(try await library.search(query, limit: 2, hiding: ["private"]).map(\.id) == [.frame(9), .frame(3)])
     }
 
     @Test func interleavedWindowsKeepTheirPositionsAtEqualDatesAndAcrossExclusions() async throws {
@@ -230,12 +227,12 @@ struct SearchScopeTests {
         for display in counts.indices {
             try await library.sealChunk(id: Int64(1 + display), frameCount: counts[display], byteCount: 1)
         }
-        let query = SearchQuery(period: DateInterval(start: date(90), end: date(100)), excluded: ExcludedApps(["private"]))
-        #expect(try await library.search(query, limit: 6).compactMap(\.frame?.id) == [13, 12, 10, 8, 6, 4])
+        let query = SearchQuery(period: DateInterval(start: date(90), end: date(100)))
+        #expect(try await library.search(query, limit: 6, hiding: ["private"]).compactMap(\.frame?.id) == [13, 12, 10, 8, 6, 4])
         var direct = query
         direct.bundleIDs = ["editor"]
-        let tied = try await library.search(direct, limit: 7).compactMap(\.frame)
-        #expect(try await library.search(query, limit: 7).compactMap(\.frame) == tied)
+        let tied = try await library.search(direct, limit: 7, hiding: ["private"]).compactMap(\.frame)
+        #expect(try await library.search(query, limit: 7, hiding: ["private"]).compactMap(\.frame) == tied)
 
         let device = try await library.deviceID(identifier: "test-device", model: "Test")
         let behind = WindowValue(
@@ -245,7 +242,7 @@ struct SearchScopeTests {
             kind: SpanRecord.windowKind, deviceID: device, startDate: date(96), endDate: date(97),
             resolution: 0, identifier: nil, value: StateReading.encoded(behind), source: "test"
         ))
-        #expect(try await library.search(query, limit: 6).compactMap(\.frame?.id) == [13, 12, 10, 6, 5, 4])
+        #expect(try await library.search(query, limit: 6, hiding: ["private"]).compactMap(\.frame?.id) == [13, 12, 10, 6, 5, 4])
     }
 
     @Test func periodAndWindowLookupsAgreeOnTiesAndOverlappingExclusions() async throws {
@@ -275,12 +272,12 @@ struct SearchScopeTests {
         try await library.sealChunk(id: 1, frameCount: 180, byteCount: 1)
         for (first, last) in [(0, 120), (5, 74), (7, 31), (32, 32), (40, 74), (80, 115)] {
             let period = DateInterval(start: date(Double(first)), end: date(Double(last)))
-            let byDate = SearchQuery(period: period, excluded: ExcludedApps(["private"]))
+            let byDate = SearchQuery(period: period)
             var byWindow = byDate
             byWindow.bundleIDs = ["editor"]
             for limit in [1, 3, 9, 20] {
-                let expected = try await library.search(byWindow, limit: limit).compactMap(\.frame)
-                let actual = try await library.search(byDate, limit: limit).compactMap(\.frame)
+                let expected = try await library.search(byWindow, limit: limit, hiding: ["private"]).compactMap(\.frame)
+                let actual = try await library.search(byDate, limit: limit, hiding: ["private"]).compactMap(\.frame)
                 #expect(actual == expected)
             }
         }
@@ -350,7 +347,7 @@ struct SearchScopeTests {
             }
         }
         try await library.sealChunk(id: 1, frameCount: Int(frame), byteCount: 1)
-        var query = SearchQuery(bundleIDs: ["editor"])
+        let query = SearchQuery(bundleIDs: ["editor"])
         #expect(try await library.search(query).map(\.id) == [.frame(6), .frame(5), .frame(4), .frame(2)])
         for visit in visits {
             try await library.insert(SpanRecord(
@@ -359,9 +356,8 @@ struct SearchScopeTests {
             ))
         }
         #expect(try await library.search(query).map(\.id) == [.frame(6), .frame(5), .frame(4), .frame(2)])
-        query.excluded = ExcludedApps(["private"])
-        #expect(try await library.search(query).map(\.id) == [.frame(3)])
-        #expect(try await library.search(query, limit: 1).map(\.id) == [.frame(3)])
+        #expect(try await library.search(query, hiding: ["private"]).map(\.id) == [.frame(3)])
+        #expect(try await library.search(query, limit: 1, hiding: ["private"]).map(\.id) == [.frame(3)])
     }
 
     /// The nearest picture to a text held before the first picture is a later one. When an
@@ -378,10 +374,10 @@ struct SearchScopeTests {
         ))
         try await library.insert(FrameRecord(id: 1, date: date(20), chunkID: 1, chunkIndex: 0, windowSpanID: 100))
         try await library.sealChunk(id: 1, frameCount: 1, byteCount: 1)
-        var query = SearchQuery(text: "harbor")
+        let query = SearchQuery(text: "harbor")
         #expect(try await library.search(query).map(\.frame?.id) == [1])
-        query.excluded = ExcludedApps(["private"])
-        #expect(try await library.search(query).isEmpty)
+        let found = try await Library.$hiddenApps.withValue(ExcludedApps(["private"])) { try await library.search(query) }
+        #expect(found.isEmpty)
     }
 
     @Test func aLimitCountsPlayableReadingsInTheirOriginalOrder() async throws {

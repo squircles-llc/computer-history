@@ -171,14 +171,14 @@ import Testing
         #expect(try await library.hasPersonHandles())
         // A handle known only from an excluded app is not given.
         let chat = ExcludedApps([" com.tinyspeck.ChatlyIO"], counterparts: { _ in [] })
-        #expect(try await library.personHandles(excluding: chat).map(\.handle) == [Self.ana, Self.ben, Self.anaMail])
+        #expect(try await Library.$hiddenApps.withValue(chat) { try await library.personHandles() }.map(\.handle) == [Self.ana, Self.ben, Self.anaMail])
         // One that another app used too keeps only what the other app gave with it.
         let vault = InteractionValue(
             type: "INSendMessageIntent", bundleID: "com.example.vault", direction: "received",
             entities: [InteractionValue.Entity(role: "senderHandle", type: "PersonHandle", identifier: Self.ben.identifier, name: "Benedict Secret")]
         )
         try await store(vault, at: 300, in: library, device: device)
-        let shown = try await library.personHandles(excluding: ExcludedApps(["com.example.vault"], counterparts: { _ in [] }))
+        let shown = try await Library.$hiddenApps.withValue(ExcludedApps(["com.example.vault"], counterparts: { _ in [] })) { try await library.personHandles() }
         let ben = try #require(shown.first { $0.handle == Self.ben })
         #expect(ben.name == "Ana" && ben.lastDate == date(250) && ben.bundleID == "com.apple.MobileSMS")
         #expect(try await library.personHandles().first?.name == "Benedict Secret")
@@ -333,23 +333,22 @@ import Testing
         let period = DateInterval(start: date(2410), end: date(2430))
         var query = SearchQuery(bundleIDs: [app], hosts: ["chat.example.org"], period: period)
         #expect(try await library.search(query).map(\.id) == [.frame(5)])
-        query.excluded = ExcludedApps(["private"])
         for people in [[], [Self.person(Self.ana)]] {
             query.people = people
             query.period = period
-            #expect(try await library.search(query).map(\.id) == [.frame(4)])
+            #expect(try await library.search(query, hiding: ["private"]).map(\.id) == [.frame(4)])
             query.period = DateInterval(start: date(2420), end: date(2430))
-            #expect(try await library.search(query).isEmpty)
+            #expect(try await library.search(query, hiding: ["private"]).isEmpty)
         }
         try await library.sealChunk(id: 3, frameCount: 1, byteCount: 1)
         for people in [[], [Self.person(Self.ana)]] {
             query.people = people
             query.period = period
-            #expect(try await library.search(query).map(\.id) == [.frame(6)])
+            #expect(try await library.search(query, hiding: ["private"]).map(\.id) == [.frame(6)])
             query.period = DateInterval(start: date(2410), end: date(2420))
-            #expect(try await library.search(query).map(\.id) == [.frame(4)])
+            #expect(try await library.search(query, hiding: ["private"]).map(\.id) == [.frame(4)])
             query.hosts = ["other.example.org"]
-            #expect(try await library.search(query).isEmpty)
+            #expect(try await library.search(query, hiding: ["private"]).isEmpty)
             query.hosts = ["chat.example.org"]
         }
     }

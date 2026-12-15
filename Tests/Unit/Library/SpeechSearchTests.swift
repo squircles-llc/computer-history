@@ -66,13 +66,13 @@ import Testing
         #expect(microphone.date == date(30))
         #expect(microphone.playbackBundleID == nil)
         #expect(try await library.search(SearchQuery(text: "ferry", bundleIDs: ["call"])).isEmpty)
-        var query = SearchQuery(text: "ferry", excluded: ExcludedApps(["OTHER"]))
+        var query = SearchQuery(text: "ferry")
         query.period = DateInterval(start: date(11), end: date(24))
-        #expect(try await library.search(query).map(\.date) == [date(11)])
+        #expect(try await library.search(query, hiding: ["OTHER"]).map(\.date) == [date(11)])
         query.bundleIDs = ["other"]
-        #expect(try await library.search(query).isEmpty)
+        #expect(try await library.search(query, hiding: ["OTHER"]).isEmpty)
         query.period = DateInterval(start: date(21), end: date(22))
-        #expect(try await library.search(query).isEmpty)
+        #expect(try await library.search(query, hiding: ["OTHER"]).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1))) func aSiteDoesNotIdentifyWhichBrowserTabPlayedTheSentence() async throws {
@@ -83,10 +83,9 @@ import Testing
         #expect(try await library.search(query).isEmpty)
         query.period = DateInterval(start: date(11), end: date(24))
         query.bundleIDs = ["call"]
-        query.excluded = ExcludedApps(["other"])
-        #expect(try await library.search(query).isEmpty)
+        #expect(try await library.search(query, hiding: ["other"]).isEmpty)
         query.hosts = []
-        #expect(try await library.search(query).map(\.date) == [date(11)])
+        #expect(try await library.search(query, hiding: ["other"]).map(\.date) == [date(11)])
     }
 
     @Test(.timeLimit(.minutes(1))) func repeatedSpeechUsesTheLatestOccurrenceInsideThePeriod() async throws {

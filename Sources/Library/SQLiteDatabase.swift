@@ -125,6 +125,7 @@ nonisolated struct SQLiteFunctionCall {
 
     func answerNull() { sqlite3_result_null(context) }
     func answer(_ value: Int64) { sqlite3_result_int64(context, value) }
+    func answer(double value: Double) { sqlite3_result_double(context, value) }
 
     /// Answers with a string, or null for `nil`.
     func answer(_ string: String?) {
@@ -152,6 +153,9 @@ nonisolated final class SQLiteDatabase {
     /// How many pages the log of writes held after the last commit. A checkpoint that moves
     /// every page into the database file lets the next commit begin the log anew.
     private(set) var logPageCount = 0
+    /// Gives the statement to run for one that is asked for, when they can differ.
+    var statement: ((String) throws -> String)?
+    private var allows: ((Step) -> Bool)?
 
     /// Told once, with the reason, each time a transaction was undone, before anything else
     /// can begin one. SQLite can undo a transaction by itself when any statement fails, also
@@ -322,6 +326,31 @@ nonisolated final class SQLiteDatabase {
         ))
     }
 
+    /// A step that a statement takes, as SQLite tells of it while it compiles the statement:
+    /// an action (`SQLITE_READ` and the others) and what it is done to.
+    struct Step {
+        let action: Int32
+        fileprivate let texts: (UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?)
+
+        /// The table, when one is read.
+        var first: String? { texts.0.map { String(cString: $0) } }
+        /// The column, when one is read; empty when the statement takes none of the table's.
+        var second: String? { texts.1.map { String(cString: $0) } }
+        var database: String? { texts.2.map { String(cString: $0) } }
+        /// The view, trigger or named subquery that takes the step.
+        var reader: String? { texts.3.map { String(cString: $0) } }
+    }
+
+    /// Has `allows` asked of each step of every statement compiled from now on. A statement
+    /// with a step that is not allowed fails.
+    func authorize(_ allows: @escaping (Step) -> Bool) {
+        self.allows = allows
+        sqlite3_set_authorizer(handle, { context, action, first, second, database, reader in
+            let connection = Unmanaged<SQLiteDatabase>.fromOpaque(context!).takeUnretainedValue()
+            return connection.allows?(Step(action: action, texts: (first, second, database, reader))) == false ? SQLITE_DENY : SQLITE_OK
+        }, Unmanaged.passUnretained(self).toOpaque())
+    }
+
     var isAutocommit: Bool { sqlite3_get_autocommit(handle) != 0 }
 
     /// A full checkpoint syncs the database before an irreversible file removal.
@@ -347,7 +376,8 @@ nonisolated final class SQLiteDatabase {
         return moved == logged
     }
 
-    private func prepare(_ sql: String, _ bindings: [(any SQLiteBindable)?]) throws -> OpaquePointer {
+    private func prepare(_ asked: String, _ bindings: [(any SQLiteBindable)?]) throws -> OpaquePointer {
+        let sql = try self.statement?(asked) ?? asked
         let statement: OpaquePointer
         if let cached = preparedStatements[sql] {
             statement = cached
