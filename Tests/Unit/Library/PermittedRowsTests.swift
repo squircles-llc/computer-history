@@ -332,10 +332,10 @@ import Testing
         #expect(await !library.purge(before: date(160)).isComplete)
         #expect(try await frames() == [1, 3, 4, 5])
         try database.execute("DROP TRIGGER stop")
-        // The movie reaches past the cutoff and stays. Nothing from before a minute after it is given.
+        // The movie holds the cutoff and stays whole. Nothing from before a minute after its start is given.
         try await library.purge(before: date(160)).requireComplete()
         #expect(try await library.read { library in try library.testDatabase().query("SELECT COUNT(*) FROM frame") { $0.integer(0) } } == [5])
-        #expect(try await frames() == [4, 5])
+        #expect(try await frames() == [3, 4, 5])
         try await library.close()
     }
 
@@ -457,7 +457,7 @@ import Testing
         try await library.endSound(id: sound.id, at: date(2_030), byteCount: 1)
         try await library.storeTestSpeech([HeardSpeech(startDate: date(2_022), endDate: date(2_024), text: "dugong")], forSound: sound.id, deviceID: device)
         #expect(try await check("a sentence") == count + 3)
-        try await library.purge(before: date(1_000)).requireComplete()
+        try await library.purge(before: date(2_000)).requireComplete()
         #expect(try await check("after a deletion") < count)
         try await library.close()
     }

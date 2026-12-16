@@ -592,9 +592,9 @@ import Testing
     }
 
     /// Old recordings are deleted up to a moment inside a sound of every app together. The
-    /// sound is kept whole, and so is the stretch before that moment in which an excluded app
-    /// played: playback still silences it.
-    @Test(.timeLimit(.minutes(1))) func aKeptSoundStaysSilentWhereAnExcludedAppPlayedBeforeTheCutoff() async throws {
+    /// sound is cut at that moment, with the stretch before it in which an excluded app
+    /// played: nothing before the moment plays, and what follows it does.
+    @Test(.timeLimit(.minutes(1))) func aSoundAcrossTheCutoffIsCutThere() async throws {
         let directory = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let block = Int(PlaybackTime.sample(at: Self.start)) / PlaybackTime.blockLength + 1
@@ -615,9 +615,8 @@ import Testing
         }
         let source = LibrarySound(library: library) { ["com.example.player"] }
         let samples = try #require(await source.block(block))
-        #expect(level(samples, seconds: 2.2...2.9) > 0.3)
-        #expect(level(samples, seconds: 3.01...3.99) == 0)
-        #expect(level(samples, seconds: 4.1...5.5) > 0.3)
+        #expect(level(samples, seconds: 2.0...4.7) == 0)
+        #expect(level(samples, seconds: 5.1...5.9) > 0.3)
         try await library.close()
     }
 

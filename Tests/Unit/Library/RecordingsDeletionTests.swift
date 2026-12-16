@@ -254,8 +254,9 @@ import Testing
         let later = start.addingTimeInterval(20)
         try await library.insert(ChunkRecord(id: 2, relativePath: "one.mov", displayID: 1, width: 10, height: 10, startDate: later))
         try database.execute("INSERT INTO fileToRemove (path) SELECT 'Sounds/' || relativePath FROM soundFile")
-        try await library.purge(before: start.addingTimeInterval(0.5)).requireComplete()
-        try await library.purge(before: start.addingTimeInterval(0.5)).requireComplete()
+        // The sound holds less before the cutoff than a cut keeps, so it stays whole.
+        try await library.purge(before: start.addingTimeInterval(0.05)).requireComplete()
+        try await library.purge(before: start.addingTimeInterval(0.05)).requireComplete()
         #expect(try await library.frame(id: 1) == nil)
         for file in [movie, audio] { #expect(FileManager.default.fileExists(atPath: file.path)) }
         try await library.close()

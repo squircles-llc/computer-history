@@ -43,8 +43,8 @@ import Testing
         ), device: device)
     }
 
-    private func movie(_ frames: [(id: Int64, seconds: Double, window: Int64?)], in library: Library) async throws {
-        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+    private func movie(_ frames: [(id: Int64, seconds: Double, window: Int64?)], from first: Double = 0, in library: Library) async throws {
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(first)))
         for (index, frame) in frames.enumerated() {
             try await library.insert(FrameRecord(id: frame.id, date: date(frame.seconds), chunkID: 1, chunkIndex: index, windowSpanID: frame.window))
         }
@@ -443,8 +443,9 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func nothingVouchesForTheMinuteAfterADeletion() async throws {
         let (library, device) = try await open()
         _ = try await library.insert(window(2, Self.editor, 0, 500, device: device))
-        try await movie([(1, 99, 2), (2, 159, 2), (3, 160, 2)], in: library)
-        try await library.purge(before: date(100)).requireComplete()
+        // The movie holds the cutoff, so recordings are deleted up to its start.
+        try await movie([(1, 100, 2), (2, 159, 2), (3, 160, 2)], from: 100, in: library)
+        try await library.purge(before: date(100.5)).requireComplete()
         #expect(try await identifiers("SELECT id FROM frame ORDER BY id", in: library) == [3])
         // Also for an agent with no excluded app, which cannot tell whether any is.
         #expect(try await identifiers("SELECT id FROM frame ORDER BY id", in: library, hiding: []) == [3])

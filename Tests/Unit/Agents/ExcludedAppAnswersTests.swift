@@ -316,13 +316,14 @@ struct ExcludedAppAnswersTests {
 
         let deletion = await library.purge(before: date(43))
         try deletion.requireComplete()
-        // The use of sound stays with the sounds that are kept, which hold its time.
-        #expect(try await library.spans(from: date(0), to: date(200), kinds: [AudioStateSource.outputUseKind]).count == 1)
+        // The sounds are cut at the date: the use of sound before it goes, and so does the
+        // sentence across it.
+        #expect(try await library.spans(from: date(0), to: date(200), kinds: [AudioStateSource.outputUseKind]).isEmpty)
         func moment(_ tools: AgentTools, _ seconds: Double) async throws -> JSONValue {
             try answer(await tools.call("moment", arguments: ["link": .string(LibraryLink.format(date(seconds)))]))
         }
         // Until a minute after the time up to which recordings were deleted: 103 seconds.
-        for (seconds, speech, picture) in [(44.0, [40.0], nil), (102, [101], nil), (161, [160, 160, 160], 150.0)] as [(Double, [Double], Double?)] {
+        for (seconds, speech, picture) in [(44.0, [], nil), (102, [101], nil), (161, [160, 160, 160], 150.0)] as [(Double, [Double], Double?)] {
             let found = try await moment(closed, seconds)
             #expect(found["speech"]?.array?.compactMap { $0["start"]?.string } == speech.map { AgentTools.format(date($0)) })
             #expect(found["screen"]?["time"]?.string == picture.map { AgentTools.format(date($0)) })

@@ -584,10 +584,14 @@ struct AppRecordingsDeletionTests {
         #expect(kept.count == 2 && abs(kept[0][1] - 10) < 0.1 && abs(kept[1][0] - 20) < 0.1 && kept[1][1] == 120, "\(kept)")
         #expect(try spans() == [[10, 20], [60, 120]])
 
-        // The use's stretch of sound is gone, and the use goes with the next pass.
+        // The use's stretch of sound is gone. The use is from after the start of the movie that
+        // holds the cutoff, so it stays until a later cutoff passes it.
         try await library.purge(before: cutoff).requireComplete()
         try await library.commit()
-        #expect(try spans() == [[60, 120]])
+        #expect(try spans() == [[10, 20], [60, 120]])
+        try await library.purge(before: start + 400).requireComplete()
+        try await library.commit()
+        #expect(try spans().isEmpty)
         try await library.close()
     }
 
