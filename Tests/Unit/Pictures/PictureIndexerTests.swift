@@ -165,4 +165,33 @@ import Testing
         #expect(loads.withLock { $0 } == 1)
         await text.drain()
     }
+
+    /// A frame that shows what the frame before it showed keeps its regions, which lie away from the text that changes: the finder
+    /// runs for the first and the third.
+    @Test(.timeLimit(.minutes(1))) func theFinderRunsOnlyWhereTheScreenChanged() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+        let clock = TestClock()
+        let model = PictureModel.standard
+        try await library.preparePictures(for: Provenance(identifier: "pictures", digest: "a", processingVersion: 1), ranges: model.vectorRanges)
+        let finds = Mutex(0)
+        let loader = PictureEncoder.Loader(checkPlacement: { _ in }) { _ in
+            PictureEncoder.ScreenModels(find: { _ in
+                finds.withLock { $0 += 1 }
+                return [PixelBox(x: 1400, y: 700, width: 400, height: 300)]
+            }) { inputs in inputs.map { _ in [Float](repeating: 0.01, count: model.dimension) } }
+        }
+        let pictures = PictureIndexer(library: library, encoder: PictureEncoder(model: model, directory: TemporaryFolder.current, loader: loader), clock: clock)
+        let text = TextIndexer(library: library, clock: clock, reader: TestReader())
+        let pipeline = CapturePipeline(library: library, indexer: text, seeds: try await library.identifierSeeds(), clock: clock) { _ in Task { .observed(nil) } }
+        await pipeline.setPictureIndexer(pictures)
+        for (index, page) in ["The same page", "The same page", "Another page altogether, with more lines"].enumerated() {
+            let buffer = TestImages.pixelBuffer(lines: [page, page, page, page])
+            pipeline.submit(CaptureSample(pixelBuffer: buffer, displayID: 1, date: start.addingTimeInterval(Double(index) * 2)))
+        }
+        await pipeline.seal()
+        await pictures.drain()
+        await text.drain()
+        while try await library.pictureProgress().lookedAt < 3 { await Task.yield() }
+        #expect(finds.withLock { $0 } == 2)
+    }
 }

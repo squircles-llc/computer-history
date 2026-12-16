@@ -45,7 +45,7 @@ actor PictureEncoder {
     /// with `PictureModel.vectorRanges`). Raise it with any change there that changes a stored picture,
     /// its box or its vector: the pictures are kept under it (`Provenance`), and a new
     /// version makes them all again.
-    static let processingVersion = 3
+    static let processingVersion = 4
 
     private static let idleInterval: Duration = .seconds(5)
 
@@ -73,15 +73,22 @@ actor PictureEncoder {
 
     /// The whole screen and each picture found on it, the largest first.
     func cuts(of screen: PixelImage) async throws -> [Cut] {
+        cuts(of: screen, in: try await regions(of: screen))
+    }
+
+    /// The regions of the pictures on a screen, from the finder.
+    func regions(of screen: PixelImage) async throws -> [PixelRegion] {
         let models = try await loadScreenModels()
-        let regions: [PixelRegion]
         do {
-            regions = RegionList.regions(from: try models.find(screen), screenWidth: screen.width, screenHeight: screen.height)
+            return RegionList.regions(from: try models.find(screen), screenWidth: screen.width, screenHeight: screen.height)
         } catch {
             screenModels = nil
             throw error
         }
+    }
 
+    /// The whole screen and the given regions of it, ready for the image encoder. No model is run.
+    nonisolated func cuts(of screen: PixelImage, in regions: [PixelRegion]) -> [Cut] {
         let whole = PixelRegion(x: 0, y: 0, width: screen.width, height: screen.height)
         let width = CGFloat(screen.width), height = CGFloat(screen.height)
         return ([(whole, whole)] + regions.map { ($0, RegionList.cut(for: $0, screenWidth: screen.width, screenHeight: screen.height)) }).map { region, part in
@@ -154,7 +161,7 @@ actor PictureEncoder {
         guard let inputName = encoder.modelDescription.inputDescriptionsByName.first(where: { $0.value.type == .multiArray })?.key,
               let outputName = encoder.modelDescription.outputDescriptionsByName.first(where: { $0.value.type == .multiArray })?.key
         else { throw CocoaError(.fileReadCorruptFile) }
-        let finder = try LayoutFinder(contentsOf: PictureModel.layoutFinderURL(in: directory))
+        let finder = try LayoutFinder(features: PictureModel.layoutFeaturesURL(in: directory), boxes: PictureModel.layoutBoxesURL(in: directory))
         return ScreenModels(find: finder.pictures(in:)) { inputs in
             let batch = try MLArrayBatchProvider(array: inputs.map {
                 try MLDictionaryFeatureProvider(dictionary: [inputName: MLFeatureValue(multiArray: encoderInput($0))])

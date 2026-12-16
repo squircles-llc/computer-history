@@ -1,4 +1,5 @@
 import CoreML
+import CoreVideo
 import Foundation
 
 /// PP-DocLayoutV4, a detector of the parts of a page, as the finder of pictures on a screen. Of its classes, the four that
@@ -6,6 +7,13 @@ import Foundation
 ///
 /// The model takes the screen made square at 800 × 800 (`Resampling.cubic`), its values divided by 255, and gives 300
 /// queries, each with a score for every class and a box. The steps around the model are its published processor's.
+///
+/// It is converted in two parts. The first, in 16 bits on the Neural Engine, does all the work for each place on the
+/// screen: the backbone, the hybrid encoder, the first scores and boxes of every place, and the values the decoder
+/// samples. The second, in 32 bits on the CPU, chooses the 300 queries and runs the decoder. On the Neural Engine, or
+/// on the CPU in 16 bits, the second part moves some boxes; on the GPU the model holds about 450 MB while it runs.
+/// The first part writes its results, about 50 MB, into buffers in shared memory that the second part reads: the
+/// same buffers each time, so that nothing is copied between the two, and both parts hold about 80 MB in all.
 nonisolated struct LayoutFinder {
     /// The model's classes in the order of its scores.
     static let classNames = [
@@ -19,19 +27,41 @@ nonisolated struct LayoutFinder {
     /// The side of the square input.
     static let side = 800
 
-    private let model: MLModel
+    private let features: MLModel
+    private let boxes: MLModel
+    /// The first part's outputs, written in place.
+    private let handOver: MLPredictionOptions
 
-    init(contentsOf url: URL) throws {
-        let configuration = MLModelConfiguration()
-        // On the GPU the boxes are the published model's; on the Neural Engine some of them move.
-        configuration.computeUnits = .cpuAndGPU
-        model = try MLModel(contentsOf: url, configuration: configuration)
+    init(features featuresURL: URL, boxes boxesURL: URL) throws {
+        let neuralEngine = MLModelConfiguration()
+        neuralEngine.computeUnits = .cpuAndNeuralEngine
+        features = try MLModel(contentsOf: featuresURL, configuration: neuralEngine)
+        let cpu = MLModelConfiguration()
+        cpu.computeUnits = .cpuOnly
+        boxes = try MLModel(contentsOf: boxesURL, configuration: cpu)
+        handOver = MLPredictionOptions()
+        handOver.outputBackings = try features.modelDescription.outputDescriptionsByName.mapValues { try Self.sharedArray($0) }
+    }
+
+    /// A 16-bit array in a buffer the Neural Engine and the CPU both use as it is: rows of the last dimension's length.
+    private static func sharedArray(_ description: MLFeatureDescription) throws -> MLMultiArray {
+        guard let shape = description.multiArrayConstraint?.shape, let length = shape.last?.intValue else { throw CocoaError(.featureUnsupported) }
+        let rows = shape.dropLast().reduce(1) { $0 * $1.intValue }
+        var buffer: CVPixelBuffer?
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+        guard CVPixelBufferCreate(nil, length, rows, kCVPixelFormatType_OneComponent16Half, attributes, &buffer) == kCVReturnSuccess, let buffer else {
+            throw CocoaError(.featureUnsupported)
+        }
+        return MLMultiArray(pixelBuffer: buffer, shape: shape)
     }
 
     /// The pictures on a screen, in its pixels.
     func pictures(in screen: PixelImage) throws -> [PixelBox] {
         let input = try Self.input(Resampling.cubic(screen, width: Self.side, height: Self.side))
-        let output = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["pixel_values": MLFeatureValue(multiArray: input)]))
+        let maps = try features.prediction(
+            from: MLDictionaryFeatureProvider(dictionary: ["pixel_values": MLFeatureValue(multiArray: input)]), options: handOver
+        )
+        let output = try boxes.prediction(from: maps)
         guard let logits = output.featureValue(for: "logits")?.multiArrayValue, let boxes = output.featureValue(for: "boxes")?.multiArrayValue else {
             throw CocoaError(.featureUnsupported)
         }

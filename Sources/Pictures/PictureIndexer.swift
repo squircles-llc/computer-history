@@ -91,6 +91,8 @@ actor PictureIndexer {
             try await library.setPictureState(.unreadable, forFrames: waiting.map(\.id), readFrom: chunk)
             return .continuing
         }
+        // The frame looked at before, in the order of the chunk: its regions hold for the next where little changed.
+        var previous: Seen?
         while !shouldStop() {
             let next: (index: Int, pixelBuffer: CVReadOnlyPixelBuffer)?
             do {
@@ -105,27 +107,41 @@ actor PictureIndexer {
                 try await library.setPictureState(.unreadable, forFrames: frames.missing.compactMap { ids[$0] }, readFrom: chunk)
                 return .continuing
             }
-            guard try await store(next.pixelBuffer, forFrame: id) else { return isSupported ? .skipped(id) : .finished }
+            guard let seen = try await store(next.pixelBuffer, forFrame: id, after: previous) else { return isSupported ? .skipped(id) : .finished }
+            previous = seen.screen.map { Seen(screen: $0, regions: seen.regions) }
         }
         return .continuing
     }
 
+    /// A frame looked at: what its screen showed, and the regions of its pictures.
+    private struct Seen {
+        let screen: ScreenChange
+        let regions: [PixelRegion]
+    }
+
     /// Only an unreadable image is given up. A model or library failure leaves the frame
-    /// waiting. Only a model failure counts towards a delay before the next attempt.
-    @discardableResult
-    private func store(_ buffer: CVReadOnlyPixelBuffer, forFrame frameID: Int64) async throws -> Bool {
+    /// waiting, and returns `nil`. Only a model failure counts towards a delay before the next attempt.
+    /// The finder runs only when the frame `previous` does not show the same pictures (`ScreenChange`).
+    /// - Returns: The frame as seen, without its screen when it was unreadable.
+    private func store(_ buffer: CVReadOnlyPixelBuffer, forFrame frameID: Int64, after previous: Seen?) async throws -> (screen: ScreenChange?, regions: [PixelRegion])? {
         try Task.checkCancellation()
         guard let screen = try? PixelImage(buffer) else {
             try await library.setPictureState(.unreadable, forFrame: frameID)
-            return true
+            return (nil, [])
         }
-        let cuts: [PictureEncoder.Cut]
-        do {
-            cuts = try await encoder.cuts(of: screen)
-        } catch {
-            modelFailed(error, operation: "find pictures")
-            return false
+        let change = ScreenChange(screen)
+        let regions: [PixelRegion]
+        if let previous, change.keepsRegions(previous.regions, of: previous.screen) {
+            regions = previous.regions
+        } else {
+            do {
+                regions = try await encoder.regions(of: screen)
+            } catch {
+                modelFailed(error, operation: "find pictures")
+                return nil
+            }
         }
+        let cuts = encoder.cuts(of: screen, in: regions)
         try Task.checkCancellation()
         // A picture that is already stored, from an earlier frame, is not encoded again.
         let known = try await library.knownPictures(amongHashes: cuts.map(\.hash))
@@ -136,14 +152,14 @@ actor PictureIndexer {
             vectors = try await encoder.vectors(for: new.map(\.input))
         } catch {
             modelFailed(error, operation: "encode pictures")
-            return false
+            return nil
         }
         // A frame of known pictures proves nothing about a failed encoder.
         if !new.isEmpty { queue.modelSucceeded() }
         try Task.checkCancellation()
         let stored = Dictionary(uniqueKeysWithValues: zip(new.map(\.hash), vectors.map(encoder.model.vectorRanges.coded)))
         try await library.setPictures(cuts.map { FramePicture(hash: $0.hash, vector: stored[$0.hash], box: $0.box) }, forFrame: frameID)
-        return true
+        return (change, regions)
     }
 
     private func modelFailed(_ error: any Error, operation: String) {
