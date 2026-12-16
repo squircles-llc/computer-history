@@ -22,6 +22,12 @@ extension Library {
         }
     }
 
+    /// Deletes what was recorded before `cutoff`, as retention does, then what is left of it on
+    /// the disk and in the indexes.
+    func purge(before cutoff: Date) async -> RecordingsDeletion {
+        await runDeletions([], before: cutoff).old
+    }
+
     /// Runs every request that is not done, in one batch.
     func runDeletions(mayDeleteRecordsOfApps: Bool = true) async throws -> [Int64: RecordingsDeletion] {
         await runDeletions(try pendingDeletions(), mayDeleteRecordsOfApps: mayDeleteRecordsOfApps).requests

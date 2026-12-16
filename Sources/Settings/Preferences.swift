@@ -99,6 +99,7 @@ final class Preferences {
         static let captureInterval = "captureInterval"
         static let excludedBundleIDs = "excludedBundleIDs"
         static let retentionPeriod = "retentionPeriod"
+        static let confirmedRetentionCutoff = "confirmedRetentionCutoff"
         static let showsInDock = "showsInDock"
         static let opensWithScrollGesture = "opensWithScrollGesture"
         static let searchPanelOrigin = "searchPanelOrigin"
@@ -185,11 +186,28 @@ final class Preferences {
 
     var retentionDidChange: ((Date?) -> Void)?
 
-    /// The first pass uses the day shown in the confirmation, even across midnight.
+    /// The first pass uses the day shown in the confirmation, even across midnight, and even
+    /// when the app ends before it: the day is kept until a pass has used it.
     func setRetention(_ period: RetentionPeriod, cutoff: Date?) {
         guard period != retentionPeriod else { return }
         set(period.rawValue, for: Key.retentionPeriod)
+        if let cutoff { defaults.set(cutoff, forKey: Key.confirmedRetentionCutoff) } else { defaults.removeObject(forKey: Key.confirmedRetentionCutoff) }
         retentionDidChange?(cutoff)
+    }
+
+    /// The date before which recordings are deleted: the period's, or the day that the user
+    /// confirmed while no pass has used it, which is not later.
+    func retentionCutoff(now: Date = Date()) -> Date? {
+        guard let cutoff = retentionPeriod.cutoff(from: now) else { return nil }
+        guard let confirmed = defaults.object(forKey: Key.confirmedRetentionCutoff) as? Date else { return cutoff }
+        return min(confirmed, cutoff)
+    }
+
+    /// A pass deleted what was recorded before `cutoff`: the day that the user confirmed is
+    /// no longer needed when the pass reached it.
+    func retentionCutoffWasApplied(_ cutoff: Date) {
+        guard let confirmed = defaults.object(forKey: Key.confirmedRetentionCutoff) as? Date, cutoff >= confirmed else { return }
+        defaults.removeObject(forKey: Key.confirmedRetentionCutoff)
     }
 
     var showsInDock: Bool {

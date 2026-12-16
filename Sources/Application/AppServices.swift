@@ -12,8 +12,6 @@ final class AppServices {
     /// whether it is to run (again).
     private var retention: (task: Task<Void, Never>, cutoff: Date?, isDue: Bool)?
     private var isQuitting = false
-    /// What each request did the last time a pass ran it, until its caller takes it.
-    private var finishedDeletions: [Int64: RecordingsDeletion] = [:]
     let capture: CaptureController
     let activity: ActivityController
     let imageProvider: FrameImageProvider
@@ -295,7 +293,7 @@ final class AppServices {
 
     @discardableResult
     func applyRetention() -> Task<Void, Never> {
-        requestRetention(before: preferences.retentionPeriod.cutoff())
+        requestRetention(before: preferences.retentionCutoff())
     }
 
     /// A pass of retention also runs the requests of the user's that are not done. Asked for
@@ -310,7 +308,9 @@ final class AppServices {
         let task = deletions.add { @MainActor in
             while let due = self.retention, due.isDue, !self.isQuitting {
                 self.retention = (due.task, due.cutoff, false)
-                await self.runDeletions(before: due.cutoff)
+                let pass = await self.runDeletions(before: due.cutoff)
+                // The day that the user confirmed has had its pass.
+                if let cutoff = due.cutoff, pass?.old.isComplete == true { self.preferences.retentionCutoffWasApplied(cutoff) }
             }
             self.retention = nil
         }
@@ -318,16 +318,16 @@ final class AppServices {
         return task
     }
 
-    /// Hands in a request to delete what was recorded of the apps until now, and waits until
-    /// it has run.
-    func deleteRecordings(ofApps apps: Set<String>) async -> RecordingsDeletion {
-        await request(apps, at: Date())
+    /// Hands in a request to delete what was recorded of the apps until `moment`, when the user
+    /// confirmed it, and waits until it has run.
+    func deleteRecordings(ofApps apps: Set<String>, at moment: Date = Date()) async -> RecordingsDeletion {
+        await request(apps, at: moment)
     }
 
-    /// Hands in a request to delete all that was recorded until now, and waits until it has
-    /// run. Recording stops while their records are cleared.
-    func deleteAllRecordings() async -> RecordingsDeletion {
-        await request(nil, at: Date())
+    /// Hands in a request to delete all that was recorded until `moment`, when the user
+    /// confirmed it, and waits until it has run. Recording stops while their records are cleared.
+    func deleteAllRecordings(at moment: Date = Date()) async -> RecordingsDeletion {
+        await request(nil, at: moment)
     }
 
     /// Try Again: runs every request that is not done, and tells its problems again.
@@ -336,7 +336,7 @@ final class AppServices {
         do { try await library.retryDeletions() } catch {
             Logger(subsystem: "Library", category: "Deletion").error("Could not try the deletions again: \(String(describing: error))")
         }
-        await deletions.add { await self.runDeletions(before: nil) }.value
+        _ = await deletions.add { await self.runDeletions(before: nil) }.value
     }
 
     /// - Parameter moment: When the user asked: what was recorded from then on is kept.
@@ -347,11 +347,16 @@ final class AppServices {
             Logger(subsystem: "Library", category: "Deletion").error("Could not store a request to delete recordings: \(String(describing: error))")
             return RecordingsDeletion(problem: .notDeleted)
         }
-        await deletions.add { await self.runDeletions(before: nil) }.value
-        // An earlier pass may have run it. No pass did when it could not read the requests.
-        guard let result = finishedDeletions.removeValue(forKey: id) else { return RecordingsDeletion(problem: .recordsNotDeleted) }
-        // Its problems are kept with it, and told from there.
-        return RecordingsDeletion(deleted: result.deleted)
+        let pass = await deletions.add { await self.runDeletions(before: nil) }.value
+        // No pass ran it when the requests could not be read: that is told with the problems
+        // of the requests.
+        guard let pass else {
+            await library.keepUnstoredProblems([.recordsNotDeleted], ofRequest: id)
+            return RecordingsDeletion()
+        }
+        // Its problems are kept with it, and told from there. A request that is not in the
+        // batch was done by an earlier pass.
+        return RecordingsDeletion(deleted: pass.requests[id]?.deleted ?? .zero)
     }
 
     /// Runs one batch: the requests stored when it begins, then with a cutoff the old
@@ -359,12 +364,13 @@ final class AppServices {
     /// readied for the batch first: stopped while the records of all recordings are cleared,
     /// and started again as soon as that is done; what they hold is committed before the
     /// records of apps go.
-    private func runDeletions(before cutoff: Date?) async {
-        guard !isQuitting else { return }
+    /// - Returns: What the pass did, `nil` when none ran.
+    private func runDeletions(before cutoff: Date?) async -> Library.DeletionPass? {
+        guard !isQuitting else { return nil }
         let batch: [Library.DeletionRequest]
         do { batch = try await library.pendingDeletions() } catch {
             Logger(subsystem: "Library", category: "Deletion").error("Could not read the requests to delete recordings: \(String(describing: error))")
-            return
+            return nil
         }
         let clears = batch.contains { $0.apps == nil && !$0.rowsGone }
         if clears {
@@ -392,7 +398,7 @@ final class AppServices {
             NotificationCenter.default.post(name: .libraryDidDeleteRecordings, object: library)
         }
         NotificationCenter.default.post(name: .libraryDidFinishCleanup, object: library)
-        finishedDeletions.merge(pass.requests) { $1 }
+        return pass
     }
 
     private func suspendRecording() {

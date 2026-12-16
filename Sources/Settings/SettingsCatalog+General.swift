@@ -168,9 +168,12 @@ extension SettingsCatalog {
         // while the alert was open is kept.
         let bundleIDs = Self.stillExcluded(bundleIDs, preferences: services.preferences)
         guard !bundleIDs.isEmpty else { return }
-        let deletion = await services.deleteRecordings(ofApps: Set(bundleIDs))
+        // Try Again deletes what was recorded until the user confirmed, and nothing after it.
+        let moment = Date()
+        let deletion = await services.deleteRecordings(ofApps: Set(bundleIDs), at: moment)
         await tellDeletionProblems(
-            after: deletion, retrying: { await services.deleteRecordings(ofApps: Set(bundleIDs)) }, services: services, strings: s, ask: { await ask($0, window) }
+            after: deletion, retrying: { await services.deleteRecordings(ofApps: Set(bundleIDs), at: moment) }, services: services, strings: s,
+            ask: { await ask($0, window) }
         )
     }
 
@@ -185,8 +188,15 @@ extension SettingsCatalog {
     ) async {
         var deletion = deletion
         while true {
-            let untold = (try? await services.library.untoldDeletionProblems()) ?? []
-            let problems = deletion.problems + untold.flatMap(\.problems)
+            // When the problems cannot be read, the user is told that some may be left.
+            let untold: [Library.UntoldDeletionProblem]
+            var unread: [RecordingsDeletion.Problem] = []
+            do { untold = try await services.library.untoldDeletionProblems() } catch {
+                Logger(subsystem: "Library", category: "Deletion").error("Could not read the problems of deletions: \(String(describing: error))")
+                untold = []
+                unread = [.recordsNotDeleted]
+            }
+            let problems = deletion.problems + unread + untold.flatMap(\.problems)
             guard !problems.isEmpty else { return }
             let answer = await ask(deletionAlert(for: problems, strings: s))
             try? await services.library.markTold(untold)
@@ -341,9 +351,10 @@ extension SettingsCatalog {
         alert.buttons.first?.hasDestructiveAction = true
         let ask = services.settingsSystem.ask
         guard await ask(alert, window) == .alertFirstButtonReturn else { return }
-        let deletion = await services.deleteAllRecordings()
+        let moment = Date()
+        let deletion = await services.deleteAllRecordings(at: moment)
         await tellDeletionProblems(
-            after: deletion, retrying: { await services.deleteAllRecordings() }, services: services, strings: s, ask: { await ask($0, window) }
+            after: deletion, retrying: { await services.deleteAllRecordings(at: moment) }, services: services, strings: s, ask: { await ask($0, window) }
         )
     }
 }

@@ -65,6 +65,55 @@ import Testing
         #expect(alerts.shown.count == 3 && services.preferences.retentionPeriod == .oneMonth)
     }
 
+    /// The day that the user confirmed is kept until a pass has used it, also when the app ends
+    /// first and opens on a later day: the first pass keeps what the alert said is kept.
+    @Test func theConfirmedDayIsKeptUntilAPassUsesIt() async throws {
+        let suite = "StorageSettingsTests-\(UUID().uuidString)"
+        let confirmedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let confirmed = try #require(RetentionPeriod.oneWeek.cutoff(from: confirmedAt))
+        Preferences(defaults: try #require(UserDefaults(suiteName: suite))).setRetention(.oneWeek, cutoff: confirmed)
+        let reopened = Preferences(defaults: try #require(UserDefaults(suiteName: suite)))
+        let nextDay = confirmedAt.addingTimeInterval(86_400)
+        #expect(reopened.retentionCutoff(now: nextDay) == confirmed)
+        reopened.retentionCutoffWasApplied(confirmed.addingTimeInterval(-1))
+        #expect(reopened.retentionCutoff(now: nextDay) == confirmed)
+        reopened.retentionCutoffWasApplied(confirmed)
+        #expect(reopened.retentionCutoff(now: nextDay) == RetentionPeriod.oneWeek.cutoff(from: nextDay))
+        UserDefaults().removePersistentDomain(forName: suite)
+    }
+
+    /// The request to delete all recordings cannot be stored at first. Try Again asks for it
+    /// again with the moment the user confirmed: what was recorded after it stays.
+    @Test func tryAgainDeletesOnlyWhatCameBeforeTheConfirmation() async throws {
+        let alerts = Alerts()
+        let services = try await make(alerts)
+        let (_, window) = settingsPane(.general, services: services)
+        defer { window.close() }
+        let database = try SQLiteDatabase.beside(services.library)
+        try database.execute("CREATE TRIGGER stop BEFORE INSERT ON deletion BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+        let device = try await services.library.deviceID(identifier: "test", model: "Test")
+        var isStopped = true
+        defer { alerts.response = nil }
+        alerts.response = { alert in
+            guard alert.buttons.last?.title == "Try Again", isStopped else { return .alertFirstButtonReturn }
+            isStopped = false
+            do {
+                try await Task.sleep(for: .milliseconds(10))
+                try await services.library.insert(EventRecord(kind: "later", deviceID: device, date: Date(), identifier: nil, value: "{}", source: "Tests"))
+                try await services.library.commit()
+                try database.execute("DROP TRIGGER stop")
+            } catch { Issue.record(error) }
+            return .alertSecondButtonReturn
+        }
+        await SettingsCatalog.deleteAllRecordings(services: services, strings: .app, window: window)
+        #expect(!isStopped)
+        #expect(try database.query("SELECT kind FROM event WHERE kind IN ('test', 'later')") { $0.text(0) } == ["later"])
+        await services.activity.shutDown()
+        await services.capture.shutDown()
+        await services.audio.stop()
+        try await services.library.close()
+    }
+
     @Test func aRowFailureAllowsRetryAndRestartsRecordingWithoutAnnouncingDeletion() async throws {
         let alerts = Alerts()
         var system = SystemSources.test()

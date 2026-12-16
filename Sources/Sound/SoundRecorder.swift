@@ -656,6 +656,7 @@ actor SoundRecorder {
     /// what reached disk, and deletes those of which nothing did.
     static func endInterruptedSounds(in library: Library) async {
         let logger = Logger(subsystem: "Sound", category: "SoundRecorder")
+        let launch = Date()
         do {
             for sound in try await library.unendedSounds() {
                 do {
@@ -667,6 +668,9 @@ actor SoundRecorder {
             }
         } catch {
             logger.error("Could not read unfinished sounds: \(String(describing: error))")
+            // The recorder ends them, and the use of a microphone that tells of them is kept
+            // until then.
+            await library.leaveUnreadSoundsUnended(begunBefore: launch)
         }
     }
 }

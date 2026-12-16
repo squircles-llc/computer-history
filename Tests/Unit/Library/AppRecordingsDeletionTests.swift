@@ -325,11 +325,16 @@ struct AppRecordingsDeletionTests {
         let frames = try plan(Library.frames(showingApps: "?1", before: "?2"))
         #expect(frames.contains { $0.contains("SEARCH frame USING INDEX frame_windowSpanID (windowSpanID=?)") })
         #expect(frames.contains { $0.contains("SEARCH frame USING COVERING INDEX frame_date (date>? AND date<?)") || $0.contains("SEARCH frame USING INDEX frame_date (date>? AND date<?)") })
-        #expect(!frames.contains { $0.contains("SCAN frame") || $0.contains("SEARCH window") })
+        // The windows are read once, by their kind, and the frames of each by an index.
+        #expect(!frames.contains { $0.contains("SCAN frame") || $0.contains("SEARCH window USING INTEGER PRIMARY KEY") }, "\(frames)")
         let markers = try plan("SELECT date FROM marker WHERE \(Library.isMarker(ofApps: "?1"))")
         #expect(markers.contains { $0.contains("SEARCH marker USING PRIMARY KEY (date>? AND date<?)") })
         let sounds = try plan("SELECT id FROM sound WHERE \(Library.isSoundDuringUse(ofApps: "?1", kinds: [AudioStateSource.inputUseKind]))")
-        #expect(sounds.contains { $0.contains("SEARCH heard USING") && $0.contains("sound_startDate (startDate<?)") })
+        // The sounds of each use are read by their start, within the longest sound before it,
+        // and the sounds still open by an index of their own.
+        #expect(sounds.contains { $0.contains("SEARCH heard USING INDEX sound_startDate (startDate>? AND startDate<?)") }, "\(sounds)")
+        #expect(sounds.contains { $0.contains("SCAN heard USING INDEX sound_open") }, "\(sounds)")
+        #expect(!sounds.contains { ($0.contains("SCAN heard") && !$0.contains("sound_open")) || $0.contains("SCAN use") }, "\(sounds)")
         #expect(!(markers + sounds).contains { $0.contains("CORRELATED") })
         for query in ["SELECT id FROM event WHERE \(Library.isEvent(ofApps: "?1"))", "SELECT id FROM span WHERE \(Library.isSpan(ofApps: "?1"))"] {
             let plan = try plan(query)
