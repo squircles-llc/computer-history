@@ -3502,7 +3502,13 @@ actor Library {
     /// next, and each app's latest window in front by one search in it, so the cost grows with
     /// the number of apps rather than of windows.
     func applications() throws -> [(bundleID: String, name: String?)] {
-        try database.query(
+        // A window is hidden by its own app alone, so an agent's list is the user's without
+        // the excluded apps. Read over the permitted rows, the list would read every window
+        // of each excluded app in one statement.
+        if let hidden = Self.hiddenApps {
+            return try Self.$hiddenApps.withValue(nil) { try applications() }.filter { !hidden.isExcluded($0.bundleID) }
+        }
+        return try database.query(
             """
             WITH RECURSIVE recorded(bundleID) AS (
                 SELECT MIN(json_extract(value, '$.bundleID')) FROM span WHERE kind = 'window'

@@ -363,6 +363,30 @@ import Testing
 
     // MARK: Beside the user
 
+    /// An agent's apps are the user's, in the same order and with the same names, without
+    /// the excluded ones, whatever the case of their identifiers.
+    @Test(.timeLimit(.minutes(1))) func anAgentsAppsAreTheUsersWithoutTheExcludedOnes() async throws {
+        let (library, device) = try await makeLibrary()
+        let apps = ["com.example.Editor", "com.example.VAULT", "com.example.Mail", Self.vault, "com.example.Notes"]
+        var id: Int64 = 0
+        for (index, app) in apps.enumerated() {
+            for step in 0..<3 {
+                id += 1
+                let first = Double(index * 100 + step * 10)
+                _ = try await library.insert(window(id, app, from: first, to: first + 5, title: "\(app) \(step)", isFront: step != 2, device: device))
+            }
+        }
+        id += 1
+        _ = try await library.insert(window(id, "com.example.Background", from: 1_000, to: 1_005, isFront: false, device: device))
+        let users = try await library.applications()
+        #expect(users.map(\.bundleID) == ["com.example.Notes", Self.vault, "com.example.Mail", "com.example.VAULT", "com.example.Editor"])
+        #expect(users.allSatisfy { $0.name == $0.bundleID })
+        let agents = try await asAgent(library) { try $0.applications() }
+        let expected = users.filter { !$0.bundleID.lowercased().hasPrefix("com.example.vault") }
+        #expect(agents.map(\.bundleID) == expected.map(\.bundleID))
+        #expect(agents.map(\.name) == expected.map(\.name))
+    }
+
     /// An agent's search brings the word index up to date with every word, also of the
     /// excluded app, and leaves what the user's next search is kept to as it was.
     @Test(.timeLimit(.minutes(1))) func anAgentsSearchTakesNothingFromTheUsers() async throws {

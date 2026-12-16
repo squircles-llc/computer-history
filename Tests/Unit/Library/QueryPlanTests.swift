@@ -186,6 +186,9 @@ import Testing
         // The apps, one index search each.
         let apps = plan(of: "WITH RECURSIVE recorded(bundleID)")
         #expect(apps.contains("SEARCH span USING INDEX span_windowApplication (<expr>>?)"), "\(apps)")
+        // An agent's apps by the same statement, never over the permitted rows, which would
+        // read every window of each excluded app.
+        #expect(plans.filter { Self.oneLine($0.sql).contains("recorded(bundleID) AS ( SELECT MIN(json_extract(value, '$.bundleID')) FROM span WHERE kind = 'window'") }.count == 1)
         // The sites, from the windows in front.
         #expect(plan(of: "SELECT seen.host, site.icon").contains("SCAN span USING INDEX span_frontWindow"))
         // A search kept to apps: each kind of what they showed or said by its index of apps.
