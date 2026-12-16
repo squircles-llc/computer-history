@@ -284,10 +284,19 @@ import Testing
         try await library.close()
     }
 
+    /// The rows of the library's permission, whose times stay after their last use for `inUse`.
+    private func permittedRows(of library: Library, inUse: Duration? = nil) async throws {
+        try await library.read { library in
+            let rows = try #require(Mirror(reflecting: library).descendant("permittedRows") as? PermittedRows)
+            if let inUse { rows.inUse = inUse }
+        }
+    }
+
     /// A record of an app makes only the lists that exclude it gathered again, and of the times
-    /// kept, those of the list used longest ago make room.
+    /// kept, once none is in use, those of the list used longest ago make room.
     @Test(.timeLimit(.minutes(1))) func theTimesOfAListAreKeptByUseAndForgottenByItsOwnApps() async throws {
         let (library, device) = try await open()
+        try await permittedRows(of: library, inUse: .zero)
         _ = try await library.insert(window(1, Self.editor, 0, 100, device: device))
         let other = "com.example.other", third = "com.example.third"
         func kept() async throws -> [ExcludedApps] {
@@ -310,10 +319,11 @@ import Testing
         try await library.close()
     }
 
-    /// Of three lists gathered at once, the one worked on longest ago makes room, and the one
-    /// worked on last goes on where it was.
+    /// Of three lists gathered at once, once none is in use, the one worked on longest ago
+    /// makes room, and the one worked on last goes on where it was.
     @Test(.timeLimit(.minutes(1))) func theGatheringWorkedOnLastIsKeptAmongThree() async throws {
         let (library, device) = try await open()
+        try await permittedRows(of: library, inUse: .zero)
         let other = "com.example.other", third = "com.example.third"
         var id = Int64(0)
         for app in [Self.vault, other, third] {
@@ -338,6 +348,85 @@ import Testing
         let begun = try await part([third])
         #expect(try await part([Self.vault]) == begun)
         #expect(try await part([other]) == begun + 1)
+        try await library.close()
+    }
+
+    /// Three calls for three lists take turns at the library: each gathering goes on where it
+    /// was, and each finishes and is kept.
+    @Test(.timeLimit(.minutes(1))) func threeListsGatheredInTurnEachFinish() async throws {
+        let (library, device) = try await open()
+        let lists: [Set<String>] = [[Self.vault], ["com.example.other"], ["com.example.third"]]
+        var id = Int64(0)
+        for list in lists {
+            for start in [10.0, 30, 50] {
+                id += 1
+                _ = try await library.insert(window(id, list.first!, start, start + 5, isFront: false, device: device))
+            }
+        }
+        var finished: Set<Int> = []
+        var turns = 0
+        while finished.count < lists.count {
+            turns += 1
+            try #require(turns < 100)
+            for (index, list) in lists.enumerated() where !finished.contains(index) {
+                let isDone = try await Library.$hiddenApps.withValue(ExcludedApps(list)) {
+                    try await library.read { library in
+                        let rows = try #require(Mirror(reflecting: library).descendant("permittedRows") as? PermittedRows)
+                        return try rows.gatherPart(size: 1)
+                    }
+                }
+                if isDone { finished.insert(index) }
+            }
+        }
+        let (begun, kept) = try await library.read { library in
+            let rows = try #require(Mirror(reflecting: library).descendant("permittedRows") as? PermittedRows)
+            return (rows.gatheringsBegun, try #require(Mirror(reflecting: rows).descendant("kept") as? [PermittedRows.Permission]).map(\.apps))
+        }
+        #expect(begun == 3)
+        #expect(Set(kept.map(\.identifiers)) == Set(lists.map { ExcludedApps($0).identifiers }))
+        try await library.close()
+    }
+
+    /// On a library with every migration, the statements that read an agent's rows in parts
+    /// take the index they were written for, whatever other indexes the library has: the
+    /// recorded processes by the index of sound uses, the spans of a site alone by their key,
+    /// the walk to a link by the index of windows in front or of an app's windows.
+    @Test(.timeLimit(.minutes(1))) func theStatementsReadInPartsTakeTheirIndexes() async throws {
+        let (library, device) = try await open()
+        _ = try await library.insert(window(1, Self.editor, 0, 100, device: device))
+        _ = try await library.insert(span(2, AudioStateSource.inputUseKind, 10, 20, value: ["bundleID": Self.vault], identifier: Self.vault, device: device))
+        let asked = Mutex<[String]>([])
+        let kept = try await library.read { library in
+            let database = try library.testDatabase(), statement = database.statement
+            database.statement = { sql in
+                let run = try statement?(sql) ?? sql
+                asked.withLock { $0.append(run) }
+                return run
+            }
+            return Kept(statement)
+        }
+        try await Library.$hiddenApps.withValue(ExcludedApps([Self.vault])) {
+            try await library.gatherPermittedTimes()
+            _ = try await library.permittedScope(in: WindowCondition(hosts: ["example.com"]), periods: nil, withPictures: false)
+            _ = try await library.date(of: .site(host: "example.com"))
+            _ = try await library.date(of: .app(bundleID: Self.editor))
+        }
+        try await library.read { library in try library.testDatabase().statement = kept.value }
+        let statements = asked.withLock { $0 }
+        func plan(of marker: String) async throws -> [String] {
+            let sql = try #require(statements.first { $0.contains(marker) }, "\(marker)")
+            return try await library.read { library in try library.testDatabase().query("EXPLAIN QUERY PLAN \(sql)") { $0.text(3) } }
+        }
+        let processes = try await plan(of: "WITH RECURSIVE recorded(identifier)")
+        #expect(processes.filter { $0.contains("INDEX") }.count == 2 && processes.allSatisfy { !$0.contains("INDEX") || $0.contains("span_soundUse") }, "\(processes)")
+        let sites = try await plan(of: "held.id > ?4 AND held.id <= ?5")
+        #expect(sites.contains { $0.contains("USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)") } && !sites.contains { $0.contains("(kind=?)") }, "\(sites)")
+        let pages = statements.filter { $0.contains("(startDate, id) < (?3, ?4)") }
+        #expect(pages.count == 2)
+        for (page, index) in zip(pages, ["span_frontWindow", "span_windowApplication"]) {
+            let steps = try await library.read { library in try library.testDatabase().query("EXPLAIN QUERY PLAN \(page)") { $0.text(3) } }
+            #expect(steps.contains { $0.contains("INDEX \(index)") } && !steps.contains { $0.contains("(kind=?)") }, "\(steps)")
+        }
         try await library.close()
     }
 
@@ -451,6 +540,8 @@ import Testing
     /// The next call does not go by the times of the apps before.
     @Test(.timeLimit(.minutes(1))) func timesThatCouldNotBeGatheredAreNotGoneBy() async throws {
         let (library, device) = try await open()
+        // The times of lists no longer in use make room at once.
+        try await permittedRows(of: library, inUse: .zero)
         _ = try await library.insert(window(1, Self.vault, 10, 20, isFront: false, device: device))
         _ = try await library.insert(window(2, Self.editor, 0, 100, device: device))
         try await movie([(1, 15, 2), (2, 30, 2)], in: library)

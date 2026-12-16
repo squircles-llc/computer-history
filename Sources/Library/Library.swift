@@ -5029,13 +5029,14 @@ actor Library {
                 var last = Int64.min
                 while true {
                     // Each span is judged by its app and time once for each kind asked: a part is a
-                    // fourth as long, to be read in as little time as one of the whole library.
+                    // fourth as long, to be read in as little time as one of the whole library. The
+                    // kind is kept out of the choice of an index, so that the part is read by its key.
                     let next = try endOfPart("SELECT id FROM span WHERE id > ?1 ORDER BY id", [last], size: partSize / 4) { $0.integer(0) }
                     for kind in kinds {
                         _ = try database.query(
                             """
                             SELECT held.id, json_extract(held.value, '$.reading'), held.startDate FROM span AS held
-                            WHERE held.id > ?4 AND held.id <= ?5 AND held.kind = '\(kind)' AND held.startDate <= ?3 AND \(wanted)
+                            WHERE held.id > ?4 AND held.id <= ?5 AND +held.kind = '\(kind)' AND held.startDate <= ?3 AND \(wanted)
                             """, [stretches, now, end, last, next ?? .max] + held.bindings, map: add(kind: kind)
                         )
                     }
@@ -7767,7 +7768,9 @@ actor Library {
         // agent a window too short to be linked to is not the one either. A page is the next
         // windows of the range after the last one read, by the index, whatever they meet, so
         // that what a page reads is bounded however few meet the condition; the library is
-        // free between two pages. A page is larger each time, up to a few milliseconds.
+        // free between two pages. A page is larger each time, up to a few milliseconds. For an
+        // agent a page counts the permitted windows only, and also reads the hidden ones between
+        // them: the time that follows hidden rows.
         var before = (start: Double.infinity, id: Int64.max)
         var size = 16
         while true {

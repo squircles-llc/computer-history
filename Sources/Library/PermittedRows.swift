@@ -70,6 +70,8 @@ nonisolated final class PermittedRows {
     /// was gathered for other apps, or of which a part could not be read, is never gone by.
     final class Permission {
         let apps: ExcludedApps
+        /// When a statement or a part of the gathering last used it.
+        fileprivate var lastUse = ContinuousClock.now
         /// When a window of an excluded app was on screen: no picture of then is given.
         fileprivate(set) var screenTime = Stretches()
         /// The windows of excluded apps, by the rows of their spans.
@@ -97,9 +99,9 @@ nonisolated final class PermittedRows {
     private let revision: AnswerRevision
     /// What the statement being run is permitted, of those in `kept`; `nil` when nothing is.
     private var gathered: Permission?
-    /// What was gathered for the lists used last, at most two, the one used last at the end:
-    /// around a change of the list, a call for the old one and a call for the new one do not
-    /// gather in turn.
+    /// What was gathered for the lists used last, the one used last at the end (`makeRoom()`):
+    /// around a change of the list, calls for the old one and for the new ones do not gather in
+    /// turn.
     private var kept: [Permission] = []
     private var statements: [String: String] = [:]
 
@@ -427,9 +429,23 @@ nonisolated final class PermittedRows {
         var soundTime: [(start: Double, end: Double)] = []
     }
 
-    /// What is being gathered, for each of the lists worked on last, at most two, the one
-    /// worked on last at the end.
+    /// What is being gathered, for each of the lists worked on last, the one worked on last at
+    /// the end (`makeRoom()`).
     private var pendings: [Gathering] = []
+
+    /// Drops the times kept and the gatherings that were used longest ago, beyond the two used
+    /// last, but none used in the last `inUse`: the calls in flight take turns, however many
+    /// lists they are for, and each finishes its own.
+    private func makeRoom() {
+        let now = ContinuousClock.now
+        func isIdle(_ permission: Permission) -> Bool { permission.lastUse.duration(to: now) > inUse }
+        while kept.count > 2, isIdle(kept[0]) { kept.removeFirst() }
+        while pendings.count > 2, isIdle(pendings[0].permission) { pendings.removeFirst() }
+    }
+
+    /// How long a list's times stay after their last use: longer than a call goes between two
+    /// of its statements.
+    var inUse: Duration = .seconds(10)
 
     /// How many gatherings began, by which a caller tells that a change of the times made its
     /// own begin again.
@@ -444,8 +460,8 @@ nonisolated final class PermittedRows {
 
     private func gatherPart(for apps: ExcludedApps, size: Int) throws -> Bool {
         if let index = kept.lastIndex(where: { $0.apps == apps }) {
-            // The list used last is kept the longest.
             let found = kept.remove(at: index)
+            found.lastUse = .now
             kept.append(found)
             gathered = found
             return true
@@ -462,9 +478,9 @@ nonisolated final class PermittedRows {
                 let processes = try database.query(
                     """
                     WITH RECURSIVE recorded(identifier) AS (
-                        SELECT MIN(identifier) FROM span WHERE kind IN (\(Self.useKinds))
+                        SELECT MIN(identifier) FROM span INDEXED BY span_soundUse WHERE kind IN (\(Self.useKinds))
                         UNION ALL
-                        SELECT (SELECT MIN(identifier) FROM span WHERE kind IN (\(Self.useKinds)) AND identifier > recorded.identifier)
+                        SELECT (SELECT MIN(identifier) FROM span INDEXED BY span_soundUse WHERE kind IN (\(Self.useKinds)) AND identifier > recorded.identifier)
                         FROM recorded WHERE identifier IS NOT NULL
                     )
                     SELECT identifier FROM recorded WHERE identifier IS NOT NULL
@@ -479,7 +495,7 @@ nonisolated final class PermittedRows {
                     permission: permission, deleted: deleted, apps: named.filter { permission.isExcluded($0) }, processes: processes.filter { permission.isExcluded($0) }
                 ))
                 gatheringsBegun += 1
-                if pendings.count > 2 { pendings.removeFirst() }
+                makeRoom()
                 return
             }
             // The records of an app, by the index of the apps they name: its windows say when it
@@ -527,14 +543,15 @@ nonisolated final class PermittedRows {
                 work.permission.soundTime = stretches(work.soundTime)
                 pendings.removeAll { $0.permission === work.permission }
                 kept.removeAll { $0.apps == apps }
+                work.permission.lastUse = .now
                 kept.append(work.permission)
-                if kept.count > 2 { kept.removeFirst() }
+                makeRoom()
                 gathered = work.permission
                 return
             }
-            // The gathering worked on last is kept the longest.
             if let index = pendings.firstIndex(where: { $0.permission === work.permission }) {
                 pendings.remove(at: index)
+                work.permission.lastUse = .now
                 pendings.append(work)
             }
         }
