@@ -34,8 +34,10 @@ nonisolated final class ChunkWriter {
     let url: URL
     let width: Int
     let height: Int
-    /// How many frames were handed to the encoder.
+    /// How many frames were handed to the encoder or stored as they were.
     private(set) var frameCount = 0
+    /// Whether the next frame encoded must be a key frame, as one stored as it was came before it.
+    private var keyFrameIsDue = false
 
     private let session: VTCompressionSession
     private let writer: AVAssetWriter
@@ -157,14 +159,47 @@ nonisolated final class ChunkWriter {
     /// Returns the index only if no failure has been reported. A failure reported
     /// after this call returns is seen by the next append, by `finish()` or by `watch`.
     func append(_ pixelBuffer: CVReadOnlyPixelBuffer) async throws -> Int {
-        try await append { session, time, duration, output in
+        let properties = keyFrameIsDue ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
+        let index = try await append { session, time, duration, output in
             pixelBuffer.withUnsafeBuffer { buffer in
                 VTCompressionSessionEncodeFrame(
-                    session, imageBuffer: buffer, presentationTimeStamp: time, duration: duration, frameProperties: nil, infoFlagsOut: nil,
+                    session, imageBuffer: buffer, presentationTimeStamp: time, duration: duration, frameProperties: properties, infoFlagsOut: nil,
                     outputHandler: output
                 )
             }
         }
+        keyFrameIsDue = false
+        return index
+    }
+
+    /// Stores a frame encoded before, as it is, at the next index. The frames it was coded
+    /// from must be stored right before it, unchanged: it is a key frame, or follows one
+    /// stored by this call with every frame between. Fails as `append(_:)` does.
+    func append(copying frame: Frame) async throws -> Int {
+        let index = frameCount
+        let time = CMTime(value: CMTimeValue(index), timescale: ChunkRecord.frameRate)
+        let timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: ChunkRecord.frameRate), presentationTimeStamp: time, decodeTimeStamp: time)
+        let placed = try frame.withUnsafeSampleBuffer { buffer in
+            // The copy is new, and shares only the frame's bytes, which nothing changes.
+            nonisolated(unsafe) let copy = try CMSampleBuffer(copying: buffer, withNewTiming: [timing])
+            return Frame(unsafeBuffer: copy)
+        }
+        // Completing waits until the encoder has given every frame handed to it (`AssetThread`),
+        // so that this one is stored after them.
+        try await AssetThread.writing.run {
+            try failIfAnyFailed()
+            let completed = VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
+            guard completed == noErr else {
+                stored.withLock { $0.fail(Failure.encoding(completed)) }
+                return
+            }
+            given.yield(placed)
+            frameCount += 1
+        }
+        // The encoder does not hold this frame, so the next it encodes may not be coded from it.
+        keyFrameIsDue = true
+        try failIfAnyFailed()
+        return index
     }
 
     /// The session can give a frame back before the call returns or after it.

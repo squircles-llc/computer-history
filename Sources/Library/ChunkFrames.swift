@@ -24,11 +24,9 @@ nonisolated final class ChunkFrames {
     private typealias Provider = AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>
     private let decoding: (reader: AVAssetReader, provider: Provider)?
 
-    /// - Parameter indexes: The frames' places in the chunk, in ascending order.
-    /// - Parameter pixelFormat: The format the frames are decoded into. Four bytes a pixel
-    ///   is what the text reader and the picture models read; a chunk written again takes
-    ///   the encoder's own 4:2:0, which the decoder gives without a conversion.
-    init(_ indexes: [Int], ofChunkAt url: URL, pixelFormat: OSType = kCVPixelFormatType_32BGRA) async throws {
+    /// - Parameter indexes: The frames' places in the chunk, in ascending order. They come
+    ///   with four bytes a pixel, as the text reader and the picture models read them.
+    init(_ indexes: [Int], ofChunkAt url: URL) async throws {
         precondition(zip(indexes, indexes.dropFirst()).allSatisfy { $0 < $1 }, "The frames of a chunk are read in the order it holds them.")
         wanted = indexes
         // A movie interrupted before its first fragment has no header or samples.
@@ -46,7 +44,7 @@ nonisolated final class ChunkFrames {
         // to four bytes a pixel on the processor when read (7 to 8 ms for 5,120 × 2,880); here
         // the decoder converts as it decodes, off the processor (2 ms for decoding and reading
         // together), and the values are the same.
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: pixelFormat])
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
         if let first = indexes.first, let last = indexes.last {
             // Decoding starts at the key frame before the first frame asked for.
             reader.timeRange = CMTimeRange(start: Self.time(of: first), end: Self.time(of: last + 1))
