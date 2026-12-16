@@ -652,6 +652,21 @@ actor SoundRecorder {
         return duration > 0 ? .sound(duration: duration, byteCount: byteCount) : .nothing
     }
 
+    /// Ends the sounds of earlier runs that are left to the recorder (`Library.takeSoundsLeftUnended`),
+    /// as at launch, when the recorder has not taken them: while recording is off it never does,
+    /// and a sound left open would keep the states of all later time. One that still cannot be
+    /// ended is left again.
+    static func endSoundsLeftUnended(in library: Library) async {
+        for sound in await library.takeSoundsLeftUnended() {
+            do {
+                try await library.end(sound, holding: measure(library.location.soundURL(relativePath: sound.relativePath)))
+            } catch {
+                Logger(subsystem: "Sound", category: "SoundRecorder").error("Could not recover sound \(sound.id): \(String(describing: error))")
+                await library.leaveUnended(sound)
+            }
+        }
+    }
+
     /// Ends the sounds whose files were being written when the app last stopped, keeping
     /// what reached disk, and deletes those of which nothing did.
     static func endInterruptedSounds(in library: Library) async {

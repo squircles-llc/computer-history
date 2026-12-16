@@ -82,6 +82,25 @@ import Testing
         UserDefaults().removePersistentDomain(forName: suite)
     }
 
+    /// Try Again cannot read the requests: no pass runs them, and the alert says so again
+    /// rather than closing as if they were done.
+    @Test func tryAgainThatCannotReadTheRequestsIsTold() async throws {
+        let alerts = Alerts()
+        let services = try await make(alerts)
+        _ = try await services.library.requestDeletion(ofApps: ["excluded"], at: Date())
+        try await services.library.commit()
+        let database = try SQLiteDatabase.beside(services.library)
+        try database.execute("ALTER TABLE deletion RENAME COLUMN moment TO unread")
+        await services.retryDeletions()
+        let untold = try await services.library.untoldDeletionProblems()
+        #expect(untold.map(\.request) == [Library.unreadRequests] && untold.flatMap(\.problems) == [.recordsNotDeleted])
+        try database.execute("ALTER TABLE deletion RENAME COLUMN unread TO moment")
+        await services.activity.shutDown()
+        await services.capture.shutDown()
+        await services.audio.stop()
+        try await services.library.close()
+    }
+
     /// The request to delete all recordings cannot be stored at first. Try Again asks for it
     /// again with the moment the user confirmed: what was recorded after it stays.
     @Test func tryAgainDeletesOnlyWhatCameBeforeTheConfirmation() async throws {

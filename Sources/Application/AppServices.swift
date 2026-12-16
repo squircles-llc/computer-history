@@ -309,8 +309,10 @@ final class AppServices {
             while let due = self.retention, due.isDue, !self.isQuitting {
                 self.retention = (due.task, due.cutoff, false)
                 let pass = await self.runDeletions(before: due.cutoff)
-                // The day that the user confirmed has had its pass.
-                if let cutoff = due.cutoff, pass?.old.isComplete == true { self.preferences.retentionCutoffWasApplied(cutoff) }
+                // The day that the user confirmed has had its pass once its rows are gone. A
+                // pass that quitting stopped has not; what the clean-up after the rows left goes
+                // with the next pass, whatever its day.
+                if let cutoff = due.cutoff, pass?.reachedCutoff == true, !self.isQuitting { self.preferences.retentionCutoffWasApplied(cutoff) }
             }
             self.retention = nil
         }
@@ -336,7 +338,10 @@ final class AppServices {
         do { try await library.retryDeletions() } catch {
             Logger(subsystem: "Library", category: "Deletion").error("Could not try the deletions again: \(String(describing: error))")
         }
-        _ = await deletions.add { await self.runDeletions(before: nil) }.value
+        // When the requests cannot be read, no pass ran them: the alert says so again.
+        if await deletions.add({ await self.runDeletions(before: nil) }).value == nil {
+            await library.keepUnstoredProblems([.recordsNotDeleted], ofRequest: Library.unreadRequests)
+        }
     }
 
     /// - Parameter moment: When the user asked: what was recorded from then on is kept.
@@ -372,6 +377,8 @@ final class AppServices {
             Logger(subsystem: "Library", category: "Deletion").error("Could not read the requests to delete recordings: \(String(describing: error))")
             return nil
         }
+        // A sound of an earlier run that is still open holds the states of all later time.
+        await SoundRecorder.endSoundsLeftUnended(in: library)
         let clears = batch.contains { $0.apps == nil && !$0.rowsGone }
         if clears {
             suspendRecording()

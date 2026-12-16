@@ -1376,8 +1376,9 @@ actor Library {
         // for. A request's number is never given again, so that an answer to an alert about one
         // never stands for another. Each file to remove names the request that left it, if one
         // did. A file is looked up by its path before it goes. The longest uncertainty of a kind
-        // of state is read from an index, to bound the states of a recording's time by the R*Tree,
-        // and the few sounds still open have an index of their own.
+        // of state is read from an index, to bound the states of a recording's time by the R*Tree of
+        // spans, and the sounds of a state's time are found by an R*Tree of their own, however
+        // long a sound is.
         Migration("deletionRequests", sql: """
         CREATE TABLE deletion (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1392,7 +1393,17 @@ actor Library {
         CREATE INDEX chunk_relativePath ON chunk(relativePath COLLATE NOCASE);
         CREATE INDEX soundFile_relativePath ON soundFile(relativePath COLLATE NOCASE);
         CREATE INDEX span_kindResolution ON span(kind, resolution);
-        CREATE INDEX sound_open ON sound(startDate) WHERE endDate IS NULL;
+        CREATE VIRTUAL TABLE soundTime USING rtree(id, startDate, endDate);
+        INSERT INTO soundTime (id, startDate, endDate) SELECT id, startDate, COALESCE(endDate, \(openSpanEnd)) FROM sound;
+        CREATE TRIGGER sound_timeInsert AFTER INSERT ON sound BEGIN
+            INSERT INTO soundTime (id, startDate, endDate) VALUES (NEW.id, NEW.startDate, COALESCE(NEW.endDate, \(openSpanEnd)));
+        END;
+        CREATE TRIGGER sound_timeUpdate AFTER UPDATE OF startDate, endDate ON sound BEGIN
+            UPDATE soundTime SET startDate = NEW.startDate, endDate = COALESCE(NEW.endDate, \(openSpanEnd)) WHERE id = NEW.id;
+        END;
+        CREATE TRIGGER sound_timeDelete AFTER DELETE ON sound BEGIN
+            DELETE FROM soundTime WHERE id = OLD.id;
+        END;
         """),
     ]
 
@@ -7606,6 +7617,10 @@ actor Library {
         /// What the pass deleted of the old recordings, and the problems of the steps that it
         /// takes once for all of them and the requests.
         var old = RecordingsDeletion()
+        /// Whether the rows of every recording from before the cutoff are gone. What is left of
+        /// them on the disk and in the indexes is cleaned up by every pass, also without a
+        /// cutoff.
+        var reachedCutoff = false
 
         /// What the pass deleted in all.
         var deleted: RecordingsDeletion.Counts { requests.values.reduce(into: old.deleted) { $0 += $1.deleted } }
@@ -7665,6 +7680,10 @@ actor Library {
         }
     }
 
+    /// The number under which the problems of requests that could not be read are kept
+    /// (`keepUnstoredProblems`): no request has it.
+    static let unreadRequests: Int64 = 0
+
     /// Keeps the problems of a request that the user must be told of while they cannot be
     /// stored with it, until the user has seen them.
     func keepUnstoredProblems(_ problems: [RecordingsDeletion.Problem], ofRequest request: Int64) {
@@ -7717,7 +7736,7 @@ actor Library {
             pass.requests[request.id] = result
         }
         if let cutoff {
-            do { try await deleteRows(before: cutoff, into: &pass.old) } catch {
+            do { pass.reachedCutoff = try await deleteRows(before: cutoff, into: &pass.old) } catch {
                 logger.error("Could not delete old recordings: \(String(describing: error))")
                 pass.old.note(.recordsNotDeleted)
             }
@@ -7761,7 +7780,7 @@ actor Library {
         case clear, chunk, soundWritten, sound, page, oldRows, files, orphans, index, vacuum, log, note
     }
 
-    #if DEBUG
+    #if DEBUG || TESTABLE_BUILD
     /// Whether the deletions end after a step, for tests.
     private var endsAfter: (@Sendable (DeletionStep) async -> Bool)?
 
@@ -7774,7 +7793,7 @@ actor Library {
 
     /// Ends a step: the library answers others before the next one.
     private func finished(_ step: DeletionStep) async {
-        #if DEBUG
+        #if DEBUG || TESTABLE_BUILD
         if await endsAfter?(step) == true { deletionsEnded = true }
         #endif
         await Task.yield()
@@ -7809,14 +7828,17 @@ actor Library {
     }
 
     /// Deletes what was recorded before `cutoff`, a turn of `deleteRows(before:atMost:clearing:)` at a time.
-    private func deleteRows(before cutoff: Date, clearing requests: [Int64]? = nil, into result: inout RecordingsDeletion) async throws {
+    /// - Returns: Whether the last turn found nothing more: a stop leaves the rest to a later pass.
+    @discardableResult
+    private func deleteRows(before cutoff: Date, clearing requests: [Int64]? = nil, into result: inout RecordingsDeletion) async throws -> Bool {
         while !isEnding {
             await Task.yield()
             let turn = try deleteRows(before: cutoff, atMost: 10, clearing: requests)
             result.deleted += turn.deleted
             await finished(requests == nil ? .oldRows : .clear)
-            guard turn.hasMore else { break }
+            guard turn.hasMore else { return true }
         }
+        return false
     }
 
     /// One turn of deleting what was recorded before `cutoff`: the rows of `count` movies at
@@ -7935,14 +7957,14 @@ actor Library {
                     try noteEntryRemoval()
                     entryRemovalCount += 1
                     progressChanges = nil
-                    // What could not be written again keeps all of its time until a later pass. A
-                    // sound that goes on for less than two packets after the cutoff is kept whole
-                    // (`isCuttable(at:)`).
+                    // What could not be written again keeps all of its time until a later pass, and
+                    // so does a sound still being recorded. A sound written again from the cutoff
+                    // keeps a little from before it (`isSoundBefore`).
                     try database.run(
                         """
                         UPDATE deletion SET rowsGone = 1 WHERE id IN (SELECT value FROM json_each(?1))
                             AND NOT EXISTS (SELECT 1 FROM frame WHERE date < ?2)
-                            AND NOT EXISTS (SELECT 1 FROM sound WHERE startDate < ?2 AND \(Self.isCuttable(at: "?2")))
+                            AND NOT EXISTS (SELECT 1 FROM sound WHERE \(Self.isSoundBefore("?2")))
                         """,
                         Self.jsonArray(requests ?? []), cutoff
                     )
@@ -7972,16 +7994,17 @@ actor Library {
         """
     }
 
-    /// The seconds that a sound must go on after a moment to be written again from it: a
-    /// packet that holds nothing from before the moment begins a packet after it at the
-    /// latest, and holds a packet (`SoundFileCut`).
-    static let shortestCut = Double(2 * SoundFileCut.packetLength) / Double(SoundTrack.sampleRate)
+    /// The seconds before a moment that a sound written again from it can keep: its cut ends
+    /// two packets before the moment, so that the first packet kept, which begins a packet or
+    /// more after the cut (`SoundFileCut.keeps`), begins before the moment and nothing after
+    /// the moment is lost.
+    static let soundKeptBeforeMoment = Double(2 * SoundFileCut.packetLength) / Double(SoundTrack.sampleRate)
 
-    /// The SQL that holds when a row of `sound` from before the date `moment` can be written
-    /// again from that moment: it does not end less than `shortestCut` after it. One that does
-    /// is kept whole, as nothing after the moment can be kept without it.
-    private static func isCuttable(at moment: String) -> String {
-        "NOT (sound.endDate > \(moment) AND sound.endDate < \(moment) + \(shortestCut))"
+    /// The SQL that holds when a row of `sound` holds sound from before the date `moment` that a
+    /// deletion until the moment takes: it begins earlier than `soundKeptBeforeMoment` before
+    /// it. A sound still being recorded counts.
+    private static func isSoundBefore(_ moment: String) -> String {
+        "sound.startDate < \(moment) - \(soundKeptBeforeMoment)"
     }
 
     /// What is left of deletions once their rows are gone, a turn each: the files that no row
@@ -8146,8 +8169,8 @@ actor Library {
             SELECT EXISTS (\(Self.frames(showingApps: "?1", before: "?2")))
                 OR EXISTS (SELECT 1 FROM span WHERE startDate < ?2 AND \(Self.isSpan(ofApps: "?1")))
                 OR EXISTS (SELECT 1 FROM event WHERE \(Self.isTyping(before: "?2")) AND \(Self.isEvent(ofApps: "?1")))
-                OR EXISTS (SELECT 1 FROM sound WHERE startDate < ?2 AND \(Self.isCuttable(at: "?2"))
-                    AND (\(Self.isSoundOfApps("?1")) OR \(Self.isMicrophone(heardByApps: "?1", before: "?2"))))
+                OR EXISTS (SELECT 1 FROM sound WHERE \(Self.isSoundBefore("?2"))
+                    AND (\(Self.isSoundOfApps("?1")) OR \(Self.isMicrophone(heardByApps: "?1", before: "(?2 - \(Self.soundKeptBeforeMoment))"))))
             """,
             [apps, moment]
         ) { $0.bool(0) }.first ?? false
@@ -8199,7 +8222,8 @@ actor Library {
             let sounds = try database.query(
                 """
                 SELECT \(Self.soundColumns) FROM \(Self.soundJoin)
-                WHERE sound.startDate < ?2 AND (\(Self.isSoundOfApps("?1")) OR \(Self.isMicrophone(heardByApps: "?1", before: "?2")))
+                WHERE \(Self.isSoundBefore("?2"))
+                    AND (\(Self.isSoundOfApps("?1")) OR \(Self.isMicrophone(heardByApps: "?1", before: "(?2 - \(Self.soundKeptBeforeMoment))")))
                 """,
                 [apps, moment], map: Self.soundRecord
             ).compactMap { $0 }
@@ -8266,7 +8290,7 @@ actor Library {
                 await deleteFrames(ofApps: nil, before: moment, inChunk: id, into: &result)
             }
             let sounds = try database.query(
-                "SELECT \(Self.soundColumns) FROM \(Self.soundJoin) WHERE sound.startDate < ?1 AND (sound.endDate IS NULL OR sound.endDate > ?1)",
+                "SELECT \(Self.soundColumns) FROM \(Self.soundJoin) WHERE \(Self.isSoundBefore("?1")) AND (sound.endDate IS NULL OR sound.endDate > ?1)",
                 [moment], map: Self.soundRecord
             ).compactMap { $0 }
             for sound in sounds {
@@ -8521,19 +8545,19 @@ actor Library {
 
     /// The SQL that holds when a row of `sound` holds any time of a span of `kinds` of sound use
     /// by one of the apps in the JSON array `apps`, padded by the span's resolution, before the
-    /// date `before` when one is given. For each use, only the sounds that start at most the
-    /// longest sound before it are read, and the sounds still being recorded.
+    /// date `before` when one is given. The R*Tree of sounds by time (`soundTime`) finds the
+    /// sounds of each use's time, however long they are; it rounds outward, so it finds every
+    /// one.
     static func isSoundDuringUse(ofApps apps: String, kinds: [String], before: String? = nil) -> String {
         let before = before.map { " AND heard.startDate < \($0) AND use.startDate - use.resolution < \($0)" } ?? ""
-        let overlap = "heard.startDate < COALESCE(use.endDate, 1e300) + use.resolution AND COALESCE(heard.endDate, 1e300) > use.startDate - use.resolution\(before)"
         return """
         sound.id IN (SELECT heard.id FROM span AS use
-            CROSS JOIN sound AS heard ON \(overlap)
-                AND heard.startDate >= use.startDate - use.resolution - (SELECT COALESCE(MAX(endDate - startDate), 0) FROM sound)
+            CROSS JOIN soundTime AS held
+                ON held.startDate < COALESCE(use.endDate, \(openSpanEnd)) + use.resolution AND held.endDate > use.startDate - use.resolution
+            CROSS JOIN sound AS heard ON heard.id = held.id
             WHERE \(isSoundUse(ofApps: apps, span: "use", kinds: kinds))
-            UNION ALL
-            SELECT heard.id FROM sound AS heard CROSS JOIN span AS use ON \(overlap)
-            WHERE heard.endDate IS NULL AND \(isSoundUse(ofApps: apps, span: "use", kinds: kinds)))
+                AND heard.startDate < COALESCE(use.endDate, 1e300) + use.resolution
+                AND COALESCE(heard.endDate, 1e300) > use.startDate - use.resolution\(before))
         """
     }
 
@@ -8542,12 +8566,13 @@ actor Library {
         cuts([0..<sample(moment, of: sound)], of: sound, keepingAfter: moment)
     }
 
-    /// `cuts` without a stretch that reaches the moment when the sound goes on for less than
-    /// `shortestCut` after it: nothing after the moment could be kept, so the stretch stays.
+    /// `cuts` ended `soundKeptBeforeMoment` before the moment, when the sound goes on after it:
+    /// the packets kept from the moment on begin a little before it, and nothing after the
+    /// moment is lost (`SoundFileCut.keeps`).
     private static func cuts(_ cuts: [Range<Int>], of sound: SoundRecord, keepingAfter moment: Date) -> [Range<Int>] {
-        guard let end = sound.endDate, end > moment, end.timeIntervalSince(moment) < shortestCut else { return cuts }
-        let reached = sample(moment, of: sound)
-        return cuts.filter { $0.upperBound < reached }
+        guard let end = sound.endDate, end > moment else { return cuts }
+        let last = sample(moment, of: sound) - 2 * SoundFileCut.packetLength
+        return cuts.compactMap { $0.lowerBound < last ? $0.lowerBound..<min($0.upperBound, last) : nil }
     }
 
     /// The sample of a sound at `moment`, from its start, rounded up.
@@ -8822,9 +8847,9 @@ actor Library {
                     WHERE event.date >= \(span).startDate AND event.date < MIN(COALESCE(\(span).endDate, 1e300), \(before))
                         AND event.kind IN (\(input.map { "'\($0)'" }.joined(separator: ", ")))
                         AND json_extract(event.value, '$.bundleID') IS NULL AND json_extract(event.value, '$.target.bundleID') IS NULL)))))
-        OR (\(span).kind IN ('\(AudioStateSource.inputUseKind)', '\(AudioStateSource.outputUseKind)') AND (
-            EXISTS (SELECT 1 FROM sound WHERE \(heard) AND sound.startDate >= \(start) - (SELECT COALESCE(MAX(endDate - startDate), 0) FROM sound))
-            OR EXISTS (SELECT 1 FROM sound WHERE sound.endDate IS NULL AND \(heard)))))
+        OR (\(span).kind IN ('\(AudioStateSource.inputUseKind)', '\(AudioStateSource.outputUseKind)') AND EXISTS (
+            SELECT 1 FROM soundTime AS held CROSS JOIN sound ON sound.id = held.id
+            WHERE held.startDate < MIN(\(end), \(before)) AND held.endDate > \(start) AND \(heard))))
         """
     }
 

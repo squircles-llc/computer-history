@@ -330,11 +330,11 @@ struct AppRecordingsDeletionTests {
         let markers = try plan("SELECT date FROM marker WHERE \(Library.isMarker(ofApps: "?1"))")
         #expect(markers.contains { $0.contains("SEARCH marker USING PRIMARY KEY (date>? AND date<?)") })
         let sounds = try plan("SELECT id FROM sound WHERE \(Library.isSoundDuringUse(ofApps: "?1", kinds: [AudioStateSource.inputUseKind]))")
-        // The sounds of each use are read by their start, within the longest sound before it,
-        // and the sounds still open by an index of their own.
-        #expect(sounds.contains { $0.contains("SEARCH heard USING INDEX sound_startDate (startDate>? AND startDate<?)") }, "\(sounds)")
-        #expect(sounds.contains { $0.contains("SCAN heard USING INDEX sound_open") }, "\(sounds)")
-        #expect(!sounds.contains { ($0.contains("SCAN heard") && !$0.contains("sound_open")) || $0.contains("SCAN use") }, "\(sounds)")
+        // The sounds of each use are found by the R*Tree of sounds in the use's time, however
+        // long a sound is.
+        #expect(sounds.contains { $0.contains("SCAN held VIRTUAL TABLE INDEX 2:") }, "\(sounds)")
+        #expect(sounds.contains { $0.contains("SEARCH heard USING INTEGER PRIMARY KEY") }, "\(sounds)")
+        #expect(!sounds.contains { $0.contains("SCAN heard") || $0.contains("SCAN use") || $0.contains("SCAN sound") }, "\(sounds)")
         #expect(!(markers + sounds).contains { $0.contains("CORRELATED") })
         for query in ["SELECT id FROM event WHERE \(Library.isEvent(ofApps: "?1"))", "SELECT id FROM span WHERE \(Library.isSpan(ofApps: "?1"))"] {
             let plan = try plan(query)

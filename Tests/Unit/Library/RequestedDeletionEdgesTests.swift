@@ -105,16 +105,66 @@ import Testing
         try await world.library.close()
     }
 
-    /// A sound that goes on for less than two packets after the moment cannot be written again
-    /// with anything after the moment in it: it stays whole, and the request is done.
-    @Test func deleteAllKeepsWholeASoundThatEndsJustAfterTheMoment() async throws {
+    /// A sound that ends just after the moment is cut two packets before it: what is kept begins
+    /// less than 0.2 s before the moment, and nothing after the moment is lost.
+    @Test(arguments: [10.05, 10.5, 70.0]) func deleteAllCutsASoundThatEndsAfterTheMoment(end: Double) async throws {
         let world = try await RetentionWorld()
-        let samples = [Float](repeating: 0.25, count: Int(10.05 * Double(SoundTrack.sampleRate)))
-        let sound = try await world.library.recordTestSound(.system, at: world.at(0), samples: samples)
-        try await clear(world, at: 10).requireComplete()
-        let kept = try #require(try await world.sound(sound.id))
-        #expect(kept.startDate == world.at(0))
+        let samples = (0..<Int(end * Double(SoundTrack.sampleRate))).map { Float(sin(Double($0) * 2 * .pi * 440 / Double(SoundTrack.sampleRate)) * 0.4) }
+        _ = try await world.library.recordTestSound(.system, at: world.at(0), samples: samples)
+        let moment = end > 60 ? 60.0 : 10.0
+        try await clear(world, at: moment).requireComplete()
+        let kept = try await sounds(world)
+        #expect(kept.count == 1)
+        let first = try #require(kept.first)
+        #expect(first.startDate < world.at(moment) && first.startDate > world.at(moment - 0.2), "\(first.startDate.timeIntervalSince(world.at(moment)))")
+        #expect(abs(try #require(first.endDate).timeIntervalSince(world.at(end))) < 0.01)
         try await world.library.close()
+    }
+
+    /// The microphone records across the moment of a request for apps, and is still recording:
+    /// the request is not done, also after Try Again, until the sound ends and is cut.
+    @Test func aRequestWaitsForASoundStillBeingRecorded() async throws {
+        let world = try await RetentionWorld()
+        let sound = try await world.library.beginSound(.microphone, at: world.at(0))
+        let writer = try await SoundFileWriter(url: world.location.soundURL(relativePath: sound.relativePath))
+        for _ in 0..<20 { try await writer.append([Float](repeating: 0.25, count: SoundTrack.sampleRate)) }
+        _ = try await microphoneUse(world, from: 5, to: 8)
+        let id = try await world.library.requestDeletion(ofApps: ["excluded"], at: world.at(15))
+        #expect(try await world.library.runDeletions()[id]?.problems.contains(.soundBeingRecorded) == true)
+        try await world.library.commit()
+        #expect(try world.raw.query("SELECT rowsGone FROM deletion WHERE id = ?", [id]) { $0.integer(0) } == [0])
+        try await world.library.retryDeletions()
+        #expect(try await world.library.runDeletions()[id]?.problems.contains(.soundBeingRecorded) == true)
+        #expect(try await !world.library.untoldDeletionProblems().isEmpty)
+        try await world.library.endSound(id: sound.id, at: world.at(20), byteCount: try await writer.finish())
+        try await world.library.retryDeletions()
+        try #require(try await world.library.runDeletions()[id]).requireComplete()
+        #expect(try world.raw.query("SELECT COUNT(*) FROM deletion") { $0.integer(0) } == [0])
+        let kept = try await sounds(world).filter { $0.track == .microphone }.map { [$0.startDate.timeIntervalSince(world.at(0)), $0.endDate?.timeIntervalSince(world.at(0))] }
+        #expect(kept.count == 2, "\(kept)")
+        try await world.library.close()
+    }
+
+    /// A pass that a quit stops before the rows of the old recordings are gone has not reached
+    /// its cutoff, and one that removed them has, whatever its clean-up met.
+    @Test func aPassReachesItsCutoffOnlyWhenTheRowsAreGone() async throws {
+        let world = try await RetentionWorld()
+        for index in 0..<2_500 {
+            try await world.library.insert(EventRecord(kind: "test", deviceID: world.device, date: world.at(-3_000 + Double(index)), identifier: nil, value: "{}", source: "test"))
+        }
+        await world.library.endDeletions { $0 == .oldRows }
+        #expect(await world.library.runDeletions([], before: world.at(0)).reachedCutoff == false)
+        try await world.library.close()
+        let reopened = try await RetentionWorld(reopening: world.location)
+        try await reopened.library.commit()
+        try reopened.raw.execute("""
+            INSERT INTO fileToRemove (path) VALUES ('\(reopened.location.chunksDirectory.lastPathComponent)/gone.mov');
+            CREATE TRIGGER stop BEFORE DELETE ON fileToRemove BEGIN SELECT RAISE(ABORT, 'stopped'); END;
+            """)
+        let pass = await reopened.library.runDeletions([], before: reopened.at(0))
+        #expect(pass.reachedCutoff && !pass.old.isComplete, "\(pass.old)")
+        #expect(try reopened.raw.query("SELECT COUNT(*) FROM event WHERE date < ?", [reopened.at(0)]) { $0.integer(0) } == [0])
+        try await reopened.library.close()
     }
 
     /// The age pass deletes the typing that names no app before the window in front that tells
