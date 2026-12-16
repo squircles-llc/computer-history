@@ -1392,7 +1392,7 @@ actor Library {
         CREATE INDEX fileToRemove_deletion ON fileToRemove(deletionID) WHERE deletionID IS NOT NULL;
         CREATE INDEX chunk_relativePath ON chunk(relativePath COLLATE NOCASE);
         CREATE INDEX soundFile_relativePath ON soundFile(relativePath COLLATE NOCASE);
-        CREATE INDEX span_kindResolution ON span(kind, resolution);
+        CREATE INDEX span_resolution ON span(kind, resolution) WHERE kind IN ('window', 'audioInputInUse', 'audioOutputInUse');
         CREATE VIRTUAL TABLE soundTime USING rtree(id, startDate, endDate);
         INSERT INTO soundTime (id, startDate, endDate) SELECT id, startDate, COALESCE(endDate, \(openSpanEnd)) FROM sound;
         CREATE TRIGGER sound_timeInsert AFTER INSERT ON sound BEGIN
@@ -1406,6 +1406,15 @@ actor Library {
         END;
         """),
     ]
+
+    /// The SQL condition of the partial index `span_resolution`, word for word (migration
+    /// `deletionRequests`), on the column `kind` of a span: the kinds whose longest uncertainty
+    /// it holds. A statement may use that index only when it holds this. Without statistics,
+    /// SQLite takes an index of every span by its kind for any statement of spans of one kind,
+    /// over the index made for that statement; a partial index cannot be taken so.
+    private static func isResolutionKind(_ kind: String = "kind") -> String {
+        "\(kind) IN ('\(SpanRecord.windowKind)', '\(AudioStateSource.inputUseKind)', '\(AudioStateSource.outputUseKind)')"
+    }
 
     /// Where the R*Tree of spans by time (`spanTime`) ends a span that is still open: far
     /// beyond any date, and within its 32-bit numbers.
@@ -7783,6 +7792,17 @@ actor Library {
     }
 
     #if DEBUG || TESTABLE_BUILD
+    /// Lets go of the statements prepared so far, such as those of the migrations.
+    func forgetPreparedStatements() {
+        database.forgetPreparedStatements()
+    }
+
+    /// The statements the library has run since `forgetPreparedStatements()`, each with the
+    /// plan SQLite chose for it.
+    func preparedPlans() -> [(sql: String, plan: Result<[String], any Error>)] {
+        database.preparedPlans()
+    }
+
     /// Whether the deletions end after a step, for tests.
     private var endsAfter: (@Sendable (DeletionStep) async -> Bool)?
 
@@ -8530,9 +8550,10 @@ actor Library {
         """
     }
 
-    /// The SQL of the longest uncertainty of the states of `kinds`, read from their index.
+    /// The SQL of the longest uncertainty of the states of `kinds`, read from their index,
+    /// `span_resolution`: each statement holds the index's condition, so that SQLite may use it.
     private static func longestResolution(of kinds: [String]) -> String {
-        "MAX(0, \(kinds.map { "COALESCE((SELECT MAX(resolution) FROM span WHERE kind = '\($0)'), 0)" }.joined(separator: ", ")))"
+        "MAX(0, \(kinds.map { "COALESCE((SELECT MAX(resolution) FROM span WHERE \(isResolutionKind()) AND kind = '\($0)'), 0)" }.joined(separator: ", ")))"
     }
 
     /// The SQL of the rows `use` of the spans of `kinds` of sound use by one of the apps in the
@@ -8553,7 +8574,7 @@ actor Library {
     /// by one of the apps in the JSON array `apps`, padded by the span's resolution, before the
     /// date `before` when one is given. The R*Tree of sounds by time (`soundTime`) finds the
     /// sounds of each use's time, however long they are; it rounds outward, so it finds every
-    /// one.
+    /// one. The uses are read by their kind through `span_resolution`.
     static func isSoundDuringUse(ofApps apps: String, kinds: [String], before: String? = nil) -> String {
         let before = before.map { " AND heard.startDate < \($0) AND use.startDate - use.resolution < \($0)" } ?? ""
         return """
@@ -8561,7 +8582,7 @@ actor Library {
             CROSS JOIN soundTime AS held
                 ON held.startDate < COALESCE(use.endDate, \(openSpanEnd)) + use.resolution AND held.endDate > use.startDate - use.resolution
             CROSS JOIN sound AS heard ON heard.id = held.id
-            WHERE \(isSoundUse(ofApps: apps, span: "use", kinds: kinds))
+            WHERE \(isSoundUse(ofApps: apps, span: "use", kinds: kinds)) AND \(isResolutionKind("use.kind"))
                 AND heard.startDate < COALESCE(use.endDate, 1e300) + use.resolution
                 AND COALESCE(heard.endDate, 1e300) > use.startDate - use.resolution\(before))
         """

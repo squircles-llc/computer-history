@@ -365,6 +365,24 @@ nonisolated final class SQLiteDatabase {
         return statement
     }
 
+    #if DEBUG || TESTABLE_BUILD
+    /// Lets go of the statements prepared so far, so that `preparedPlans()` gives those
+    /// prepared from now on.
+    func forgetPreparedStatements() {
+        for statement in preparedStatements.values { sqlite3_finalize(statement) }
+        preparedStatements = [:]
+    }
+
+    /// The statements this connection has prepared and kept, each with the plan SQLite chose
+    /// for it, or the error that planning it again gave (as when it read a temporary table that
+    /// is gone), for tests that check plans.
+    func preparedPlans() -> [(sql: String, plan: Result<[String], any Error>)] {
+        preparedStatements.keys.filter { !$0.hasPrefix("EXPLAIN QUERY PLAN ") }.sorted().map { sql in
+            (sql, Result { try query("EXPLAIN QUERY PLAN " + sql) { $0.text(3) } })
+        }
+    }
+    #endif
+
     private func check(_ code: Int32) throws {
         guard code == SQLITE_OK else { throw failure(code) }
     }
