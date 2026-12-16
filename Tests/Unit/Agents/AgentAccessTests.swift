@@ -102,6 +102,41 @@ struct AgentAccessTests {
         #expect(LibraryLink.date(from: "2026-12-10 14:03:22") == nil)
     }
 
+    /// A library from before the index of sound uses by process gets it, and an agent's
+    /// statements, which name it, run on it.
+    @Test(.timeLimit(.minutes(1))) func aLibraryGainsTheIndexOfSoundUsesByProcess() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "AgentAccessTests-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, through: "windowsInTheDateIndex", device: .current)
+            try database.execute("INSERT INTO device (identifier, model) VALUES ('OLD', 'Test1,1')")
+            for (start, process) in [(0.0, "com.example.vault"), (10, "com.example.player")] {
+                try database.run(
+                    """
+                    INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
+                    VALUES ('audioInputInUse', 1, ?, ?, 0, ?, '{}', 'test', ?)
+                    """, start, start + 5, process, UUID()
+                )
+            }
+            #expect(try database.query("SELECT name FROM sqlite_schema WHERE name = 'span_soundUse'") { $0.text(0) }.isEmpty)
+            try Library.migrate(database, at: location, through: "soundUsesByProcess", device: .current)
+            let plan = try database.query(
+                "EXPLAIN QUERY PLAN SELECT id FROM span WHERE kind IN ('audioInputInUse', 'audioOutputInUse') AND identifier = 'com.example.vault'"
+            ) { $0.text(3) }
+            #expect(plan.contains { $0.contains("span_soundUse") })
+            #expect(try database.query("PRAGMA integrity_check") { $0.text(0) } == ["ok"])
+        }
+        let library = try Library(location: location)
+        let counted = try await Library.$hiddenApps.withValue(ExcludedApps(["com.example.vault"])) {
+            try await library.gatherPermittedTimes()
+            return try await library.read { library in try library.testDatabase().query("SELECT COUNT(*) FROM span") { $0.integer(0) } }
+        }
+        // The use by the excluded app's process is hidden.
+        #expect(counted == [1])
+        try await library.close()
+    }
+
     /// Spans stored before spans had UUIDs get one each when the library is opened, and a
     /// span's UUID finds it.
     @Test(.timeLimit(.minutes(1))) func spansStoredBeforeGetUUIDsOfTheirOwn() async throws {

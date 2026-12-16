@@ -4722,8 +4722,9 @@ actor Library {
         var text = ShownText()
     }
 
-    /// The permitted text did not stay the same long enough to be worked out. Whoever asked
-    /// may ask again; the error tells nothing of what changed.
+    /// What an agent is permitted did not stay the same long enough to be worked out while
+    /// the library was held for a part. Whoever asked may ask again; the error tells nothing
+    /// of what changed.
     struct PermittedTextChanged: Error {}
 
     /// How many rows of a table are read for an agent while the library is held, hidden or
@@ -4737,9 +4738,20 @@ actor Library {
 
     /// Gathers the times of the excluded apps, by which an agent's rows are judged, a part at a
     /// time, before its statements need them. A statement that finds them not gathered, after
-    /// a change of those times, reads what is left at once.
+    /// a change of those times, reads what is left at once. A change between two parts makes
+    /// the gathering begin again, which ends with an error when the times change each time.
     func gatherPermittedTimes(partSize: Int = permittedPartSize, pause: @Sendable () async throws -> Void = pauseBetweenParts) async throws {
-        while try !permittedRows.gatherPart(size: partSize) { try await pause() }
+        var beginnings = 0
+        while true {
+            let begun = permittedRows.gatheringsBegun
+            let isGathered = try permittedRows.gatherPart(size: partSize)
+            if permittedRows.gatheringsBegun != begun {
+                beginnings += 1
+                guard beginnings <= 5 else { throw PermittedTextChanged() }
+            }
+            if isGathered { return }
+            try await pause()
+        }
     }
 
     func scopeOfPermittedText(
@@ -7741,28 +7753,41 @@ actor Library {
     private func lastFrontWindow(
         _ condition: String, _ value: String, where matches: ((WindowValue) -> Bool)? = nil
     ) throws -> Date? {
-        // Without a further test, the newest span that meets the condition is the one.
-        let spans = try database.query(
-            "SELECT id, startDate, endDate, value FROM span WHERE kind = 'window' AND \(condition) ORDER BY startDate DESC LIMIT ?",
-            [value, matches == nil ? 1 : -1]
-        ) { ($0.integer(0), $0.date(1), $0.isNull(2) ? nil : $0.date(2), $0.text(3)) }
-        for (id, startDate, endDate, value) in spans {
-            if let matches {
-                guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8)), matches(window) else { continue }
+        // Without a further test, the newest span that meets the condition is the one. For an
+        // agent a window too short to be linked to is not, and the next is looked at, a few at a
+        // time.
+        let isAgents = Self.hiddenApps != nil
+        var before: (date: Double, id: Int64)?
+        while true {
+            let spans = try isAgents ? database.query(
+                """
+                SELECT id, startDate, endDate, value FROM span WHERE kind = 'window' AND \(condition)
+                    AND (?3 IS NULL OR startDate < ?3 OR (startDate = ?3 AND id < ?4))
+                ORDER BY startDate DESC, id DESC LIMIT ?2
+                """,
+                [value, 16, before?.date, before?.id]
+            ) { ($0.integer(0), $0.date(1), $0.isNull(2) ? nil : $0.date(2), $0.text(3)) } : database.query(
+                "SELECT id, startDate, endDate, value FROM span WHERE kind = 'window' AND \(condition) ORDER BY startDate DESC LIMIT ?",
+                [value, matches == nil ? 1 : -1]
+            ) { ($0.integer(0), $0.date(1), $0.isNull(2) ? nil : $0.date(2), $0.text(3)) }
+            for (id, startDate, endDate, value) in spans {
+                if let matches {
+                    guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8)), matches(window) else { continue }
+                }
+                if let frame = try lastFrame(ofWindowSpan: id) { return frame.date }
+                let last = endDate.map(Self.lastMoment(before:)) ?? Date()
+                // For an agent the window keeps its own time: the picture before it can be of
+                // another app, whose own picture was hidden.
+                guard !isAgents else {
+                    guard let moment = Self.linkedMoment(from: startDate, through: last) else { continue }
+                    return moment
+                }
+                if let frame = try frame(at: last), frame.date <= last { return frame.date }
+                return last
             }
-            if let frame = try lastFrame(ofWindowSpan: id) { return frame.date }
-            let last = endDate.map(Self.lastMoment(before:)) ?? Date()
-            // For an agent the window keeps its own time: the picture before it can be of
-            // another app, whose own picture was hidden. A window too short to be linked to is
-            // passed over.
-            guard Self.hiddenApps == nil else {
-                guard let moment = Self.linkedMoment(from: startDate, through: last) else { continue }
-                return moment
-            }
-            if let frame = try frame(at: last), frame.date <= last { return frame.date }
-            return last
+            guard isAgents, spans.count == 16, let oldest = spans.last else { return nil }
+            before = (oldest.1.timeIntervalSince1970, oldest.0)
         }
-        return nil
     }
 
     private static let spanColumns = spanColumns(of: nil)

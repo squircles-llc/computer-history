@@ -191,6 +191,76 @@ import Testing
         try await library.close()
     }
 
+    /// The excluded app's times change between two parts of a gathering: its open window
+    /// ends, or a window of it is recorded. Either is noted, and the times are gathered again.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aChangeBetweenTwoPartsOfAGatheringIsNoted(isAdded: Bool) async throws {
+        let (library, device) = try await open()
+        _ = try await library.insert(window(1, Self.editor, 0, 1_000, device: device))
+        _ = try await library.insert(window(2, Self.vault, 10, isAdded ? 20 : nil, isFront: false, device: device))
+        _ = try await library.insert(window(3, Self.vault, 30, 40, isFront: false, device: device))
+        try await movie([(1, 15, 1), (2, 35, 1), (3, 500, 1), (4, 650, 1)], in: library)
+        let pauses = Atomic(0), written = Atomic(false)
+        try await Library.$hiddenApps.withValue(ExcludedApps([Self.vault])) {
+            try await library.gatherPermittedTimes(partSize: 1, pause: {
+                // After the parts that read the app's windows, one a part, and the part that
+                // found no more.
+                guard pauses.add(1, ordering: .relaxed).newValue == 4, !written.exchange(true, ordering: .relaxed) else { return }
+                try await Library.$hiddenApps.withValue(nil) {
+                    if isAdded {
+                        _ = try await library.insert(window(4, Self.vault, 600, 700, isFront: false, device: device))
+                    } else {
+                        try await library.read { try $0.testDatabase().run("UPDATE span SET endDate = ? WHERE id = 2", date(20)) }
+                    }
+                }
+            })
+        }
+        let wasWritten = written.load(ordering: .relaxed)
+        #expect(wasWritten)
+        #expect(try await identifiers("SELECT id FROM frame ORDER BY id", in: library) == (isAdded ? [3] : [3, 4]))
+        try await library.close()
+    }
+
+    /// Calls for two lists, as around a change of the list, gather each for its own and keep
+    /// both: neither undoes the other, and neither gathers again.
+    @Test(.timeLimit(.minutes(1))) func twoListsGatherTheirTimesSideBySide() async throws {
+        let (library, device) = try await open()
+        _ = try await library.insert(window(1, Self.editor, 0, 1_000, device: device))
+        for id in 2...5 { _ = try await library.insert(window(Int64(id), Self.vault, Double(id) * 10, Double(id) * 10 + 5, isFront: false, device: device)) }
+        try await movie([(1, 22, 1), (2, 500, 1)], in: library)
+        let other = ExcludedApps(["com.example.other"])
+        let turns = Atomic(0)
+        try await Library.$hiddenApps.withValue(ExcludedApps([Self.vault])) {
+            try await library.gatherPermittedTimes(partSize: 1, pause: {
+                turns.add(1, ordering: .relaxed)
+                try await Library.$hiddenApps.withValue(other) { try await library.gatherPermittedTimes(partSize: 1, pause: {}) }
+            })
+        }
+        // One part for the list's names, one for each window and one that ends the app, then the end.
+        let turnCount = turns.load(ordering: .relaxed)
+        #expect(turnCount == 6)
+        let kept = try await library.read { library in
+            let rows = try #require(Mirror(reflecting: library).descendant("permittedRows") as? PermittedRows)
+            return try #require(Mirror(reflecting: rows).descendant("kept") as? [PermittedRows.Permission]).map(\.apps)
+        }
+        #expect(kept.count == 2 && kept.contains(other) && kept.contains(ExcludedApps([Self.vault])))
+        #expect(try await identifiers("SELECT id FROM frame ORDER BY id", in: library) == [2])
+        #expect(try await identifiers("SELECT id FROM frame ORDER BY id", in: library, hiding: ["com.example.other"]) == [1, 2])
+        try await library.close()
+    }
+
+    /// The newest window of an app is too short for a link to name a moment in it: the link to
+    /// the app goes to the visit before.
+    @Test(.timeLimit(.minutes(1))) func aLinkToAnAppPassesOverAWindowTooShortToLinkTo() async throws {
+        let (library, device) = try await open()
+        _ = try await library.insert(window(1, Self.editor, 10, 20, device: device))
+        _ = try await library.insert(window(2, Self.editor, 30.000_1, 30.000_4, device: device))
+        let moment = try #require(try await Library.$hiddenApps.withValue(ExcludedApps([Self.vault])) {
+            try await library.date(of: .app(bundleID: Self.editor))
+        })
+        #expect(moment > date(19) && moment < date(20))
+        try await library.close()
+    }
+
     /// Nothing from before the time of a deletion, and a minute after it, is given while an app is excluded.
     @Test(.timeLimit(.minutes(1))) func nothingVouchesForTheMinuteAfterADeletion() async throws {
         let (library, device) = try await open()
@@ -256,7 +326,10 @@ import Testing
         #expect(try await identifiers(frames, in: library, hiding: ["com.example.other"]) == [1, 2])
         struct Failure: Error {}
         for failing in ["deletedPeriod", "span_bundleID", "'audioInputInUse'"] {
-            #expect(try await identifiers(frames, in: library, hiding: ["com.example.other"]) == [1, 2])
+            // Two other lists take the place of the times kept for this one.
+            for other in [["com.example.other"], ["com.example.other", "com.example.third"]] as [Set<String>] {
+                #expect(try await identifiers(frames, in: library, hiding: other) == [1, 2])
+            }
             let statement = try await library.read { library in
                 let database = try library.testDatabase(), statement = database.statement
                 database.statement = { sql in
@@ -462,6 +535,14 @@ import Testing
         #expect(try await isRefused {
             let value = StateReading.encoded(["reason": SoundStateSource.excludedAppReason])
             try await library.read { try $0.testDatabase().run("UPDATE span SET value = ? WHERE id = 1023", value) }
+        })
+        // The excluded app's process, started from another app, uses the microphone for that
+        // app, and stops: the use is the other app's, and hides nothing of the excluded one.
+        #expect(try await !isRefused {
+            _ = try await library.insert(span(
+                1_024, AudioStateSource.inputUseKind, 1_000, nil, value: ["bundleID": "com.apple.Terminal"], identifier: Self.vault, device: device
+            ))
+            try await library.read { try $0.testDatabase().run("UPDATE span SET endDate = ? WHERE id = 1024", date(1_040)) }
         })
         // A later record tells that the excluded app had a window behind the picture.
         #expect(try await isRefused { _ = try await library.insert(window(30, Self.vault, 490, 510, isFront: false, device: device)) })

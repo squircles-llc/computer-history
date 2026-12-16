@@ -29,9 +29,15 @@ nonisolated enum RecordedApp {
 
     /// The SQL that holds when `row`, a span or an event, is of an excluded app. It reads
     /// the fields that the app writes. An element that was clicked names its own app.
-    static func sql(_ row: String) -> String {
+    static func sql(_ row: String, function: String = "isOfExcludedApp") -> String {
+        "\(function)(\(fields(row)))"
+    }
+
+    /// The fields of `row` that name apps, as the arguments of a function that judges them
+    /// (`names(kind:identifier:bundleID:others:)`): its kind, identifier, app and other apps.
+    static func fields(_ row: String) -> String {
         let fields = ["bundleID", "parentBundleID", "target.bundleID"].map { "json_extract(\(row).value, '$.\($0)')" }
-        return "isOfExcludedApp(\(row).kind, \(row).identifier, \(fields.joined(separator: ", ")))"
+        return "\(row).kind, \(row).identifier, \(fields.joined(separator: ", "))"
     }
 
     /// The SQL that holds when `row`, a span, says anything of an excluded app (`mentionsExcluded`).
