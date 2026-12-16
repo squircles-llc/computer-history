@@ -221,25 +221,34 @@ actor WordIndex {
     /// - Parameters:
     ///   - among: When given, only these entries are ranked, and the entries that
     ///     hold any word are given only when none of these holds every word.
-    ///   - weighsAmong: Whether a word is weighed by the entries of `among` alone, as an
-    ///     index of them alone would weigh it, so that no other entry changes their order.
+    ///   - weights: When given, a word is weighed by these entries alone, their lengths as the
+    ///     index stores them (exact up to 40 tokens in a field), so that no other entry
+    ///     changes a score.
     ///   - recency: When given, it says which of two entries of equal scores is the newer.
     func entries(
-        rankedBy terms: [String], limit: Int, among: IdentifierSet? = nil, weighsAmong: Bool = false, recency: Recency? = nil, in library: Library
+        rankedBy terms: [String], limit: Int, among: IdentifierSet? = nil, weights: IdentifierSet? = nil, recency: Recency? = nil, in library: Library
     ) async throws -> [Int64] {
         let engine = try await engineToAnswer(from: library)
         let words = Array(terms.joined(separator: " ").utf8)
         guard among?.isEmpty != true else { return [] }
-        let allowed = among?.words
+        let allowed = among?.words, weighing = weights?.words
         return try await read(engine) { index in
             let recent = recency?.values ?? []
             var found = [UInt64](repeating: 0, count: limit)
-            let count = allowed.map { allowed in
-                word_index_search(index, words, words.count, true, allowed, allowed.count, weighsAmong, recent, recent.count, &found, limit)
-            } ?? word_index_search(index, words, words.count, true, nil, 0, false, recent, recent.count, &found, limit)
+            let count = Self.withOptionalWords(allowed) { allowed, allowedCount in
+                Self.withOptionalWords(weighing) { weighing, weighingCount in
+                    word_index_search(index, words, words.count, true, allowed, allowedCount, weighing, weighingCount, recent, recent.count, &found, limit)
+                }
+            }
             guard count >= 0 else { throw Failure() }
             return try found.prefix(Int(count)).map(Self.entryID)
         }
+    }
+
+    /// The words of a set as a pointer for the engine, null when there is no set.
+    private nonisolated static func withOptionalWords<Result>(_ words: [UInt64]?, _ body: (UnsafePointer<UInt64>?, Int) -> Result) -> Result {
+        guard let words else { return body(nil, 0) }
+        return words.withUnsafeBufferPointer { body($0.baseAddress, $0.count) }
     }
 
     /// Which of the entries hold a word.

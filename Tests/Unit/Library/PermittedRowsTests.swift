@@ -629,6 +629,7 @@ import Testing
     /// A word that only the excluded app showed changes no answer: a search of every word
     /// gives what the search of a word nobody showed gives, and how often the excluded app
     /// showed a word changes which permitted match comes first no more than its absence does.
+    /// In a period, words are weighed as in the whole permitted text.
     @Test(.timeLimit(.minutes(1))) func hiddenWordsChangeNoAgentsSearch() async throws {
         func library(_ texts: [(app: String, text: String)]) async throws -> Library {
             let (library, device) = try await makeLibrary()
@@ -655,7 +656,15 @@ import Testing
         for limit in [1, 2] {
             #expect(try await found("alpha beta", limit: limit, in: often) == found("alpha beta", limit: limit, in: never))
         }
-        for library in [guessed, often, never] { try await library.close() }
+        // In a period, words are weighed by the whole permitted text, as the user's are by the
+        // whole index: the word that the earlier text holds often counts for less.
+        let earlier = try await library(Array(repeating: ("com.example.Mail", "beta"), count: 50) + permitted)
+        var inPeriod = SearchQuery(text: "alpha beta")
+        inPeriod.period = DateInterval(start: date(500), end: date(600))
+        let users = try await earlier.search(inPeriod, limit: 1).map { $0.date.timeIntervalSince(start) }
+        #expect(users == [501])
+        #expect(try await earlier.search(inPeriod, limit: 1, hiding: Self.apps).map { $0.date.timeIntervalSince(start) } == users)
+        for library in [guessed, often, never, earlier] { try await library.close() }
     }
 
     /// Words that only the excluded app showed match in great number, and the one permitted

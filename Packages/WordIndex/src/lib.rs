@@ -15,7 +15,7 @@
 //! applied to every language join words that are not related; this is Lucene's standard
 //! analysis for text of unknown language. Other forms of a word are found by meaning.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::io::ErrorKind;
@@ -669,25 +669,25 @@ impl WordIndex {
     /// With `among`, a set of identifiers as bits (identifier `i` is bit `i % 64` of word
     /// `i / 64`), only those entries are ranked, and the fallback is taken when none of
     /// them holds every word; the test of a bit costs the same however many entries the
-    /// set holds. With `weighs_among`, a word is weighed by those entries alone
-    /// (`StatisticsAmong`), as an index of them alone would weigh it.
+    /// set holds. With `weights`, a set of the same form, a word is weighed by the entries
+    /// of that set alone (`StatisticsAmong`), and no entry outside it changes a score.
     fn search(
-        &self, words: &str, prefix: bool, limit: usize, among: Option<Arc<Vec<u64>>>, weighs_among: bool, recency: Numbers,
+        &self, words: &str, prefix: bool, limit: usize, among: Option<Arc<Vec<u64>>>, weights: Option<Arc<Vec<u64>>>, recency: Numbers,
     ) -> tantivy::Result<Vec<u64>> {
         let words = query_words(words, prefix);
         if words.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
         let searcher = self.reader.searcher();
-        let statistics = match &among {
-            Some(among) if weighs_among => {
-                let statistics = StatisticsAmong::new(&searcher, among.clone(), [self.text, self.prefix])?;
+        let statistics = match weights {
+            Some(weights) => {
+                let statistics = StatisticsAmong::new(&searcher, weights, [self.text, self.prefix])?;
                 if statistics.entries == 0 {
                     return Ok(Vec::new());
                 }
                 Some(statistics)
             }
-            _ => None,
+            None => None,
         };
         let statistics = statistics.as_ref().map(|statistics| statistics as &dyn Bm25StatisticsProvider);
         let found = self.ranked(&searcher, &words, Occur::Must, limit, among.clone(), statistics, recency)?;
@@ -741,27 +741,30 @@ impl WordIndex {
     }
 }
 
-/// Orders entries by the two numbers `recency` holds for each, at twice its identifier and
-/// the place after, and then by identifier.
 /// Whether a set of identifiers as bits holds an identifier.
 fn holds(among: &[u64], identifier: u64) -> bool {
     among.get((identifier / 64) as usize).is_some_and(|word| word & (1 << (identifier % 64)) != 0)
 }
 
 /// What BM25 weighs words by, worked out of the entries of a set alone: how many they are,
-/// how many words their fields hold, and how many of them hold a term. An entry outside the
-/// set then changes no score of one inside it. A field's words are counted as BM25 counts
-/// those of each entry, by its stored length, which is exact up to 40 words.
+/// how many tokens their fields hold, and how many of them hold a term. An entry outside
+/// the set then changes no score. A field's tokens are counted by the length Tantivy stores
+/// for each entry, which is exact up to 40 tokens and then the lower edge of a range, as
+/// Tantivy counts them itself after a merge of a segment with deleted entries. The count of
+/// a term is kept, so that the fallback to any word does not read its entries again.
 struct StatisticsAmong {
     among: Arc<Vec<u64>>,
     segments: Vec<(SegmentReader, Column<u64>)>,
     entries: u64,
     words: Vec<(Field, u64)>,
+    counts: Mutex<HashMap<Term, u64>>,
 }
 
 impl StatisticsAmong {
     fn new(searcher: &Searcher, among: Arc<Vec<u64>>, fields: [Field; 2]) -> tantivy::Result<StatisticsAmong> {
-        let mut statistics = StatisticsAmong { among, segments: Vec::new(), entries: 0, words: fields.iter().map(|field| (*field, 0)).collect() };
+        let mut statistics = StatisticsAmong {
+            among, segments: Vec::new(), entries: 0, words: fields.iter().map(|field| (*field, 0)).collect(), counts: Mutex::new(HashMap::new()),
+        };
         for segment in searcher.segment_readers() {
             let identifiers = segment.fast_fields().u64("identifier")?;
             let lengths = fields.iter().map(|field| segment.get_fieldnorms_reader(*field)).collect::<tantivy::Result<Vec<_>>>()?;
@@ -789,6 +792,9 @@ impl Bm25StatisticsProvider for StatisticsAmong {
     }
 
     fn doc_freq(&self, term: &Term) -> tantivy::Result<u64> {
+        if let Some(count) = self.counts.lock().map_err(|_| TantivyError::Poisoned)?.get(term) {
+            return Ok(*count);
+        }
         let mut count = 0;
         for (segment, identifiers) in &self.segments {
             let Some(mut postings) = segment.inverted_index(term.field())?.read_postings(term, IndexRecordOption::Basic)? else { continue };
@@ -800,10 +806,13 @@ impl Bm25StatisticsProvider for StatisticsAmong {
                 entry = postings.advance();
             }
         }
+        self.counts.lock().map_err(|_| TantivyError::Poisoned)?.insert(term.clone(), count);
         Ok(count)
     }
 }
 
+/// Orders entries by the two numbers `recency` holds for each, at twice its identifier and
+/// the place after, and then by identifier.
 struct SortByRecency {
     recency: Numbers,
 }
@@ -1186,20 +1195,21 @@ pub unsafe extern "C" fn word_index_identifiers(index: *mut WordIndex, identifie
 
 /// # Safety
 /// `index` is open; `words` points to `length` bytes; `among` is null or points to
-/// `among_count` words; `recency` is null or points to `recency_count` numbers;
+/// `among_count` words, and `weights` to `weights_count`; `recency` is null or points to `recency_count` numbers;
 /// `identifiers` has room for `capacity` identifiers.
 #[no_mangle]
 pub unsafe extern "C" fn word_index_search(
     index: *mut WordIndex, words: *const u8, length: usize, prefix: bool, among: *const u64, among_count: usize,
-    weighs_among: bool, recency: *const u64, recency_count: usize, identifiers: *mut u64, capacity: usize,
+    weights: *const u64, weights_count: usize, recency: *const u64, recency_count: usize, identifiers: *mut u64, capacity: usize,
 ) -> i64 {
     let index = &*index;
     let words = text(words, length);
     // Copied once, so the engine's threads own what they read.
     let among = (!among.is_null()).then(|| Arc::new(std::slice::from_raw_parts(among, among_count).to_vec()));
+    let weights = (!weights.is_null()).then(|| Arc::new(std::slice::from_raw_parts(weights, weights_count).to_vec()));
     // Read in place: the search ends before this call returns.
     let recency = if recency.is_null() { Numbers::NONE } else { Numbers { start: recency, count: recency_count } };
-    guarded(-1, || Ok(give(&index.search(&words, prefix, capacity, among, weighs_among, recency)?, identifiers, capacity)))
+    guarded(-1, || Ok(give(&index.search(&words, prefix, capacity, among, weights, recency)?, identifiers, capacity)))
 }
 
 /// # Safety

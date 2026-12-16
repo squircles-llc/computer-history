@@ -4115,10 +4115,10 @@ actor Library {
             } onCancel: {
                 if isAgents { working.cancel() }
             }
-            // An agent's words are weighed by the permitted text alone: how often hidden text
-            // holds a word would otherwise change which permitted entries come first.
             let byWords = try await wordIndex.entries(
-                rankedBy: terms, limit: Self.orderLength, among: scope?.entries, weighsAmong: isAgents, recency: scope?.lastShown?.entries, in: self
+                rankedBy: terms, limit: Self.orderLength, among: scope?.entries,
+                weights: try await weightsOfWords(in: scope, query: query, periods: periods, withPictures: pictures != nil),
+                recency: scope?.lastShown?.entries, in: self
             )
             let order = Self.order(of: [byWords, Self.byScore(try await byMeaning, lastShown: scope?.lastShown?.entries)])
             let entryVotes = Dictionary(uniqueKeysWithValues: order.map { ($0.identifier, $0.votes) })
@@ -4287,13 +4287,13 @@ actor Library {
         guard !names.isEmpty else { return [] }
         let periods = query.period.map { [$0] }
         let scope = try await self.scope(of: query, periods: periods, withPictures: false)
+        let weights = try await weightsOfWords(in: scope, query: query, periods: periods, withPictures: false)
         var orders: [[Int64]] = []
         var nameOfEntry: [Int64: PersonName] = [:]
         for name in names {
             let words = SearchQuery(text: name.name).terms
             var entries = try await wordIndex.entries(
-                rankedBy: words + terms, limit: Self.orderLength, among: scope?.entries, weighsAmong: Self.hiddenApps != nil,
-                recency: scope?.lastShown?.entries, in: self
+                rankedBy: words + terms, limit: Self.orderLength, among: scope?.entries, weights: weights, recency: scope?.lastShown?.entries, in: self
             )
             for word in words where !entries.isEmpty {
                 let holding = try await wordIndex.entries(holding: word, asPrefix: false, among: entries, in: self)
@@ -4588,6 +4588,15 @@ actor Library {
     ///
     /// An agent has scopes of its own, of the permitted rows (`permittedScope(in:periods:withPictures:)`).
     /// - Parameter periods: The stretches of time, in order and apart; `nil` for all time.
+    /// The entries by which an agent's words are weighed: the permitted text as a whole, also
+    /// in a search kept to apps, sites or a period, as the user's words are weighed by the
+    /// whole index. How often hidden text holds a word then changes no score. `nil` for the user.
+    private func weightsOfWords(in scope: SearchScope?, query: SearchQuery, periods: [DateInterval]?, withPictures: Bool) async throws -> IdentifierSet? {
+        guard Self.hiddenApps != nil else { return nil }
+        if query.windows.isEmpty, periods == nil { return scope?.entries }
+        return try await scopeOfPermittedText(withPictures: withPictures)?.entries
+    }
+
     func scope(of query: SearchQuery, periods: [DateInterval]?, withPictures: Bool) async throws -> SearchScope? {
         let windows = query.windows
         if Self.hiddenApps != nil {
