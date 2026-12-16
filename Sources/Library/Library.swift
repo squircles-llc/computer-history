@@ -8134,8 +8134,8 @@ actor Library {
     /// The records of all recordings go first, for every such request together, a turn at a
     /// time, once the activity log has ended the states of the run before; `afterClearing`
     /// follows whether that succeeded or not. The records of apps go next, then the old
-    /// recordings, up to the start of the movies and sounds that hold the cutoff
-    /// (`retentionBoundary(before:)`). What is left on the disk and in the indexes goes last, once for all of
+    /// recordings, up to the start of the movies that hold the cutoff
+    /// (`retentionBoundary(before:)`), with the sounds that hold that boundary cut at it. What is left on the disk and in the indexes goes last, once for all of
     /// them. Each request is then noted: it goes when it is done, else it keeps its problems. A
     /// problem that cannot be stored with its request, or that comes after the notes, is kept
     /// for the alerts (`keepUnstoredProblems`).
@@ -8166,7 +8166,23 @@ actor Library {
             pass.requests[request.id] = result
         }
         if let cutoff {
-            do { pass.reachedCutoff = try await deleteRows(before: cutoff, into: &pass.old) } catch {
+            do {
+                // A sound that holds the boundary is cut there first, as a request cuts one at
+                // its moment. One still being recorded holds the boundary back instead.
+                let boundary = try retentionBoundary(before: cutoff)
+                let sounds = try database.query(
+                    """
+                    SELECT \(Self.soundColumns) FROM soundTime AS held CROSS JOIN sound ON sound.id = held.id CROSS JOIN soundFile ON soundFile.id = sound.fileID
+                    WHERE held.startDate < ?1 AND held.endDate > ?1 AND \(Self.isSoundBefore("?1")) AND sound.endDate > ?1
+                    """,
+                    [boundary], map: Self.soundRecord
+                ).compactMap { $0 }
+                for sound in sounds {
+                    guard !isEnding else { return pass }
+                    await cut(sound, into: &pass.old) { Self.cuts(before: boundary, of: $0) }
+                }
+                pass.reachedCutoff = try await deleteRows(before: cutoff, into: &pass.old)
+            } catch {
                 logger.error("Could not delete old recordings: \(String(describing: error))")
                 pass.old.note(.recordsNotDeleted)
             }
@@ -8282,9 +8298,9 @@ actor Library {
         return false
     }
 
-    /// One turn of deleting what was recorded before `cutoff`. A movie or a sound is never cut,
-    /// so the old recordings go up to the boundary B, the start of the earliest movie or sound
-    /// that holds the cutoff (`retentionBoundary(before:)`), and everything from B on stays. A
+    /// One turn of deleting what was recorded before `cutoff`. A movie is never cut, so the old
+    /// recordings go up to the boundary B, the start of the earliest movie that holds the
+    /// cutoff (`retentionBoundary(before:)`), and everything from B on stays. A
     /// turn deletes the rows of `count` movies that ended before B at most, then the pictures
     /// before B of the movies that stay, the markers, the sounds, the events, the states and
     /// last the windows that ended by B, 200 rows for each movie at most in all. A record that
@@ -8348,8 +8364,9 @@ actor Library {
                 deleted.markers = database.changedRowCount
             }
             if !hasMore {
-                // A sound that ended at B holds nothing from B on. With the old recordings no
-                // sound that holds B is left (`retentionBoundary(before:)`).
+                // A sound that ended at B holds nothing from B on. With the old recordings, a
+                // sound that held B was cut at it before, and keeps a little from before it
+                // (`soundKeptBeforeMoment`).
                 let sounds = try database.query(
                     "SELECT id FROM sound WHERE startDate < ?1 AND endDate <= ?1 LIMIT ?2", [limit, left]
                 ) { $0.integer(0) }
@@ -8464,11 +8481,10 @@ actor Library {
     }
 
     /// The boundary of the old recordings that go before `date`: the start of the earliest
-    /// movie or sound that holds the date, or the date when none does. A movie that began
-    /// before it and stays loses the rows of its pictures from before it. A sound cannot: its
-    /// samples are dated from its start. So a sound that holds the boundary moves the boundary
-    /// to its own start, until no sound holds it. Then every sound that stays begins at the
-    /// boundary or later.
+    /// movie that holds the date, or the date when none does. A movie is never cut: one that
+    /// began before the boundary and stays loses the rows of its pictures from before it. A
+    /// finished sound that holds the boundary is cut at it (`runDeletions`). A sound still being
+    /// recorded cannot be cut, so the boundary is no later than its start.
     private func retentionBoundary(before date: Date) throws -> Date {
         // A movie holds the frames of `CapturePipeline.maximumChunkDuration` from its start at
         // most, so one that holds the date has a frame soon after it.
@@ -8479,23 +8495,15 @@ actor Library {
             """,
             [date, CapturePipeline.maximumChunkDuration]
         ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
-        var boundary = min(date, movie ?? date)
-        if let start = try startOfSound(holding: date) { boundary = min(boundary, start) }
-        while let start = try startOfSound(holding: boundary), start < boundary { boundary = start }
-        return boundary
-    }
-
-    /// The start of the earliest sound that began before `moment` and holds it. A sound still
-    /// being recorded holds every moment after its start. The R*Tree of sounds keeps its dates
-    /// rounded outward, so the sound's own dates decide.
-    private func startOfSound(holding moment: Date) throws -> Date? {
-        try database.query(
+        let boundary = min(date, movie ?? date)
+        let recording = try database.query(
             """
             SELECT MIN(sound.startDate) FROM soundTime AS held CROSS JOIN sound ON sound.id = held.id
-            WHERE held.startDate <= ?1 AND held.endDate >= ?1 AND sound.startDate < ?1 AND (sound.endDate IS NULL OR sound.endDate > ?1)
+            WHERE held.startDate < ?1 AND held.endDate > ?1 AND sound.startDate < ?1 AND sound.endDate IS NULL
             """,
-            [moment]
+            [boundary]
         ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
+        return min(boundary, recording ?? boundary)
     }
 
     /// The SQL that holds when a row of `event` happened before the date `moment`: a run of
