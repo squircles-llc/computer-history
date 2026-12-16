@@ -51,7 +51,7 @@ actor PictureEncoder {
     /// with `PictureModel.vectorRanges`). Raise it with any change there that changes a stored picture,
     /// its box or its vector: the pictures are kept under it (`Provenance`), and a new
     /// version makes them all again.
-    static let processingVersion = 4
+    static let processingVersion = 5
 
     private static let idleInterval: Duration = .seconds(5)
 

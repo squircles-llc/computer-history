@@ -217,26 +217,33 @@ import Testing
         await text.drain()
     }
 
-    /// A frame that shows what the frame before it showed keeps its regions, which lie away from the text that changes: the finder
-    /// runs for the first and the third.
+    /// A frame that shows what the frame before it showed, but for a line a little longer away from its regions, gets that
+    /// frame's pictures: the finder runs for the first and the third, and the image encoder for their cuts only.
     @Test(.timeLimit(.minutes(1))) func theFinderRunsOnlyWhereTheScreenChanged() async throws {
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
         let clock = TestClock()
         let model = PictureModel.standard
         try await library.preparePictures(for: Provenance(identifier: "pictures", digest: "a", processingVersion: 1), ranges: model.vectorRanges)
         let finds = Mutex(0)
+        let encoded = Mutex(0)
         let loader = PictureEncoder.Loader(checkPlacement: { _ in }, loadFinder: { _ in
             { _ in
                 finds.withLock { $0 += 1 }
                 return [PixelBox(x: 1400, y: 700, width: 400, height: 300)]
             }
-        }) { _ in { inputs in inputs.map { _ in [Float](repeating: 0.01, count: model.dimension) } } }
+        }) { _ in
+            { inputs in
+                encoded.withLock { $0 += inputs.count }
+                return inputs.map { _ in [Float](repeating: 0.01, count: model.dimension) }
+            }
+        }
         let pictures = PictureIndexer(library: library, encoder: PictureEncoder(model: model, directory: TemporaryFolder.current, loader: loader), clock: clock)
         let text = TextIndexer(library: library, clock: clock, reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: text, seeds: try await library.identifierSeeds(), clock: clock) { _ in Task { .observed(nil) } }
         await pipeline.setPictureIndexer(pictures)
-        for (index, page) in ["The same page", "The same page", "Another page altogether, with more lines"].enumerated() {
-            let buffer = TestImages.pixelBuffer(lines: [page, page, page, page])
+        for (index, first) in ["The same page", "The same page.", "Another page altogether, with more lines"].enumerated() {
+            let page = first.hasSuffix(".") ? "The same page" : first
+            let buffer = TestImages.pixelBuffer(lines: [first, page, page, page])
             pipeline.submit(CaptureSample(pixelBuffer: buffer, displayID: 1, date: start.addingTimeInterval(Double(index) * 2)))
         }
         await pipeline.seal()
@@ -244,5 +251,8 @@ import Testing
         await text.drain()
         while try await library.pictureProgress().lookedAt < 3 { await Task.yield() }
         #expect(finds.withLock { $0 } == 2)
+        // The second frame, with one line a little longer, shows the pictures of the first: it is not cut or encoded. The first and the
+        // third are each encoded whole, and their region, blank on both, once.
+        #expect(encoded.withLock { $0 } == 3)
     }
 }

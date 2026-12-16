@@ -85,7 +85,7 @@ actor PictureIndexer {
         // The chunk is read twice: first for the finder alone, then for the image encoder alone,
         // so that the two models are never loaded at once.
         guard let found = try await findRegions(in: chunk, ids: ids, shouldStop: shouldStop) else { return .continuing }
-        if !found.regions.isEmpty, let stopped = try await encodeAndStore(found.regions, in: chunk, ids: ids, shouldStop: shouldStop) {
+        if !found.looks.isEmpty, let stopped = try await encodeAndStore(found.looks, in: chunk, ids: ids, shouldStop: shouldStop) {
             guard case .failed(let frame) = stopped else { return .continuing }
             return isSupported ? .skipped(frame) : .finished
         }
@@ -93,57 +93,85 @@ actor PictureIndexer {
         return .continuing
     }
 
-    /// The first reading of a chunk: the regions of the pictures of each frame, by its place in the chunk.
-    /// The finder runs only when the frame before does not show the same pictures (`ScreenChange`).
-    /// Frames that cannot be read are given up here.
-    /// - Returns: The regions of the frames looked at, in the chunk's order, and the frame whose
-    ///   finder failed, where the reading stopped; `nil` when the chunk could not be read at all.
-    private func findRegions(in chunk: String, ids: [Int: Int64], shouldStop: @Sendable () -> Bool) async throws -> (regions: [(index: Int, regions: [PixelRegion])], failed: Int64?)? {
+    /// What the second reading does with a frame.
+    private enum Look {
+        /// Cut the frame at these regions, and encode the cuts not stored before.
+        case cut([PixelRegion])
+        /// Give the frame the pictures of the frame at this place in the chunk, an earlier one that shows the same.
+        case same(as: Int)
+    }
+
+    /// The first reading of a chunk: for each frame, by its place in the chunk, its regions, or the earlier frame whose
+    /// pictures it shows. A frame shows the pictures of the last frame that was cut when `ScreenChange` finds that
+    /// little changed since that frame and nothing near its regions: its regions hold, and its whole screen differs
+    /// from that frame's by less than the 16-bit arithmetic of the image encoder moves a vector. Frames that cannot
+    /// be read are given up here.
+    /// - Returns: The frames looked at, in the chunk's order, and the frame whose finder failed, where the reading
+    ///   stopped; `nil` when the chunk could not be read at all.
+    private func findRegions(in chunk: String, ids: [Int: Int64], shouldStop: @Sendable () -> Bool) async throws -> (looks: [(index: Int, look: Look)], failed: Int64?)? {
         guard let frames = try await openFrames(ids.keys.sorted(), of: chunk, ids: ids) else { return nil }
-        var found: [(index: Int, regions: [PixelRegion])] = []
-        // The frame looked at before, in the order of the chunk: its regions hold for the next where little changed.
-        var previous: Seen?
+        var looks: [(index: Int, look: Look)] = []
+        // The last frame that is cut, in the order of the chunk.
+        var cut: (index: Int, seen: Seen)?
         while !shouldStop() {
             try Task.checkCancellation()
             guard let next = try await nextFrame(of: frames, in: chunk, ids: ids) else { break }
             guard let screen = try? PixelImage(next.pixelBuffer) else {
                 try await library.setPictureState(.unreadable, forFrame: next.id)
-                previous = nil
                 continue
             }
             let change = ScreenChange(screen)
-            let regions: [PixelRegion]
-            if let previous, change.keepsRegions(previous.regions, of: previous.screen) {
-                regions = previous.regions
-            } else {
-                do {
-                    regions = try await encoder.regions(of: screen)
-                } catch {
-                    modelFailed(error, operation: "find pictures")
-                    return (found, next.id)
-                }
-            }
-            found.append((next.index, regions))
-            previous = Seen(screen: change, regions: regions)
-        }
-        return (found, nil)
-    }
-
-    /// The second reading of a chunk: the cuts of each frame looked at, encoded where not stored before, and stored.
-    /// - Returns: `nil` once every frame is stored, or why it stopped before.
-    private func encodeAndStore(_ found: [(index: Int, regions: [PixelRegion])], in chunk: String, ids: [Int: Int64], shouldStop: @Sendable () -> Bool) async throws -> Stop? {
-        guard let frames = try await openFrames(found.map(\.index), of: chunk, ids: ids) else { return .stopped }
-        let regions = Dictionary(uniqueKeysWithValues: found.map { ($0.index, $0.regions) })
-        while !shouldStop() {
-            try Task.checkCancellation()
-            guard let next = try await nextFrame(of: frames, in: chunk, ids: ids) else { return nil }
-            guard let screen = try? PixelImage(next.pixelBuffer), let frameRegions = regions[next.index] else {
-                try await library.setPictureState(.unreadable, forFrame: next.id)
+            if let cut, change.keepsRegions(cut.seen.regions, of: cut.seen.screen) {
+                looks.append((next.index, .same(as: cut.index)))
                 continue
             }
-            guard try await store(encoder.cuts(of: screen, in: frameRegions), forFrame: next.id) else { return .failed(next.id) }
+            let regions: [PixelRegion]
+            do {
+                regions = try await encoder.regions(of: screen)
+            } catch {
+                modelFailed(error, operation: "find pictures")
+                return (looks, next.id)
+            }
+            looks.append((next.index, .cut(regions)))
+            cut = (next.index, Seen(screen: change, regions: regions))
         }
-        return .stopped
+        return (looks, nil)
+    }
+
+    /// The second reading of a chunk: the frames to cut are cut and their cuts encoded where not stored before; each
+    /// frame gets its pictures, in the chunk's order.
+    /// - Returns: `nil` once every frame is stored, or why it stopped before.
+    private func encodeAndStore(_ looks: [(index: Int, look: Look)], in chunk: String, ids: [Int: Int64], shouldStop: @Sendable () -> Bool) async throws -> Stop? {
+        let toCut = looks.compactMap { if case .cut = $0.look { $0.index } else { nil } }
+        guard let frames = try await openFrames(toCut, of: chunk, ids: ids) else { return .stopped }
+        var cuts: [Int: [PictureEncoder.Cut]] = [:]
+        var decoded: (index: Int, id: Int64, pixelBuffer: CVReadOnlyPixelBuffer)?
+        for (index, look) in looks {
+            if shouldStop() { return .stopped }
+            try Task.checkCancellation()
+            guard let id = ids[index] else { continue }
+            switch look {
+            case .cut(let regions):
+                // The frames come in the chunk's order; one the file no longer holds is passed by.
+                while decoded.map({ $0.index < index }) ?? true {
+                    guard let next = try await nextFrame(of: frames, in: chunk, ids: ids) else { return nil }
+                    decoded = next
+                }
+                guard let frame = decoded, frame.index == index else { continue }
+                guard let screen = try? PixelImage(frame.pixelBuffer) else {
+                    try await library.setPictureState(.unreadable, forFrame: id)
+                    continue
+                }
+                let frameCuts = encoder.cuts(of: screen, in: regions)
+                guard try await store(frameCuts, forFrame: id) else { return .failed(id) }
+                cuts[index] = frameCuts
+            case .same(let earlier):
+                // When the earlier frame could not be cut after all, this one waits for the next pass.
+                guard let earlierCuts = cuts[earlier] else { continue }
+                guard try await store(earlierCuts, forFrame: id) else { return .failed(id) }
+            }
+        }
+        return nil
     }
 
     private func openFrames(_ indexes: [Int], of chunk: String, ids: [Int: Int64]) async throws -> ChunkFrames? {
