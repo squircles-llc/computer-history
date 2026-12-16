@@ -523,7 +523,7 @@ nonisolated struct AgentTools: Sendable {
         let devices = try await deviceRecords()
         var answer: [String: JSONValue] = [:]
         // What the link names comes first, then the moment it goes to.
-        let target = try await library.read { library in try Self.target(of: link, gate, in: library) }
+        let target = try await target(of: link, gate)
         if let passed = target.span {
             let span = passed.item
             let window = span.kind == SpanRecord.windowKind ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
@@ -576,22 +576,23 @@ nonisolated struct AgentTools: Sendable {
         return .object(answer)
     }
 
-    /// The moment a link goes to, with the span or the passage it names.
-    private static func target(
-        of link: LibraryLink, _ gate: AgentGate, in library: isolated Library
-    ) throws -> (date: Date, span: AgentGate.Passed<SpanRecord>?, passage: PassageRecord?) {
+    /// The moment a link goes to, with the span or the passage it names. The walk for a
+    /// window in front lets the library go between its parts.
+    private func target(of link: LibraryLink, _ gate: AgentGate) async throws -> (date: Date, span: AgentGate.Passed<SpanRecord>?, passage: PassageRecord?) {
         var span: AgentGate.Passed<SpanRecord>?
         switch link {
         case .span(let uuid):
-            guard let found = try library.span(uuid: uuid), let passed = try gate.pass([found], in: library).first else { throw Refusal.gone }
-            span = passed
+            span = try await library.read { library in
+                guard let found = try library.span(uuid: uuid), let passed = try gate.pass([found], in: library).first else { throw Refusal.gone }
+                return passed
+            }
         case .passage(let hash):
-            guard let passage = try library.passage(hash: hash), let last = passage.lastDate else { throw Refusal.gone }
+            guard let passage = try await library.passage(hash: hash), let last = passage.lastDate else { throw Refusal.gone }
             return (last, nil, passage)
         case .moment, .app, .site, .page, .file:
             break
         }
-        guard let date = try library.date(of: link) else { throw Refusal.gone }
+        guard let date = try await library.date(of: link) else { throw Refusal.gone }
         return (date, span, nil)
     }
 
@@ -599,7 +600,7 @@ nonisolated struct AgentTools: Sendable {
         let link = try Self.link(arguments["link"], scheme: scheme)
         let gate = AgentGate()
         // The picture is the one `moment` describes at this time.
-        let date = try await library.read { library in try Self.target(of: link, gate, in: library).date }
+        let date = try await target(of: link, gate).date
         let moment = try await library.read { library in try gate.moment(at: date, in: library) }
         guard let frame = moment.picture?.item.reference else { throw Refusal("No screen was recorded at or near this moment.") }
         // The checks above are of this frame alone, so no other picture of its movie may stand in for it.

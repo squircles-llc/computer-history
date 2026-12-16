@@ -97,8 +97,9 @@ nonisolated final class PermittedRows {
     private let revision: AnswerRevision
     /// What the statement being run is permitted, of those in `kept`; `nil` when nothing is.
     private var gathered: Permission?
-    /// What was gathered for the latest lists, at most two: around a change of the list, a
-    /// call for the old one and a call for the new one do not gather in turn.
+    /// What was gathered for the lists used last, at most two, the one used last at the end:
+    /// around a change of the list, a call for the old one and a call for the new one do not
+    /// gather in turn.
     private var kept: [Permission] = []
     private var statements: [String: String] = [:]
 
@@ -110,12 +111,13 @@ nonisolated final class PermittedRows {
             let names = RecordedApp.names(kind: call.text(0) ?? "", identifier: call.text(1), bundleID: call.text(2), others: [call.text(3), call.text(4)])
             call.answer(names.contains(where: isExcluded) ? 1 : 0)
         }
-        // Whether a record is of an app of any list whose times are gathered or are being
-        // gathered: a change of its times between two parts makes them gathered again.
-        try database.define(function: "isOfAppOfKeptTimes", argumentCount: 5) { [unowned self] call in
+        // A record of an app changed: the times of each list that excludes the app, gathered or
+        // being gathered, are gathered again, also when the change falls between two parts.
+        try database.define(function: "timesOfRecordChanged", argumentCount: 5) { [unowned self] call in
+            guard !kept.isEmpty || !pendings.isEmpty else { return call.answerNull() }
             let names = RecordedApp.names(kind: call.text(0) ?? "", identifier: call.text(1), bundleID: call.text(2), others: [call.text(3), call.text(4)])
-            let permissions = kept + pendings.map(\.permission)
-            call.answer(names.contains { name in permissions.contains { $0.isExcluded(name) } } ? 1 : 0)
+            forgetTimes { permission in names.contains(where: permission.isExcluded) }
+            call.answerNull()
         }
         try database.define(function: "isExcludedApp", argumentCount: 1) { [unowned self] call in
             call.answer(isExcluded(call.text(0)) ? 1 : 0)
@@ -166,15 +168,16 @@ nonisolated final class PermittedRows {
         }
         let reading = { (row: String) in "json_extract(\(row).value, '$.reading')" }
         // The times of an app hardly change once it is excluded, since it is not recorded.
-        let noted = { (row: String) in "\(row).kind IN (\(Self.timedKinds)) AND \(RecordedApp.sql(row, function: "isOfAppOfKeptTimes"))" }
+        let timed = { (row: String) in "\(row).kind IN (\(Self.timedKinds))" }
+        let noted = { (row: String) in "SELECT \(RecordedApp.sql(row, function: "timesOfRecordChanged")) WHERE \(timed(row));" }
         try database.execute(
             """
-            CREATE TEMP TRIGGER excludedTime_insert AFTER INSERT ON main.span WHEN \(noted("NEW")) BEGIN SELECT excludedTimesChanged(); END;
+            CREATE TEMP TRIGGER excludedTime_insert AFTER INSERT ON main.span WHEN \(timed("NEW")) BEGIN \(noted("NEW")) END;
             CREATE TEMP TRIGGER excludedTime_update AFTER UPDATE OF kind, startDate, endDate, resolution, identifier, value ON main.span
-                WHEN (\(noted("OLD"))) OR (\(noted("NEW"))) BEGIN SELECT excludedTimesChanged(); END;
+                WHEN \(timed("OLD")) OR \(timed("NEW")) BEGIN \(noted("OLD")) \(noted("NEW")) END;
             CREATE TEMP TRIGGER deletedPeriod_insert AFTER INSERT ON main.deletedPeriod BEGIN SELECT excludedTimesChanged(); END;
             CREATE TEMP TRIGGER deletedPeriod_delete AFTER DELETE ON main.deletedPeriod BEGIN SELECT excludedTimesChanged(); END;
-            CREATE TEMP TRIGGER excludedTime_delete AFTER DELETE ON main.span WHEN \(noted("OLD")) BEGIN SELECT excludedTimesChanged(); END;
+            CREATE TEMP TRIGGER excludedTime_delete AFTER DELETE ON main.span WHEN \(timed("OLD")) BEGIN \(noted("OLD")) END;
             CREATE TEMP TRIGGER frameText_insert AFTER INSERT ON main.frame WHEN NEW.readingID IS NOT NULL BEGIN SELECT noteFrame(NEW.id); END;
             CREATE TEMP TRIGGER frameText_update AFTER UPDATE OF readingID, date, windowSpanID ON main.frame
                 WHEN OLD.readingID IS NOT NEW.readingID OR OLD.date != NEW.date OR OLD.windowSpanID IS NOT NEW.windowSpanID
@@ -381,10 +384,12 @@ nonisolated final class PermittedRows {
         changedText = nil
     }
 
-    private func forgetTimes() {
-        gathered = nil
-        kept = []
-        pendings = []
+    /// Forgets the times of the lists that `isForgotten` names, gathered or being gathered; of
+    /// every list when it names none.
+    private func forgetTimes(of isForgotten: (Permission) -> Bool = { _ in true }) {
+        if let gathered, isForgotten(gathered) { self.gathered = nil }
+        kept.removeAll(where: isForgotten)
+        pendings.removeAll { isForgotten($0.permission) }
     }
 
     /// What whoever asks is permitted. `nil` for who reads every row.
@@ -399,8 +404,10 @@ nonisolated final class PermittedRows {
     /// left to gather here only after a change of them, which refuses the call's answer anyway.
     private func bringUpToDate(for apps: ExcludedApps) throws {
         let start = readCount
-        while try !gatherPart(for: apps, size: Library.permittedPartSize) {
-            guard readCount - start < Library.permittedPartSize else { throw Library.PermittedTextChanged() }
+        while true {
+            let left = Library.permittedPartSize - (readCount - start)
+            guard left > 0 else { throw Library.PermittedTextChanged() }
+            if try gatherPart(for: apps, size: left) { return }
         }
     }
 
@@ -435,7 +442,10 @@ nonisolated final class PermittedRows {
     }
 
     private func gatherPart(for apps: ExcludedApps, size: Int) throws -> Bool {
-        if let found = kept.last(where: { $0.apps == apps }) {
+        if let index = kept.lastIndex(where: { $0.apps == apps }) {
+            // The list used last is kept the longest.
+            let found = kept.remove(at: index)
+            kept.append(found)
             gathered = found
             return true
         }

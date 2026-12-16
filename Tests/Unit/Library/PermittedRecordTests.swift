@@ -248,6 +248,32 @@ import Testing
         try await library.close()
     }
 
+    /// A record of an app makes only the lists that exclude it gathered again, and of the times
+    /// kept, those of the list used longest ago make room.
+    @Test(.timeLimit(.minutes(1))) func theTimesOfAListAreKeptByUseAndForgottenByItsOwnApps() async throws {
+        let (library, device) = try await open()
+        _ = try await library.insert(window(1, Self.editor, 0, 100, device: device))
+        let other = "com.example.other", third = "com.example.third"
+        func kept() async throws -> [ExcludedApps] {
+            try await library.read { library in
+                let rows = try #require(Mirror(reflecting: library).descendant("permittedRows") as? PermittedRows)
+                return try #require(Mirror(reflecting: rows).descendant("kept") as? [PermittedRows.Permission]).map(\.apps)
+            }
+        }
+        let count = "SELECT COUNT(*) FROM span"
+        _ = try await identifiers(count, in: library, hiding: [Self.vault, other])
+        _ = try await identifiers(count, in: library, hiding: [other])
+        _ = try await library.insert(window(2, Self.vault, 10, 20, device: device))
+        #expect(try await kept() == [ExcludedApps([other])])
+        _ = try await identifiers(count, in: library, hiding: [Self.vault, other])
+        _ = try await identifiers(count, in: library, hiding: [other])
+        #expect(try await kept() == [ExcludedApps([Self.vault, other]), ExcludedApps([other])])
+        _ = try await identifiers(count, in: library, hiding: [Self.vault, other])
+        _ = try await identifiers(count, in: library, hiding: [third])
+        #expect(try await kept() == [ExcludedApps([Self.vault, other]), ExcludedApps([third])])
+        try await library.close()
+    }
+
     /// The newest window of an app is too short for a link to name a moment in it: the link to
     /// the app goes to the visit before.
     @Test(.timeLimit(.minutes(1))) func aLinkToAnAppPassesOverAWindowTooShortToLinkTo() async throws {
@@ -258,6 +284,45 @@ import Testing
             try await library.date(of: .app(bundleID: Self.editor))
         })
         #expect(moment > date(19) && moment < date(20))
+        try await library.close()
+    }
+
+    /// Many later addresses hold the text of a site's host but are of another host: the link
+    /// to the site goes to its own visit, a page of windows at a time with the library free
+    /// between, each page read by one statement.
+    @Test(.timeLimit(.minutes(1))) func aLinkToASitePassesOverManyAddressesOfAnotherHostInParts() async throws {
+        let (library, device) = try await open()
+        func page(_ id: Int64, _ address: String, _ first: Double) -> SpanRecord {
+            span(id, SpanRecord.windowKind, first, first + 0.5, value: WindowValue(
+                bundleID: "com.example.Browser", applicationName: "Browser", title: nil, url: address, displayID: 1, frame: nil, isFront: true
+            ), device: device)
+        }
+        _ = try await library.insert(page(1, "https://apple.com/", 10))
+        for id in 2...3_000 as ClosedRange<Int64> {
+            _ = try await library.insert(page(id, "https://developer.apple.com/\(id)", 20 + Double(id)))
+        }
+        let statements = Atomic(0), pauses = Atomic(0), mostInAHold = Atomic(0)
+        let kept = try await library.read { library in
+            let database = try library.testDatabase(), statement = database.statement
+            database.statement = { sql in
+                if sql.contains("(startDate, id) < (?3, ?4)") { statements.add(1, ordering: .relaxed) }
+                return try statement?(sql) ?? sql
+            }
+            return Kept(statement)
+        }
+        let moment = try #require(try await Library.$hiddenApps.withValue(ExcludedApps([Self.vault])) {
+            try await library.date(of: .site(host: "apple.com")) {
+                mostInAHold.max(statements.exchange(0, ordering: .relaxed), ordering: .relaxed)
+                pauses.add(1, ordering: .relaxed)
+                try await Library.pauseBetweenParts()
+            }
+        })
+        try await library.read { library in try library.testDatabase().statement = kept.value }
+        #expect(moment > date(10) && moment < date(10.5))
+        // 16, 32, … 1,024 windows, then 1,024 more each time: eight pages for 3,000.
+        let pauseCount = pauses.load(ordering: .relaxed), most = max(mostInAHold.load(ordering: .relaxed), statements.load(ordering: .relaxed))
+        #expect(pauseCount == 7)
+        #expect(most == 1)
         try await library.close()
     }
 

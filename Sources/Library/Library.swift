@@ -7637,7 +7637,7 @@ actor Library {
     /// own time; the last frame of a window span, or the last instant it held (the present while it
     /// holds); the last moment a passage was there; the last moment a window of the app,
     /// site, page or file was in front. `nil` when the library holds nothing it names.
-    func date(of link: LibraryLink) throws -> Date? {
+    func date(of link: LibraryLink, pause: @Sendable () async throws -> Void = pauseBetweenParts) async throws -> Date? {
         switch link {
         case .moment(let date):
             return date
@@ -7651,15 +7651,15 @@ actor Library {
             return passage.lastDate
         case .app(let bundleID):
             // `span_windowApplication` leads straight to the app's latest window in front.
-            return try lastFrontWindow("json_extract(value, '$.bundleID') = ? AND json_extract(value, '$.isFront') = 1", bundleID)
+            return try await lastFrontWindow("json_extract(value, '$.bundleID') = ? AND json_extract(value, '$.isFront') = 1", bundleID, pause: pause)
         case .site(let host):
-            return try lastFrontWindow(
-                "\(Self.isFrontWindow) AND instr(lower(json_extract(value, '$.url')), ?) > 0", host
+            return try await lastFrontWindow(
+                "\(Self.isFrontWindow) AND instr(lower(json_extract(value, '$.url')), ?) > 0", host, pause: pause
             ) { $0.url.flatMap(SiteRecord.host(of:)) == host }
         case .page(let address):
-            return try lastFrontWindow("\(Self.isFrontWindow) AND json_extract(value, '$.url') = ?", address)
+            return try await lastFrontWindow("\(Self.isFrontWindow) AND json_extract(value, '$.url') = ?", address, pause: pause)
         case .file(let path):
-            return try lastFrontWindow("\(Self.isFrontWindow) AND json_extract(value, '$.document') = ?", path)
+            return try await lastFrontWindow("\(Self.isFrontWindow) AND json_extract(value, '$.document') = ?", path, pause: pause)
         }
     }
 
@@ -7750,45 +7750,49 @@ actor Library {
     /// - Parameters:
     ///   - condition: What the window spans must meet, in SQL, with one parameter.
     ///   - matches: What the window must also meet, for what SQL can only narrow.
+    ///   - pause: Lets the library go between two pages of the walk.
     private func lastFrontWindow(
-        _ condition: String, _ value: String, where matches: ((WindowValue) -> Bool)? = nil
-    ) throws -> Date? {
-        // Without a further test, the newest span that meets the condition is the one. For an
-        // agent a window too short to be linked to is not, and the next is looked at, a few at a
-        // time.
+        _ condition: String, _ value: String, pause: @Sendable () async throws -> Void, where matches: ((WindowValue) -> Bool)? = nil
+    ) async throws -> Date? {
         let isAgents = Self.hiddenApps != nil
-        var before: (date: Double, id: Int64)?
+        // Many windows can meet the condition and not the further test, and for an agent a
+        // window too short to be linked to is not the one either. Each page goes on from the
+        // last window read, by the index, and the library is free between two pages; a page is
+        // larger each time, up to a few milliseconds of reading.
+        var before = (start: Double.infinity, id: Int64.max)
+        var size = 16
         while true {
-            let spans = try isAgents ? database.query(
+            let windows = try database.query(
                 """
-                SELECT id, startDate, endDate, value FROM span WHERE kind = 'window' AND \(condition)
-                    AND (?3 IS NULL OR startDate < ?3 OR (startDate = ?3 AND id < ?4))
+                SELECT id, startDate, endDate, value FROM span WHERE kind = 'window' AND \(condition) AND (startDate, id) < (?3, ?4)
                 ORDER BY startDate DESC, id DESC LIMIT ?2
                 """,
-                [value, 16, before?.date, before?.id]
-            ) { ($0.integer(0), $0.date(1), $0.isNull(2) ? nil : $0.date(2), $0.text(3)) } : database.query(
-                "SELECT id, startDate, endDate, value FROM span WHERE kind = 'window' AND \(condition) ORDER BY startDate DESC LIMIT ?",
-                [value, matches == nil ? 1 : -1]
-            ) { ($0.integer(0), $0.date(1), $0.isNull(2) ? nil : $0.date(2), $0.text(3)) }
-            for (id, startDate, endDate, value) in spans {
+                [value, size, before.start, before.id]
+            ) { (id: $0.integer(0), start: $0.double(1), end: $0.isNull(2) ? nil : $0.double(2), value: $0.text(3)) }
+            for found in windows {
                 if let matches {
-                    guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8)), matches(window) else { continue }
+                    guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(found.value.utf8)), matches(window) else { continue }
                 }
-                if let frame = try lastFrame(ofWindowSpan: id) { return frame.date }
-                let last = endDate.map(Self.lastMoment(before:)) ?? Date()
+                if let frame = try lastFrame(ofWindowSpan: found.id) { return frame.date }
+                let last = found.end.map { Self.lastMoment(before: Date(timeIntervalSince1970: $0)) } ?? Date()
                 // For an agent the window keeps its own time: the picture before it can be of
                 // another app, whose own picture was hidden.
                 guard !isAgents else {
-                    guard let moment = Self.linkedMoment(from: startDate, through: last) else { continue }
+                    guard let moment = Self.linkedMoment(from: Date(timeIntervalSince1970: found.start), through: last) else { continue }
                     return moment
                 }
                 if let frame = try frame(at: last), frame.date <= last { return frame.date }
                 return last
             }
-            guard isAgents, spans.count == 16, let oldest = spans.last else { return nil }
-            before = (oldest.1.timeIntervalSince1970, oldest.0)
+            guard windows.count == size, let oldest = windows.last else { return nil }
+            before = (oldest.start, oldest.id)
+            size = min(size * 2, Self.frontWindowPageSize)
+            try await pause()
         }
     }
+
+    /// How many windows a walk over windows in front reads while the library is held.
+    static let frontWindowPageSize = 1_024
 
     private static let spanColumns = spanColumns(of: nil)
 
