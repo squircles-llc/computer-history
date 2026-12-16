@@ -8367,12 +8367,27 @@ actor Library {
                 // A sound that ended at B holds nothing from B on. With the old recordings, a
                 // sound that held B was cut at it before, and keeps a little from before it
                 // (`soundKeptBeforeMoment`).
-                let sounds = try database.query(
-                    "SELECT id FROM sound WHERE startDate < ?1 AND endDate <= ?1 LIMIT ?2", [limit, left]
-                ) { $0.integer(0) }
+                // What was said in a sound goes with it, and counts in the rows of the turn.
+                let endedSounds = try database.query("SELECT id FROM sound WHERE startDate < ?1 AND endDate <= ?1 LIMIT ?2", [limit, left]) { $0.integer(0) }
+                let said = try Dictionary(uniqueKeysWithValues: database.query(
+                    """
+                    SELECT json_extract(value, '$.sound'), COUNT(*) FROM span
+                    WHERE kind = '\(SpanRecord.speechKind)' AND json_extract(value, '$.sound') IN (SELECT value FROM json_each(?)) GROUP BY 1
+                    """,
+                    [Self.jsonArray(endedSounds)]
+                ) { ($0.integer(0), Int($0.integer(1))) })
+                var sounds: [Int64] = []
+                for id in endedSounds {
+                    let sentences = said[id] ?? 0
+                    guard sounds.isEmpty || left > sentences else {
+                        left = 0
+                        break
+                    }
+                    sounds.append(id)
+                    left -= 1 + sentences
+                }
                 try deleteSounds(ids: sounds)
                 deleted.sounds = sounds.count
-                left -= sounds.count
                 // Events, then the states that ended, then the windows: a window in front tells
                 // whose the typing and the selections that name no app are. The span of a window
                 // stays while a remaining frame shows that window. With the records of all
