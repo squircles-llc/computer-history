@@ -465,6 +465,72 @@ struct LibrarySchemaTests {
         ])
     }
 
+    /// A library of the form before requests to delete recordings, with sounds ended and open and
+    /// states of their use, gets the R*Tree of sounds by time: every sound in it from its start to
+    /// its end, an open one to the end of all time, and nothing else changed.
+    @Test(.timeLimit(.minutes(1))) func soundsStoredBeforeAreFoundByTime() throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000).timeIntervalSince1970
+        let tables: [String]
+        let before: [Int64]
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, through: "windowsInTheDateIndex", device: .current)
+            try database.execute("""
+                INSERT INTO device (id, identifier, model) VALUES (9, 'THIS', 'Test1,1');
+                INSERT INTO fileToRemove (path) VALUES ('Sounds/gone.m4a');
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+                INSERT INTO soundFile (id, relativePath, byteCount) SELECT i, 'Sounds/' || i || '.m4a', 1000 FROM n;
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+                INSERT INTO sound (id, fileID, trackIndex, track, startDate, endDate)
+                SELECT i, i, 0, 'microphone', \(start) + i * 20.123, CASE WHEN i % 1000 = 0 THEN NULL ELSE \(start) + i * 20.123 + (i % 7) * 3600 + 10.5 END FROM n;
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+                INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source)
+                SELECT 'audioInputInUse', 9, \(start) + i * 20.123 + 2, \(start) + i * 20.123 + 4, 0, '1', '{"bundleID":"com.example.call"}', 'test' FROM n;
+                """)
+            tables = try database.query("SELECT name FROM sqlite_schema WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%Time_%' ORDER BY name") { $0.text(0) }
+            before = try tables.map { table in try database.query("SELECT COUNT(*) FROM \"\(table)\"") { $0.integer(0) }.first ?? -1 }
+            try Library.migrate(database, at: location, device: .current)
+        }
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        // Every table keeps its rows; the list of migrations gains this one.
+        let after = try tables.map { table in try database.query("SELECT COUNT(*) FROM \"\(table)\"") { $0.integer(0) }.first ?? -1 }
+        let changed = zip(tables, zip(before, after)).filter { $0.1.0 != $0.1.1 }.map { "\($0.0) \($0.1.0) → \($0.1.1)" }
+        let migrations = try #require(tables.firstIndex(of: "migration"))
+        #expect(changed == ["migration \(before[migrations]) → \(before[migrations] + 1)"], "\(changed)")
+        #expect(before[tables.firstIndex(of: "sound")!] == 3000 && before[tables.firstIndex(of: "span")!] == 3000)
+        #expect(try database.query("PRAGMA integrity_check") { $0.text(0) } == ["ok"])
+        #expect(try database.query("SELECT COUNT(*) FROM soundTime") { $0.integer(0) } == [3000])
+        // The R*Tree holds 32-bit numbers rounded outward: each sound lies within its box, and
+        // the box is no more than a step of those numbers wider.
+        let boxes = try database.query(
+            """
+            SELECT sound.startDate - held.startDate, COALESCE(held.endDate - sound.endDate, -1), held.endDate
+            FROM sound LEFT JOIN soundTime AS held ON held.id = sound.id ORDER BY sound.id
+            """
+        ) { [$0.double(0), $0.double(1), $0.double(2)] }
+        #expect(boxes.count == 3000)
+        let step = 256.0
+        #expect(boxes.allSatisfy { $0[0] >= 0 && $0[0] <= step }, "\(boxes.first { !($0[0] >= 0 && $0[0] <= step) } ?? [])")
+        let ended = boxes.enumerated().filter { ($0.offset + 1) % 1000 != 0 }.map(\.element)
+        let open = boxes.enumerated().filter { ($0.offset + 1) % 1000 == 0 }.map(\.element)
+        #expect(ended.allSatisfy { $0[1] >= 0 && $0[1] <= step })
+        #expect(open.count == 3 && open.allSatisfy { $0[2] >= 1e37 })
+        try Library.defineSoundUseOfApps(in: database)
+        let plan = try database.query(
+            "EXPLAIN QUERY PLAN SELECT sound.id FROM sound WHERE sound.track = 'microphone' AND \(Library.isSoundDuringUse(ofApps: "?1", kinds: [AudioStateSource.inputUseKind], before: "?2"))",
+            [#"["com.example.call"]"#, Date()]
+        ) { $0.text(3) }
+        #expect(plan.contains { $0.contains("SCAN held VIRTUAL TABLE INDEX 2:") }, "\(plan)")
+        #expect(!plan.contains { $0.contains("SCAN heard") || $0.contains("SCAN sound") }, "\(plan)")
+        let heard = try database.query(
+            "SELECT COUNT(*) FROM sound WHERE sound.track = 'microphone' AND \(Library.isSoundDuringUse(ofApps: "?1", kinds: [AudioStateSource.inputUseKind], before: "?2"))",
+            [#"["com.example.call"]"#, Date()]
+        ) { $0.integer(0) }
+        #expect(heard == [3000])
+    }
+
     /// A stretch the log was not written that began at a checkpoint begins at the last thing
     /// the run before wrote, and the spans the run left open end there. What the next run
     /// wrote before its log began is told apart by the order of the rows: a span stored after
