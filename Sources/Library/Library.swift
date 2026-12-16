@@ -7650,16 +7650,21 @@ actor Library {
             guard let passage = try passage(hash: hash) else { return nil }
             return passage.lastDate
         case .app(let bundleID):
-            // `span_windowApplication` leads straight to the app's latest window in front.
-            return try await lastFrontWindow("json_extract(value, '$.bundleID') = ? AND json_extract(value, '$.isFront') = 1", bundleID, pause: pause)
+            // An excluded app is answered as one never recorded, without reading its windows.
+            if Self.hiddenApps?.isExcluded(bundleID) == true { return nil }
+            // `span_windowApplication` leads straight to the app's windows in front.
+            return try await lastFrontWindow(
+                among: "json_extract(value, '$.bundleID') = ?1 AND json_extract(value, '$.isFront') = 1", by: "span_windowApplication", meeting: "1", bundleID,
+                pause: pause
+            )
         case .site(let host):
             return try await lastFrontWindow(
-                "\(Self.isFrontWindow) AND instr(lower(json_extract(value, '$.url')), ?) > 0", host, pause: pause
+                among: Self.isFrontWindow, by: "span_frontWindow", meeting: "instr(lower(json_extract(value, '$.url')), ?1) > 0", host, pause: pause
             ) { $0.url.flatMap(SiteRecord.host(of:)) == host }
         case .page(let address):
-            return try await lastFrontWindow("\(Self.isFrontWindow) AND json_extract(value, '$.url') = ?", address, pause: pause)
+            return try await lastFrontWindow(among: Self.isFrontWindow, by: "span_frontWindow", meeting: "json_extract(value, '$.url') = ?1", address, pause: pause)
         case .file(let path):
-            return try await lastFrontWindow("\(Self.isFrontWindow) AND json_extract(value, '$.document') = ?", path, pause: pause)
+            return try await lastFrontWindow(among: Self.isFrontWindow, by: "span_frontWindow", meeting: "json_extract(value, '$.document') = ?1", path, pause: pause)
         }
     }
 
@@ -7748,30 +7753,38 @@ actor Library {
     /// The last moment a window in front matched, newest window first: its last frame, or,
     /// when it has none, the last moment it held.
     /// - Parameters:
-    ///   - condition: What the window spans must meet, in SQL, with one parameter.
+    ///   - range: The windows that `index` leads to, in SQL, newest first. The index is named,
+    ///     since one on the kind alone can seem shorter to SQLite and reads every window.
+    ///   - condition: What the windows must also meet, in SQL. Both can use the parameter `?1`.
     ///   - matches: What the window must also meet, for what SQL can only narrow.
     ///   - pause: Lets the library go between two pages of the walk.
     private func lastFrontWindow(
-        _ condition: String, _ value: String, pause: @Sendable () async throws -> Void, where matches: ((WindowValue) -> Bool)? = nil
+        among range: String, by index: String, meeting condition: String, _ value: String, pause: @Sendable () async throws -> Void,
+        where matches: ((WindowValue) -> Bool)? = nil
     ) async throws -> Date? {
         let isAgents = Self.hiddenApps != nil
-        // Many windows can meet the condition and not the further test, and for an agent a
-        // window too short to be linked to is not the one either. Each page goes on from the
-        // last window read, by the index, and the library is free between two pages; a page is
-        // larger each time, up to a few milliseconds of reading.
+        // Many windows of the range can fail the condition or the further test, and for an
+        // agent a window too short to be linked to is not the one either. A page is the next
+        // windows of the range after the last one read, by the index, whatever they meet, so
+        // that what a page reads is bounded however few meet the condition; the library is
+        // free between two pages. A page is larger each time, up to a few milliseconds.
         var before = (start: Double.infinity, id: Int64.max)
         var size = 16
         while true {
             let windows = try database.query(
                 """
-                SELECT id, startDate, endDate, value FROM span WHERE kind = 'window' AND \(condition) AND (startDate, id) < (?3, ?4)
-                ORDER BY startDate DESC, id DESC LIMIT ?2
+                SELECT id, startDate, endDate, CASE WHEN \(condition) THEN value END FROM (
+                    SELECT id, startDate, endDate, value FROM span INDEXED BY \(index) WHERE kind = 'window' AND \(range) AND (startDate, id) < (?3, ?4)
+                    ORDER BY startDate DESC, id DESC LIMIT ?2
+                )
+                ORDER BY startDate DESC, id DESC
                 """,
                 [value, size, before.start, before.id]
-            ) { (id: $0.integer(0), start: $0.double(1), end: $0.isNull(2) ? nil : $0.double(2), value: $0.text(3)) }
+            ) { (id: $0.integer(0), start: $0.double(1), end: $0.isNull(2) ? nil : $0.double(2), value: $0.optionalText(3)) }
             for found in windows {
+                guard let value = found.value else { continue }
                 if let matches {
-                    guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(found.value.utf8)), matches(window) else { continue }
+                    guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8)), matches(window) else { continue }
                 }
                 if let frame = try lastFrame(ofWindowSpan: found.id) { return frame.date }
                 let last = found.end.map { Self.lastMoment(before: Date(timeIntervalSince1970: $0)) } ?? Date()
@@ -7792,7 +7805,7 @@ actor Library {
     }
 
     /// How many windows a walk over windows in front reads while the library is held.
-    static let frontWindowPageSize = 1_024
+    static let frontWindowPageSize = 4_096
 
     private static let spanColumns = spanColumns(of: nil)
 

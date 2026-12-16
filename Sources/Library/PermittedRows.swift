@@ -279,7 +279,7 @@ nonisolated final class PermittedRows {
     }
 
     /// The indexes that queries name, each with its table.
-    private static let indexed = ["span_reading": "span"]
+    private static let indexed = ["span_reading": "span", "span_frontWindow": "span", "span_windowApplication": "span"]
     private static func name(of index: String) -> String { "by_\(index)" }
 
     private static let defined = Set(definitions.map(\.name))
@@ -427,7 +427,8 @@ nonisolated final class PermittedRows {
         var soundTime: [(start: Double, end: Double)] = []
     }
 
-    /// What is being gathered, for each of the latest lists, at most two.
+    /// What is being gathered, for each of the lists worked on last, at most two, the one
+    /// worked on last at the end.
     private var pendings: [Gathering] = []
 
     /// How many gatherings began, by which a caller tells that a change of the times made its
@@ -531,7 +532,11 @@ nonisolated final class PermittedRows {
                 gathered = work.permission
                 return
             }
-            if let index = pendings.firstIndex(where: { $0.permission === work.permission }) { pendings[index] = work }
+            // The gathering worked on last is kept the longest.
+            if let index = pendings.firstIndex(where: { $0.permission === work.permission }) {
+                pendings.remove(at: index)
+                pendings.append(work)
+            }
         }
         return gathered?.apps == apps
     }

@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case reopen
     }
     private var opening: Opening?
+    private let linkOpening = LinkOpening()
     private let logger = Logger(subsystem: "Application", category: "AppDelegate")
     /// How long quitting may take. Longer than the time a frame's text may take to read.
     private static let terminationTimeLimit: DispatchTimeInterval = .seconds(15)
@@ -335,11 +336,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func open(_ link: LibraryLink) {
-        Task {
+        let library = services.library
+        linkOpening.open(find: { try await library.date(of: link) }) { [self] found in
             let date: Date?
-            do {
-                date = try await services.library.date(of: link)
-            } catch {
+            switch found {
+            case .success(let found): date = found
+            case .failure(let error):
                 logger.error("Could not find what a link names: \(error)")
                 NSSound.beep()
                 return

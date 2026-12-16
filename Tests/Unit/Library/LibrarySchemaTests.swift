@@ -491,7 +491,7 @@ struct LibrarySchemaTests {
                 """)
             tables = try database.query("SELECT name FROM sqlite_schema WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%Time_%' ORDER BY name") { $0.text(0) }
             before = try tables.map { table in try database.query("SELECT COUNT(*) FROM \"\(table)\"") { $0.integer(0) }.first ?? -1 }
-            try Library.migrate(database, at: location, device: .current)
+            try Library.migrate(database, at: location, through: "deletionRequests", device: .current)
         }
         let database = try SQLiteDatabase(url: location.databaseURL)
         // Every table keeps its rows; the list of migrations gains this one.

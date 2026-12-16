@@ -330,8 +330,8 @@ import Testing
         // A deletion that fails is undone, and so is what it changed of the times.
         let database = try SQLiteDatabase.beside(library)
         try await library.commit()
-        try database.execute("CREATE TRIGGER stop BEFORE DELETE ON span BEGIN SELECT RAISE(ABORT, 'stopped'); END")
-        #expect(await library.purge(before: date(160)).commit == .none)
+        try database.execute("CREATE TRIGGER stop BEFORE INSERT ON deletedPeriod BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+        #expect(await !library.purge(before: date(160)).isComplete)
         #expect(try await frames() == [1, 3, 4, 5])
         try database.execute("DROP TRIGGER stop")
         // The movie reaches past the cutoff and stays. Nothing from before a minute after it is given.

@@ -109,7 +109,7 @@ struct AgentAccessTests {
         try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
         do {
             let database = try SQLiteDatabase(url: location.databaseURL)
-            try Library.migrate(database, at: location, through: "windowsInTheDateIndex", device: .current)
+            try Library.migrate(database, at: location, through: "deletionRequests", device: .current)
             try database.execute("INSERT INTO device (identifier, model) VALUES ('OLD', 'Test1,1')")
             for (start, process) in [(0.0, "com.example.vault"), (10, "com.example.player")] {
                 try database.run(

@@ -248,6 +248,42 @@ import Testing
         try await library.close()
     }
 
+    /// No window meets a link to a site that no address holds or to a page never visited: the
+    /// walk reads a bounded page of windows in each hold, for the user and for an agent.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aLinkThatNoWindowMeetsReadsABoundedPageInEachHold(isAgents: Bool) async throws {
+        let (library, device) = try await open()
+        for id in 1...3_000 as ClosedRange<Int64> {
+            _ = try await library.insert(span(id, SpanRecord.windowKind, Double(id), Double(id) + 0.5, value: WindowValue(
+                bundleID: "com.example.Browser", applicationName: "Browser", title: nil, url: "https://example.org/\(id)", displayID: 1, frame: nil, isFront: true
+            ), device: device))
+        }
+        // Each window the walk reads is counted, by a function added to its range.
+        let read = Atomic(0)
+        let kept = try await library.read { library in
+            let database = try library.testDatabase(), statement = database.statement
+            try database.define(function: "countRead", argumentCount: 0) { call in
+                read.add(1, ordering: .relaxed)
+                call.answer(1)
+            }
+            database.statement = { sql in
+                let counted = sql.replacingOccurrences(of: "AND (startDate, id) < (?3, ?4)", with: "AND (startDate, id) < (?3, ?4) AND countRead()")
+                return try statement?(counted) ?? counted
+            }
+            return Kept(statement)
+        }
+        for link in [LibraryLink.site(host: "nowhere.example"), .page(address: "https://nowhere.example/")] {
+            let holds = Mutex<[Int]>([])
+            let date = try await Library.$hiddenApps.withValue(isAgents ? ExcludedApps([Self.vault]) : nil) {
+                try await library.date(of: link) { holds.withLock { $0.append(read.exchange(0, ordering: .relaxed)) } }
+            }
+            #expect(date == nil)
+            let counts = holds.withLock { $0 } + [read.exchange(0, ordering: .relaxed)]
+            #expect(counts == [16, 32, 64, 128, 256, 512, 1_024, 968], "\(link)")
+        }
+        try await library.read { library in try library.testDatabase().statement = kept.value }
+        try await library.close()
+    }
+
     /// A record of an app makes only the lists that exclude it gathered again, and of the times
     /// kept, those of the list used longest ago make room.
     @Test(.timeLimit(.minutes(1))) func theTimesOfAListAreKeptByUseAndForgottenByItsOwnApps() async throws {
@@ -271,6 +307,37 @@ import Testing
         _ = try await identifiers(count, in: library, hiding: [Self.vault, other])
         _ = try await identifiers(count, in: library, hiding: [third])
         #expect(try await kept() == [ExcludedApps([Self.vault, other]), ExcludedApps([third])])
+        try await library.close()
+    }
+
+    /// Of three lists gathered at once, the one worked on longest ago makes room, and the one
+    /// worked on last goes on where it was.
+    @Test(.timeLimit(.minutes(1))) func theGatheringWorkedOnLastIsKeptAmongThree() async throws {
+        let (library, device) = try await open()
+        let other = "com.example.other", third = "com.example.third"
+        var id = Int64(0)
+        for app in [Self.vault, other, third] {
+            for start in [10.0, 30] {
+                id += 1
+                _ = try await library.insert(window(id, app, start, start + 5, isFront: false, device: device))
+            }
+        }
+        /// One part of the gathering for the list, and how many gatherings had begun after it.
+        func part(_ apps: Set<String>) async throws -> Int {
+            try await Library.$hiddenApps.withValue(ExcludedApps(apps)) {
+                try await library.read { library in
+                    let rows = try #require(Mirror(reflecting: library).descendant("permittedRows") as? PermittedRows)
+                    _ = try rows.gatherPart(size: 1)
+                    return rows.gatheringsBegun
+                }
+            }
+        }
+        _ = try await part([Self.vault])
+        _ = try await part([other])
+        _ = try await part([Self.vault])
+        let begun = try await part([third])
+        #expect(try await part([Self.vault]) == begun)
+        #expect(try await part([other]) == begun + 1)
         try await library.close()
     }
 
@@ -618,7 +685,12 @@ import Testing
             try await library.read { try $0.testDatabase().run(#"UPDATE event SET value = '{"bundleID":"com.example.vault"}'"#) }
         })
         #expect(try await isRefused { try await library.read { try $0.testDatabase().run("UPDATE frame SET date = ? WHERE id = 9", date(15)) } })
-        #expect(try await isRefused { _ = await library.deleteRecordings(ofApps: ["com.example.helper"]) })
+        // The helper's own play goes with a deletion of its recordings.
+        _ = try await library.insert(span(40, SpanRecord.nowPlayingKind, 50, 60, value: NowPlayingValue(bundleID: "com.example.helper", title: "tern"), device: device))
+        let deletedSpans = Atomic(0)
+        #expect(try await isRefused { deletedSpans.store(await library.deleteRecordings(ofApps: ["com.example.helper"]).deleted.spans, ordering: .relaxed) })
+        let deletedSpanCount = deletedSpans.load(ordering: .relaxed)
+        #expect(deletedSpanCount == 1)
         // A sentence is replaced by a longer one, which can now reach into the excluded app's
         // sound; a marker is deleted.
         #expect(try await isRefused {
