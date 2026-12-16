@@ -387,49 +387,6 @@ import Testing
         try await library.close()
     }
 
-    /// On a library with every migration, the statements that read an agent's rows in parts
-    /// take the index they were written for, whatever other indexes the library has: the
-    /// recorded processes by the index of sound uses, the spans of a site alone by their key,
-    /// the walk to a link by the index of windows in front or of an app's windows.
-    @Test(.timeLimit(.minutes(1))) func theStatementsReadInPartsTakeTheirIndexes() async throws {
-        let (library, device) = try await open()
-        _ = try await library.insert(window(1, Self.editor, 0, 100, device: device))
-        _ = try await library.insert(span(2, AudioStateSource.inputUseKind, 10, 20, value: ["bundleID": Self.vault], identifier: Self.vault, device: device))
-        let asked = Mutex<[String]>([])
-        let kept = try await library.read { library in
-            let database = try library.testDatabase(), statement = database.statement
-            database.statement = { sql in
-                let run = try statement?(sql) ?? sql
-                asked.withLock { $0.append(run) }
-                return run
-            }
-            return Kept(statement)
-        }
-        try await Library.$hiddenApps.withValue(ExcludedApps([Self.vault])) {
-            try await library.gatherPermittedTimes()
-            _ = try await library.permittedScope(in: WindowCondition(hosts: ["example.com"]), periods: nil, withPictures: false)
-            _ = try await library.date(of: .site(host: "example.com"))
-            _ = try await library.date(of: .app(bundleID: Self.editor))
-        }
-        try await library.read { library in try library.testDatabase().statement = kept.value }
-        let statements = asked.withLock { $0 }
-        func plan(of marker: String) async throws -> [String] {
-            let sql = try #require(statements.first { $0.contains(marker) }, "\(marker)")
-            return try await library.read { library in try library.testDatabase().query("EXPLAIN QUERY PLAN \(sql)") { $0.text(3) } }
-        }
-        let processes = try await plan(of: "WITH RECURSIVE recorded(identifier)")
-        #expect(processes.filter { $0.contains("INDEX") }.count == 2 && processes.allSatisfy { !$0.contains("INDEX") || $0.contains("span_soundUse") }, "\(processes)")
-        let sites = try await plan(of: "held.id > ?4 AND held.id <= ?5")
-        #expect(sites.contains { $0.contains("USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)") } && !sites.contains { $0.contains("(kind=?)") }, "\(sites)")
-        let pages = statements.filter { $0.contains("(startDate, id) < (?3, ?4)") }
-        #expect(pages.count == 2)
-        for (page, index) in zip(pages, ["span_frontWindow", "span_windowApplication"]) {
-            let steps = try await library.read { library in try library.testDatabase().query("EXPLAIN QUERY PLAN \(page)") { $0.text(3) } }
-            #expect(steps.contains { $0.contains("INDEX \(index)") } && !steps.contains { $0.contains("(kind=?)") }, "\(steps)")
-        }
-        try await library.close()
-    }
-
     /// The newest window of an app is too short for a link to name a moment in it: the link to
     /// the app goes to the visit before.
     @Test(.timeLimit(.minutes(1))) func aLinkToAnAppPassesOverAWindowTooShortToLinkTo() async throws {

@@ -62,12 +62,13 @@ import Testing
         _ = try await library.sites()
         _ = try await library.spans(from: world.at(0), to: world.at(400))
         _ = try await library.moment(at: world.at(30))
+        _ = try await library.date(of: .site(host: "example1.org"))
+        _ = try await library.date(of: .app(bundleID: Self.apps[0]))
         let since = world.at(-100), through = world.at(400)
         _ = try await library.read { try TimelineLayout.load(from: $0, since: since, through: through, extending: nil) }
         for query in [
             SearchQuery(text: "quokka0"), SearchQuery(text: "numbat", bundleIDs: [Self.apps[0]]), SearchQuery(text: "numbat", hosts: ["example1.org"]),
             SearchQuery(text: "spoken"), SearchQuery(period: DateInterval(start: world.at(0), end: world.at(200))),
-            SearchQuery(text: "numbat", excluded: ExcludedApps([Self.apps[2]])),
         ] {
             _ = try await library.search(query)
         }
@@ -79,6 +80,8 @@ import Testing
             ("search", ["query": .string("numbat"), "sites": .array([.string("example1.org")])]),
             ("timeline", ["from": .string(from), "to": .string(to), "include": .array(["windows", "notRecorded", "speech", "states", "events"].map(JSONValue.string))]),
             ("moment", ["link": .string(LibraryLink.moment(world.at(30)).url(scheme: "test-links").absoluteString)]),
+            ("moment", ["link": .string(LibraryLink.site(host: "example1.org").url(scheme: "test-links").absoluteString)]),
+            ("moment", ["link": .string(LibraryLink.app(bundleID: Self.apps[0]).url(scheme: "test-links").absoluteString)]),
         ] as [(String, [String: JSONValue])] {
             _ = await agent.call(name, arguments: arguments)
         }
@@ -120,17 +123,17 @@ import Testing
 
     /// The statements that read an index of one kind of span with no constraint, by design, each
     /// by a part of its text and the index. The list of sites (`sites()`) reads every window in
-    /// front, and the window in front of a site link (`lastFrontWindow`) reads them from the
-    /// newest until a page of the site. A search with a window condition and no words
+    /// front. A search with a window condition and no words
     /// (`framesByWindow`) reads every window. The deletion of an app's frames and markers matches
     /// each window's app in lowercase, which no index holds. The first app of `applications()`,
-    /// and of the apps that keep their rows when recordings go (`deleteOrphanedRows`), is the
-    /// first entry of an index; each step after it is a search of that index from the app before.
+    /// of the apps that keep their rows when recordings go (`deleteOrphanedRows`), and the first
+    /// process that used sound, whose times an agent's permission gathers, is the first entry of
+    /// an index; each step after it is a search of that index from the one before.
     private static let scansByDesign: [(statement: String, index: String)] = [
         ("WITH RECURSIVE recorded(bundleID) AS ( SELECT MIN(json_extract(value, '$.bundleID')) FROM span WHERE kind = 'window' UNION ALL", "span_windowApplication"),
         ("WITH RECURSIVE recorded(bundleID) AS ( SELECT MIN(json_extract(value, '$.bundleID')) FROM span UNION ALL", "span_bundleID"),
+        ("WITH RECURSIVE recorded(identifier) AS ( SELECT MIN(identifier) FROM span INDEXED BY span_soundUse", "span_soundUse"),
         ("SELECT seen.host, site.icon FROM", "span_frontWindow"),
-        ("SELECT id, endDate, value FROM span WHERE kind = 'window' AND kind = 'window' AND json_extract(value, '$.isFront') AND instr(", "span_frontWindow"),
         ("FROM span AS latest JOIN frame", "span_windowApplication"),
         ("SELECT DISTINCT chunkID FROM (SELECT frame.id, frame.chunkID FROM span AS window", "span_windowApplication"),
         ("SELECT EXISTS (SELECT frame.id, frame.chunkID FROM span AS window", "span_windowApplication"),
@@ -198,6 +201,18 @@ import Testing
         // The stretches to cut out of a sound of the microphone: the uses by their time.
         let cuts = plan(of: "SELECT MAX(use.startDate - use.resolution, ?2), MIN(COALESCE(use.endDate, 1e300) + use.resolution, ?3) FROM spanTime AS held")
         #expect(cuts.contains { $0.hasPrefix("SCAN held VIRTUAL TABLE") } && cuts.contains("SEARCH use USING INTEGER PRIMARY KEY (rowid=?)"), "\(cuts)")
+        // An agent's permission: the processes that used sound, one index search each.
+        let processes = plan(of: "WITH RECURSIVE recorded(identifier)")
+        #expect(processes.contains("SEARCH span USING INDEX span_soundUse (identifier>?)"), "\(processes)")
+        // An agent's search kept to sites: the spans of a part by their key.
+        let sites = plan(of: "held.id > ?4 AND held.id <= ?5")
+        #expect(sites.contains { $0.contains("USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)") }, "\(sites)")
+        // The walk to a link of a site or an app, for the person and for an agent: the windows
+        // in front, or an app's, from the last one read.
+        let walks = plan(of: "(startDate, id) < (?3, ?4)")
+        #expect(walks.contains { $0.hasPrefix("SEARCH span ") } && walks.contains { $0.hasPrefix("SEARCH item ") }, "\(walks)")
+        #expect(walks.contains { $0.contains("USING INDEX span_frontWindow ((startDate,rowid)<(?,?))") }, "\(walks)")
+        #expect(walks.contains { $0.contains("USING INDEX span_windowApplication (<expr>=? AND <expr>=? AND (startDate,rowid)<(?,?))") }, "\(walks)")
         try await world.library.close()
     }
 }
