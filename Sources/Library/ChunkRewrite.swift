@@ -14,26 +14,39 @@ import VideoToolbox
 /// pixel format, so nothing is converted on the way. The kept frames go in their order, one
 /// after another, at the places 0, 1, 2…
 ///
-/// Frames are decoded one at a time by a decompression session (`FrameDecoder`), which holds
-/// no more frames than their coding needs. An asset reader that decodes keeps decoding ahead
-/// of what is taken from it: for a 5K chunk its decoder held about 0.5 GB while the frames
-/// were encoded again.
+/// A movie whose frames are stored in another order than they are shown (frames coded from
+/// later ones) cannot be copied in part: its frames are all decoded, in the order they are
+/// shown, and every kept frame is encoded again.
+///
+/// A copied frame is not decoded on the way. A frame of the source that cannot be decoded is
+/// copied as it is when its run is copied, so the new file shows every kept frame as the old
+/// one did; in a run that is decoded it fails the rewrite, and the old file stays.
+///
+/// Frames are decoded by a decompression session (`FrameDecoder`), which holds no more frames
+/// than their coding needs. An asset reader that decodes keeps decoding ahead of what is taken
+/// from it: for a 5K chunk its decoder held about 0.5 GB while the frames were encoded again.
 nonisolated enum ChunkRewrite {
     enum Failure: Error, LocalizedError {
         /// The chunk's file does not hold every frame to keep.
         case framesMissing([Int])
+        /// The decoder gave the frames of the chunk out of the order they are shown in.
+        case framesOutOfOrder
         /// The new file holds another number of frames than were written to it.
         case writtenFrameCount(expected: Int, found: Int)
 
         var errorDescription: String? {
             switch self {
             case .framesMissing(let indexes): "The chunk's file does not hold the frames at \(indexes)."
+            case .framesOutOfOrder: "The chunk's frames were decoded out of their order."
             case .writtenFrameCount(let expected, let found): "The new chunk holds \(found) frames, not \(expected)."
             }
         }
     }
 
     private typealias Sample = CMReadySampleBuffer<CMSampleBuffer.DynamicContent>
+
+    /// The most frames an HEVC decoder holds for reference and reordering (`MaxDpbSize`).
+    private static let heldFrameLimit = 16
 
     /// Writes the frames at `indexes` of the chunk at `source` into a new chunk at
     /// `destination`, and returns its size in bytes. The library owns removal
@@ -48,8 +61,10 @@ nonisolated enum ChunkRewrite {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: source])
         }
+        let reordered = try await isReordered(track)
         let reader = try AVAssetReader(asset: asset)
-        reader.timeRange = CMTimeRange(start: .zero, end: CMTime(value: CMTimeValue(last + 1), timescale: ChunkRecord.frameRate))
+        // Stored in the order they are shown, the frames after the last kept one are not needed.
+        if !reordered { reader.timeRange = CMTimeRange(start: .zero, end: time(of: last + 1)) }
         // The frames as they are stored, not decoded.
         let samples = reader.outputProvider(for: AVAssetReaderTrackOutput(track: track, outputSettings: nil))
         try reader.start()
@@ -61,12 +76,43 @@ nonisolated enum ChunkRewrite {
             let decoder = FrameDecoder()
             let output = try await ChunkWriter(url: destination, width: width, height: height)
             writer = output
-            // The frames from one key frame to the next, with their places in the chunk.
+            // Reordered: the frames decoded before one shown before them, and the last frame given.
+            var held: [Int: CVReadOnlyPixelBuffer] = [:]
+            var shown = -1
+            func give(_ index: Int, _ picture: CVReadOnlyPixelBuffer) async throws {
+                shown = index
+                guard kept.contains(index) else { return }
+                found.insert(index)
+                _ = try await output.append(picture)
+            }
+            func show(_ frame: (index: Int, picture: CVReadOnlyPixelBuffer)) async throws {
+                guard frame.index > shown, held[frame.index] == nil else { throw Failure.framesOutOfOrder }
+                held[frame.index] = frame.picture
+                // The next frame shown is given as soon as it is decoded. A frame the file lacks
+                // holds the others back only as long as a decoder could.
+                while true {
+                    let next: Int
+                    if held[shown + 1] != nil {
+                        next = shown + 1
+                    } else if held.count > Self.heldFrameLimit, let first = held.keys.min() {
+                        next = first
+                    } else {
+                        break
+                    }
+                    if let picture = held.removeValue(forKey: next) { try await give(next, picture) }
+                }
+            }
+            // In order: the frames from one key frame to the next, with their places in the chunk.
             var run: [(index: Int, sample: Sample)] = []
             while let sample = try await AssetThread.reading.run({ try await samples.next() }) {
                 try Task.checkCancellation()
                 guard sample.withUnsafeSampleBuffer({ CMSampleBufferGetNumSamples($0) }) > 0 else { continue }
-                let index = Int((sample.presentationTimeStamp.seconds * Double(ChunkRecord.frameRate)).rounded())
+                if reordered {
+                    try await show(decoder.decode(sample))
+                    if shown >= last { break }
+                    continue
+                }
+                let index = index(at: sample.presentationTimeStamp)
                 guard index <= last else { break }
                 if isKeyFrame(sample) {
                     try await store(run, keeping: kept, decoder: decoder, writer: output)
@@ -75,7 +121,11 @@ nonisolated enum ChunkRewrite {
                 run.append((index, sample))
                 if kept.contains(index) { found.insert(index) }
             }
-            try await store(run, keeping: kept, decoder: decoder, writer: output)
+            if reordered {
+                for (index, picture) in held.sorted(by: { $0.key < $1.key }) { try await give(index, picture) }
+            } else {
+                try await store(run, keeping: kept, decoder: decoder, writer: output)
+            }
             guard found.count == indexes.count else { throw Failure.framesMissing(indexes.filter { !found.contains($0) }) }
             let byteCount = try await output.finish()
             writer = nil
@@ -91,6 +141,19 @@ nonisolated enum ChunkRewrite {
         }
     }
 
+    /// Whether the track stores a frame before one that is shown before it, from its table of
+    /// samples, without reading them. A track that cannot say is taken as reordered.
+    private static func isReordered(_ track: AVAssetTrack) async throws -> Bool {
+        guard try await track.load(.canProvideSampleCursors), let cursor = track.makeSampleCursorAtFirstSampleInDecodeOrder() else { return true }
+        var shown = CMTime.negativeInfinity
+        repeat {
+            let decoded = cursor.decodeTimeStamp, presented = cursor.presentationTimeStamp
+            if decoded.isNumeric && decoded != presented || presented <= shown { return true }
+            shown = presented
+        } while cursor.stepInDecodeOrder(byCount: 1) == 1
+        return false
+    }
+
     /// Stores the kept frames of a run from a key frame to the frame before the next. A run
     /// whose kept frames all come before its first frame that goes is copied. Any other run
     /// is decoded from its key frame and encoded again: copying the frames before the gap
@@ -103,8 +166,8 @@ nonisolated enum ChunkRewrite {
             if isWhole {
                 _ = try await writer.append(copying: frame.sample)
             } else {
-                let picture = try await decoder.decode(frame.sample)
-                if kept.contains(frame.index) { _ = try await writer.append(picture) }
+                let decoded = try await decoder.decode(frame.sample)
+                if kept.contains(frame.index) { _ = try await writer.append(decoded.picture) }
             }
         }
     }
@@ -115,9 +178,17 @@ nonisolated enum ChunkRewrite {
             return attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool != true
         }
     }
+
+    fileprivate static func time(of index: Int) -> CMTime {
+        CMTime(value: CMTimeValue(index), timescale: ChunkRecord.frameRate)
+    }
+
+    fileprivate static func index(at time: CMTime) -> Int {
+        Int((time.seconds * Double(ChunkRecord.frameRate)).rounded())
+    }
 }
 
-/// Decodes the frames of a movie in the order they are coded, one at a time, into the
+/// Decodes the frames of a movie one at a time, in the order they are stored, into the
 /// encoder's own 4:2:0 pixel format.
 nonisolated private final class FrameDecoder {
     enum Failure: Error {
@@ -131,24 +202,25 @@ nonisolated private final class FrameDecoder {
         if let session { VTDecompressionSessionInvalidate(session) }
     }
 
-    func decode(_ sample: CMReadySampleBuffer<CMSampleBuffer.DynamicContent>) async throws -> CVReadOnlyPixelBuffer {
+    /// The sample's frame and its place in the order frames are shown.
+    func decode(_ sample: CMReadySampleBuffer<CMSampleBuffer.DynamicContent>) async throws -> (index: Int, picture: CVReadOnlyPixelBuffer) {
         // Decoding waits for the decoder (`AssetThread`).
         try await AssetThread.reading.run {
             let session = try session(for: sample)
-            let decoded = OSAllocatedUnfairLock<(status: OSStatus, image: CVImageBuffer?)>(uncheckedState: (noErr, nil))
+            let decoded = OSAllocatedUnfairLock<(status: OSStatus, image: CVImageBuffer?, time: CMTime)>(uncheckedState: (noErr, nil, .invalid))
             let status = sample.withUnsafeSampleBuffer { buffer in
-                VTDecompressionSessionDecodeFrame(session, sampleBuffer: buffer, flags: [], infoFlagsOut: nil) { status, _, image, _, _ in
+                VTDecompressionSessionDecodeFrame(session, sampleBuffer: buffer, flags: [], infoFlagsOut: nil) { status, _, image, presented, _ in
                     nonisolated(unsafe) let image = image
-                    decoded.withLockUnchecked { $0 = (status, image) }
+                    decoded.withLockUnchecked { $0 = (status, image, presented) }
                 }
             }
             VTDecompressionSessionWaitForAsynchronousFrames(session)
-            let (frameStatus, image) = decoded.withLockUnchecked { $0 }
+            let (frameStatus, image, presented) = decoded.withLockUnchecked { $0 }
             guard status == noErr else { throw Failure.decoding(status) }
             guard frameStatus == noErr, let image else { throw Failure.decoding(frameStatus == noErr ? kVTVideoDecoderBadDataErr : frameStatus) }
             // Nothing writes to the decoded frame.
             nonisolated(unsafe) let finished = image
-            return CVReadOnlyPixelBuffer(unsafeBuffer: finished)
+            return (ChunkRewrite.index(at: presented), CVReadOnlyPixelBuffer(unsafeBuffer: finished))
         }
     }
 

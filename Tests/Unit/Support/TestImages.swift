@@ -51,15 +51,18 @@ enum TestImages {
     static func greys(ofChunkAt url: URL, count: Int) async throws -> [Int] {
         let frames = try await ChunkFrames(Array(0..<count + 1), ofChunkAt: url)
         var greys: [Int] = []
-        while let frame = try await frames.next() {
-            greys.append(frame.pixelBuffer.withUnsafeBuffer { buffer in
-                CVPixelBufferLockBaseAddress(buffer, .readOnly)
-                defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-                let row = CVPixelBufferGetBaseAddress(buffer)!.advanced(by: CVPixelBufferGetBytesPerRow(buffer) * (CVPixelBufferGetHeight(buffer) / 2))
-                return Int(row.load(fromByteOffset: CVPixelBufferGetWidth(buffer) / 2 * 4 + 1, as: UInt8.self))
-            })
-        }
+        while let frame = try await frames.next() { greys.append(grey(of: frame.pixelBuffer)) }
         return greys
+    }
+
+    /// The grey at the middle of a decoded frame of four bytes a pixel.
+    static func grey(of frame: CVReadOnlyPixelBuffer) -> Int {
+        frame.withUnsafeBuffer { buffer in
+            CVPixelBufferLockBaseAddress(buffer, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+            let row = CVPixelBufferGetBaseAddress(buffer)!.advanced(by: CVPixelBufferGetBytesPerRow(buffer) * (CVPixelBufferGetHeight(buffer) / 2))
+            return Int(row.load(fromByteOffset: CVPixelBufferGetWidth(buffer) / 2 * 4 + 1, as: UInt8.self))
+        }
     }
 
     /// A white screen with whatever `draw` adds, in a context whose origin is bottom-left.
