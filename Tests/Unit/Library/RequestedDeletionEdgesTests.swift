@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import App
 
@@ -145,15 +146,22 @@ import Testing
         try await world.library.close()
     }
 
-    /// A sound of an earlier run is left unended, and its file cannot be read. It ends by the
-    /// size of its file, as the recorder ends one, and Delete All is done.
+    /// A sound of an earlier run is left unended, and its file cannot be read. Before each pass it
+    /// is measured again, by the recorder's rule: it stays open until three attempts over six
+    /// pauses failed, and then ends by the size of its file, and Delete All is done.
     @Test func deleteAllEndsADamagedSoundOfAnEarlierRun() async throws {
-        let world = try await RetentionWorld()
+        let pause = Duration.milliseconds(20)
+        let world = try await RetentionWorld(retryInterval: pause)
         let begun = try await world.library.beginSound(.microphone, at: world.at(0))
         let url = world.location.soundURL(relativePath: begun.relativePath)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data((0..<6_000).map { UInt8(truncatingIfNeeded: $0 &* 37) }).write(to: url)
         await world.library.leaveUnended(SoundRecord(id: begun.id, track: .microphone, relativePath: begun.relativePath, startDate: world.at(0), endDate: nil))
+        for _ in 0..<2 {
+            await SoundRecorder.endSoundsLeftUnended(in: world.library)
+            #expect(try await sounds(world).first?.endDate == nil)
+            try await Task.sleep(for: pause * 4)
+        }
         await SoundRecorder.endSoundsLeftUnended(in: world.library)
         #expect(await world.library.takeSoundsLeftUnended().isEmpty)
         let ended = try #require(try await sounds(world).first)
@@ -161,6 +169,41 @@ import Testing
         try await clear(world, at: 100).requireComplete()
         #expect(try await sounds(world).isEmpty)
         #expect(try world.raw.query("SELECT COUNT(*) FROM deletion") { $0.integer(0) } == [0])
+        try await world.library.close()
+    }
+
+    /// The disk fails once while a sound of an earlier run is measured before a pass: the sound
+    /// stays open and the request waits, and when the disk works again the sound ends at its
+    /// measured length, not by the size of its file.
+    @Test func aSoundOfAnEarlierRunIsNotEndedWhileTheDiskFails() async throws {
+        let world = try await RetentionWorld(retryInterval: .zero)
+        let samples = [Float](repeating: 0.25, count: 20 * SoundTrack.sampleRate)
+        let recorded = try await world.library.recordTestSound(.microphone, at: world.at(0), samples: samples)
+        try await world.library.commit()
+        try world.raw.run("UPDATE sound SET endDate = NULL WHERE id = ?", recorded.id)
+        await world.library.leaveUnended(SoundRecord(id: recorded.id, track: .microphone, relativePath: recorded.relativePath, startDate: world.at(0), endDate: nil))
+        let id = try await world.library.requestDeletion(ofApps: nil, at: world.at(10))
+        let failures = Atomic(0)
+        let measure: @Sendable (URL) async throws -> SoundContent = { url in
+            if failures.add(1, ordering: .relaxed).oldValue < 1 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO)) }
+            return try await SoundRecorder.measure(url)
+        }
+        // Each failure of the disk alone counts for nothing, however often and long.
+        for _ in 0..<4 {
+            failures.store(0, ordering: .relaxed)
+            await SoundRecorder.endSoundsLeftUnended(in: world.library, measure: measure)
+        }
+        #expect(try await sounds(world).first?.endDate == nil)
+        #expect(try await world.library.runDeletions()[id]?.problems.contains(.soundBeingRecorded) == true)
+        try await world.library.commit()
+        #expect(try world.raw.query("SELECT rowsGone FROM deletion WHERE id = ?", [id]) { $0.integer(0) } == [0])
+        await SoundRecorder.endSoundsLeftUnended(in: world.library, measure: measure)
+        let ended = try #require(try await sounds(world).first)
+        #expect(abs(try #require(ended.endDate).timeIntervalSince(world.at(20))) < 0.1, "\(String(describing: ended.endDate))")
+        try await world.library.retryDeletions()
+        try #require(try await world.library.runDeletions()[id]).requireComplete()
+        let kept = try #require(try await sounds(world).first)
+        #expect(kept.startDate < world.at(10) && kept.startDate > world.at(9.8))
         try await world.library.close()
     }
 

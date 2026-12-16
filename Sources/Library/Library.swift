@@ -125,7 +125,7 @@ actor Library {
     private(set) var lastSaved: ContinuousClock.Instant?
     /// The sounds of earlier runs that could not be ended at launch. The recorder takes them
     /// and tries again.
-    private var soundsLeftUnended: [SoundRecord] = []
+    private var soundsLeftUnended: [SoundLeftUnended] = []
     /// The launch before which the sounds left unended could not be read (`takeSoundsLeftUnended`).
     private var unreadSoundsBegunBefore: Date?
     /// The request of the user's whose turns run: a file listed to remove meanwhile is its.
@@ -5852,9 +5852,10 @@ actor Library {
             .compactMap { $0 }
     }
 
-    /// Leaves a sound of an earlier run to the recorder: it could not be ended at launch.
-    func leaveUnended(_ sound: SoundRecord) {
-        soundsLeftUnended.append(sound)
+    /// Leaves a sound of an earlier run to the recorder: it could not be ended at launch, or
+    /// before a pass, after the failed `attempts` to measure its file.
+    func leaveUnended(_ sound: SoundRecord, attempts: MeasuringAttempts = MeasuringAttempts()) {
+        soundsLeftUnended.append(SoundLeftUnended(record: sound, attempts: attempts))
     }
 
     /// Leaves the sounds of earlier runs, begun before `launch`, to the recorder: they could
@@ -5865,14 +5866,15 @@ actor Library {
 
     /// The sounds of earlier runs that the recorder is to end. Those that could not be read at
     /// launch are read again, until that works.
-    func takeSoundsLeftUnended() -> [SoundRecord] {
+    func takeSoundsLeftUnended() -> [SoundLeftUnended] {
         if let launch = unreadSoundsBegunBefore {
             do {
                 let unread = try database.query(
                     "SELECT \(Self.soundColumns) FROM \(Self.soundJoin) WHERE sound.endDate IS NULL AND sound.startDate < ? ORDER BY sound.id", [launch], map: Self.soundRecord
                 ).compactMap { $0 }
                 unreadSoundsBegunBefore = nil
-                soundsLeftUnended += unread.filter { sound in !soundsLeftUnended.contains { $0.id == sound.id } }
+                soundsLeftUnended += unread.filter { sound in !soundsLeftUnended.contains { $0.record.id == sound.id } }
+                    .map { SoundLeftUnended(record: $0, attempts: MeasuringAttempts()) }
             } catch {
                 logger.error("Could not read the sounds of earlier runs: \(String(describing: error))")
             }

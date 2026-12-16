@@ -18,12 +18,15 @@ struct RetentionWorld {
     let device: Int64
     let model = RetentionModel(date: RetentionWorld.date)
 
-    init(named name: String = "Library", indexAfterDeletion: (@Sendable (Library, WordIndexRewrites) async throws -> Void)? = nil) async throws {
+    init(
+        named name: String = "Library", retryInterval: Duration = Library.standardRetryInterval,
+        indexAfterDeletion: (@Sendable (Library, WordIndexRewrites) async throws -> Void)? = nil
+    ) async throws {
         location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "\(name)-\(UUID().uuidString)"))
         if let indexAfterDeletion {
-            library = try Library(location: location, commitInterval: .zero, indexAfterDeletion: indexAfterDeletion)
+            library = try Library(location: location, commitInterval: .zero, retryInterval: retryInterval, indexAfterDeletion: indexAfterDeletion)
         } else {
-            library = try Library(location: location, commitInterval: .zero)
+            library = try Library(location: location, commitInterval: .zero, retryInterval: retryInterval)
         }
         raw = try SQLiteDatabase.beside(library)
         device = try await library.deviceID(identifier: "TEST-DEVICE", model: "Test1,1")

@@ -223,7 +223,7 @@ import Testing
         try Data().write(to: library.location.soundURL(relativePath: empty.relativePath))
         await SoundRecorder.endInterruptedSounds(in: library)
         #expect(try await library.unendedSounds().map(\.id) == [unreadable.id])
-        #expect(await library.takeSoundsLeftUnended().map(\.id) == [unreadable.id])
+        #expect(await library.takeSoundsLeftUnended().map(\.record.id) == [unreadable.id])
         #expect(try Data(contentsOf: url) == Data([1, 2, 3]))
         try await library.close()
     }

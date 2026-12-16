@@ -51,3 +51,9 @@ nonisolated struct SpeechValue: Codable, Sendable, Equatable {
     /// apps finds it as it finds their windows (`WindowCondition`).
     var bundleID: String?
 }
+
+/// A sound of an earlier run that is left open, with the attempts to measure its file that failed.
+nonisolated struct SoundLeftUnended: Sendable {
+    let record: SoundRecord
+    var attempts: MeasuringAttempts
+}

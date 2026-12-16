@@ -831,7 +831,8 @@ import Testing
         ) { _ in }
         while try await !library.unendedSounds().isEmpty { await Task.yield() }
         await recorder.settle()
-        #expect(attempts.withLock { $0 } == (isOfTheDisk ? 4 : 3))
+        // The launch's attempt counts: two more of the recorder's make three.
+        #expect(attempts.withLock { $0 } == 2)
         let ended = try #require(try await library.sounds(from: .distantPast, to: .distantFuture).first { $0.id == sound.id })
         #expect(ended.endDate == start + 20)
         #expect(FileManager.default.fileExists(atPath: url.path))

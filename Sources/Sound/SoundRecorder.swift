@@ -282,7 +282,7 @@ actor SoundRecorder {
         case .takeSoundsOfEarlierRuns:
             let left = await library.takeSoundsLeftUnended()
             guard !left.isEmpty else { return }
-            endings += left.map { Ending(record: $0, content: nil, losses: losses, isFromEarlierRun: true) }
+            endings += left.map { Ending(record: $0.record, content: nil, losses: losses, isFromEarlierRun: true, attempts: $0.attempts) }
             await storeEndings()
         case .storeEndings:
             endingsRetry = nil
@@ -582,7 +582,9 @@ actor SoundRecorder {
         var waiting: [Ending] = []
         for var ending in endings {
             do {
-                let content = if let known = ending.content { known } else { try await content(of: &ending) }
+                let content = if let known = ending.content { known } else {
+                    try await Self.content(of: ending.record, in: library, attempts: &ending.attempts, measure: measure)
+                }
                 ending.content = content
                 try await library.end(ending.record, holding: content)
                 onSoundWritten(ending.record.id)
@@ -605,23 +607,22 @@ actor SoundRecorder {
     }
 
     /// What the file of a sound holds. A damaged file is kept, and its sound is as long as that
-    /// many bytes usually hold: without an end it would count as being recorded for ever.
-    private func content(of ending: inout Ending) async throws -> SoundContent {
-        let id = ending.record.id
-        let url = library.location.soundURL(relativePath: ending.record.relativePath)
+    /// many bytes usually hold: without an end it would count as being recorded for ever. The
+    /// failed attempts tell a damaged file from a cause that passes and from a failing disk
+    /// (`MeasuringAttempts`); until they do, the error is thrown and the sound is left open.
+    static func content(
+        of sound: SoundRecord, in library: Library, attempts: inout MeasuringAttempts, measure: @Sendable (URL) async throws -> SoundContent
+    ) async throws -> SoundContent {
+        let url = library.location.soundURL(relativePath: sound.relativePath)
         do {
             return try await measure(url)
         } catch {
             let lastSaved = await library.lastSaved
-            guard ending.attempts.failed(error, at: .now, lastSaved: lastSaved, pause: library.retryInterval) else { throw error }
-            logger.error("Sound \(id) cannot be read and ends by the size of its file: \(String(describing: error))")
-            return Self.content(byteCount: (try? SoundFileReader.byteCount(of: url)) ?? 0)
+            guard attempts.failed(error, at: .now, lastSaved: lastSaved, pause: library.retryInterval) else { throw error }
+            Logger(subsystem: "Sound", category: "SoundRecorder").error("Sound \(sound.id) cannot be read and ends by the size of its file: \(String(describing: error))")
+            let byteCount = (try? SoundFileReader.byteCount(of: url)) ?? 0
+            return .sound(duration: TimeInterval(byteCount * 8) / TimeInterval(SoundFileWriter.bitRate), byteCount: byteCount)
         }
-    }
-
-    /// The sound of a damaged file of `byteCount` bytes: as long as that many bytes usually hold.
-    private static func content(byteCount: Int64) -> SoundContent {
-        .sound(duration: TimeInterval(byteCount * 8) / TimeInterval(SoundFileWriter.bitRate), byteCount: byteCount)
     }
 
     private func lost(_ error: any Error) {
@@ -658,26 +659,19 @@ actor SoundRecorder {
 
     /// Ends the sounds of earlier runs that are left to the recorder (`Library.takeSoundsLeftUnended`),
     /// as at launch, when the recorder has not taken them: while recording is off it never does,
-    /// and a sound left open would keep the states of all later time. The file of an earlier run
-    /// is written no more, so one that cannot be read is damaged, and its sound ends by the size
-    /// of the file, as the recorder ends one. One that still cannot be ended, as when its end
-    /// cannot be stored or its file's size cannot be read, is left again.
-    static func endSoundsLeftUnended(in library: Library) async {
-        let logger = Logger(subsystem: "Sound", category: "SoundRecorder")
-        for sound in await library.takeSoundsLeftUnended() {
-            let url = library.location.soundURL(relativePath: sound.relativePath)
+    /// and a sound left open would keep the states of all later time. A file that cannot be
+    /// measured is ended by its size by the recorder's rule (`content(of:in:attempts:measure:)`),
+    /// with the attempts that failed before; until that rule allows it, and when its end cannot be
+    /// stored, the sound is left again, open.
+    static func endSoundsLeftUnended(
+        in library: Library, measure: @Sendable (URL) async throws -> SoundContent = { try await SoundRecorder.measure($0) }
+    ) async {
+        for var left in await library.takeSoundsLeftUnended() {
             do {
-                let content: SoundContent
-                do {
-                    content = try await measure(url)
-                } catch {
-                    logger.error("Sound \(sound.id) cannot be read and ends by the size of its file: \(String(describing: error))")
-                    content = Self.content(byteCount: try SoundFileReader.byteCount(of: url))
-                }
-                try await library.end(sound, holding: content)
+                try await library.end(left.record, holding: content(of: left.record, in: library, attempts: &left.attempts, measure: measure))
             } catch {
-                logger.error("Could not recover sound \(sound.id): \(String(describing: error))")
-                await library.leaveUnended(sound)
+                Logger(subsystem: "Sound", category: "SoundRecorder").error("Could not recover sound \(left.record.id): \(String(describing: error))")
+                await library.leaveUnended(left.record, attempts: left.attempts)
             }
         }
     }
@@ -689,11 +683,12 @@ actor SoundRecorder {
         let launch = Date()
         do {
             for sound in try await library.unendedSounds() {
+                var attempts = MeasuringAttempts()
                 do {
-                    try await library.end(sound, holding: measure(library.location.soundURL(relativePath: sound.relativePath)))
+                    try await library.end(sound, holding: content(of: sound, in: library, attempts: &attempts, measure: { try await measure($0) }))
                 } catch {
                     logger.error("Could not recover sound \(sound.id): \(String(describing: error))")
-                    await library.leaveUnended(sound)
+                    await library.leaveUnended(sound, attempts: attempts)
                 }
             }
         } catch {
