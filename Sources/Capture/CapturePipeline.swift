@@ -19,7 +19,7 @@ actor CapturePipeline {
 
     /// A chunk is sealed once it holds this many frames or has been open this long.
     private static let maximumChunkFrameCount = 150
-    private static let maximumChunkDuration: TimeInterval = 300
+    static let maximumChunkDuration: TimeInterval = 300
     /// Samples waiting beyond this are dropped rather than queued without bound.
     private static let maximumPendingSampleCount = 4
 

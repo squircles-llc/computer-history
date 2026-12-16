@@ -161,9 +161,9 @@ struct RetentionWorld {
 
     // MARK: Reading apart from the app
 
-    /// How many rows of a table a condition on the date holds for.
-    func rowCount(_ table: String, where condition: String) throws -> Int {
-        try raw.query("SELECT COUNT(*) FROM \(table) WHERE \(condition)", [Self.date]) { Int($0.integer(0)) }.first ?? 0
+    /// How many rows of a table a condition on a date, the date of the deletion unless given, holds for.
+    func rowCount(_ table: String, where condition: String, at moment: Date = Self.date) throws -> Int {
+        try raw.query("SELECT COUNT(*) FROM \(table) WHERE \(condition)", [moment]) { Int($0.integer(0)) }.first ?? 0
     }
 
     /// Whether the bytes of any file under `folder`, or of the file itself, hold `word` as

@@ -5783,7 +5783,7 @@ actor Library {
 
     func statistics() throws -> LibraryStatistics {
         let earliest = try database.query(
-            "SELECT MIN(startDate) FROM (SELECT startDate FROM chunk UNION ALL SELECT startDate FROM sound)"
+            "SELECT MIN(startDate) FROM (SELECT MIN(date) AS startDate FROM frame UNION ALL SELECT MIN(startDate) FROM sound)"
         ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
         // What the library takes on disk is everything in its folder: chunks still being
         // written, the database and its journal, and downloaded models.
@@ -8134,8 +8134,8 @@ actor Library {
     /// The records of all recordings go first, for every such request together, a turn at a
     /// time, once the activity log has ended the states of the run before; `afterClearing`
     /// follows whether that succeeded or not. The records of apps go next, then the old
-    /// recordings, which keep the states that tell whose a recording that is left is
-    /// (`isEvidence`). What is left on the disk and in the indexes goes last, once for all of
+    /// recordings, up to the start of the movies and sounds that hold the cutoff
+    /// (`retentionBoundary(before:)`). What is left on the disk and in the indexes goes last, once for all of
     /// them. Each request is then noted: it goes when it is done, else it keeps its problems. A
     /// problem that cannot be stored with its request, or that comes after the notes, is kept
     /// for the alerts (`keepUnstoredProblems`).
@@ -8282,14 +8282,17 @@ actor Library {
         return false
     }
 
-    /// One turn of deleting what was recorded before `cutoff`: the rows of `count` movies at
-    /// most, then the markers, then the rows of the sounds, the events, the states and last the
-    /// windows, 200 rows for each movie at most in all. The files that the rows named are listed,
-    /// and the stretch before the cutoff is noted deleted, in the same change. The library can be
-    /// read after each turn, and a turn done again finds what is left. A state that tells which
-    /// app a recording that is left is of stays with it (`isEvidence`): a deletion of the apps'
-    /// recordings that is not done yet finds that recording by it, and playback and agents
-    /// leave out an excluded app by it. So what such a state tells of goes before it.
+    /// One turn of deleting what was recorded before `cutoff`. A movie or a sound is never cut,
+    /// so the old recordings go up to the boundary B, the start of the earliest movie or sound
+    /// that holds the cutoff (`retentionBoundary(before:)`), and everything from B on stays. A
+    /// turn deletes the rows of `count` movies that ended before B at most, then the pictures
+    /// before B of the movies that stay, the markers, the sounds, the events, the states and
+    /// last the windows that ended by B, 200 rows for each movie at most in all. A record that
+    /// held across B is kept from B on: its start moves to B, and a run of typing keeps its
+    /// end. A state the system reported from before B goes, as its report does: nothing tells
+    /// whether it still held. The files that the rows named are listed, and the stretch before
+    /// B is noted deleted, in the same change. The library can be read after each turn, and a
+    /// turn done again finds what is left.
     ///
     /// With `requests`, of all recordings, capture is stopped and everything recorded before the
     /// cutoff goes: a movie that capture did not seal, a sound that ended at it, what was said,
@@ -8305,7 +8308,9 @@ actor Library {
         let turn = try change(checkpointIfDue: false) { () throws -> (deleted: RecordingsDeletion.Counts, hasMore: Bool) in
             let isClearing = requests != nil
             recordingChanged()
-            // A movie that holds later frames too keeps the earlier ones: it could not be written again without them.
+            // Everything recorded before the click goes for a request; the old recordings go up to B.
+            let limit = isClearing ? cutoff : try retentionBoundary(before: cutoff)
+            // A movie that holds later frames too stays whole: it is never written again for a deletion.
             let chunks = try database.query(
                 """
                 SELECT id, relativePath FROM chunk
@@ -8313,7 +8318,7 @@ actor Library {
                     AND NOT EXISTS (SELECT 1 FROM frame WHERE chunkID = chunk.id AND date >= ?2)
                 ORDER BY startDate LIMIT ?3
                 """,
-                [chunksSetAside, cutoff, count + 1, isClearing]
+                [chunksSetAside, limit, count + 1, isClearing]
             ) { ($0.integer(0), $0.text(1)) }
             var deleted = RecordingsDeletion.Counts(chunks: min(chunks.count, count))
             for (id, relativePath) in chunks.prefix(count) {
@@ -8326,38 +8331,52 @@ actor Library {
             var hasMore = chunks.count > count
             var left = count * 200
             if !hasMore && !isClearing {
-                // A marker goes with the recordings it marked: one from before the cutoff with no
-                // frame left at or before it.
-                try database.run("DELETE FROM marker WHERE date < ?1 AND date < COALESCE((SELECT MIN(date) FROM frame), ?1)", cutoff)
+                // A movie that began before B and stays shows nothing from before B: those
+                // pictures lose their rows, and the file stays as it is.
+                try database.run(
+                    """
+                    DELETE FROM frame WHERE id IN (
+                        SELECT frame.id FROM frame INDEXED BY frame_date CROSS JOIN chunk ON chunk.id = frame.chunkID
+                        WHERE frame.date < ?1 AND (chunk.isSealed = 1 OR chunk.id IN (SELECT value FROM json_each(?3))) LIMIT ?2
+                    )
+                    """,
+                    limit, left, chunksSetAside
+                )
+                deleted.frames += database.changedRowCount
+                left -= database.changedRowCount
+                try database.run("DELETE FROM marker WHERE date < ?", limit)
                 deleted.markers = database.changedRowCount
             }
             if !hasMore {
-                // With the old recordings a sound that ends at the cutoff and what was said
-                // stay, as they always have (`RetentionKnownFaults`).
+                // A sound that ended at B holds nothing from B on. With the old recordings no
+                // sound that holds B is left (`retentionBoundary(before:)`).
                 let sounds = try database.query(
-                    "SELECT id FROM sound WHERE startDate < ?1 AND (endDate < ?1 OR (?3 AND endDate = ?1)) LIMIT ?2", [cutoff, left, isClearing]
+                    "SELECT id FROM sound WHERE startDate < ?1 AND endDate <= ?1 LIMIT ?2", [limit, left]
                 ) { $0.integer(0) }
                 try deleteSounds(ids: sounds)
                 deleted.sounds = sounds.count
                 left -= sounds.count
-                // Events, then the states that ended before the cutoff, then the windows: a window
-                // in front tells whose the typing and the selections that name no app are. The
-                // span of a window stays while a remaining frame shows that window, and a state
-                // while a recording it tells about is left (`isEvidence`).
-                let typing = isClearing ? Self.isTyping(before: "?1") : "date < ?1"
-                try database.run("DELETE FROM event WHERE id IN (SELECT id FROM event WHERE \(typing) LIMIT ?2)", cutoff, max(left, 0))
+                // Events, then the states that ended, then the windows: a window in front tells
+                // whose the typing and the selections that name no app are. The span of a window
+                // stays while a remaining frame shows that window. With the records of all
+                // recordings, a state stays while a recording it tells about is left
+                // (`isEvidence`). With the old recordings, a state the system reported from
+                // before B goes whole: only its report told that it held.
+                try database.run("DELETE FROM event WHERE id IN (SELECT id FROM event WHERE \(Self.isTyping(before: "?1")) LIMIT ?2)", limit, max(left, 0))
                 deleted.events = database.changedRowCount
                 left -= deleted.events
+                let ended = isClearing
+                    ? "endDate <= ?1 AND NOT \(Self.isEvidence("old"))"
+                    : "(endDate <= ?1 OR \(Self.importedSource)) AND kind != '\(SpanRecord.speechKind)'"
                 for windows in [false, true] {
                     try database.run(
                         """
                         DELETE FROM span WHERE id IN (
-                            SELECT id FROM span AS old WHERE startDate < ?1 AND (endDate < ?1 OR (?3 AND endDate = ?1)) AND (?3 OR kind != 'speech')
-                                AND (kind = '\(SpanRecord.windowKind)') = ?4
-                                AND NOT EXISTS (SELECT 1 FROM frame WHERE windowSpanID = old.id) AND NOT \(Self.isEvidence("old")) LIMIT ?2
+                            SELECT id FROM span AS old WHERE startDate < ?1 AND \(ended) AND (kind = '\(SpanRecord.windowKind)') = ?3
+                                AND NOT EXISTS (SELECT 1 FROM frame WHERE windowSpanID = old.id) LIMIT ?2
                         )
                         """,
-                        cutoff, max(left, 0), isClearing, windows
+                        limit, max(left, 0), windows
                     )
                     deleted.spans += database.changedRowCount
                     left -= database.changedRowCount
@@ -8409,10 +8428,29 @@ actor Library {
                         """,
                         Self.jsonArray(requests ?? []), cutoff
                     )
+                } else {
+                    // What held across B begins at B. A run of typing keeps its end; its text
+                    // has no time for each key. A state left open by the run before is left until
+                    // the activity log ends it, which may be before B: a later pass judges it.
+                    try database.run(
+                        """
+                        UPDATE event SET date = ?1, value = json_set(value, '$.duration', MAX(date + COALESCE(json_extract(value, '$.duration'), 0) - ?1, 0))
+                        WHERE date < ?1 AND kind = '\(InputEventRecorder.typedTextKind)'
+                        """,
+                        limit
+                    )
+                    try database.run(
+                        """
+                        UPDATE span SET startDate = ?1 WHERE id IN (
+                            SELECT id FROM span WHERE startDate < ?1 AND (endDate > ?1 OR (endDate IS NULL AND NOT ?2))
+                                AND kind != '\(SpanRecord.speechKind)' AND NOT \(Self.importedSource))
+                        """,
+                        limit, spansLeftOpen
+                    )
                 }
             }
             // Noted with the first rows that go: the agents are not told what the rows held.
-            if deleted != .zero || !hasMore { try noteDeleted(from: .distantPast, to: cutoff) }
+            if deleted != .zero || !hasMore { try noteDeleted(from: .distantPast, to: limit) }
             if deleted != .zero { try noteOrphanedRows() }
             return (deleted, hasMore)
         }
@@ -8423,6 +8461,41 @@ actor Library {
             }
         }
         return turn
+    }
+
+    /// The boundary of the old recordings that go before `date`: the start of the earliest
+    /// movie or sound that holds the date, or the date when none does. A movie that began
+    /// before it and stays loses the rows of its pictures from before it. A sound cannot: its
+    /// samples are dated from its start. So a sound that holds the boundary moves the boundary
+    /// to its own start, until no sound holds it. Then every sound that stays begins at the
+    /// boundary or later.
+    private func retentionBoundary(before date: Date) throws -> Date {
+        // A movie holds the frames of `CapturePipeline.maximumChunkDuration` from its start at
+        // most, so one that holds the date has a frame soon after it.
+        let movie = try database.query(
+            """
+            SELECT MIN(chunk.startDate) FROM frame INDEXED BY frame_date CROSS JOIN chunk ON chunk.id = frame.chunkID
+            WHERE frame.date >= ?1 AND frame.date < ?1 + ?2 AND chunk.startDate < ?1
+            """,
+            [date, CapturePipeline.maximumChunkDuration]
+        ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
+        var boundary = min(date, movie ?? date)
+        if let start = try startOfSound(holding: date) { boundary = min(boundary, start) }
+        while let start = try startOfSound(holding: boundary), start < boundary { boundary = start }
+        return boundary
+    }
+
+    /// The start of the earliest sound that began before `moment` and holds it. A sound still
+    /// being recorded holds every moment after its start. The R*Tree of sounds keeps its dates
+    /// rounded outward, so the sound's own dates decide.
+    private func startOfSound(holding moment: Date) throws -> Date? {
+        try database.query(
+            """
+            SELECT MIN(sound.startDate) FROM soundTime AS held CROSS JOIN sound ON sound.id = held.id
+            WHERE held.startDate <= ?1 AND held.endDate >= ?1 AND sound.startDate < ?1 AND (sound.endDate IS NULL OR sound.endDate > ?1)
+            """,
+            [moment]
+        ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
     }
 
     /// The SQL that holds when a row of `event` happened before the date `moment`: a run of

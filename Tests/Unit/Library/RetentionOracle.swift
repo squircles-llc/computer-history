@@ -2,15 +2,17 @@ import Foundation
 import Testing
 @testable import App
 
-/// What a library must hold and answer after everything before a date was deleted, worked
-/// out from the inputs of a test alone. Nothing here calls the library.
+/// What a library must hold and answer after everything before a boundary was deleted,
+/// worked out from the inputs of a test alone. Nothing here calls the library. The boundary
+/// is the start of the earliest movie or sound that holds the date of the deletion, or that
+/// date when none does.
 ///
-/// A point is a record with one date: it is kept when its date is the date or later. A
-/// stretch is something the recorder observed without a break: its part from the date on is
-/// kept. A text made of pieces with their own times (typing, a sentence) keeps the pieces
-/// from the date on.
+/// A point is a record with one date: it is kept when its date is the boundary or later. A
+/// stretch is something the recorder observed without a break: its part from the boundary on
+/// is kept. A text made of pieces with their own times (typing, a sentence) keeps the pieces
+/// from the boundary on.
 struct RetentionModel {
-    /// The date everything before which is deleted.
+    /// The boundary everything before which is deleted.
     let date: Date
 
     struct Point: Equatable {

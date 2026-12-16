@@ -2,10 +2,12 @@ import Foundation
 import Testing
 @testable import App
 
-/// The oracle of the retention period: after everything before a date was deleted, every
-/// reader answers and the disk holds what a library would that had only ever been given
-/// the records from the date on. Each test writes generated records around the date as the
-/// recorders write them, runs the deletion, and compares with `RetentionModel`.
+/// The oracle of the retention period: after the old recordings were deleted, every reader
+/// answers and the disk holds what a library would that had only ever been given the records
+/// from the boundary on. The boundary is the start of the earliest movie or sound that holds
+/// the date, or the date when none does: a movie or a sound is never cut. Each test writes
+/// generated records around the date as the recorders write them, runs the deletion, and
+/// compares with `RetentionModel` or with the boundary it works out from its inputs.
 @Suite(.temporaryFolder, .timeLimit(.minutes(3))) struct RetentionOracleTests {
     private typealias Oracle = RetentionOracle
     private let date = RetentionWorld.date
@@ -35,23 +37,26 @@ import Testing
         try world.location.setWordIndexAge(days: 8)
         try await world.library.purge(before: date).requireComplete()
         let library = world.library
+        // The movie across the date begins two seconds before it.
+        let boundary = world.at(-2)
 
-        // A movie that ended before the date.
+        // A movie that ended before the boundary.
         Oracle.check("movie.before.frames", try await Oracle.all(library.frame(id: 1) == nil, library.frame(id: 2) == nil))
         Oracle.check("movie.before.file", !world.fileExists(before))
         Oracle.check("movie.before.text", try await world.found("bitterroot").isEmpty)
 
-        // A movie with frames on both sides of the date.
-        Oracle.check("movie.crossing.oldFrames", try await Oracle.all(library.frame(id: 3) == nil, library.frame(id: 4) == nil))
-        Oracle.check("movie.crossing.oldText", try await Oracle.all(world.found("pennywort").isEmpty, world.found("gromwell").isEmpty))
-        let grays = [try await world.gray(ofFrame: 5), try await world.gray(ofFrame: 6), try await world.gray(ofFrame: 7)]
+        // The movie with frames on both sides of the date stays whole.
+        var shown: [Int?] = []
+        for id: Int64 in [3, 4, 5, 6, 7] { shown.append(try await world.gray(ofFrame: id)) }
         Oracle.check(
-            "movie.crossing.keptPictures", zip(grays, [140, 190, 240]).allSatisfy { shown, made in shown.map { abs($0 - made) < 25 } ?? false },
-            "\(grays)"
+            "movie.crossing.keptPictures", zip(shown, [40, 90, 140, 190, 240]).allSatisfy { shown, made in shown.map { abs($0 - made) < 25 } ?? false },
+            "\(shown)"
         )
-        Oracle.check("movie.crossing.keptText", try await world.found("toadflax") == [world.at(0)])
+        Oracle.check("movie.crossing.keptText", try await Oracle.all(
+            world.found("pennywort") == [world.at(-2)], world.found("gromwell") == [world.at(-1)], world.found("toadflax") == [world.at(0)]
+        ))
         let frameCount = try await ChunkRecovery.measure(crossing).frameCount
-        Oracle.check("movie.crossing.file", frameCount == 2, "the file holds \(frameCount) frames")
+        Oracle.check("movie.crossing.file", frameCount == 4, "the file holds \(frameCount) frames")
         Oracle.check("movie.after.file", world.fileExists(after) && world.fileExists(crossing))
 
         // The same text on a deleted frame and on a kept one.
@@ -59,31 +64,31 @@ import Testing
         let sameText = try await world.found("arrowgrass")
         Oracle.check("movie.sameText.found", sameText == [world.at(1)], "\(sameText)")
 
-        // The windows the frames were of.
-        Oracle.check("window.old.gone", try await world.span(oldWindow) == nil)
-        Oracle.check("window.old.title", try await world.found("quillwort").isEmpty)
-        Oracle.check("window.old.storedTitle", try await !world.storedTexts().contains { $0.contains("quillwort") })
+        // The windows the frames were of. The window of the old frames went on across the
+        // boundary, so it is kept from the boundary on.
+        Oracle.check("window.old.kept", try await world.span(oldWindow).map { $0.startDate == boundary && $0.endDate == world.at(-1.5) } ?? false)
+        Oracle.check("window.old.title", try await library.frame(id: 3)?.windowTitle == "oldtitle quillwort")
         Oracle.check("window.crossing.kept", try await world.span(window)?.endDate == world.at(30))
-        Oracle.check("window.crossing.start", try await world.span(window).map { $0.startDate >= date } ?? false)
+        Oracle.check("window.crossing.start", try await world.span(window).map { $0.startDate == world.at(-1.5) } ?? false)
         Oracle.check("window.crossing.title", try await library.frame(id: 5)?.windowTitle == "crosstitle saltbush")
 
         // Markers.
         let markers = try await library.markerDates(from: .distantPast, to: .distantFuture)
         Oracle.check("marker.old", !markers.contains(world.at(-10)))
-        Oracle.check("marker.besideOldFrame", !markers.contains(world.at(-1.5)))
+        Oracle.check("marker.afterBoundary", markers.contains(world.at(-1.5)))
         Oracle.check("marker.atDate", markers.contains(date) && markers.contains(world.at(10)))
 
         // Where the recordings begin.
-        Oracle.check("start.statistics", try await library.statistics().earliestDate.map { $0 >= date } ?? false)
-        Oracle.check("start.firstRecorded", try await library.firstRecordedDate(onOrAfter: .distantPast).map { $0 >= date } ?? false)
-        Oracle.check("start.hours", try await library.activeHours(from: world.at(-86_400), to: world.at(-1), timeZone: .gmt).isEmpty)
-        Oracle.check("start.moment", try await library.moment(at: world.at(-1)).frame == nil)
+        Oracle.check("start.statistics", try await library.statistics().earliestDate == boundary)
+        Oracle.check("start.firstRecorded", try await library.firstRecordedDate(onOrAfter: .distantPast).map { $0 >= boundary } ?? false)
+        Oracle.check("start.hours", try await library.activeHours(from: world.at(-86_400), to: world.at(-3), timeZone: .gmt).isEmpty)
+        Oracle.check("start.moment", try await library.moment(at: world.at(-3)).frame == nil)
 
         // The rows and the bytes, whatever the readers show.
         try await library.commit()
-        Oracle.check("rows.frames", try world.rowCount("frame", where: "date < ?") == 0)
-        Oracle.check("rows.markers", try world.rowCount("marker", where: "date < ?") == 0)
-        Oracle.check("rows.windows", try world.rowCount("span", where: "startDate < ?") == 0)
+        Oracle.check("rows.frames", try world.rowCount("frame", where: "date < ?", at: boundary) == 0)
+        Oracle.check("rows.markers", try world.rowCount("marker", where: "date < ?", at: boundary) == 0)
+        Oracle.check("rows.windows", try world.rowCount("span", where: "startDate < ?", at: boundary) == 0)
         let stored = try await world.storedTexts()
         Oracle.check("stored.oldText", !stored.contains { $0.contains("bitterroot") })
         Oracle.check("wordIndex.oldText", try !world.location.wordIndexFilesHold("bitterroot"))
@@ -105,7 +110,8 @@ import Testing
         // after it, so the picture that shows while the sentence across the date is said
         // is an old one.
         try await world.recordMovie(id: 1, [.init(id: 1, seconds: -705, gray: 40), .init(id: 2, seconds: -695, gray: 40)])
-        try await world.recordMovie(id: 2, [.init(id: 3, seconds: -3, gray: 90)])
+        // A movie that began before the boundary and holds a picture after it.
+        let crossingMovie = try await world.recordMovie(id: 2, [.init(id: 3, seconds: -8, gray: 40), .init(id: 6, seconds: -3, gray: 90)])
         try await world.recordMovie(id: 3, [.init(id: 4, seconds: 9, gray: 240), .init(id: 5, seconds: 13, gray: 240)])
         try await world.library.indexWords()
         for word in ["mudwort", "hornwort", "spearwort", "glasswort"] { #expect(try await !world.found(word).isEmpty, "\(word)") }
@@ -113,38 +119,44 @@ import Testing
         try await world.library.purge(before: date).requireComplete()
         let library = world.library
         func url(_ sound: SoundRecord) -> URL { world.location.soundURL(relativePath: sound.relativePath) }
+        // The sound across the date begins two seconds before it, and the microphone's sound
+        // holds that moment and begins three seconds earlier still.
+        let boundary = world.at(-5)
 
         Oracle.check("sound.before.gone", try await Oracle.all(world.sound(old.id) == nil, !world.fileExists(url(old))))
         Oracle.check("sound.before.speech", try await world.found("mudwort").isEmpty)
-        // A sound that ended at the date holds nothing from the date on.
-        Oracle.check("sound.endsAtDate.gone", try await world.sound(endsAtDate.id) == nil)
-        Oracle.check("sound.endsAtDate.file", !world.fileExists(url(endsAtDate)))
+        // A sound that holds the start of a sound that is kept is kept whole too.
+        Oracle.check("sound.holdsBoundary.kept", try await Oracle.all(world.sound(endsAtDate.id)?.startDate == boundary, world.fileExists(url(endsAtDate))))
 
-        // A sound with samples on both sides of the date.
-        Oracle.check("sound.crossing.kept", try await world.sound(crossing.id)?.endDate == world.at(2))
-        Oracle.check("sound.crossing.start", try await world.sound(crossing.id).map { $0.startDate >= date } ?? false)
+        // A sound with samples on both sides of the date stays whole.
+        Oracle.check("sound.crossing.kept", try await world.sound(crossing.id).map { $0.startDate == world.at(-2) && $0.endDate == world.at(2) } ?? false)
         let seconds = (try? await SoundFileReader.duration(of: url(crossing))) ?? 0
-        Oracle.check("sound.crossing.file", abs(seconds - 2) < 0.2, "the file holds \(seconds) s")
-        // The sentence in it has words on both sides: those before go, those after stay.
-        Oracle.check("speech.crossing.oldWords", try await world.found("hornwort").isEmpty)
+        Oracle.check("sound.crossing.file", abs(seconds - 4) < 0.2, "the file holds \(seconds) s")
+        // The sentence in it stays whole.
         let said = try await library.moment(at: world.at(1)).speech.flatMap { $0.text.passages.map(\.text) }
-        Oracle.check("speech.crossing.oldWordsShown", !said.contains { $0.contains("hornwort") }, "\(said)")
-        Oracle.check("speech.crossing.keptWordsShown", said.contains { $0.contains("spearwort") }, "\(said)")
-        // The picture that showed while it was said is from before the date and is gone.
-        Oracle.check("speech.crossing.keptWordsFound", try await !world.found("spearwort").isEmpty)
-        Oracle.check("speech.crossing.time", try await world.found("spearwort").allSatisfy { $0 >= date })
+        Oracle.check("speech.crossing.kept", said.contains { $0.contains("hornwort") && $0.contains("spearwort") }, "\(said)")
+        // The picture that showed while it was said is kept.
+        Oracle.check("speech.crossing.found", try await Oracle.all(!world.found("hornwort").isEmpty, !world.found("spearwort").isEmpty))
+        Oracle.check("speech.crossing.time", try await world.found("spearwort").allSatisfy { $0 >= boundary })
         let speech = try await library.spans(from: .distantPast, to: .distantFuture, kinds: [SpanRecord.speechKind])
-        Oracle.check("speech.crossing.start", speech.allSatisfy { $0.startDate >= date })
-        Oracle.check("speech.played", try await library.playedSpeech(from: world.at(-86_400), to: date).isEmpty)
+        Oracle.check("speech.start", speech.allSatisfy { $0.startDate >= boundary })
+        Oracle.check("speech.played", try await library.playedSpeech(from: world.at(-86_400), to: boundary).isEmpty)
+
+        // A movie that began before the boundary shows only its pictures from the boundary
+        // on, and its file stays as it is.
+        Oracle.check("movie.acrossBoundary.oldFrame", try await library.frame(id: 3) == nil)
+        Oracle.check("movie.acrossBoundary.keptPicture", try await world.gray(ofFrame: 6).map { abs($0 - 90) < 25 } ?? false)
+        Oracle.check("movie.acrossBoundary.file", world.fileExists(crossingMovie))
 
         Oracle.check("sound.after.kept", try await Oracle.all(world.sound(new.id) != nil, world.fileExists(url(new))))
         let newSpeech = try await world.found("glasswort")
         Oracle.check("speech.after.kept", newSpeech == [world.at(10)], "\(newSpeech)")
-        Oracle.check("start.statistics.sound", try await library.statistics().earliestDate.map { $0 >= date } ?? false)
+        Oracle.check("start.statistics.sound", try await library.statistics().earliestDate == boundary)
 
         try await library.commit()
-        Oracle.check("rows.sounds", try world.rowCount("sound", where: "startDate < ?") == 0)
-        Oracle.check("rows.speech", try world.rowCount("span", where: "kind = 'speech' AND startDate < ?") == 0)
+        Oracle.check("rows.frames", try world.rowCount("frame", where: "date < ?", at: boundary) == 0)
+        Oracle.check("rows.sounds", try world.rowCount("sound", where: "startDate < ?", at: boundary) == 0)
+        Oracle.check("rows.speech", try world.rowCount("span", where: "kind = 'speech' AND startDate < ?", at: boundary) == 0)
         let stored = try await world.storedTexts()
         Oracle.check("stored.oldSpeech", !stored.contains { $0.contains("mudwort") })
         Oracle.check("wordIndex.oldSpeech", try !world.location.wordIndexFilesHold("mudwort"))
@@ -179,11 +191,15 @@ import Testing
         try await world.library.purge(before: date).requireComplete()
         let library = world.library
 
+        // No movie or sound holds the date, so the boundary is the date.
         let typed = try await world.typedTexts()
         Oracle.check("typing.old", !typed.contains { $0.contains("figwort") })
         let keys = world.model.split(run)
         Oracle.check("typing.crossing.oldKeys", !typed.contains { text in keys.deleted.contains { text.contains($0) } })
         Oracle.check("typing.crossing.keptKeys", typed.contains { text in keys.kept.allSatisfy { text.contains($0) } })
+        let crossingRun = try await library.events(from: .distantPast, to: .distantFuture).first { $0.value.contains("ragwort") }
+        Oracle.check("typing.crossing.start", crossingRun?.date == date)
+        Oracle.check("typing.crossing.end", crossingRun.map { $0.value.contains("\"duration\":2") } ?? false, "\(crossingRun?.value ?? "")")
         Oracle.check("typing.atDate", typed.contains { $0.contains("lungwort") } && typed.contains { $0.contains("soapwort") })
 
         Oracle.check("windowText.old", try await Oracle.all(world.span(oldText) == nil, world.found("bladderwort").isEmpty))
@@ -350,8 +366,9 @@ import Testing
         Oracle.check("report.event.old", !notified.contains { $0.date < date })
         Oracle.check("report.event.atDate", notified.contains { $0.date == date })
         Oracle.check("report.event.new", notified.contains { $0.date == world.at(50) })
+        // A call reported before the date is unknown, as the Focus is.
         let calls = try await spans(world, SpanRecord.interactionKind)
-        Oracle.check("report.shared.start", calls.allSatisfy { $0.startDate >= date }, "\(calls.map(\.startDate))")
+        Oracle.check("report.call.unknown", calls.isEmpty, "\(calls.map(\.startDate))")
         try await world.library.commit()
         Oracle.check("rows.reports", try world.rowCount("span", where: "startDate < ?") == 0 && world.rowCount("event", where: "date < ?") == 0)
         try await world.library.close()
