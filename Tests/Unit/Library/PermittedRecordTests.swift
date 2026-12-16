@@ -126,7 +126,9 @@ import Testing
                 try database.run("INSERT INTO sound (id, fileID, track, bundleID, startDate, endDate) VALUES (?, 1, ?, ?, ?, ?)", id, track, app, date(0), date(9))
             }
             try database.run("INSERT INTO importSegment (id, source, folder, name, deviceID, recordCount) VALUES (1, 'a', 'b', 'c', ?, 0)", device)
-            for (offset, span, event) in [(1, 17, nil), (2, 12, nil), (3, nil, 7), (4, nil, 6)] as [(Int64, Int64?, Int64?)] {
+            // Also of spans that are hidden though they are of no excluded app: a process's use for
+            // another app, what tells of an exclusion, and speech while an excluded app had the microphone.
+            for (offset, span, event) in [(1, 17, nil), (2, 12, nil), (3, nil, 7), (4, nil, 6), (5, 7, nil), (6, 13, nil), (7, 19, nil)] as [(Int64, Int64?, Int64?)] {
                 try database.run("INSERT INTO importOrigin (segmentID, offset, length, spanID, eventID) VALUES (1, ?, 1, ?, ?)", offset, span, event)
             }
         }

@@ -241,12 +241,14 @@ nonisolated final class PermittedRows {
         Rule(table: "conversation", columns: "app") { "isExcludedApp(\($0).app)" },
     ]
 
-    /// A row about a span or an event, which `spanID` or `eventID` names, goes with it.
+    /// A row about a span or an event, which `spanID` or `eventID` names, goes with it: it is
+    /// hidden by the same rule as the record.
     private static func rows(ofRecordsIn table: String) -> String {
-        """
+        let hides = { (table: String) in rules.first { $0.table == table }!.hides("record") }
+        return """
         SELECT * FROM main.\(table) AS item
-        WHERE NOT EXISTS (SELECT 1 FROM main.span AS record WHERE record.id = item.spanID AND \(RecordedApp.sql("record")))
-            AND NOT EXISTS (SELECT 1 FROM main.event AS record WHERE record.id = item.eventID AND \(RecordedApp.sql("record")))
+        WHERE NOT EXISTS (SELECT 1 FROM main.span AS record WHERE record.id = item.spanID AND \(hides("span")))
+            AND NOT EXISTS (SELECT 1 FROM main.event AS record WHERE record.id = item.eventID AND \(hides("event")))
         """
     }
 

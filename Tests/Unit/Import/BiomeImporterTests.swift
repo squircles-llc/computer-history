@@ -1373,6 +1373,54 @@ import Testing
         #expect(devices.contains { $0["identifier"] == .string(mac.identifier) })
     }
 
+    /// What an agent is told of a device comes from the reports of apps that are not excluded
+    /// alone: its first and last moment, its count and its apps. A device all of whose reports
+    /// are of excluded apps is listed without them.
+    @Test func agentsAreToldOfADeviceWithoutTheReportsOfExcludedApps() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.writePeers([
+            .init(identifier: phone, platform: 2, build: "24C65", messagingIdentifier: "PHONE-IDS"),
+            .init(identifier: tablet, platform: 3, build: "24C65", messagingIdentifier: "TABLET-IDS"),
+        ])
+        try setup.fixture.write([
+            Fixture.appInFocus("com.example.one", starting: true, at: at(0)),
+            Fixture.appInFocus("com.example.hidden", starting: true, at: at(90)),
+        ], to: .appInFocus, device: phone)
+        try setup.fixture.write([
+            Fixture.notification(from: "com.example.one", identifier: "N1", at: at(1)),
+            Fixture.notification(from: "com.example.hidden", identifier: "N2", at: at(100)),
+        ], to: .notificationUsage, device: phone)
+        try setup.fixture.write([Fixture.notification(from: "com.example.hidden", identifier: "N3", at: at(2))], to: .notificationUsage, device: tablet)
+        _ = await setup.importer.read()
+        let exclusions = AgentExclusions()
+        let tools = AgentTools(
+            library: setup.library, people: PeopleDirectory(library: setup.library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil, pictureSearch: nil, reranker: nil,
+            imageProvider: FrameImageProvider(location: setup.library.location, clock: TestClock()), exclusions: exclusions
+        )
+        func device(_ identifier: String) async throws -> JSONValue {
+            try #require(try await tools.devices()["devices"]?.array?.first { $0["identifier"] == .string(identifier) })
+        }
+
+        let everything = try await device("PHONE-IDS")
+        #expect(everything["apps"] == ["com.example.hidden", "com.example.one"] || everything["apps"] == ["com.example.one", "com.example.hidden"])
+        #expect(everything["last"] == .string(AgentTools.format(at(100))))
+        #expect(everything["reportedRecords"] == .integer(4))
+        #expect(try await device("TABLET-IDS")["reportedRecords"] == .integer(1))
+
+        // The list of excluded apps holds another letter case than the reports.
+        exclusions.set(["COM.Example.Hidden"])
+        let allowed = try await device("PHONE-IDS")
+        #expect(allowed["apps"] == ["com.example.one"])
+        #expect(allowed["first"] == .string(AgentTools.format(at(0))))
+        #expect(allowed["last"] != everything["last"])
+        #expect(allowed["reportedRecords"] == .integer(2))
+        let onlyExcluded = try await device("TABLET-IDS")
+        #expect(onlyExcluded["first"] == nil && onlyExcluded["last"] == nil && onlyExcluded["reportedRecords"] == nil && onlyExcluded["apps"] == nil)
+
+        exclusions.set([])
+        #expect(try await device("PHONE-IDS") == everything)
+    }
+
     /// Two Macs of one account, each with its own library and its own table of devices: a
     /// device is one row per messaging identifier in each, whatever sync identifiers it had;
     /// a folder with no row in the table is a device of its own until a row joins it; and each
