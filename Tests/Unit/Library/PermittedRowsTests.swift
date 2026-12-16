@@ -217,11 +217,9 @@ import Testing
                 "\(tool) \(arguments)\n\(given.dropFirst(max(0, same - 200)).prefix(600))\n\(wanted.dropFirst(max(0, same - 200)).prefix(600))"
             )
         }
-        // The word index weighs a word by every text it holds, also a hidden one. So a search by
-        // words finds the same moments, and can give them in another order, with another one
-        // of some that look alike in front of the others.
-        func moments(_ results: [SearchResult]) -> Set<String> {
-            Set(results.flatMap { [$0] + $0.others }.map { "\($0.date) \(String(describing: $0.frame?.id)) \($0.reasons)" })
+        // A search by words finds the same moments in the same order, at every limit.
+        func moments(_ results: [SearchResult]) -> [String] {
+            results.flatMap { [$0] + $0.others }.map { "\($0.date) \(String(describing: $0.frame?.id)) \($0.reasons)" }
         }
         for text in Records.words + ["harbor lantern", "fer"] {
             var inApp = SearchQuery(text: text), atSite = inApp, inPeriod = inApp
@@ -233,7 +231,7 @@ import Testing
                 #expect(found == wanted, "\(query)")
                 for limit in [1, 3] {
                     let first = try await whole.search(query, limit: limit, hiding: Self.apps)
-                    #expect(first.isEmpty == wanted.isEmpty && first.count <= limit && moments(first).isSubset(of: wanted), "\(query)")
+                    #expect(moments(first) == moments(try await given.search(query, limit: limit, hiding: Self.apps)), "\(query)")
                 }
             }
         }
@@ -626,6 +624,38 @@ import Testing
             }
         }
         try await library.close()
+    }
+
+    /// A word that only the excluded app showed changes no answer: a search of every word
+    /// gives what the search of a word nobody showed gives, and how often the excluded app
+    /// showed a word changes which permitted match comes first no more than its absence does.
+    @Test(.timeLimit(.minutes(1))) func hiddenWordsChangeNoAgentsSearch() async throws {
+        func library(_ texts: [(app: String, text: String)]) async throws -> Library {
+            let (library, device) = try await makeLibrary()
+            try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+            for (index, item) in texts.enumerated() {
+                let id = Int64(index + 1)
+                _ = try await library.insert(window(id, item.app, from: Double(index * 10), to: Double(index * 10 + 5), device: device))
+                try await library.insert(FrameRecord(id: id, date: date(Double(index * 10 + 1)), chunkID: 1, chunkIndex: index, windowSpanID: id))
+                try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: item.text)]), forFrame: id)
+            }
+            try await library.sealChunk(id: 1, frameCount: texts.count, byteCount: 1)
+            return library
+        }
+        func found(_ words: String, limit: Int = 300, in library: Library) async throws -> [Double] {
+            try await library.search(SearchQuery(text: words), limit: limit, hiding: Self.apps).map { $0.date.timeIntervalSince(start) }
+        }
+        let guessed = try await library([("com.example.Editor", "project"), (Self.vault, "project finch")])
+        #expect(try await found("project finch", in: guessed) == [1])
+        #expect(try await found("project zebra", in: guessed) == [1])
+        #expect(try await found("finch", in: guessed) == [])
+        let permitted: [(app: String, text: String)] = [("com.example.Editor", "alpha"), ("com.example.Notes", "beta")]
+        let often = try await library(permitted + Array(repeating: (Self.vault, "beta"), count: 50))
+        let never = try await library(permitted)
+        for limit in [1, 2] {
+            #expect(try await found("alpha beta", limit: limit, in: often) == found("alpha beta", limit: limit, in: never))
+        }
+        for library in [guessed, often, never] { try await library.close() }
     }
 
     /// Words that only the excluded app showed match in great number, and the one permitted

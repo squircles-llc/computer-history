@@ -221,8 +221,12 @@ actor WordIndex {
     /// - Parameters:
     ///   - among: When given, only these entries are ranked, and the entries that
     ///     hold any word are given only when none of these holds every word.
+    ///   - weighsAmong: Whether a word is weighed by the entries of `among` alone, as an
+    ///     index of them alone would weigh it, so that no other entry changes their order.
     ///   - recency: When given, it says which of two entries of equal scores is the newer.
-    func entries(rankedBy terms: [String], limit: Int, among: IdentifierSet? = nil, recency: Recency? = nil, in library: Library) async throws -> [Int64] {
+    func entries(
+        rankedBy terms: [String], limit: Int, among: IdentifierSet? = nil, weighsAmong: Bool = false, recency: Recency? = nil, in library: Library
+    ) async throws -> [Int64] {
         let engine = try await engineToAnswer(from: library)
         let words = Array(terms.joined(separator: " ").utf8)
         guard among?.isEmpty != true else { return [] }
@@ -231,8 +235,8 @@ actor WordIndex {
             let recent = recency?.values ?? []
             var found = [UInt64](repeating: 0, count: limit)
             let count = allowed.map { allowed in
-                word_index_search(index, words, words.count, true, allowed, allowed.count, recent, recent.count, &found, limit)
-            } ?? word_index_search(index, words, words.count, true, nil, 0, recent, recent.count, &found, limit)
+                word_index_search(index, words, words.count, true, allowed, allowed.count, weighsAmong, recent, recent.count, &found, limit)
+            } ?? word_index_search(index, words, words.count, true, nil, 0, false, recent, recent.count, &found, limit)
             guard count >= 0 else { throw Failure() }
             return try found.prefix(Int(count)).map(Self.entryID)
         }

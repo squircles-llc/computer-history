@@ -96,12 +96,13 @@ int64_t word_index_identifiers(WordIndex *_Nonnull index, uint64_t *_Nonnull ide
 // word that begins with it. When `among` is not null, only the entries it holds are
 // ranked, and the entries that hold any word are given when none of these holds every
 // word: it is `among_count` words of 64 bits, and identifier `i` is bit `i % 64` of word
-// `i / 64`. When `recency` is not null, entries of equal scores come by the two numbers it
+// `i / 64`. With `weighs_among`, a word is weighed by the entries of `among` alone, as an
+// index of them alone would weigh it. When `recency` is not null, entries of equal scores come by the two numbers it
 // holds at twice their identifier and after, the higher first, before they come by the identifier.
 int64_t word_index_search(
     WordIndex *_Nonnull index, const uint8_t *_Nonnull words, size_t length, bool prefix,
-    const uint64_t *_Nullable among, size_t among_count, const uint64_t *_Nullable recency, size_t recency_count,
-    uint64_t *_Nonnull identifiers, size_t capacity);
+    const uint64_t *_Nullable among, size_t among_count, bool weighs_among, const uint64_t *_Nullable recency,
+    size_t recency_count, uint64_t *_Nonnull identifiers, size_t capacity);
 // Writes which of the entries `among` hold a word (every token of it), in no order.
 // `found` has room for `count` identifiers.
 int64_t word_index_holding(

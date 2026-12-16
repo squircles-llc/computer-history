@@ -4115,7 +4115,11 @@ actor Library {
             } onCancel: {
                 if isAgents { working.cancel() }
             }
-            let byWords = try await wordIndex.entries(rankedBy: terms, limit: Self.orderLength, among: scope?.entries, recency: scope?.lastShown?.entries, in: self)
+            // An agent's words are weighed by the permitted text alone: how often hidden text
+            // holds a word would otherwise change which permitted entries come first.
+            let byWords = try await wordIndex.entries(
+                rankedBy: terms, limit: Self.orderLength, among: scope?.entries, weighsAmong: isAgents, recency: scope?.lastShown?.entries, in: self
+            )
             let order = Self.order(of: [byWords, Self.byScore(try await byMeaning, lastShown: scope?.lastShown?.entries)])
             let entryVotes = Dictionary(uniqueKeysWithValues: order.map { ($0.identifier, $0.votes) })
             let readings = try await rankedMoments(
@@ -4287,7 +4291,10 @@ actor Library {
         var nameOfEntry: [Int64: PersonName] = [:]
         for name in names {
             let words = SearchQuery(text: name.name).terms
-            var entries = try await wordIndex.entries(rankedBy: words + terms, limit: Self.orderLength, among: scope?.entries, recency: scope?.lastShown?.entries, in: self)
+            var entries = try await wordIndex.entries(
+                rankedBy: words + terms, limit: Self.orderLength, among: scope?.entries, weighsAmong: Self.hiddenApps != nil,
+                recency: scope?.lastShown?.entries, in: self
+            )
             for word in words where !entries.isEmpty {
                 let holding = try await wordIndex.entries(holding: word, asPrefix: false, among: entries, in: self)
                 entries = entries.filter(holding.contains)
