@@ -418,21 +418,23 @@ struct WordIndexTests {
             try await library.indexWords()
             try await library.close()
         }
-        try location.setWordIndexAge(days: 8)
-        // The same deletion in a copy of the library writes the file that the commit writes.
+        // The same deletion in a copy of the library writes the file that the commit writes. The
+        // copy's files are new, so no rewrite is due there: the engine runs a merge on its own once
+        // it is started, and would remove the file of marks when the merge ends.
         try FileManager.default.copyItem(at: location.directory, to: twin.directory)
+        try location.setWordIndexAge(days: 8)
         let stuck: URL
         do {
-            let (ends, end) = AsyncStream.makeStream(of: Void.self)
-            // The marks are read before the rewrite can take them away.
+            let merged = Atomic(false)
             let library = try Library(location: twin, indexAfterDeletion: { library, _ in try await library.indexWords() }, duringWordIndexMerge: {
-                for await _ in ends { break }
+                merged.store(true, ordering: .relaxed)
             })
             try await library.purge(before: start.addingTimeInterval(300)).requireComplete()
+            let hasMerged = merged.load(ordering: .relaxed)
+            #expect(!hasMerged)
             let marks = try #require(try segmentFiles(in: twin).first { $0.pathExtension == "del" })
             let data = try Data(contentsOf: marks)
             stuck = location.wordIndexDirectory.appending(path: marks.lastPathComponent)
-            end.finish()
             try await library.close()
             try data.write(to: stuck)
         }
