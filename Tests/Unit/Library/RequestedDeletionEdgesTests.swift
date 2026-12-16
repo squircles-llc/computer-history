@@ -145,6 +145,25 @@ import Testing
         try await world.library.close()
     }
 
+    /// A sound of an earlier run is left unended, and its file cannot be read. It ends by the
+    /// size of its file, as the recorder ends one, and Delete All is done.
+    @Test func deleteAllEndsADamagedSoundOfAnEarlierRun() async throws {
+        let world = try await RetentionWorld()
+        let begun = try await world.library.beginSound(.microphone, at: world.at(0))
+        let url = world.location.soundURL(relativePath: begun.relativePath)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data((0..<6_000).map { UInt8(truncatingIfNeeded: $0 &* 37) }).write(to: url)
+        await world.library.leaveUnended(SoundRecord(id: begun.id, track: .microphone, relativePath: begun.relativePath, startDate: world.at(0), endDate: nil))
+        await SoundRecorder.endSoundsLeftUnended(in: world.library)
+        #expect(await world.library.takeSoundsLeftUnended().isEmpty)
+        let ended = try #require(try await sounds(world).first)
+        #expect(abs(try #require(ended.endDate).timeIntervalSince(world.at(6_000 * 8 / Double(SoundFileWriter.bitRate)))) < 0.01)
+        try await clear(world, at: 100).requireComplete()
+        #expect(try await sounds(world).isEmpty)
+        #expect(try world.raw.query("SELECT COUNT(*) FROM deletion") { $0.integer(0) } == [0])
+        try await world.library.close()
+    }
+
     /// A pass that a quit stops before the rows of the old recordings are gone has not reached
     /// its cutoff, and one that removed them has, whatever its clean-up met.
     @Test func aPassReachesItsCutoffOnlyWhenTheRowsAreGone() async throws {

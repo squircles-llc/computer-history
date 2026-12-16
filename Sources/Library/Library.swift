@@ -8289,8 +8289,12 @@ actor Library {
                 guard !isEnding else { return result }
                 await deleteFrames(ofApps: nil, before: moment, inChunk: id, into: &result)
             }
+            // The sounds that cross the moment, found by time, however many sounds are before it.
             let sounds = try database.query(
-                "SELECT \(Self.soundColumns) FROM \(Self.soundJoin) WHERE \(Self.isSoundBefore("?1")) AND (sound.endDate IS NULL OR sound.endDate > ?1)",
+                """
+                SELECT \(Self.soundColumns) FROM soundTime AS held CROSS JOIN sound ON sound.id = held.id CROSS JOIN soundFile ON soundFile.id = sound.fileID
+                WHERE held.startDate < ?1 AND held.endDate > ?1 AND \(Self.isSoundBefore("?1")) AND (sound.endDate IS NULL OR sound.endDate > ?1)
+                """,
                 [moment], map: Self.soundRecord
             ).compactMap { $0 }
             for sound in sounds {

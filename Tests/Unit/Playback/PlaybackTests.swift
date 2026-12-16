@@ -965,6 +965,45 @@ import Testing
         #expect(abs(level(widened, seconds: 5.1...5.9) - 0.18) < 0.05)
     }
 
+    /// The user excludes a call app during a call and confirms the deletion. The microphone's
+    /// sound is cut a little before the moment, so that nothing after it is lost, and the call
+    /// app's use of the microphone stays as it was: playback is silent over the part kept from
+    /// before the moment, which holds sound.
+    @Test(.timeLimit(.minutes(1))) func whatIsKeptBeforeTheMomentOfAnExcludedCallIsSilent() async throws {
+        let directory = TemporaryFolder.current.appending(path: "PlaybackTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let block = Int(PlaybackTime.sample(at: Self.start)) / PlaybackTime.blockLength + 1
+        let blockStart = PlaybackTime.date(ofSample: Double(block * PlaybackTime.blockLength))
+        let soundStart = blockStart.addingTimeInterval(2)
+        let four = Array([[Float]](repeating: Self.tone(sampleCount: Self.rate), count: 4).joined())
+        try await library.recordTestSound(.microphone, at: soundStart, samples: four)
+        let deviceID = try await library.deviceID(identifier: "test-device", model: "Test")
+        let use = try await library.insert(SpanRecord(
+            kind: AudioStateSource.inputUseKind, deviceID: deviceID, startDate: soundStart.addingTimeInterval(1), endDate: soundStart.addingTimeInterval(4),
+            resolution: 0, identifier: "com.example.call", value: #"{"bundleID":"com.example.call"}"#, source: "test"
+        ))
+        let moment = soundStart.addingTimeInterval(2.5103)
+        let id = try await library.requestDeletion(ofApps: ["com.example.call"], at: moment)
+        try #require(try await library.runDeletions()[id]).requireComplete()
+        let kept = try #require(try await library.sounds(from: moment.addingTimeInterval(-1), to: moment).last)
+        let keptFrom = kept.startDate.timeIntervalSince(blockStart), momentAt = moment.timeIntervalSince(blockStart)
+        #expect(keptFrom < momentAt - 0.01 && keptFrom > momentAt - 0.2, "\(momentAt - keptFrom)")
+        let stored = try await library.excludedSoundUse(ExcludedApps(["com.example.call"]), from: soundStart, to: moment)
+        #expect(stored.map(\.id) == [use])
+        #expect(abs(try #require(stored.first).startDate.timeIntervalSince(soundStart) - 1) < 0.001)
+        func level(_ samples: [Float], seconds: ClosedRange<Double>) -> Float {
+            let range = Int(seconds.lowerBound * Double(Self.rate))..<Int(seconds.upperBound * Double(Self.rate))
+            return (samples[range].reduce(0) { $0 + $1 * $1 } / Float(range.count)).squareRoot()
+        }
+        let keptStretch = (keptFrom + 0.005)...(momentAt - 0.005)
+        let heard = try #require(await LibrarySound(library: library, excludedBundleIDs: { [] }).block(block))
+        #expect(level(heard, seconds: keptStretch) > 0.05)
+        let excluded = try #require(await LibrarySound(library: library) { ["com.example.call"] }.block(block))
+        #expect(level(excluded, seconds: keptStretch) == 0)
+        #expect(level(excluded, seconds: momentAt...5.9) == 0)
+        try await library.close()
+    }
+
     /// Plays the sounds of a library into files, as the app plays them: each sound from
     /// its start to its end, and the first one through the engine as well. For measuring
     /// and listening without a sound from the Mac.
