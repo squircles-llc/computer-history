@@ -11,7 +11,7 @@ struct PictureEncoderTests {
         let loader = PictureEncoder.Loader(checkPlacement: { _ in
             checks.withLock { $0 += 1 }
             throw PictureEncoder.PlacementError(operations: ["operation"])
-        }, load: { _ in throw Offline() })
+        }, loadFinder: { _ in throw Offline() }, loadEncoder: { _ in throw Offline() })
         let encoder = PictureEncoder(model: .standard, directory: URL(filePath: "/"), loader: loader)
         for _ in 0..<3 {
             await #expect(throws: PictureEncoder.PlacementError.self) { try await encoder.ensurePlacement() }
@@ -28,7 +28,7 @@ struct PictureEncoderTests {
                 return count == 1
             }
             if first { throw Offline() }
-        }, load: { _ in throw Offline() })
+        }, loadFinder: { _ in throw Offline() }, loadEncoder: { _ in throw Offline() })
         let encoder = PictureEncoder(model: .standard, directory: URL(filePath: "/"), loader: loader)
         await #expect(throws: Offline.self) { try await encoder.ensurePlacement() }
         #expect(encoder.isSupported)

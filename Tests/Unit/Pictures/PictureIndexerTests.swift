@@ -15,9 +15,8 @@ import Testing
             let frame = try #require(try await library.moment(at: time, reach: 1).frame)
             try Data().write(to: library.location.chunkURL(relativePath: frame.reference.chunkRelativePath))
         }
-        let loader = PictureEncoder.Loader(checkPlacement: { _ in Issue.record("A model was requested for an empty file") }) { _ in
-            throw CocoaError(.fileReadUnknown)
-        }
+        let loader = PictureEncoder.Loader(checkPlacement: { _ in Issue.record("A model was requested for an empty file") },
+                                           loadFinder: { _ in throw CocoaError(.fileReadUnknown) }, loadEncoder: { _ in throw CocoaError(.fileReadUnknown) })
         let encoder = PictureEncoder(model: .standard, directory: TemporaryFolder.current, loader: loader)
         let pictures = PictureIndexer(library: library, encoder: encoder, clock: clock)
         #expect(await pictures.lookAtWaitingFrames())
@@ -50,7 +49,7 @@ import Testing
             checks.withLock { $0 += 1 }
             if unsupported { throw PictureEncoder.PlacementError(operations: ["operation"]) }
             throw Offline()
-        }, load: { _ in throw Offline() })
+        }, loadFinder: { _ in throw Offline() }, loadEncoder: { _ in throw Offline() })
         let encoder = PictureEncoder(model: .standard, directory: TemporaryFolder.current, loader: loader)
         let pictures = PictureIndexer(library: library, encoder: encoder, clock: clock)
         try await capture(in: library, clock: clock, pictures: pictures)
@@ -73,8 +72,8 @@ import Testing
         let provenance = Provenance(identifier: "pictures", digest: "a", processingVersion: 1)
         try await library.preparePictures(for: provenance, ranges: model.vectorRanges)
         let predictions = Mutex(0)
-        let loader = PictureEncoder.Loader(checkPlacement: { _ in }) { _ in
-            PictureEncoder.ScreenModels(find: { _ in [] }) { inputs in
+        let loader = PictureEncoder.Loader(checkPlacement: { _ in }, loadFinder: { _ in { _ in [] } }) { _ in
+            { inputs in
                 let first = predictions.withLock { count in
                     count += 1
                     return count == 1
@@ -107,13 +106,16 @@ import Testing
         let plans = Mutex(0)
         let loads = Mutex(0)
         let predictions = Mutex(0)
-        let loader = PictureEncoder.Loader(checkPlacement: { _ in plans.withLock { $0 += 1 } }) { _ in
+        // The predictions of the image encoder as it was first loaded, which fails.
+        let ofFirst = Mutex(0)
+        let loader = PictureEncoder.Loader(checkPlacement: { _ in plans.withLock { $0 += 1 } }, loadFinder: { _ in { _ in [] } }) { _ in
             let first = loads.withLock { count in
                 count += 1
                 return count == 1
             }
-            return PictureEncoder.ScreenModels(find: { _ in [] }) { inputs in
+            return { inputs in
                 predictions.withLock { $0 += 1 }
+                if first { ofFirst.withLock { $0 += 1 } }
                 if ofModel && first { throw Offline() }
                 return inputs.map { _ in [Float](repeating: 0.01, count: model.dimension) }
             }
@@ -123,7 +125,9 @@ import Testing
         #expect(!(await pictures.lookAtWaitingFrames()))
         if ofModel {
             #expect(try await library.pictureProgress() == (lookedAt: 2, total: 3))
-            #expect(loads.withLock { $0 } == 2)
+            // After it failed, the encoder is loaded again.
+            #expect(ofFirst.withLock { $0 } == 1)
+            #expect(loads.withLock { $0 } >= 2)
         } else {
             #expect(try await library.pictureProgress() == (lookedAt: 0, total: 3))
             #expect(predictions.withLock { $0 } == 1)
@@ -132,8 +136,50 @@ import Testing
         #expect(await pictures.raise(since: start))
         pictures.lower()
         #expect(plans.withLock { $0 } == 1)
-        #expect(loads.withLock { $0 } == (ofModel ? 2 : 1))
+        #expect(ofFirst.withLock { $0 } == 1)
         #expect(try await library.pictureProgress() == (lookedAt: 3, total: 3))
+    }
+
+    /// The finder and the image encoder each take about 180 MB, so the one is released before the other is loaded.
+    @Test(.timeLimit(.minutes(1))) func theFinderAndTheEncoderAreNeverLoadedTogether() async throws {
+        /// The models loaded now.
+        final class Loaded: Sendable {
+            let count = Mutex(0)
+            let loads = Mutex(0)
+
+            /// One more model, released with what it returns.
+            func hold() -> Held {
+                loads.withLock { $0 += 1 }
+                let before = count.withLock { count in
+                    count += 1
+                    return count - 1
+                }
+                #expect(before == 0, "A picture model was loaded while the other was")
+                return Held(self)
+            }
+        }
+        final class Held: Sendable {
+            let loaded: Loaded
+            init(_ loaded: Loaded) { self.loaded = loaded }
+            deinit { loaded.count.withLock { $0 -= 1 } }
+        }
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+        let clock = TestClock()
+        try await capture(in: library, clock: clock, pictures: nil)
+        let model = PictureModel.standard
+        try await library.preparePictures(for: Provenance(identifier: "pictures", digest: "a", processingVersion: 1), ranges: model.vectorRanges)
+        let loaded = Loaded()
+        let loader = PictureEncoder.Loader(checkPlacement: { _ in }, loadFinder: { _ in
+            let held = loaded.hold()
+            return { _ in withExtendedLifetime(held) { [PixelBox(x: 1400, y: 700, width: 400, height: 300)] } }
+        }) { _ in
+            let held = loaded.hold()
+            return { inputs in withExtendedLifetime(held) { inputs.map { _ in [Float](repeating: 0.01, count: model.dimension) } } }
+        }
+        let pictures = PictureIndexer(library: library, encoder: PictureEncoder(model: model, directory: TemporaryFolder.current, loader: loader), clock: clock)
+        #expect(await pictures.lookAtWaitingFrames())
+        #expect(try await library.pictureProgress() == (lookedAt: 3, total: 3))
+        #expect(loaded.loads.withLock { $0 } >= 2)
     }
 
     /// No model is asked for while a chunk is open. Once it is sealed, all its frames are looked at without a request.
@@ -143,9 +189,13 @@ import Testing
         let model = PictureModel.standard
         try await library.preparePictures(for: Provenance(identifier: "pictures", digest: "a", processingVersion: 1), ranges: model.vectorRanges)
         let loads = Mutex(0)
-        let loader = PictureEncoder.Loader(checkPlacement: { _ in }) { _ in
+        // Counts the loads of both models.
+        let loader = PictureEncoder.Loader(checkPlacement: { _ in }, loadFinder: { _ in
             loads.withLock { $0 += 1 }
-            return PictureEncoder.ScreenModels(find: { _ in [] }) { inputs in inputs.map { _ in [Float](repeating: 0.01, count: model.dimension) } }
+            return { _ in [] }
+        }) { _ in
+            loads.withLock { $0 += 1 }
+            return { inputs in inputs.map { _ in [Float](repeating: 0.01, count: model.dimension) } }
         }
         let pictures = PictureIndexer(library: library, encoder: PictureEncoder(model: model, directory: TemporaryFolder.current, loader: loader), clock: clock)
         let text = TextIndexer(library: library, clock: clock, reader: TestReader())
@@ -162,7 +212,8 @@ import Testing
         #expect(try await library.pictureProgress() == (lookedAt: 0, total: 3))
         await pipeline.seal()
         while try await library.pictureProgress().lookedAt < 3 { await Task.yield() }
-        #expect(loads.withLock { $0 } == 1)
+        // The finder, then the image encoder, each once.
+        #expect(loads.withLock { $0 } == 2)
         await text.drain()
     }
 
@@ -174,12 +225,12 @@ import Testing
         let model = PictureModel.standard
         try await library.preparePictures(for: Provenance(identifier: "pictures", digest: "a", processingVersion: 1), ranges: model.vectorRanges)
         let finds = Mutex(0)
-        let loader = PictureEncoder.Loader(checkPlacement: { _ in }) { _ in
-            PictureEncoder.ScreenModels(find: { _ in
+        let loader = PictureEncoder.Loader(checkPlacement: { _ in }, loadFinder: { _ in
+            { _ in
                 finds.withLock { $0 += 1 }
                 return [PixelBox(x: 1400, y: 700, width: 400, height: 300)]
-            }) { inputs in inputs.map { _ in [Float](repeating: 0.01, count: model.dimension) } }
-        }
+            }
+        }) { _ in { inputs in inputs.map { _ in [Float](repeating: 0.01, count: model.dimension) } } }
         let pictures = PictureIndexer(library: library, encoder: PictureEncoder(model: model, directory: TemporaryFolder.current, loader: loader), clock: clock)
         let text = TextIndexer(library: library, clock: clock, reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: text, seeds: try await library.identifierSeeds(), clock: clock) { _ in Task { .observed(nil) } }

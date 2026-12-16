@@ -13,7 +13,7 @@ import Foundation
 /// samples. The second, in 32 bits on the CPU, chooses the 300 queries and runs the decoder. On the Neural Engine, or
 /// on the CPU in 16 bits, the second part moves some boxes; on the GPU the model holds about 450 MB while it runs.
 /// The first part writes its results, about 50 MB, into buffers in shared memory that the second part reads: the
-/// same buffers each time, so that nothing is copied between the two, and both parts hold about 80 MB in all.
+/// same buffers each time, so that nothing is copied between the two, and both parts hold about 180 MB in all, the Neural Engine's memory included.
 nonisolated struct LayoutFinder {
     /// The model's classes in the order of its scores.
     static let classNames = [

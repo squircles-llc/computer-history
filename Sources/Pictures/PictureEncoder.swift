@@ -7,9 +7,9 @@ import Synchronization
 /// Runs the picture models for screens: finds the pictures on a screen, and turns them into
 /// unit vectors, in the space where `PictureQueryEncoder` puts the text of queries.
 ///
-/// The models take several hundred megabytes while loaded and a tenth of a second to load, so
-/// they are loaded on first use and released soon after the last: they stay for one pass over
-/// a chunk, not from one chunk to the next.
+/// The finder and the image encoder each take about 180 MB while loaded, so only one of them
+/// is loaded at a time: using one releases the other. A model is loaded on first use and released
+/// soon after the last, so it stays for one reading of a batch of frames, not from one batch to the next.
 actor PictureEncoder {
     /// A part of a screen ready for the image encoder.
     nonisolated struct Cut: Sendable {
@@ -23,19 +23,25 @@ actor PictureEncoder {
         let hash: Data
     }
 
-    /// The loaded models. Only this actor makes predictions or releases them.
-    nonisolated struct ScreenModels {
-        let find: (PixelImage) throws -> [PixelBox]
-        let encode: ([PixelImage]) throws -> [[Float]]
+    /// The finder: the pictures on a screen.
+    typealias Find = (PixelImage) throws -> [PixelBox]
+    /// The image encoder: one vector for each input.
+    typealias Encode = ([PixelImage]) throws -> [[Float]]
+
+    /// The model loaded now. Only this actor makes predictions or releases it.
+    private enum Loaded {
+        case finder(Find)
+        case encoder(Encode)
     }
 
     /// The placement verdict belongs to the model files. A failed prediction, on the
     /// other hand, calls for a fresh instance of the models.
     nonisolated struct Loader: Sendable {
         let checkPlacement: @Sendable (URL) async throws -> Void
-        let load: @Sendable (URL) throws -> ScreenModels
+        let loadFinder: @Sendable (URL) throws -> Find
+        let loadEncoder: @Sendable (URL) throws -> Encode
 
-        static let coreML = Loader(checkPlacement: PictureEncoder.checkPlacement(ofEncoderAt:), load: PictureEncoder.loadModels(in:))
+        static let coreML = Loader(checkPlacement: PictureEncoder.checkPlacement(ofEncoderAt:), loadFinder: PictureEncoder.loadFinder(in:), loadEncoder: PictureEncoder.loadEncoder(in:))
     }
 
     /// The version of the code that makes the stored pictures of a frame with the models'
@@ -51,7 +57,7 @@ actor PictureEncoder {
 
     let model: PictureModel
     private let directory: URL
-    private var screenModels: ScreenModels?
+    private var loaded: Loaded?
     private let loader: Loader
     /// Share the check, and keep the plan's verdict even when it rules the encoder out.
     private var encoderPlacement: Task<Void, any Error>?
@@ -59,7 +65,7 @@ actor PictureEncoder {
     /// see it without waiting on an actor that may be making a prediction.
     private nonisolated let rejected = Atomic(false)
     nonisolated var isSupported: Bool { !rejected.load(ordering: .relaxed) }
-    private var screenUseCount = 0
+    private var useCount = 0
     private let logger = Logger(subsystem: "Pictures", category: "PictureEncoder")
 
     /// - Parameters:
@@ -78,11 +84,11 @@ actor PictureEncoder {
 
     /// The regions of the pictures on a screen, from the finder.
     func regions(of screen: PixelImage) async throws -> [PixelRegion] {
-        let models = try await loadScreenModels()
+        let find = try await finder()
         do {
-            return RegionList.regions(from: try models.find(screen), screenWidth: screen.width, screenHeight: screen.height)
+            return RegionList.regions(from: try find(screen), screenWidth: screen.width, screenHeight: screen.height)
         } catch {
-            screenModels = nil
+            loaded = nil
             throw error
         }
     }
@@ -103,11 +109,11 @@ actor PictureEncoder {
     /// One vector for each input, in one call to the model.
     func vectors(for inputs: [PixelImage]) async throws -> [[Float]] {
         guard !inputs.isEmpty else { return [] }
-        let models = try await loadScreenModels()
+        let encode = try await imageEncoder()
         do {
-            return try models.encode(inputs)
+            return try encode(inputs)
         } catch {
-            screenModels = nil
+            loaded = nil
             throw error
         }
     }
@@ -139,30 +145,44 @@ actor PictureEncoder {
         return vector
     }
 
-    private func loadScreenModels() async throws -> ScreenModels {
-        screenUseCount += 1
-        let count = screenUseCount
-        Task {
-            try? await Task.sleep(for: Self.idleInterval)
-            if screenUseCount == count { screenModels = nil }
-        }
-        if let screenModels { return screenModels }
-        try await ensurePlacement()
-        // Another use may have loaded the models while this one waited.
-        if let screenModels { return screenModels }
-        let loaded = try loader.load(directory)
-        screenModels = loaded
-        logger.info("Loaded the picture models")
-        return loaded
+    private func finder() async throws -> Find {
+        try await use { if case .finder(let find) = $0 { find } else { nil } } load: { .finder(try $0.loadFinder($1)) }
     }
 
-    private static func loadModels(in directory: URL) throws -> ScreenModels {
+    private func imageEncoder() async throws -> Encode {
+        try await use { if case .encoder(let encode) = $0 { encode } else { nil } } load: { .encoder(try $0.loadEncoder($1)) }
+    }
+
+    /// The model `pick` finds among the loaded ones, loaded by `load` in place of the other when it is not.
+    private func use<Model>(_ pick: (Loaded) -> Model?, load: (Loader, URL) throws -> Loaded) async throws -> Model {
+        useCount += 1
+        let count = useCount
+        Task {
+            try? await Task.sleep(for: Self.idleInterval)
+            if useCount == count { loaded = nil }
+        }
+        if let loaded, let model = pick(loaded) { return model }
+        try await ensurePlacement()
+        // Another use may have loaded it while this one waited.
+        if let loaded, let model = pick(loaded) { return model }
+        loaded = nil
+        let model = try load(loader, directory)
+        loaded = model
+        logger.info("Loaded a picture model")
+        guard let picked = pick(model) else { preconditionFailure() }
+        return picked
+    }
+
+    private static func loadFinder(in directory: URL) throws -> Find {
+        try LayoutFinder(features: PictureModel.layoutFeaturesURL(in: directory), boxes: PictureModel.layoutBoxesURL(in: directory)).pictures(in:)
+    }
+
+    private static func loadEncoder(in directory: URL) throws -> Encode {
         let encoder = try MLModel(contentsOf: PictureModel.imageEncoderURL(in: directory), configuration: encoderConfiguration)
         guard let inputName = encoder.modelDescription.inputDescriptionsByName.first(where: { $0.value.type == .multiArray })?.key,
               let outputName = encoder.modelDescription.outputDescriptionsByName.first(where: { $0.value.type == .multiArray })?.key
         else { throw CocoaError(.fileReadCorruptFile) }
-        let finder = try LayoutFinder(features: PictureModel.layoutFeaturesURL(in: directory), boxes: PictureModel.layoutBoxesURL(in: directory))
-        return ScreenModels(find: finder.pictures(in:)) { inputs in
+        return { inputs in
             let batch = try MLArrayBatchProvider(array: inputs.map {
                 try MLDictionaryFeatureProvider(dictionary: [inputName: MLFeatureValue(multiArray: encoderInput($0))])
             })

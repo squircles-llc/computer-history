@@ -82,35 +82,104 @@ actor PictureIndexer {
         let waiting = try await library.framesAwaitingPictures(limit: limit, since: batch.since, skipping: batch.skipped)
         guard let chunk = waiting.first?.chunkRelativePath else { return .finished }
         let ids = Dictionary(uniqueKeysWithValues: waiting.map { ($0.chunkIndex, $0.id) })
-        let frames: ChunkFrames
-        do {
-            frames = try await ChunkFrames(waiting.map(\.chunkIndex), ofChunkAt: library.location.chunkURL(relativePath: chunk))
-        } catch {
-            if Task.isCancelled { return .continuing }
-            logger.error("Could not decode a stored chunk, whose frames' pictures are given up on: \(error.localizedDescription)")
-            try await library.setPictureState(.unreadable, forFrames: waiting.map(\.id), readFrom: chunk)
-            return .continuing
+        // The chunk is read twice: first for the finder alone, then for the image encoder alone,
+        // so that the two models are never loaded at once.
+        guard let found = try await findRegions(in: chunk, ids: ids, shouldStop: shouldStop) else { return .continuing }
+        if !found.regions.isEmpty, let stopped = try await encodeAndStore(found.regions, in: chunk, ids: ids, shouldStop: shouldStop) {
+            guard case .failed(let frame) = stopped else { return .continuing }
+            return isSupported ? .skipped(frame) : .finished
         }
+        if let failed = found.failed { return isSupported ? .skipped(failed) : .finished }
+        return .continuing
+    }
+
+    /// The first reading of a chunk: the regions of the pictures of each frame, by its place in the chunk.
+    /// The finder runs only when the frame before does not show the same pictures (`ScreenChange`).
+    /// Frames that cannot be read are given up here.
+    /// - Returns: The regions of the frames looked at, in the chunk's order, and the frame whose
+    ///   finder failed, where the reading stopped; `nil` when the chunk could not be read at all.
+    private func findRegions(in chunk: String, ids: [Int: Int64], shouldStop: @Sendable () -> Bool) async throws -> (regions: [(index: Int, regions: [PixelRegion])], failed: Int64?)? {
+        guard let frames = try await openFrames(ids.keys.sorted(), of: chunk, ids: ids) else { return nil }
+        var found: [(index: Int, regions: [PixelRegion])] = []
         // The frame looked at before, in the order of the chunk: its regions hold for the next where little changed.
         var previous: Seen?
         while !shouldStop() {
-            let next: (index: Int, pixelBuffer: CVReadOnlyPixelBuffer)?
-            do {
-                next = try await frames.next()
-            } catch {
-                if Task.isCancelled { return .continuing }
-                logger.error("Could not decode a stored chunk, whose remaining frames' pictures are given up on: \(error.localizedDescription)")
-                next = nil
+            try Task.checkCancellation()
+            guard let next = try await nextFrame(of: frames, in: chunk, ids: ids) else { break }
+            guard let screen = try? PixelImage(next.pixelBuffer) else {
+                try await library.setPictureState(.unreadable, forFrame: next.id)
+                previous = nil
+                continue
             }
-            guard let next, let id = ids[next.index] else {
-                // The file holds no more of the frames: they cannot be looked at.
-                try await library.setPictureState(.unreadable, forFrames: frames.missing.compactMap { ids[$0] }, readFrom: chunk)
-                return .continuing
+            let change = ScreenChange(screen)
+            let regions: [PixelRegion]
+            if let previous, change.keepsRegions(previous.regions, of: previous.screen) {
+                regions = previous.regions
+            } else {
+                do {
+                    regions = try await encoder.regions(of: screen)
+                } catch {
+                    modelFailed(error, operation: "find pictures")
+                    return (found, next.id)
+                }
             }
-            guard let seen = try await store(next.pixelBuffer, forFrame: id, after: previous) else { return isSupported ? .skipped(id) : .finished }
-            previous = seen.screen.map { Seen(screen: $0, regions: seen.regions) }
+            found.append((next.index, regions))
+            previous = Seen(screen: change, regions: regions)
         }
-        return .continuing
+        return (found, nil)
+    }
+
+    /// The second reading of a chunk: the cuts of each frame looked at, encoded where not stored before, and stored.
+    /// - Returns: `nil` once every frame is stored, or why it stopped before.
+    private func encodeAndStore(_ found: [(index: Int, regions: [PixelRegion])], in chunk: String, ids: [Int: Int64], shouldStop: @Sendable () -> Bool) async throws -> Stop? {
+        guard let frames = try await openFrames(found.map(\.index), of: chunk, ids: ids) else { return .stopped }
+        let regions = Dictionary(uniqueKeysWithValues: found.map { ($0.index, $0.regions) })
+        while !shouldStop() {
+            try Task.checkCancellation()
+            guard let next = try await nextFrame(of: frames, in: chunk, ids: ids) else { return nil }
+            guard let screen = try? PixelImage(next.pixelBuffer), let frameRegions = regions[next.index] else {
+                try await library.setPictureState(.unreadable, forFrame: next.id)
+                continue
+            }
+            guard try await store(encoder.cuts(of: screen, in: frameRegions), forFrame: next.id) else { return .failed(next.id) }
+        }
+        return .stopped
+    }
+
+    private func openFrames(_ indexes: [Int], of chunk: String, ids: [Int: Int64]) async throws -> ChunkFrames? {
+        do {
+            return try await ChunkFrames(indexes, ofChunkAt: library.location.chunkURL(relativePath: chunk))
+        } catch {
+            if Task.isCancelled { return nil }
+            logger.error("Could not decode a stored chunk, whose frames' pictures are given up on: \(error.localizedDescription)")
+            try await library.setPictureState(.unreadable, forFrames: indexes.compactMap { ids[$0] }, readFrom: chunk)
+            return nil
+        }
+    }
+
+    /// The next frame, or `nil` once the file holds no more of them: those it does not hold are given up.
+    private func nextFrame(of frames: ChunkFrames, in chunk: String, ids: [Int: Int64]) async throws -> (index: Int, id: Int64, pixelBuffer: CVReadOnlyPixelBuffer)? {
+        let next: (index: Int, pixelBuffer: CVReadOnlyPixelBuffer)?
+        do {
+            next = try await frames.next()
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            logger.error("Could not decode a stored chunk, whose remaining frames' pictures are given up on: \(error.localizedDescription)")
+            next = nil
+        }
+        guard let next, let id = ids[next.index] else {
+            try await library.setPictureState(.unreadable, forFrames: frames.missing.compactMap { ids[$0] }, readFrom: chunk)
+            return nil
+        }
+        return (next.index, id, next.pixelBuffer)
+    }
+
+    /// Why the second reading of a chunk ended before its last frame.
+    private enum Stop {
+        /// It was asked to stop, or the chunk could not be read.
+        case stopped
+        /// The models or the library failed on this frame, which waits.
+        case failed(Int64)
     }
 
     /// A frame looked at: what its screen showed, and the regions of its pictures.
@@ -119,29 +188,10 @@ actor PictureIndexer {
         let regions: [PixelRegion]
     }
 
-    /// Only an unreadable image is given up. A model or library failure leaves the frame
-    /// waiting, and returns `nil`. Only a model failure counts towards a delay before the next attempt.
-    /// The finder runs only when the frame `previous` does not show the same pictures (`ScreenChange`).
-    /// - Returns: The frame as seen, without its screen when it was unreadable.
-    private func store(_ buffer: CVReadOnlyPixelBuffer, forFrame frameID: Int64, after previous: Seen?) async throws -> (screen: ScreenChange?, regions: [PixelRegion])? {
-        try Task.checkCancellation()
-        guard let screen = try? PixelImage(buffer) else {
-            try await library.setPictureState(.unreadable, forFrame: frameID)
-            return (nil, [])
-        }
-        let change = ScreenChange(screen)
-        let regions: [PixelRegion]
-        if let previous, change.keepsRegions(previous.regions, of: previous.screen) {
-            regions = previous.regions
-        } else {
-            do {
-                regions = try await encoder.regions(of: screen)
-            } catch {
-                modelFailed(error, operation: "find pictures")
-                return nil
-            }
-        }
-        let cuts = encoder.cuts(of: screen, in: regions)
+    /// Encodes the cuts of a frame that are not stored yet, and stores the frame's pictures.
+    /// A model or library failure leaves the frame waiting, and returns `false`. Only a model
+    /// failure counts towards a delay before the next attempt.
+    private func store(_ cuts: [PictureEncoder.Cut], forFrame frameID: Int64) async throws -> Bool {
         try Task.checkCancellation()
         // A picture that is already stored, from an earlier frame, is not encoded again.
         let known = try await library.knownPictures(amongHashes: cuts.map(\.hash))
@@ -152,14 +202,14 @@ actor PictureIndexer {
             vectors = try await encoder.vectors(for: new.map(\.input))
         } catch {
             modelFailed(error, operation: "encode pictures")
-            return nil
+            return false
         }
         // A frame of known pictures proves nothing about a failed encoder.
         if !new.isEmpty { queue.modelSucceeded() }
         try Task.checkCancellation()
         let stored = Dictionary(uniqueKeysWithValues: zip(new.map(\.hash), vectors.map(encoder.model.vectorRanges.coded)))
         try await library.setPictures(cuts.map { FramePicture(hash: $0.hash, vector: stored[$0.hash], box: $0.box) }, forFrame: frameID)
-        return (change, regions)
+        return true
     }
 
     private func modelFailed(_ error: any Error, operation: String) {
