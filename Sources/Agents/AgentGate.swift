@@ -32,8 +32,8 @@ nonisolated struct AgentGate: Sendable {
 
     /// The items that may be given, each judged by the span it is of.
     func pass<Item: Sendable>(_ items: [Item], of span: (Item) -> SpanRecord, in library: isolated Library) throws -> [Passed<Item>] {
+        // Judged the same way whether any app is excluded or none, which an agent cannot tell apart.
         let items = items.filter { !RecordedApp.tellsOfExclusion(kind: span($0).kind, value: span($0).value) }
-        guard excluded != .none else { return items.map(Passed.init) }
         let named = items.filter { item in
             let span = span(item)
             return !RecordedApp.mentionsExcluded(kind: span.kind, identifier: span.identifier, value: span.value, by: excluded)
@@ -69,7 +69,6 @@ nonisolated struct AgentGate: Sendable {
     /// Whether a picture may be given: no excluded app was in front or had a window on
     /// screen as it was taken, and the log can still say so.
     func passes(_ frame: FrameReference, in library: isolated Library) throws -> Bool {
-        guard excluded != .none else { return true }
         guard !excluded.isExcluded(frame.bundleID), try frame.date >= beginningOfCompleteLog(in: library) else { return false }
         return try !Library.$hiddenApps.withValue(nil) {
             try library.spans(from: frame.date, to: frame.date, kinds: [SpanRecord.windowKind])
@@ -81,7 +80,7 @@ nonisolated struct AgentGate: Sendable {
     /// sentence from just before it can stay. No recorded end is less certain than a
     /// checkpoint of the log, so one that went can have lasted that much longer.
     private func beginningOfCompleteLog(in library: isolated Library) throws -> Date {
-        guard excluded != .none, let end = try library.deletedPeriods().map(\.end).max() else { return .distantPast }
+        guard let end = try library.deletedPeriods().map(\.end).max() else { return .distantPast }
         return end.addingTimeInterval(ActivityRecorder.checkpointInterval)
     }
 
@@ -121,7 +120,7 @@ nonisolated struct AgentGate: Sendable {
     private func passes(_ result: SearchResult, in library: isolated Library) throws -> Bool {
         if excluded.isExcluded(result.interaction?.value.bundleID) { return false }
         if let frame = result.frame, try !passes(frame, in: library) { return false }
-        guard case .speech(let id) = result.id, excluded != .none else { return true }
+        guard case .speech(let id) = result.id else { return true }
         let sentences = try library.spans(from: result.date, to: result.date, kinds: [SpanRecord.speechKind]).filter { $0.id == id }
         guard let sentence = try pass(sentences, in: library).first else { return false }
         // The passage is given with the result, so it has to be what this sentence says now.

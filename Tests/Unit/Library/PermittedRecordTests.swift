@@ -162,6 +162,35 @@ import Testing
         try await library.close()
     }
 
+    /// The times of the excluded apps are read a part at a time, with the library let go
+    /// between, and judge the rows as if read at once.
+    @Test(.timeLimit(.minutes(1))) func theTimesOfExcludedAppsAreGatheredInParts() async throws {
+        let (library, device) = try await open()
+        _ = try await library.insert(window(1, Self.vault, 10, 20, isFront: false, device: device))
+        _ = try await library.insert(window(2, Self.editor, 0, 100, device: device))
+        _ = try await library.insert(window(3, Self.vault, 40, 50, isFront: false, device: device))
+        // A process of the excluded app that names no other app, and one that works for another.
+        _ = try await library.insert(span(4, AudioStateSource.inputUseKind, 60, 70, value: [String: String](), identifier: Self.vault, device: device))
+        _ = try await library.insert(span(5, AudioStateSource.inputUseKind, 80, 90, value: ["bundleID": Self.editor], identifier: Self.vault, device: device))
+        try await movie([(1, 15, 2), (2, 30, 2), (3, 45, 2), (4, 95, 2)], in: library)
+        try await library.read { library in
+            for (id, first) in [(6, 64.0), (7, 84.0)] {
+                try library.testDatabase().run(
+                    "INSERT INTO span (id, kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid) VALUES (?, 'speech', ?, ?, ?, 0, ?, '{}', 'test', ?)",
+                    id, device, date(first), date(first + 2), SoundTrack.microphone.kind, UUID()
+                )
+            }
+        }
+        let parts = Atomic(0)
+        try await Library.$hiddenApps.withValue(ExcludedApps([Self.vault])) {
+            try await library.gatherPermittedTimes(partSize: 1, pause: { parts.add(1, ordering: .relaxed) })
+        }
+        #expect(parts.load(ordering: .relaxed) >= 5)
+        #expect(try await identifiers("SELECT id FROM frame ORDER BY id", in: library) == [2, 4])
+        #expect(try await identifiers("SELECT id FROM span WHERE kind = 'speech' ORDER BY id", in: library) == [7])
+        try await library.close()
+    }
+
     /// Nothing from before the time of a deletion, and a minute after it, is given while an app is excluded.
     @Test(.timeLimit(.minutes(1))) func nothingVouchesForTheMinuteAfterADeletion() async throws {
         let (library, device) = try await open()
@@ -169,7 +198,9 @@ import Testing
         try await movie([(1, 99, 2), (2, 159, 2), (3, 160, 2)], in: library)
         try await library.purge(before: date(100)).requireComplete()
         #expect(try await identifiers("SELECT id FROM frame ORDER BY id", in: library) == [3])
-        #expect(try await identifiers("SELECT id FROM frame ORDER BY id", in: library, hiding: []) == [1, 2, 3])
+        // Also for an agent with no excluded app, which cannot tell whether any is.
+        #expect(try await identifiers("SELECT id FROM frame ORDER BY id", in: library, hiding: []) == [3])
+        #expect(try await library.read { library in try library.testDatabase().query("SELECT id FROM frame ORDER BY id") { $0.integer(0) } } == [1, 2, 3])
         try await library.close()
     }
 
@@ -224,7 +255,7 @@ import Testing
         let frames = "SELECT id FROM frame ORDER BY id"
         #expect(try await identifiers(frames, in: library, hiding: ["com.example.other"]) == [1, 2])
         struct Failure: Error {}
-        for failing in ["deletedPeriod", "'window'", "'audioInputInUse'"] {
+        for failing in ["deletedPeriod", "span_bundleID", "'audioInputInUse'"] {
             #expect(try await identifiers(frames, in: library, hiding: ["com.example.other"]) == [1, 2])
             let statement = try await library.read { library in
                 let database = try library.testDatabase(), statement = database.statement
@@ -420,6 +451,18 @@ import Testing
             try await library.endSound(id: sound.id, at: date(1_030), byteCount: 1)
             try await library.storeTestSpeech([HeardSpeech(startDate: date(1_002), endDate: date(1_004), text: "dugong")], forSound: sound.id, deviceID: device)
         })
+        // The microphone is left out while the excluded app uses it, and taken again when it
+        // stops: no row of that is given, and its end says nothing an answer holds.
+        _ = try await library.insert(span(
+            1_022, SpanRecord.unavailableKind, 1_000, nil, value: ["reason": SoundStateSource.excludedAppReason], identifier: "microphone", device: device
+        ))
+        #expect(try await !isRefused { try await library.read { try $0.testDatabase().run("UPDATE span SET endDate = ? WHERE id = 1022", date(1_050)) } })
+        // A row that becomes one that tells of an exclusion is hidden from then on.
+        _ = try await library.insert(span(1_023, SpanRecord.unavailableKind, 1_100, 1_200, value: ["reason": "noInputDevice"], identifier: "microphone", device: device))
+        #expect(try await isRefused {
+            let value = StateReading.encoded(["reason": SoundStateSource.excludedAppReason])
+            try await library.read { try $0.testDatabase().run("UPDATE span SET value = ? WHERE id = 1023", value) }
+        })
         // A later record tells that the excluded app had a window behind the picture.
         #expect(try await isRefused { _ = try await library.insert(window(30, Self.vault, 490, 510, isFront: false, device: device)) })
         // A record is found to be of the excluded app: each table that says so itself.
@@ -467,6 +510,17 @@ import Testing
     }
 
     // MARK: Links and dates
+
+    /// A link opens in the time it is made for, or there is none: a time shorter than a
+    /// millisecond holds no moment that a link can name.
+    @Test func aLinkOpensInsideItsTime() throws {
+        let start = Date(timeIntervalSince1970: 1_000_030.000_1)
+        #expect(Library.linkedMoment(from: start, through: start.addingTimeInterval(0.000_3)) == nil)
+        let moment = try #require(Library.linkedMoment(from: start, through: start.addingTimeInterval(0.002)))
+        #expect(moment >= start && moment <= start.addingTimeInterval(0.002))
+        guard case .moment(let read) = LibraryLink(url: LibraryLink.moment(of: moment).url()) else { Issue.record(); return }
+        #expect(read == moment)
+    }
 
     /// The only picture of the visit is hidden. The link to the app keeps the time of the
     /// visit, and does not go to the picture of another app from before it.

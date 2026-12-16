@@ -1421,6 +1421,45 @@ import Testing
         #expect(try await device("PHONE-IDS") == everything)
     }
 
+    /// An agent that excludes an app is told of the devices what a library that never recorded
+    /// the app tells: each device the system lists, also one whose only reports were of that app.
+    @Test func agentsAreToldOfTheDevicesThatALibraryWithoutTheAppKnows() async throws {
+        func devices(excludingAtImport: Bool) async throws -> [JSONValue] {
+            let setup = try makeSetup()
+            let log = ActivityRecorder(library: setup.library, sources: [], device: mac, clock: TestClock()) { false }
+            if excludingAtImport {
+                log.configure(isPaused: false, excludedBundleIDs: ["com.example.hidden"], at: at(-10))
+                log.start(at: at(-10))
+                await log.drain()
+            }
+            try setup.fixture.writePeers([
+                .init(identifier: phone, platform: 2, build: "24C65", messagingIdentifier: "PHONE-IDS"),
+                .init(identifier: tablet, platform: 3, build: "24C65", messagingIdentifier: "TABLET-IDS"),
+            ])
+            try setup.fixture.write([
+                Fixture.appInFocus("com.example.one", starting: true, at: at(0)),
+                Fixture.appInFocus("com.example.hidden", starting: true, at: at(90)),
+            ], to: .appInFocus, device: phone)
+            try setup.fixture.write([
+                Fixture.notification(from: "com.example.one", identifier: "N1", at: at(1)),
+                Fixture.notification(from: "com.example.hidden", identifier: "N2", at: at(100)),
+            ], to: .notificationUsage, device: phone)
+            try setup.fixture.write([Fixture.notification(from: "com.example.hidden", identifier: "N3", at: at(2))], to: .notificationUsage, device: tablet)
+            _ = await setup.importer.read()
+            let exclusions = AgentExclusions()
+            exclusions.set(excludingAtImport ? [] : ["com.example.hidden"])
+            let tools = AgentTools(
+                library: setup.library, people: PeopleDirectory(library: setup.library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil,
+                pictureSearch: nil, reranker: nil, imageProvider: FrameImageProvider(location: setup.library.location, clock: TestClock()), exclusions: exclusions
+            )
+            let devices = try #require(try await tools.devices()["devices"]?.array)
+            return devices.sorted { String(decoding: $0.encoded(), as: UTF8.self) < String(decoding: $1.encoded(), as: UTF8.self) }
+        }
+        let never = try await devices(excludingAtImport: true)
+        #expect(never.contains { $0["identifier"] == "TABLET-IDS" })
+        #expect(try await devices(excludingAtImport: false) == never)
+    }
+
     /// Two Macs of one account, each with its own library and its own table of devices: a
     /// device is one row per messaging identifier in each, whatever sync identifiers it had;
     /// a folder with no row in the table is a device of its own until a row joins it; and each

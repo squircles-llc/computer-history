@@ -97,8 +97,6 @@ nonisolated final class PermittedRows {
     private let revision: AnswerRevision
     /// What was gathered last; `nil` when that does not hold any more.
     private var gathered: Permission?
-    /// What is being gathered, by which the statements for it judge.
-    private var gathering: Permission?
     private var statements: [String: String] = [:]
 
     /// The library's connection must outlive this object.
@@ -185,7 +183,8 @@ nonisolated final class PermittedRows {
             """
             CREATE TEMP TRIGGER answer_timeAdded AFTER INSERT ON main.span WHEN NEW.kind IN (\(Self.timedKinds)) BEGIN SELECT mayHideOfApps(\(Self.named("NEW"))); END;
             CREATE TEMP TRIGGER answer_spanChanged AFTER UPDATE OF kind, identifier, value, startDate, endDate, resolution ON main.span BEGIN
-                SELECT mayHideAnything() WHERE OLD.kind = '\(SpanRecord.speechKind)' OR NEW.kind != OLD.kind OR \(RecordedApp.sql(tellingOfExclusion: "NEW"));
+                SELECT mayHideAnything() WHERE OLD.kind = '\(SpanRecord.speechKind)' OR NEW.kind != OLD.kind
+                    OR (\(RecordedApp.sql(tellingOfExclusion: "NEW")) AND NOT \(RecordedApp.sql(tellingOfExclusion: "OLD")));
                 SELECT mayHideOfApps(\(Self.named("NEW"))); SELECT mayHideOfApps(\(Self.named("OLD"))) WHERE OLD.kind IN (\(Self.timedKinds));
             END;
             CREATE TEMP TRIGGER answer_spanDeleted AFTER DELETE ON main.span BEGIN SELECT mayHideAnything(); END;
@@ -206,7 +205,7 @@ nonisolated final class PermittedRows {
         database.authorize(Self.allows)
     }
 
-    private func isExcluded(_ identifier: String?) -> Bool { (gathering ?? gathered)?.isExcluded(identifier) ?? false }
+    private func isExcluded(_ identifier: String?) -> Bool { gathered?.isExcluded(identifier) ?? false }
 
     // MARK: Definitions
 
@@ -372,7 +371,10 @@ nonisolated final class PermittedRows {
         changedText = nil
     }
 
-    private func forgetTimes() { gathered = nil }
+    private func forgetTimes() {
+        gathered = nil
+        pending = nil
+    }
 
     /// What whoever asks is permitted. `nil` for who reads every row.
     func permission() throws -> Permission? {
@@ -382,41 +384,115 @@ nonisolated final class PermittedRows {
     }
 
     private func bringUpToDate(for apps: ExcludedApps) throws {
-        guard gathered?.apps != apps else { return }
-        let permission = Permission(apps: apps)
-        guard apps != .none else { return gathered = permission }
-        gathering = permission
-        defer { gathering = nil }
-        try Library.$hiddenApps.withValue(nil) {
-            let names = try database.query(Library.recordedApplications(in: "span")) { $0.text(0) }.filter { (name: String) in permission.isExcluded(name) }
-            // Deleting old recordings takes along, up to a time, what says when an excluded app was
-            // on screen or used sound. A picture or a sentence from just before it can stay, and no
-            // recorded end is less certain than a checkpoint of the log, so nothing vouches for
-            // those until that much later.
-            let deleted = try database.query("SELECT MAX(endDate) FROM deletedPeriod") { $0.isNull(0) ? nil : $0.double(0) }.first ?? nil
-            func stretches(_ condition: String, margin: String, row: (Int64) -> Void = { _ in }) throws -> Stretches {
-                var stretches = Stretches()
-                if let deleted { stretches.add(from: -.infinity, to: deleted + ActivityRecorder.checkpointInterval) }
-                _ = try database.query(
-                    """
-                    SELECT startDate - \(margin) AS start, endDate + \(margin), id FROM span WHERE \(condition) ORDER BY start
-                    """, [StateReading.encoded(names.sorted())]
-                ) {
-                    stretches.add(from: $0.double(0), to: $0.isNull(1) ? .infinity : $0.double(1))
-                    row($0.integer(2))
-                }
-                return stretches
-            }
-            let named = "json_extract(value, '$.bundleID') IN (SELECT value FROM json_each(?1))"
-            permission.screenTime = try stretches("\(named) AND kind = '\(SpanRecord.windowKind)'", margin: "0") { permission.windows.insert($0) }
-            // A process that names no app of its own is of the app it names by its identifier.
-            permission.soundTime = try stretches(
-                "kind IN ('\(AudioStateSource.inputUseKind)', '\(AudioStateSource.outputUseKind)') AND (\(named) OR \(RecordedApp.sql("span")))",
-                margin: "resolution"
-            )
-        }
-        gathered = permission
+        while try !gatherPart(for: apps, size: .max) {}
     }
+
+    /// What is being gathered, a part at a time: the records of the excluded apps, each app
+    /// by its bundle identifier as recorded, then the uses of sound by their processes.
+    private struct Gathering {
+        let permission: Permission
+        /// Before the first record: up to a time, nothing vouches for what was before a deletion.
+        let deleted: Double?
+        var apps: [String]
+        var processes: [String]
+        var lastRow = Int64.min
+        var screenTime: [(start: Double, end: Double)] = []
+        var soundTime: [(start: Double, end: Double)] = []
+    }
+
+    private var pending: Gathering?
+
+    /// Reads a part of the times of the excluded apps, at most `size` records, for the apps
+    /// that `Library.hiddenApps` names. Whether they are all gathered.
+    func gatherPart(size: Int) throws -> Bool {
+        guard let apps = Library.hiddenApps else { return true }
+        return try gatherPart(for: apps, size: size)
+    }
+
+    private func gatherPart(for apps: ExcludedApps, size: Int) throws -> Bool {
+        if gathered?.apps == apps { return true }
+        try Library.$hiddenApps.withValue(nil) {
+            guard var work = pending, work.permission.apps == apps else {
+                // Gathered also for no excluded app, which an agent cannot tell from some: the
+                // time after a deletion is hidden all the same.
+                let permission = Permission(apps: apps)
+                // Which of the apps and processes the records name are excluded, by the indexes
+                // of each: a few hundred names at most.
+                let named = try database.query(Library.recordedApplications(in: "span")) { $0.text(0) }
+                let processes = try database.query(
+                    """
+                    WITH RECURSIVE recorded(identifier) AS (
+                        SELECT MIN(identifier) FROM span WHERE kind IN (\(Self.useKinds))
+                        UNION ALL
+                        SELECT (SELECT MIN(identifier) FROM span WHERE kind IN (\(Self.useKinds)) AND identifier > recorded.identifier)
+                        FROM recorded WHERE identifier IS NOT NULL
+                    )
+                    SELECT identifier FROM recorded WHERE identifier IS NOT NULL
+                    """
+                ) { $0.text(0) }
+                // Deleting old recordings takes along, up to a time, what says when an excluded app was
+                // on screen or used sound. A picture or a sentence from just before it can stay, and no
+                // recorded end is less certain than a checkpoint of the log, so nothing vouches for
+                // those until that much later.
+                let deleted = try database.query("SELECT MAX(endDate) FROM deletedPeriod") { $0.isNull(0) ? nil : $0.double(0) }.first ?? nil
+                pending = Gathering(
+                    permission: permission, deleted: deleted, apps: named.filter { permission.isExcluded($0) }, processes: processes.filter { permission.isExcluded($0) }
+                )
+                return
+            }
+            // The records of an app, by the index of the apps they name: its windows say when it
+            // was on screen, its uses of sound when it used sound.
+            if let app = work.apps.first {
+                let rows = try database.query(
+                    """
+                    SELECT id, kind, startDate, endDate, resolution FROM span INDEXED BY span_bundleID
+                    WHERE json_extract(value, '$.bundleID') = ?1 AND id > ?2 ORDER BY id LIMIT ?3
+                    """, [app, work.lastRow, min(size, Int(Int32.max))]
+                ) { (id: $0.integer(0), kind: $0.text(1), start: $0.double(2), end: $0.isNull(3) ? Double.infinity : $0.double(3), resolution: $0.double(4)) }
+                for row in rows {
+                    if row.kind == SpanRecord.windowKind {
+                        work.screenTime.append((row.start, row.end))
+                        work.permission.windows.insert(row.id)
+                    } else if Self.useKindSet.contains(row.kind) {
+                        work.soundTime.append((row.start - row.resolution, row.end + row.resolution))
+                    }
+                }
+                if rows.count < size { work.apps.removeFirst(); work.lastRow = .min } else { work.lastRow = rows.last!.id }
+            } else if let process = work.processes.first {
+                // A process that names no app of its own is of the app it names by its identifier.
+                let rows = try database.query(
+                    """
+                    SELECT id, kind, identifier, json_extract(value, '$.bundleID'), startDate, endDate, resolution FROM span INDEXED BY span_soundUse
+                    WHERE kind IN (\(Self.useKinds)) AND identifier = ?1 AND id > ?2 ORDER BY id LIMIT ?3
+                    """, [process, work.lastRow, min(size, Int(Int32.max))]
+                ) { row in
+                    let names = RecordedApp.names(kind: row.text(1), identifier: row.optionalText(2), bundleID: row.optionalText(3), others: [])
+                    return (id: row.integer(0), isExcluded: names.contains(where: work.permission.isExcluded),
+                            start: row.double(4) - row.double(6), end: row.isNull(5) ? Double.infinity : row.double(5) + row.double(6))
+                }
+                work.soundTime += rows.filter(\.isExcluded).map { ($0.start, $0.end) }
+                if rows.count < size { work.processes.removeFirst(); work.lastRow = .min } else { work.lastRow = rows.last!.id }
+            } else {
+                func stretches(_ times: [(start: Double, end: Double)]) -> Stretches {
+                    var stretches = Stretches()
+                    if let deleted = work.deleted { stretches.add(from: -.infinity, to: deleted + ActivityRecorder.checkpointInterval) }
+                    for time in times.sorted(by: { $0.start < $1.start }) { stretches.add(from: time.start, to: time.end) }
+                    return stretches
+                }
+                work.permission.screenTime = stretches(work.screenTime)
+                work.permission.soundTime = stretches(work.soundTime)
+                gathered = work.permission
+                pending = nil
+                return
+            }
+            pending = work
+        }
+        return gathered?.apps == apps
+    }
+
+    /// The kinds of a use of sound by a process.
+    private static let useKinds = "'\(AudioStateSource.inputUseKind)', '\(AudioStateSource.outputUseKind)'"
+    private static let useKindSet: Set<String> = [AudioStateSource.inputUseKind, AudioStateSource.outputUseKind]
 }
 
 /// Counts the writes after which an answer that was made before may hold what may not be

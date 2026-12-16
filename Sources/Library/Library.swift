@@ -1414,6 +1414,10 @@ actor Library {
             DELETE FROM soundTime WHERE id = OLD.id;
         END;
         """),
+        // The uses of sound of a process, without reading those of every other.
+        Migration("soundUsesByProcess", sql: """
+        CREATE INDEX span_soundUse ON span(identifier) WHERE kind IN ('audioInputInUse', 'audioOutputInUse');
+        """),
     ]
 
     /// The SQL condition of the partial index `span_resolution`, word for word (migration
@@ -3536,30 +3540,6 @@ actor Library {
         ) { ($0.text(0), $0.isNull(1) ? nil : $0.data(1)) }
     }
 
-    /// Those of `hosts` that a window in front showed. The windows are read from the latest
-    /// back, a part at a time, until each host is found.
-    func recordedHosts(
-        among hosts: Set<String>, partSize: Int = permittedPartSize / 4, pause: @Sendable () async throws -> Void = pauseBetweenParts
-    ) async throws -> Set<String> {
-        var found = Set<String>()
-        var last = Int64.max
-        while found.count < hosts.count {
-            try Task.checkCancellation()
-            let next = try endOfPart("SELECT id FROM span WHERE id < ?1 ORDER BY id DESC", [last], size: partSize) { $0.integer(0) }
-            _ = try database.query(
-                """
-                SELECT DISTINCT \(WindowCondition.hostFunction)(json_extract(value, '$.url')) AS host FROM span
-                WHERE id < ?1 AND id >= ?2 AND kind = 'window' AND json_extract(value, '$.isFront') AND json_extract(value, '$.url') IS NOT NULL
-                    AND host IN (SELECT value FROM json_each(?3))
-                """, [last, next ?? .min, String(decoding: try JSONEncoder().encode(hosts.sorted()), as: UTF8.self)]
-            ) { found.insert($0.text(0)) }
-            guard let next else { break }
-            last = next
-            try await pause()
-        }
-        return found
-    }
-
     // MARK: People
 
     /// The user's own handles, as the records say them: the recipients of a message received
@@ -4597,10 +4577,12 @@ actor Library {
     /// - Parameter periods: The stretches of time, in order and apart; `nil` for all time.
     func scope(of query: SearchQuery, periods: [DateInterval]?, withPictures: Bool) async throws -> SearchScope? {
         let windows = query.windows
-        if let apps = Self.hiddenApps {
+        if Self.hiddenApps != nil {
             if !windows.isEmpty || periods != nil { return try await permittedScope(in: windows, periods: periods, withPictures: withPictures) }
-            // Text that only an excluded app showed would take places in the agent's orders.
-            return apps == .none ? nil : try await scopeOfPermittedText(withPictures: withPictures)
+            // Text that only an excluded app showed would take places in the agent's orders. The
+            // same scope is made when no app is excluded, so that the orders and the time the
+            // first search takes do not tell that apart.
+            return try await scopeOfPermittedText(withPictures: withPictures)
         }
         guard !windows.isEmpty || periods != nil else {
             periodFilter = nil
@@ -4740,10 +4722,9 @@ actor Library {
         var text = ShownText()
     }
 
-    /// The permitted text did not stay the same long enough to be worked out.
-    private struct PermittedTextChangedError: LocalizedError {
-        var errorDescription: String? { "The excluded apps or the recordings changed meanwhile. Try again." }
-    }
+    /// The permitted text did not stay the same long enough to be worked out. Whoever asked
+    /// may ask again; the error tells nothing of what changed.
+    struct PermittedTextChanged: Error {}
 
     /// How many rows of a table are read for an agent while the library is held, hidden or
     /// not: a few tens of milliseconds at most.
@@ -4754,23 +4735,31 @@ actor Library {
     /// are no less urgent.
     static let pauseBetweenParts: @Sendable () async throws -> Void = { try await Task.sleep(for: .milliseconds(1)) }
 
+    /// Gathers the times of the excluded apps, by which an agent's rows are judged, a part at a
+    /// time, before its statements need them. A statement that finds them not gathered, after
+    /// a change of those times, reads what is left at once.
+    func gatherPermittedTimes(partSize: Int = permittedPartSize, pause: @Sendable () async throws -> Void = pauseBetweenParts) async throws {
+        while try !permittedRows.gatherPart(size: partSize) { try await pause() }
+    }
+
     func scopeOfPermittedText(
         withPictures: Bool, partSize: Int = permittedPartSize, pause: @Sendable () async throws -> Void = pauseBetweenParts
     ) async throws -> SearchScope? {
         var beginnings = 0
-        while let permission = try permittedRows.permission() {
+        while true {
+            try await gatherPermittedTimes(partSize: partSize, pause: pause)
+            guard let permission = try permittedRows.permission() else { return nil }
             if permittedText?.permission !== permission || permittedRows.changedText == nil || withPictures && permittedText?.withPictures == false {
                 beginnings += 1
-                guard beginnings <= 5 else { throw PermittedTextChangedError() }
+                guard beginnings <= 5 else { throw PermittedTextChanged() }
                 permittedText = PermittedText(permission: permission, withPictures: withPictures)
                 permittedRows.beginNotingText()
-                // Gathering the times was a part of its own.
+                // Beginning again is a part of its own.
             } else if let text = try readPartOfPermittedText(size: partSize) {
                 return text.scope(withPictures: withPictures)
             }
             try await pause()
         }
-        return nil
     }
 
     /// Reads the next part, or corrects some of what changed, where each row costs several
@@ -7713,8 +7702,8 @@ actor Library {
 
     /// The latest moment from `start` through `last` that a link to it opens at once written and
     /// read again (`LibraryLink.moment(of:)`, to the millisecond), so that the link opens
-    /// inside that time; that of `start` when there is none.
-    nonisolated static func linkedMoment(from start: Date, through last: Date) -> Date {
+    /// inside that time; `nil` when the time is shorter than a millisecond and holds none.
+    nonisolated static func linkedMoment(from start: Date, through last: Date) -> Date? {
         func readAgain(_ date: Date) -> Date? {
             guard case .moment(let read) = LibraryLink(url: LibraryLink.moment(of: date).url()) else { return nil }
             return read
@@ -7726,7 +7715,7 @@ actor Library {
                 return read
             }
         }
-        return readAgain(start) ?? start
+        return nil
     }
 
     /// The first moment a span that held at `date` can end at: the following representable
@@ -7764,8 +7753,12 @@ actor Library {
             if let frame = try lastFrame(ofWindowSpan: id) { return frame.date }
             let last = endDate.map(Self.lastMoment(before:)) ?? Date()
             // For an agent the window keeps its own time: the picture before it can be of
-            // another app, whose own picture was hidden.
-            guard Self.hiddenApps == nil else { return Self.linkedMoment(from: startDate, through: last) }
+            // another app, whose own picture was hidden. A window too short to be linked to is
+            // passed over.
+            guard Self.hiddenApps == nil else {
+                guard let moment = Self.linkedMoment(from: startDate, through: last) else { continue }
+                return moment
+            }
             if let frame = try frame(at: last), frame.date <= last { return frame.date }
             return last
         }

@@ -293,7 +293,12 @@ nonisolated struct AgentTools: Sendable {
         // Check the result for direct callers too. The connection keeps its
         // own earlier revision until it has written the complete reply.
         let revision = revision
-        let answer = await Library.$hiddenApps.withValue(revision.apps) { await perform(name, arguments: arguments) }
+        let answer = await Library.$hiddenApps.withValue(revision.apps) {
+            // A part at a time, before the call's statements need them. What fails here fails
+            // again in the call, and is answered there.
+            try? await library.gatherPermittedTimes()
+            return await perform(name, arguments: arguments)
+        }
         return holds(revision) ? answer : Self.changedMeanwhile
     }
 
@@ -311,6 +316,8 @@ nonisolated struct AgentTools: Sendable {
             }
         } catch let refusal as Refusal {
             return ["content": [["type": "text", "text": .string(refusal.message)]], "isError": true]
+        } catch is Library.PermittedTextChanged {
+            return Self.changedMeanwhile
         } catch {
             return ["content": [["type": "text", "text": .string("The library could not be read: \(error.localizedDescription)")]], "isError": true]
         }
@@ -331,15 +338,14 @@ nonisolated struct AgentTools: Sendable {
             namesNothing = query.bundleIDs.isEmpty
         }
         if let sites = arguments["sites"]?.array, !sites.isEmpty {
-            query.hosts = try await hosts(of: sites.compactMap(\.string))
-            namesNothing = namesNothing || query.hosts.isEmpty
+            query.hosts = Self.hosts(of: sites.compactMap(\.string))
         }
         if let people = arguments["people"]?.array, !people.isEmpty {
             query.people = try await searchPeople(of: people.compactMap(\.string))
         }
         query.period = try Self.period(arguments)
-        // After the other arguments: an excluded app, or a site only it showed, is refused
-        // and answered in every way as one that was never recorded.
+        // After the other arguments: an excluded app is refused and answered in every way as
+        // one that was never recorded. A site that only it showed finds nothing, as one never visited.
         if namesNothing { return ["results": []] }
         guard !query.isEmpty else { throw Refusal("Give a query, apps, sites, a period (from, to), people or markers.") }
         let limit = Self.integer(arguments["limit"], default: 20, in: 1...100)
@@ -441,15 +447,15 @@ nonisolated struct AgentTools: Sendable {
         }.map(\.bundleID))
     }
 
-    /// The hosts of sites given by host, by the site's name without "www.", or by a page's address.
-    /// A site that was not recorded has none.
-    private func hosts(of names: [String]) async throws -> Set<String> {
-        // A host has the site's name, with or without "www." before it.
-        let named = Set(names.flatMap { name in
+    /// The hosts of sites given by host, by the site's name without "www.", or by a page's
+    /// address: the site's name, with or without "www." before it. They are not looked up: a
+    /// host that no permitted window showed finds nothing, in the same way as one that is
+    /// recorded only under the other name.
+    private static func hosts(of names: [String]) -> Set<String> {
+        Set(names.flatMap { name in
             let site = SiteRecord.name(of: SiteRecord.host(of: name) ?? name.lowercased())
             return [site, "www." + site]
         })
-        return try await library.recordedHosts(among: named)
     }
 
     // MARK: timeline

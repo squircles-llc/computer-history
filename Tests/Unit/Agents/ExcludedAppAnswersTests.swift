@@ -328,14 +328,14 @@ struct ExcludedAppAnswersTests {
             #expect(found["screen"]?["time"]?.string == picture.map { AgentTools.format(date($0)) })
             if picture == nil { #expect(found["screen"] == "No screen was recorded at or near this moment.") }
             #expect(found["windows"]?.array?.count == 1)
-            let all = try await moment(open, seconds)
-            #expect(all["speech"]?.array?.count == 3 && all["screen"]?["time"] != nil)
+            // An agent with no excluded app is answered the same: it cannot tell whether any is.
+            #expect(try await moment(open, seconds) == found)
         }
         for words in ["harbor", "lantern"] {
             #expect(try await times("\(words) 101", in: closed).allSatisfy { $0 == AgentTools.format(date(160)) })
-            #expect(try await times(words, in: open).contains(AgentTools.format(date(101))))
+            #expect(try await times(words, in: open) == times(words, in: closed))
         }
-        #expect(try await times("picture 2", in: open) == [AgentTools.format(date(44))])
+        #expect(try await times("picture 2", in: open) == [AgentTools.format(date(150))])
         #expect(try await times("picture 2", in: closed) == [AgentTools.format(date(150))])
         let picture = await closed.call("moment_image", arguments: ["link": .string(LibraryLink.format(date(50)))])
         #expect(picture["content"]?.array?.first?["text"] == "No screen was recorded at or near this moment.")
@@ -347,7 +347,7 @@ struct ExcludedAppAnswersTests {
         let both = try answer(await closed.call("moment", arguments: shown))
         #expect(both["time"]?.string == AgentTools.format(date(150)))
         #expect(both["passage"]?["first"]?.string == AgentTools.format(date(150)))
-        #expect(try answer(await open.call("moment", arguments: shown))["passage"]?["first"]?.string == AgentTools.format(date(44)))
+        #expect(try answer(await open.call("moment", arguments: shown))["passage"]?["first"]?.string == AgentTools.format(date(150)))
     }
 
     // MARK: Windows
@@ -515,13 +515,12 @@ struct ExcludedAppAnswersTests {
             #expect(try answer(await closed.call("search", arguments: ["apps": [.string(name)]])) == ["results": []])
         }
         #expect(try await open.search(["apps": ["Vault"]])["results"]?.array?.count == 1)
-        // Words that need the word index are not looked for where a site is unknown, so a
-        // fault of the index does not tell the two apart.
+        // A site is looked for in the same way whether it was recorded or not, so a fault of
+        // the library does not tell the two apart.
         try await library.close()
-        #expect(await closed.call("search", arguments: ["query": "harbor"])["isError"] == true)
-        for site in ["vault.example.com", "nowhere.example.com"] {
-            #expect(try answer(await closed.call("search", arguments: ["query": "harbor", "sites": [.string(site)]])) == ["results": []])
-        }
+        let fault = await closed.call("search", arguments: ["query": "harbor", "sites": ["nowhere.example.com"]])
+        #expect(fault["isError"] == true)
+        #expect(await closed.call("search", arguments: ["query": "harbor", "sites": ["vault.example.com"]]) == fault)
     }
 
     /// The first recording can be of an excluded app.
