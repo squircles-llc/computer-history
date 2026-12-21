@@ -144,6 +144,10 @@
               {
                 "name": "computer-history:watch:path",
                 "value": "Sources/FluidAudio/ASR/Cohere"
+              },
+              {
+                "name": "computer-history:watch:seen",
+                "value": "b267f0fa5678a6e33b9cbea711d342a00097e70e"
               }
             ],
             "publisher": "FluidInference"
@@ -228,6 +232,10 @@
               {
                 "name": "computer-history:watch:known",
                 "value": "google/embeddinggemma-300m-qat-q8_0-unquantized"
+              },
+              {
+                "name": "computer-history:watch:known",
+                "value": "google/embeddinggemma-biomed"
               }
             ]
           }
@@ -821,7 +829,13 @@
                 }
               ],
               "notes": "A conversion to Core ML."
-            }
+            },
+            "properties": [
+              {
+                "name": "computer-history:watch:seen",
+                "value": "e7abe35295a4d6e7cea3d8c81655f7223f10b31f"
+              }
+            ]
           }
         ],
         "notes": "The installed files were made from the publisher's files at this revision."
