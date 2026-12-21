@@ -52,7 +52,7 @@ import Testing
     @Test func eachReasonIsSaidOnlyWhereThePictureDoesNotShowIt() {
         let frame = result(bundleID: "com.example", appName: "Example").frame!
         func moment(_ source: TextReading.Source?, byMeaning: Bool = false, byPicture: Bool = false) -> SearchMoment {
-            var moment = SearchMoment(frame: frame, date: frame.date)
+            var moment = SearchMoment(place: .frame(frame), date: frame.date)
             moment.source = source
             moment.isFoundByMeaningAlone = byMeaning
             moment.isFoundByPicture = byPicture

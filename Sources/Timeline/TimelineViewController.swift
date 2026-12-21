@@ -205,6 +205,9 @@ final class TimelineViewController: NSViewController {
         /// The search result whose frame it is: its outlines are drawn on that frame and its
         /// reason said. `nil` keeps those of a frame that stays.
         var result: SearchResult?
+        /// The search result whose moment it is, when that has no picture. One of another
+        /// moment does not stand in for it.
+        var resultWithNoPicture: SearchResult.ID?
         /// Whether the timeline came there by itself, following the recording as it plays.
         var isStepOfPlayback = false
     }
@@ -1000,7 +1003,8 @@ final class TimelineViewController: NSViewController {
         }
         let frame = exactFrame.flatMap { layout.canShow($0, at: pictureDate) ? $0 : nil }
         momentRequests.request(MomentRequest(
-            date: date, pictureDate: pictureDate, frame: frame, result: frame == nil ? nil : result, isStepOfPlayback: isStepOfPlayback
+            date: date, pictureDate: pictureDate, frame: frame, result: frame == nil ? nil : result,
+            resultWithNoPicture: result?.frame == nil ? result?.id : nil, isStepOfPlayback: isStepOfPlayback
         ))
     }
 
@@ -1010,7 +1014,14 @@ final class TimelineViewController: NSViewController {
     private func show(_ request: MomentRequest) async {
         await services.capture.sealForViewing(through: request.pictureDate)
         var frame = request.frame
-        if frame == nil {
+        if let result = request.resultWithNoPicture {
+            // The movie that holds the picture can have been completed since the search.
+            if case .span(let span) = result {
+                frame = try? await services.library.pictureOnScreen(at: request.pictureDate, ofSpan: span)
+            } else {
+                frame = try? await services.library.pictureOnScreen(at: request.pictureDate)
+            }
+        } else if frame == nil {
             let offset = layout.offset(for: request.pictureDate)
             if let detached = layout.detachedFrame(at: offset) {
                 frame = try? await services.library.frame(id: detached.id)
@@ -1043,7 +1054,7 @@ final class TimelineViewController: NSViewController {
             setFrameVisible(true)
             uncover()
         } else if frame == nil || (isAnotherFrame && frame?.id != unreadableFrame?.id) {
-            showUnreadable(frame)
+            showUnreadable(frame, title: request.resultWithNoPicture != nil && frame == nil ? SearchResultTile.pictureNotAvailable : Self.unableToLoadRecording)
         }
         // An earlier load can fail after a later move has enabled the button.
         // The picture now shown determines whether there is text to highlight.
@@ -1113,14 +1124,14 @@ final class TimelineViewController: NSViewController {
 
     /// Says that a frame cannot be shown, over the blurred frames from before and after
     /// it. The frame view is emptied: the picture it held is of another moment.
-    private func showUnreadable(_ frame: FrameReference?) {
+    private func showUnreadable(_ frame: FrameReference?, title: String) {
         unreadableFrame = frame
         currentFrame = nil
         frameView.show(nil)
         uncover()
         openedResult = nil
         // "Unable to Load" plus the thing, as in Apple's "Unable to Load Playlist".
-        noticeView.show(title: Self.unableToLoadRecording, before: nil, after: nil)
+        noticeView.show(title: title, before: nil, after: nil)
         guard let frame else { return }
         Task {
             let neighbors = (try? await services.library.neighbors(of: frame)) ?? (before: [], after: [])
@@ -1133,7 +1144,7 @@ final class TimelineViewController: NSViewController {
             }
             let pictures = await (picture(of: neighbors.before), picture(of: neighbors.after))
             guard unreadableFrame?.id == frame.id else { return }
-            noticeView.show(title: Self.unableToLoadRecording, before: pictures.0, after: pictures.1)
+            noticeView.show(title: title, before: pictures.0, after: pictures.1)
         }
     }
 

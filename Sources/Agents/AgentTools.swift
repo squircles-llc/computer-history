@@ -375,12 +375,16 @@ nonisolated struct AgentTools: Sendable {
         return ["results": .array(kept.map { passed in
             let result = passed.item
             var item: [String: JSONValue] = ["time": .string(Self.format(result.date))]
+            // An interaction of another device has no moment here.
+            if result.frame != nil || result.interaction == nil { item["moment"] = link(.moment(of: result.date)) }
             if let frame = result.frame {
-                item["moment"] = link(.moment(of: result.date))
                 item["app"] = .string(frame.appName)
                 item["bundleID"] = .string(frame.bundleID)
                 item["window"] = JSONValue(frame.windowTitle)
                 item["url"] = JSONValue(frame.url)
+            } else if let app = result.bundleID {
+                // The moment was recorded without a picture, or its pictures are gone.
+                item["bundleID"] = .string(app)
             }
             if let interaction = result.interaction {
                 item["interaction"] = Self.description(of: interaction, own: own)

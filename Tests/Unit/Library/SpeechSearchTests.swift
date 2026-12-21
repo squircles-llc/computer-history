@@ -29,6 +29,11 @@ import Testing
         return (library, device)
     }
 
+    private func isFoundWithNoPicture(_ words: String, at seconds: TimeInterval, in library: Library) async throws -> Bool {
+        let results = try await library.search(SearchQuery(text: words))
+        return results.count == 1 && results[0].frame == nil && results[0].date == date(seconds)
+    }
+
     private func say(
         _ words: String, from first: TimeInterval, to last: TimeInterval, in library: Library, on device: Int64, track: SoundTrack = .system
     ) async throws {
@@ -125,8 +130,8 @@ import Testing
             Issue.record("The result lost its sentence.")
             return
         }
-        let spoken = SearchMoment(frame: frame, date: line.date, source: .transcription, speechID: id)
-        let picture = SearchMoment(frame: frame, date: frame.date, isFoundByPicture: true)
+        let spoken = SearchMoment(place: .frame(frame), date: line.date, source: .transcription, speechID: id)
+        let picture = SearchMoment(place: .frame(frame), date: frame.date, isFoundByPicture: true)
         let fused = Library.fusing(text: [(moment: spoken, votes: 1)], pictures: [picture])
         #expect(fused.map(\.moment.id) == [line.id, .frame(1)])
         #expect(fused.first?.votes == 1)
@@ -152,10 +157,10 @@ import Testing
         #expect(result.frame?.date == start)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aPictureBeforeTheTimelineStartsCannotBeOpened() async throws {
+    @Test(.timeLimit(.minutes(1))) func whatWasSaidBeforeTheTimelineStartsHasNoPicture() async throws {
         let (library, device) = try await recording(frames: [0], windowEnd: nil)
         try await say("Breakfast", from: 12, to: 22, in: library, on: device)
-        #expect(try await library.search(SearchQuery(text: "breakfast")).isEmpty)
+        #expect(try await isFoundWithNoPicture("breakfast", at: 12, in: library))
     }
 
     @Test(.timeLimit(.minutes(1))) func aFrontWindowOnAnotherDeviceDoesNotStealThePicture() async throws {
@@ -174,10 +179,10 @@ import Testing
         #expect(result.date == date(12))
     }
 
-    @Test(.timeLimit(.minutes(1))) func noWindowInFrontForALongTimeMakesAGap() async throws {
+    @Test(.timeLimit(.minutes(1))) func whatWasSaidWithNoWindowInFrontForALongTimeHasNoPicture() async throws {
         let (library, device) = try await recording(frames: [0], windowEnd: 8)
         try await say("Morning", from: 12, to: 16, in: library, on: device)
-        #expect(try await library.search(SearchQuery(text: "morning")).isEmpty)
+        #expect(try await isFoundWithNoPicture("morning", at: 12, in: library))
     }
 
     @Test(.timeLimit(.minutes(1))) func aShortPauseKeepsTheLastPicture() async throws {
@@ -195,13 +200,13 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aSentenceNeverBorrowsAFuturePictureOrAnotherDevicesPicture() async throws {
         let (library, device) = try await recording(frames: [18])
         try await say("Breakfast", from: 12, to: 22, in: library, on: device)
-        #expect(try await library.search(SearchQuery(text: "breakfast")).isEmpty)
+        #expect(try await isFoundWithNoPicture("breakfast", at: 12, in: library))
         let other = try await library.deviceID(identifier: "another", model: "Test")
         try await say("Supper", from: 30, to: 35, in: library, on: other)
-        #expect(try await library.search(SearchQuery(text: "supper")).isEmpty)
+        #expect(try await isFoundWithNoPicture("supper", at: 30, in: library))
     }
 
-    @Test(.timeLimit(.minutes(1))) func twoPausesThatTouchMakeOneGap() async throws {
+    @Test(.timeLimit(.minutes(1))) func twoPausesThatTouchLeaveWhatWasSaidWithNoPicture() async throws {
         let (library, device) = try await recording(frames: [0])
         try await say("River", from: 320, to: 330, in: library, on: device)
         for start in [20.0, 320.0] {
@@ -210,7 +215,7 @@ import Testing
                 identifier: ActivityRecorder.logIdentifier, value: #"{"reason":"paused"}"#, source: "test"
             ))
         }
-        #expect(try await library.search(SearchQuery(text: "river")).isEmpty)
+        #expect(try await isFoundWithNoPicture("river", at: 320, in: library))
     }
 
     @Test(.timeLimit(.minutes(1))) func overlappingWindowsKeepTheLaterEnd() async throws {
@@ -223,7 +228,7 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "river")).map(\.date) == [date(400)])
     }
 
-    @Test(.timeLimit(.minutes(1))) func aPauseThatMakesAGapOnTheTimelineAlsoHidesSpeech() async throws {
+    @Test(.timeLimit(.minutes(1))) func aPauseThatMakesAGapOnTheTimelineLeavesSpeechWithNoPicture() async throws {
         let (library, device) = try await recording()
         let other = try await library.deviceID(identifier: "another", model: "Test")
         try await say("Rolling hills", from: 400, to: 404, in: library, on: device)
@@ -236,9 +241,9 @@ import Testing
         #expect(try await library.search(SearchQuery(text: "hills")).map(\.date) == [date(400)])
         try await pause(other)
         #expect(try await library.recordedFrames(at: [date(400)]).isEmpty)
-        #expect(try await library.search(SearchQuery(text: "hills")).isEmpty)
+        #expect(try await isFoundWithNoPicture("hills", at: 400, in: library))
         try await pause(device)
-        #expect(try await library.search(SearchQuery(text: "hills")).isEmpty)
+        #expect(try await isFoundWithNoPicture("hills", at: 400, in: library))
         try await say("Rolling hills", from: 12, to: 16, in: library, on: device)
         #expect(try await library.search(SearchQuery(text: "hills")).map(\.date) == [date(12)])
     }

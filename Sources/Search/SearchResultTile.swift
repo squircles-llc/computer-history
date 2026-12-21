@@ -130,13 +130,15 @@ final class SearchResultTile: NSView {
         self.result = result
         self.displayName = displayName
         let title = result.frame?.windowTitle.flatMap { $0.isEmpty ? nil : $0 }
+        // Without a picture, the app of what was found names the moment.
+        let bareApp = result.frame == nil ? result.bundleID ?? result.playbackBundleID : nil
         nameLabel.stringValue = result.interaction?.value.titleWithGroup ?? result.nameMatch.map(Self.text(of:))
-            ?? (namesWindow ? title : nil) ?? result.frame.map(appName(of:)) ?? ""
+            ?? (namesWindow ? title : nil) ?? result.frame.map(appName(of:)) ?? bareApp.map(apps.name(for:)) ?? ""
         if let interaction = result.interaction?.value {
             showPerson(person, in: interaction)
         } else {
-            iconView.image = result.frame.flatMap { appIcon(of: $0) }
-            iconView.setAccessibilityLabel(result.frame.map(appName(of:)))
+            iconView.image = result.frame.flatMap { appIcon(of: $0) } ?? bareApp.map(apps.icon(for:))
+            iconView.setAccessibilityLabel(result.frame.map(appName(of:)) ?? bareApp.map(apps.name(for:)))
         }
         toolTip = result.nameMatch.flatMap { $0.name.isShared ? String(localized: "More than one person has this name.", comment: "The help tag of a search result about a person whose name another person also has.") : nil }
         dateLabel.stringValue = formatter.string(for: result.date)
@@ -147,7 +149,7 @@ final class SearchResultTile: NSView {
         thumbnailTask = nil
         thumbnailView.image = nil
         guard let frame = result.frame else {
-            showPlaceholder(for: result.interaction?.value)
+            showPlaceholder(for: result)
             thumbnailState = nil
             return
         }
@@ -167,15 +169,23 @@ final class SearchResultTile: NSView {
         }
     }
 
+    private static var notRecorded: String {
+        String(localized: "Not recorded on this Mac", comment: "In the place of the picture of a search result that is a message or call the system reported but this Mac did not record, under its symbol: there is no picture to open.")
+    }
+
+    static var pictureNotAvailable: String {
+        String(localized: "Picture Not Available", comment: "In the place of the picture of a search result whose moment has no recorded picture, and what VoiceOver says when the picture could not be read.")
+    }
+
     /// Keep the stack just below center as a unit, even when a translation wraps.
-    private func showPlaceholder(for interaction: InteractionValue?) {
+    private func showPlaceholder(for result: SearchResult) {
         if placeholder == nil {
             let inset: CGFloat = 6
             let symbol = ThumbnailView()
             symbol.imageScaling = .scaleNone
             symbol.contentTintColor = .secondaryLabelColor
             symbol.setAccessibilityElement(false)
-            let note = NSTextField(wrappingLabelWithString: String(localized: "Not recorded on this Mac", comment: "In the place of the picture of a search result that is a message or call the system reported but this Mac did not record, under its symbol: there is no picture to open."))
+            let note = NSTextField(wrappingLabelWithString: "")
             note.font = .systemFont(ofSize: 10)
             note.textColor = .secondaryLabelColor
             note.alignment = .center
@@ -196,9 +206,12 @@ final class SearchResultTile: NSView {
             ])
             placeholder = (stack, symbol, note)
         }
-        let name = interaction.map { InteractionSymbol.name(for: $0) }
-        placeholder?.symbol.image = name.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
+        // A message or call has the symbol of its kind; anything else that of why it was found.
+        let name = result.interaction.map { InteractionSymbol.name(for: $0.value) }
+            ?? result.reasons.first.map(SearchResultReason.symbolName(of:)) ?? "macwindow"
+        placeholder?.symbol.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 28, weight: .regular))
+        placeholder?.note.stringValue = result.interaction == nil ? Self.pictureNotAvailable : Self.notRecorded
         placeholder?.stack.isHidden = false
     }
 
@@ -211,7 +224,7 @@ final class SearchResultTile: NSView {
         } else {
             thumbnailView.image = NSImage(
                 systemSymbolName: "photo.badge.exclamationmark",
-                accessibilityDescription: String(localized: "Picture Not Available", comment: "What VoiceOver says of a search result's thumbnail when the recorded picture could not be read.")
+                accessibilityDescription: Self.pictureNotAvailable
             )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 28, weight: .regular))
             thumbnailView.imageScaling = .scaleNone
             thumbnailView.contentTintColor = .secondaryLabelColor

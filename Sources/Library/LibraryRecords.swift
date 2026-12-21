@@ -498,13 +498,19 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     enum ID: Sendable, Hashable {
         case frame(Int64)
         case speech(Int64)
+        /// A text that was held, or something that played, at a moment with no picture, by
+        /// its span.
+        case span(Int64)
         case interaction(InteractionRecord.Row)
     }
 
     let id: ID
     /// The frame the result shows. An interaction has one when this Mac recorded its moment
-    /// (`Library.recordedFrames(at:)`), and none otherwise.
+    /// (`Library.recordedFrames(at:)`), and none otherwise. What was said, a text and what
+    /// played have none when no picture was recorded then or none is left.
     let frame: FrameReference?
+    /// The app of a result that has no frame to name it, when known.
+    var bundleID: String?
     /// The interaction the result is, for a result that is one.
     let interaction: InteractionRecord?
     /// The moment the result stands for: the marker's time for a moment at a marker, the
@@ -559,15 +565,27 @@ nonisolated struct SearchResult: Sendable, Identifiable {
         frame: FrameReference, date: Date, matches: [CGRect], picture: FoundPicture? = nil, isFoundByPicture: Bool = false,
         entryID: Int64? = nil, passageID: Int64? = nil, speechID: Int64? = nil
     ) {
-        id = speechID.map(ID.speech) ?? .frame(frame.id)
-        self.frame = frame
+        self.init(
+            moment: SearchMoment(
+                place: .frame(frame), date: date, picture: picture, isFoundByPicture: isFoundByPicture, entryID: entryID, passageID: passageID,
+                speechID: speechID
+            ),
+            matches: matches
+        )
+    }
+
+    init(moment: SearchMoment, matches: [CGRect]) {
+        id = moment.id
+        frame = moment.frame
+        bundleID = moment.bundleID
         interaction = nil
-        self.date = date
+        date = moment.date
         self.matches = matches
-        self.picture = picture
-        self.isFoundByPicture = isFoundByPicture
-        self.entryID = entryID
-        self.passageID = passageID
+        picture = moment.picture
+        isFoundByPicture = moment.isFoundByPicture
+        entryID = moment.entryID
+        passageID = moment.passageID
+        playbackBundleID = moment.playbackBundleID
     }
 
     init(interaction: InteractionRecord, frame: FrameReference?) {
@@ -599,9 +617,15 @@ nonisolated struct SearchResult: Sendable, Identifiable {
         return abs(match.width - otherMatch.width) + abs(match.height - otherMatch.height) < 0.01
     }
 
-    /// Whether the frame shows the same window as this result within five minutes of it.
+    /// Whether the result is of the same window as this one within five minutes of it.
     func showsSameWindow(shortlyBeside other: SearchResult) -> Bool {
-        guard interaction == nil, let frame, let picture = other.frame else { return false }
+        guard interaction == nil, other.interaction == nil else { return false }
+        guard let frame, let picture = other.frame else {
+            // With no picture, what was found at one time is one moment, and a passage stays
+            // the same while the text around it changes.
+            guard frame == nil, other.frame == nil else { return false }
+            return date == other.date || (passageID != nil && passageID == other.passageID && bundleID == other.bundleID && abs(date.timeIntervalSince(other.date)) <= 300)
+        }
         return frame.bundleID == picture.bundleID && frame.windowTitle == picture.windowTitle
             && abs(date.timeIntervalSince(other.date)) <= 300
     }
@@ -617,7 +641,16 @@ nonisolated struct FoundPicture: Sendable, Equatable {
 
 /// A moment on its way to becoming a search result.
 nonisolated struct SearchMoment: Sendable {
-    let frame: FrameReference
+    /// What stands for the moment.
+    enum Place: Sendable {
+        /// The frame that shows it.
+        case frame(FrameReference)
+        /// The span of what was found, where the moment has no picture: none was recorded
+        /// then, or none is left. The app is the one the span is of, when known.
+        case span(Int64, bundleID: String?)
+    }
+
+    let place: Place
     let date: Date
     /// The picture of the frame that matched the query, when one did.
     var picture: FoundPicture?
@@ -637,7 +670,16 @@ nonisolated struct SearchMoment: Sendable {
     var playbackBundleID: String?
 
     /// Shared by the orders of search that found the same moment.
-    var id: SearchResult.ID { speechID.map(SearchResult.ID.speech) ?? .frame(frame.id) }
+    var id: SearchResult.ID {
+        if let speechID { return .speech(speechID) }
+        return switch place {
+        case .frame(let frame): .frame(frame.id)
+        case .span(let id, _): .span(id)
+        }
+    }
+
+    var frame: FrameReference? { if case .frame(let frame) = place { frame } else { nil } }
+    var bundleID: String? { if case .span(_, let bundleID) = place { bundleID } else { nil } }
 }
 
 nonisolated struct LibraryStatistics: Sendable {

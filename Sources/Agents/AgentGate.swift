@@ -120,6 +120,10 @@ nonisolated struct AgentGate: Sendable {
     private func passes(_ result: SearchResult, in library: isolated Library) throws -> Bool {
         if excluded.isExcluded(result.interaction?.value.bundleID) { return false }
         if let frame = result.frame, try !passes(frame, in: library) { return false }
+        if excluded.isExcluded(result.bundleID) { return false }
+        if case .span(let id) = result.id {
+            return try !pass(library.spans(from: result.date, to: result.date).filter { $0.id == id }, in: library).isEmpty
+        }
         guard case .speech(let id) = result.id else { return true }
         let sentences = try library.spans(from: result.date, to: result.date, kinds: [SpanRecord.speechKind]).filter { $0.id == id }
         guard let sentence = try pass(sentences, in: library).first else { return false }

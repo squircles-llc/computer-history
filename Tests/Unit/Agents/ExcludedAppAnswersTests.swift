@@ -333,11 +333,19 @@ struct ExcludedAppAnswersTests {
             #expect(try await moment(open, seconds) == found)
         }
         for words in ["harbor", "lantern"] {
-            #expect(try await times("\(words) 101", in: closed).allSatisfy { $0 == AgentTools.format(date(160)) })
+            // Only the sentence of an app's own track is given from before then, with no picture.
+            let found = try #require(try await closed.search(["query": .string("\(words) 101")])["results"]?.array)
+            #expect(found.contains { $0["passage"]?["text"] == "ferry 101" })
+            for result in found where result["time"]?.string != AgentTools.format(date(160)) {
+                #expect(result["passage"]?["text"] == "ferry 101" && result["app"] == nil && result["window"] == nil)
+            }
             #expect(try await times(words, in: open) == times(words, in: closed))
         }
-        #expect(try await times("picture 2", in: open) == [AgentTools.format(date(150))])
-        #expect(try await times("picture 2", in: closed) == [AgentTools.format(date(150))])
+        // What the second picture shows is not told. Its window's title is, as the moment tells it.
+        let near = try await closed.search(["query": "picture 2"])
+        #expect(try await open.search(["query": "picture 2"]) == near)
+        let texts = try #require(near["results"]?.array).map { $0["passage"]?["text"]?.string }
+        #expect(texts.count == 2 && Set(texts) == [nil, "picture 3"])
         let picture = await closed.call("moment_image", arguments: ["link": .string(LibraryLink.format(date(50)))])
         #expect(picture["content"]?.array?.first?["text"] == "No screen was recorded at or near this moment.")
 

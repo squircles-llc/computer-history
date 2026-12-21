@@ -101669,7 +101669,7 @@
       }
     },
     "Picture Not Available" : {
-      "comment" : "What VoiceOver says of a search result's thumbnail when the recorded picture could not be read.",
+      "comment" : "In the place of the picture of a search result whose moment has no recorded picture, and what VoiceOver says when the picture could not be read.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

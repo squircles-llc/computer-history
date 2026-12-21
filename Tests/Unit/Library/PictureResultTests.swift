@@ -14,7 +14,7 @@ struct PictureResultTests {
             id: id, date: start.addingTimeInterval(Double(id)), chunkRelativePath: "1.mov", chunkIndex: Int(id),
             bundleID: "a", appName: "a", windowTitle: nil, url: nil
         )
-        return SearchMoment(frame: frame, date: frame.date, picture: picture ? FoundPicture(box: box, probability: 1) : nil, isFoundByPicture: picture)
+        return SearchMoment(place: .frame(frame), date: frame.date, picture: picture ? FoundPicture(box: box, probability: 1) : nil, isFoundByPicture: picture)
     }
 
     @Test func textAloneKeepsItsOrder() {
@@ -22,7 +22,7 @@ struct PictureResultTests {
         // lower as one more reading of the first passage.
         let text = [(moment(1), 0.03), (moment(2), 0.03), (moment(3), 0.02), (moment(4), 0.025)]
             .map { (moment: $0.0, votes: $0.1) }
-        #expect(Library.fusing(text: text, pictures: []).map(\.moment.frame.id) == [1, 2, 3, 4])
+        #expect(Library.fusing(text: text, pictures: []).map(\.moment.frame?.id) == [1, 2, 3, 4])
     }
 
     @Test func aPictureVotesLikeAnOrderOfPassages() {
@@ -32,9 +32,9 @@ struct PictureResultTests {
         // What two orders of text found stays first; the best picture stands above text
         // that one order found lower down; the moment that text and a picture both
         // found rises.
-        #expect(fused.map(\.frame.id) == [1, 3, 10, 2, 11])
-        #expect(fused.first { $0.frame.id == 3 }.map { $0.isFoundByPicture ? $0.picture?.box : nil } == box)
-        #expect(fused.first { $0.frame.id == 2 }?.isFoundByPicture == false)
+        #expect(fused.map(\.frame?.id) == [1, 3, 10, 2, 11])
+        #expect(fused.first { $0.frame?.id == 3 }.map { $0.isFoundByPicture ? $0.picture?.box : nil } == box)
+        #expect(fused.first { $0.frame?.id == 2 }?.isFoundByPicture == false)
     }
 
     @Test func aMomentHasOneVoteFromThePicturesItShows() {
@@ -47,19 +47,19 @@ struct PictureResultTests {
         // Three votes would lift the screen above what both orders of text found. With
         // one it stands where its best picture does, and the next moment takes the
         // second place among the pictures, not the fourth.
-        #expect(fused.map(\.frame.id) == [1, 2, 10, 11])
-        #expect(fused.first { $0.frame.id == 10 }.map { $0.isFoundByPicture ? $0.picture?.box : nil } == box)
+        #expect(fused.map(\.frame?.id) == [1, 2, 10, 11])
+        #expect(fused.first { $0.frame?.id == 10 }.map { $0.isFoundByPicture ? $0.picture?.box : nil } == box)
         // Places among the pictures count moments: the second moment has the second
         // vote, which is more than text at the third place of one order has.
         let pictures = [moment(2, picture: true), moment(2, picture: true), moment(2, picture: true), moment(3, picture: true)]
         let placed = Library.fusing(text: [(moment: moment(1), votes: Library.vote(at: 2))], pictures: pictures).map(\.moment)
-        #expect(placed.map(\.frame.id) == [2, 3, 1])
+        #expect(placed.map(\.frame?.id) == [2, 3, 1])
     }
 
     @Test func uncertainPicturesFollowWithoutRepeating() {
         let fused = [moment(1), moment(2, picture: true)]
         let others = [moment(2, picture: true), moment(5, picture: true), moment(5, picture: true), moment(6, picture: true), moment(7, picture: true)]
-        #expect(Library.following(fused, with: others).map(\.frame.id) == [5, 6, 7])
+        #expect(Library.following(fused, with: others).map(\.frame?.id) == [5, 6, 7])
     }
 
     /// A library with three screens; the first two mention "harbor".

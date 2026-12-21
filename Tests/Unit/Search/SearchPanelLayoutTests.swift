@@ -467,6 +467,23 @@ import Testing
         #expect(grid.selectionIndexPaths.isEmpty)
     }
 
+    @Test func returnOpensAResultWithNoPicture() async throws {
+        let (panel, window, _) = try await makePanelWithBudgets()
+        defer { close(window) }
+        let grid = try #require(panel.descendants(ofType: NSCollectionView.self).first)
+        var opened: [SearchResult.ID] = []
+        panel.onSelectResult = { opened.append($0.id) }
+        panel.showAtRest()
+        let moment = SearchMoment(place: .span(7, bundleID: "com.example.notes"), date: Date(timeIntervalSinceReferenceDate: 800_000_000))
+        panel.show([SearchResult(moment: moment, matches: [])], of: SearchQuery(text: "budget"), closeCount: nil)
+        await panel.settled()
+        window.contentView?.layoutSubtreeIfNeeded()
+        grid.layoutSubtreeIfNeeded()
+        grid.selectionIndexPaths = [IndexPath(item: 0, section: 0)]
+        grid.keyDown(with: try keyEvent(0x0D, keyCode: 36, in: window))
+        #expect(opened == [.span(7)])
+    }
+
     /// Types `text` in the field as the user would, then lets the pause for typing pass.
     private func type(_ text: String, in field: NSTextField, of panel: SearchPanelView) async {
         field.stringValue = text

@@ -1276,7 +1276,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// not opened.
     private func openResult(at indexPath: IndexPath) {
         let result = results[place(of: indexPath)]
-        guard result.frame != nil else { return }
+        guard result.frame != nil || result.interaction == nil else { return }
         onSelectResult?(result)
     }
 

@@ -133,6 +133,29 @@ import Testing
     /// The time button's title for a moment, at the default zoom, where it names the second.
     private func title(of date: Date) -> String { MomentFormatter(now: Date()).string(for: date, toTheSecond: true) }
 
+    /// A window came to the front after the last picture and none was taken of it. Its result
+    /// opens at its time and says so: the picture before it, also one of the instant the window
+    /// came, is of another window.
+    @Test(.timeLimit(.minutes(1)), arguments: [1195.0, 1200]) func aResultWithNoPictureOpensWithoutThePictureBeforeIt(secondsAgo: TimeInterval) async throws {
+        let overlay = try await makeOverlay(
+            [Recorded(secondsAgo: 1200), Recorded(secondsAgo: 1000, window: 2)], wallTime: { Date(timeIntervalSince1970: 1_800_000_000) }
+        )
+        defer { overlay.close() }
+        let time = overlay.date(secondsAgo: secondsAgo)
+        try await overlay.library.insert(frontWindow(
+            id: 50, bundleID: "com.example.mail", appName: "Mail", windowTitle: "Hawfinch", url: nil, displayID: 1, startDate: time, endDate: time + 15
+        ))
+        let controller = overlay.controller
+        await controller.prepare(on: nil, opening: .moment(overlay.date(secondsAgo: 1000)))
+        let result = try #require(try await overlay.library.search(SearchQuery(text: "hawfinch")).first)
+        #expect(result.frame == nil && result.date == time)
+        controller.show(result)
+        await controller.settle()
+        #expect(overlay.strip.layout.clockDate(at: overlay.strip.playheadOffset) == time)
+        #expect(controller.shownPicture == nil)
+        #expect(overlay.views.contains { ($0 as? NSTextField)?.stringValue == "Picture Not Available" && !$0.isHiddenOrHasHiddenAncestor })
+    }
+
     /// Screen jumps cross recordings of other kinds only on request. A
     /// picture right beside the live edge can be chosen just as precisely.
     @Test(.timeLimit(.minutes(1))) func screenJumpsReachTheNearestPicturesAcrossSoundAndMarkers() async throws {

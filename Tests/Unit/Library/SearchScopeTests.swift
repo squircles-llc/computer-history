@@ -360,8 +360,8 @@ struct SearchScopeTests {
         #expect(try await library.search(query, limit: 1, hiding: ["private"]).map(\.id) == [.frame(3)])
     }
 
-    /// The nearest picture to a text held before the first picture is a later one. When an
-    /// excluded app is on it, nothing is left to show, and the search ends.
+    /// The nearest picture to a text held before the first picture is a later one, of another
+    /// moment, whether or not an excluded app is on it.
     @Test(.timeLimit(.minutes(1))) func aTextHeldBeforeAPictureOfAnExcludedAppLeadsToNoPicture() async throws {
         let library = try await makeLibrary()
         let device = try await library.deviceID(identifier: "test-device", model: "Test")
@@ -375,9 +375,10 @@ struct SearchScopeTests {
         try await library.insert(FrameRecord(id: 1, date: date(20), chunkID: 1, chunkIndex: 0, windowSpanID: 100))
         try await library.sealChunk(id: 1, frameCount: 1, byteCount: 1)
         let query = SearchQuery(text: "harbor")
-        #expect(try await library.search(query).map(\.frame?.id) == [1])
+        #expect(try await library.search(query).map(\.frame?.id) == [nil])
         let found = try await Library.$hiddenApps.withValue(ExcludedApps(["private"])) { try await library.search(query) }
-        #expect(found.isEmpty)
+        #expect(found.map(\.frame?.id) == [nil])
+        #expect(found.map(\.bundleID) == ["editor"])
     }
 
     @Test func aLimitCountsPlayableReadingsInTheirOriginalOrder() async throws {
