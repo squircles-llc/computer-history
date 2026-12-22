@@ -71,6 +71,57 @@ struct FramesAwaitingTextTests {
         #expect(try database.query("PRAGMA integrity_check") { $0.text(0) } == ["ok"])
     }
 
+    /// The reader each frame names: `nil` for a frame never read or read before readers were kept.
+    private func readers(of library: Library) async throws -> [Int64: String?] {
+        try await library.commit()
+        let rows = try SQLiteDatabase.beside(library).query(
+            "SELECT frame.id, textReader.provenance FROM frame LEFT JOIN textReader ON textReader.id = frame.textReaderID"
+        ) { ($0.integer(0), $0.isNull(1) ? nil : $0.text(1)) }
+        return Dictionary(uniqueKeysWithValues: rows)
+    }
+
+    @Test func framesReadBeforeReadersWereKeptNameTheReaderTheLibraryWasPreparedFor() throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try Library.migrate(database, at: location, through: "deletedStretches", device: device)
+        // Read, waiting to be read again, cannot be read, did not finish.
+        try database.execute("""
+            INSERT INTO property (name, value) VALUES ('textProvenance', 'old-reader');
+            INSERT INTO chunk (id, relativePath, displayID, width, height, startDate, frameCount, isSealed)
+                VALUES (1, '1.mov', 1, 10, 10, 0, 4, 1);
+            INSERT INTO frame (id, date, chunkID, chunkIndex, textState) VALUES (1, 1, 1, 0, 1), (2, 2, 1, 1, 0), (3, 3, 1, 2, 2), (4, 4, 1, 3, 3);
+            """)
+        try Library.migrate(database, at: location, through: "frameTextReaders", device: device)
+        let readers = try database.query(
+            "SELECT frame.id, textReader.provenance FROM frame LEFT JOIN textReader ON textReader.id = frame.textReaderID ORDER BY frame.id"
+        ) { $0.isNull(1) ? nil : $0.text(1) }
+        #expect(readers == ["old-reader", nil, nil, nil])
+        #expect(try database.query("PRAGMA integrity_check") { $0.text(0) } == ["ok"])
+    }
+
+    @Test func aFrameKeepsItsReaderUntilANewReaderReadsIt() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString))
+        let library = try Library(location: location, device: device)
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: date(1)))
+        for id: Int64 in 1...3 {
+            try await library.insert(FrameRecord(id: id, date: date(id), chunkID: 1, chunkIndex: Int(id) - 1, windowSpanID: nil))
+        }
+        try await library.sealChunk(id: 1, frameCount: 3, byteCount: 1)
+        try await library.prepareText(for: "old-reader")
+        let reading = TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "Existing text")])
+        try await library.setReading(reading, forFrame: 1)
+        try await library.setNoText(forFrame: 2)
+        #expect(try await readers(of: library) == [1: "old-reader", 2: "old-reader", 3: nil])
+        try await library.prepareText(for: "new-reader")
+        // Both wait to be read again, with the text, or none, that the old reader found.
+        #expect(Set(try await library.framesAwaitingText(limit: 10).map(\.frame.id)) == [1, 2, 3])
+        #expect(try await readers(of: library) == [1: "old-reader", 2: "old-reader", 3: nil])
+        try await library.setReading(reading, forFrame: 1)
+        #expect(try await readers(of: library) == [1: "new-reader", 2: "old-reader", 3: nil])
+        try await library.close()
+    }
+
     @Test func backgroundWorkUsesIndexOrderAndSearchOnlyExaminesRecentFrames() async throws {
         let library = try await library(chunks: [[1], [2], [3]], withText: [3])
         let database = try SQLiteDatabase.beside(library)

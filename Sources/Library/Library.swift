@@ -1422,6 +1422,18 @@ actor Library {
         Migration("deletedStretches", sql: """
         ALTER TABLE deletion ADD COLUMN startDate REAL;
         """),
+        // A frame names the reader that read its text, so that text read by one reader can be
+        // told from text read by another: a frame that waits to be read again by a new reader
+        // keeps its text, and the reader of it, until it is. The frames read until now were
+        // read by the reader the library was prepared for (`prepareText(for:)` makes every frame
+        // read wait again when the reader changes, before any is read). The reader of the text
+        // of a frame that is not read, cannot be read or did not finish is not known.
+        Migration("frameTextReaders", sql: """
+        CREATE TABLE textReader (id INTEGER PRIMARY KEY, provenance TEXT NOT NULL UNIQUE);
+        ALTER TABLE frame ADD COLUMN textReaderID INTEGER REFERENCES textReader(id);
+        INSERT INTO textReader (provenance) SELECT value FROM property WHERE name = 'textProvenance';
+        UPDATE frame SET textReaderID = (SELECT id FROM textReader) WHERE textState = 1;
+        """),
     ]
 
     /// The SQL condition of the partial index `span_resolution`, word for word (migration
@@ -2769,8 +2781,15 @@ actor Library {
         if let readingID { try Self.makeEntries(ofReading: readingID, in: database) }
         let former = try database.query("SELECT readingID FROM frame WHERE id = ?", [frameID]) { $0.optionalInteger(0) }.first ?? nil
         try database.run(
-            // A frame read is no longer counted as tried.
-            "UPDATE frame SET readingID = ?, textState = ?, textTries = 0 WHERE id = ?", readingID, TextState.read.rawValue, frameID
+            // A frame read is no longer counted as tried. Its text is that of the reader the
+            // library is prepared for, the one that reads frames now (`prepareText(for:)`).
+            """
+            UPDATE frame SET readingID = ?, textState = ?, textTries = 0, textReaderID = (
+                SELECT textReader.id FROM property JOIN textReader ON textReader.provenance = property.value
+                WHERE property.name = 'textProvenance'
+            ) WHERE id = ?
+            """,
+            readingID, TextState.read.rawValue, frameID
         )
         if !needsTextRecovery, let former, former != readingID { replacedReadings.insert(former) }
     }
@@ -2871,8 +2890,9 @@ actor Library {
     }
 
     /// Makes the stored text of frames that which `provenance` reads: every frame that was
-    /// read waits to be read again. Its text stays until it is read again. Frames that
-    /// cannot be read stay so.
+    /// read waits to be read again. Its text, and the reader it names, stay until it is read
+    /// again. Frames that cannot be read stay so. Every frame read from now on names this
+    /// reader (`textReader`).
     func prepareText(for provenance: String) throws {
         let current = try database.query("SELECT value FROM property WHERE name = 'textProvenance'") { $0.text(0) }.first
         guard current != provenance else { return }
@@ -2880,6 +2900,7 @@ actor Library {
             // A frame whose reading did not finish waits already.
             try database.run("UPDATE frame SET textState = ? WHERE textState = ?", TextState.notRead.rawValue, TextState.read.rawValue)
             try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('textProvenance', ?)", provenance)
+            try database.run("INSERT OR IGNORE INTO textReader (provenance) VALUES (?)", provenance)
         }
     }
 
