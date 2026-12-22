@@ -217,7 +217,7 @@ final class AppServices {
         )
         agents = AgentServer(protocolHandler: AgentProtocol(tools: AgentTools(
             library: library, people: people, semanticIndex: semanticIndex, pictureSearch: pictureSearch, reranker: reranker, imageProvider: imageProvider,
-            exclusions: preferences.agentExclusions
+            exclusions: preferences.agentExclusions, finishPictures: { await capture.sealForViewing(through: $0) }
         )), path: system.agentSocketPath)
         transcriptionModel = ModelStore(
             package: TranscriptionModel.package, location: library.location, conditions: system.modelDownloads, preferences: preferences,

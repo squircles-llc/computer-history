@@ -15,6 +15,17 @@ nonisolated struct SoundRecord: Sendable, Equatable {
     var endDate: Date?
 }
 
+/// A stretch of a recorded sound that was transcribed as a whole, or not.
+nonisolated struct SoundStretch: Sendable, Equatable {
+    let track: SoundTrack
+    var startDate: Date
+    /// `nil` while the sound is being recorded.
+    var endDate: Date?
+    /// `read` when its words are held, if any were said. The words of a stretch that waits
+    /// can still be those of an earlier transcription, or missing.
+    let textState: TextState
+}
+
 /// What the file of a finished sound holds.
 nonisolated enum SoundContent: Sendable, Equatable {
     case sound(duration: TimeInterval, byteCount: Int64)

@@ -822,7 +822,7 @@ import Testing
             let date = try #require(try await Library.$hiddenApps.withValue(ExcludedApps([Self.vault])) { try await library.date(of: link) })
             #expect(date > self.date(39) && date < self.date(40), "\(link)")
             let moment = try await tools.moment(["link": .string(link.url(scheme: "test-links").absoluteString)])
-            #expect(moment["screen"]?.string == "No screen was recorded at or near this moment.", "\(link)")
+            #expect(moment["screen"]?.string == "No picture of the screen is held for this moment.", "\(link)")
             #expect(moment["windows"]?.array?.compactMap { $0["bundleID"]?.string } == [Self.editor], "\(link)")
             // The link the answer gives, written and read again, opens in the visit too.
             let followed = try await tools.moment(["link": try #require(moment["moment"])])

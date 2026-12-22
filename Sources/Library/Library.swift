@@ -6464,6 +6464,41 @@ actor Library {
         ).compactMap { $0 }
     }
 
+    /// The stretches of recorded sound that touch the time from `start` to `end`, oldest
+    /// first. A sound is transcribed from its start on, so one in work has two: what was
+    /// transcribed, and what waits. What this app played is left out.
+    func soundStretches(from start: Date, to end: Date) throws -> [SoundStretch] {
+        try database.query(
+            """
+            SELECT sound.track, sound.bundleID, sound.startDate, sound.endDate, sound.textState, (SELECT MAX(end) FROM soundWindow WHERE soundID = sound.id)
+            FROM soundTime AS held CROSS JOIN sound ON sound.id = held.id
+            WHERE held.startDate <= ?2 AND held.endDate >= ?1 AND sound.track != 'played'
+                AND sound.startDate <= ?2 AND (sound.endDate IS NULL OR sound.endDate > ?1)
+            ORDER BY sound.startDate, sound.id
+            """,
+            [start, end]
+        ) { row -> [SoundStretch] in
+            guard let track = SoundTrack(kind: row.text(0), bundleID: row.text(1)) else { return [] }
+            let first = row.date(2), last = row.isNull(3) ? nil : row.date(3)
+            let state = TextState(rawValue: row.integer(4)) ?? .notRead
+            let whole = SoundStretch(track: track, startDate: first, endDate: last, textState: state)
+            guard state == .notRead, !row.isNull(5) else { return [whole] }
+            let reached = first.addingTimeInterval(Double(row.integer(5)) / Double(SoundTrack.sampleRate))
+            let done = SoundStretch(track: track, startDate: first, endDate: min(reached, last ?? .distantFuture), textState: .read)
+            guard reached < last ?? .distantFuture else { return [done] }
+            return [done, SoundStretch(track: track, startDate: reached, endDate: last, textState: .notRead)]
+        }.flatMap(\.self).filter { $0.startDate <= end && $0.endDate ?? .distantFuture > start }
+    }
+
+    /// What was said, with its words, of spans of kind `speech`.
+    func speech(of spans: [SpanRecord]) throws -> [MomentRecord.Speech] {
+        try spans.compactMap { span in
+            guard let value = try? JSONDecoder().decode(SpeechValue.self, from: Data(span.value.utf8)),
+                  let text = try Self.reading(id: value.reading, in: database) else { return nil }
+            return MomentRecord.Speech(span: span, track: span.identifier.flatMap { SoundTrack(kind: $0, bundleID: value.bundleID) }, text: text)
+        }
+    }
+
     /// The sounds whose files were being written when the app last stopped.
     func unendedSounds() throws -> [SoundRecord] {
         try database.query("SELECT \(Self.soundColumns) FROM \(Self.soundJoin) WHERE sound.endDate IS NULL ORDER BY sound.id", map: Self.soundRecord)
@@ -8183,11 +8218,7 @@ actor Library {
                 )
             )
         }
-        let speech = try self.spans(from: surroundings.start, to: surroundings.end, kinds: [SpanRecord.speechKind]).compactMap { span in
-            guard let value = try? JSONDecoder().decode(SpeechValue.self, from: Data(span.value.utf8)),
-                  let text = try Self.reading(id: value.reading, in: database) else { return nil as MomentRecord.Speech? }
-            return MomentRecord.Speech(span: span, track: span.identifier.flatMap { SoundTrack(kind: $0, bundleID: value.bundleID) }, text: text)
-        }
+        let speech = try speech(of: self.spans(from: surroundings.start, to: surroundings.end, kinds: [SpanRecord.speechKind]))
         // The site the window in front showed.
         let address = spans.lazy.compactMap { $0.frontWindowValue?.url }.first
         let site = try address.flatMap(SiteRecord.host(of:)).flatMap { try self.site(host: $0) }

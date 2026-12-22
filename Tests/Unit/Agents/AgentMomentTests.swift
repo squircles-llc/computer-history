@@ -1,0 +1,203 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import App
+
+/// What an agent is told of a moment and of a period: the picture of a moment just past,
+/// the words said, the sound that waits to be transcribed, and why nothing was recorded.
+@Suite(.temporaryFolder)
+struct AgentMomentTests {
+    private static let vault = "com.example.Vault"
+    private static let player = "com.example.Player"
+    private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    private func date(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
+
+    private func makeLibrary() async throws -> (library: Library, device: Int64) {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "AgentMomentTests-\(UUID().uuidString)"))
+        let library = try Library(location: location, device: DeviceIdentity(identifier: "test-device", model: "Test"))
+        return (library, try await library.deviceID(identifier: "test-device", model: "Test"))
+    }
+
+    private func tools(
+        _ library: Library, excluding excluded: Set<String> = [], finishPictures: @escaping @Sendable (Date) async -> Void = { _ in }
+    ) -> AgentTools {
+        let exclusions = AgentExclusions()
+        exclusions.set(excluded)
+        return AgentTools(
+            library: library, people: PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil,
+            pictureSearch: nil, reranker: nil, imageProvider: FrameImageProvider(location: library.location, clock: TestClock()),
+            exclusions: exclusions, scheme: "test-links", finishPictures: finishPictures
+        )
+    }
+
+    private func ask(_ tools: AgentTools, _ tool: String, _ arguments: [String: JSONValue]) async throws -> JSONValue {
+        let result = await tools.call(tool, arguments: arguments)
+        let text = try #require(result["content"]?.array?.first?["text"]?.string)
+        #expect(result["isError"] == false, "\(text)")
+        return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+    }
+
+    private func moment(_ tools: AgentTools, at seconds: TimeInterval) async throws -> JSONValue {
+        try await ask(tools, "moment", ["link": .string(LibraryLink.format(date(seconds)))])
+    }
+
+    private func timeline(_ tools: AgentTools, from first: TimeInterval, to last: TimeInterval, _ include: [JSONValue]? = nil) async throws -> [JSONValue] {
+        var arguments: [String: JSONValue] = ["from": .string(LibraryLink.format(date(first))), "to": .string(LibraryLink.format(date(last)))]
+        arguments["include"] = include.map { .array($0) }
+        return try #require(try await ask(tools, "timeline", arguments)["items"]?.array)
+    }
+
+    private func store(_ kind: String, from first: TimeInterval, to last: TimeInterval?, value: String = "{}", in library: Library, device: Int64) async throws {
+        try await library.insert(SpanRecord(
+            kind: kind, deviceID: device, startDate: date(first), endDate: last.map(date), resolution: 0, identifier: nil, value: value, source: "test"
+        ))
+    }
+
+    /// A sound from the start to `end`, transcribed up to `reached`.
+    @discardableResult
+    private func recordSound(
+        _ track: SoundTrack, to end: TimeInterval, transcribedTo reached: TimeInterval, saying words: [HeardSpeech] = [], in library: Library, device: Int64
+    ) async throws -> SoundRecord {
+        let begun = try await library.beginSound(track, at: start)
+        try await library.endSound(id: begun.id, at: date(end), byteCount: 1)
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        let sound = try #require(try await library.soundAwaitingText(id: begun.id))
+        if reached > 0 {
+            let window = 0..<Int(reached * Double(SoundTrack.sampleRate))
+            #expect(try await library.setSpeech(words, in: window, of: sound, deviceID: device, provenance: testSpeechProvenance, source: "test"))
+        }
+        if reached == end { try await library.setTextState(.read, forSound: sound, provenance: testSpeechProvenance) }
+        return sound
+    }
+
+    private func sounds(_ items: [JSONValue]?) -> [[JSONValue?]] {
+        (items ?? []).filter { $0["kind"] == "sound" }.map { [$0["track"], $0["start"], $0["end"], $0["transcribed"]] }
+    }
+
+    private func sound(_ track: SoundTrack, _ first: TimeInterval, _ last: TimeInterval, isTranscribed: Bool) -> [JSONValue?] {
+        [.string(track.kind), .string(AgentTools.format(date(first))), .string(AgentTools.format(date(last))), .bool(isTranscribed)]
+    }
+
+    // MARK: Pictures
+
+    /// Nothing can read a movie that is still written, and a movie can stay so for minutes.
+    @Test(.timeLimit(.minutes(1)), arguments: ["moment", "moment_image", "search"])
+    func thePictureOfAMomentJustPastIsGiven(tool: String) async throws {
+        let (library, device) = try await makeLibrary()
+        let window = WindowValue(bundleID: "com.example.Editor", applicationName: "Editor", title: "Plan", displayID: 1, isFront: true)
+        let span = try await library.insert(SpanRecord(
+            kind: SpanRecord.windowKind, deviceID: device, startDate: start, endDate: nil, resolution: 0, identifier: nil,
+            value: StateReading.encoded(window), source: "test"
+        ))
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) { _ in
+            FrontWindow(spanID: span, frame: nil)
+        }
+        let image = TestImages.pixelBuffer(lines: ["Harbor"], width: 640, height: 360)
+        pipeline.submit(CaptureSample(pixelBuffer: image, displayID: 1, date: date(1)))
+        let asked = tools(library, finishPictures: { await pipeline.seal(through: $0) })
+
+        // A question about an earlier time leaves the movie as it is.
+        let earlier = LibraryLink.format(date(-60))
+        _ = await asked.call(tool, arguments: tool == "search" ? ["query": "Plan", "to": .string(earlier)] : ["link": .string(earlier)])
+        #expect(try await library.frame(at: date(1)) == nil)
+
+        switch tool {
+        case "moment":
+            #expect(try await moment(asked, at: 5)["screen"]?["time"]?.string == AgentTools.format(date(1)))
+        case "moment_image":
+            let answer = await asked.call(tool, arguments: ["link": .string(LibraryLink.format(date(5)))])
+            #expect(answer["content"]?.array?.first?["type"] == "image")
+        default:
+            let found = try await ask(asked, tool, ["query": "Plan"])["results"]?.array
+            #expect(found?.first?["time"]?.string == AgentTools.format(date(1)))
+        }
+        await indexer.drain()
+    }
+
+    // MARK: Periods
+
+    @Test(.timeLimit(.minutes(1))) func aPeriodSaysWhenTheMacWasLockedOrAsleep() async throws {
+        let (library, device) = try await makeLibrary()
+        let kinds = [SessionStateSource.screenLockedKind, SessionStateSource.displaysAsleepKind, SessionStateSource.asleepKind]
+        for (index, kind) in (kinds + [CameraStateSource.kind]).enumerated() {
+            try await store(kind, from: Double(index * 10), to: 60, in: library, device: device)
+        }
+        let agent = tools(library)
+        for include in [nil, ["notRecorded"]] as [[JSONValue]?] {
+            #expect(try await timeline(agent, from: 0, to: 100, include).map { $0["kind"]?.string } == kinds)
+        }
+        #expect(try await timeline(agent, from: 0, to: 100, ["states"]).count == 4)
+        #expect(try await timeline(agent, from: 0, to: 100, ["windows"]).isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aPeriodGivesTheWordsSaid() async throws {
+        let (library, device) = try await makeLibrary()
+        let words = [HeardSpeech(startDate: date(10), endDate: date(12), text: "The harbor opens at nine.")]
+        try await recordSound(.microphone, to: 60, transcribedTo: 60, saying: words, in: library, device: device)
+        let items = try await timeline(tools(library), from: 0, to: 100, ["speech"])
+        #expect(items.map { $0["text"]?.string } == ["The harbor opens at nine."])
+        #expect(items.first?["value"]?["reading"] == nil)
+    }
+
+    // MARK: Sound
+
+    /// No words can mean that nothing was said, or that nobody has listened yet.
+    @Test(.timeLimit(.minutes(1))) func soundThatWaitsIsToldApartFromSilence() async throws {
+        let (library, device) = try await makeLibrary()
+        let app = SoundTrack.application(Self.player)
+        try await recordSound(.microphone, to: 300, transcribedTo: 300, in: library, device: device)
+        try await recordSound(app, to: 300, transcribedTo: 100, in: library, device: device)
+        let agent = tools(library)
+        let silent = sound(.microphone, 0, 300, isTranscribed: true)
+        for (seconds, expected) in [
+            (20.0, [silent, sound(app, 0, 100, isTranscribed: true)]),
+            (110, [silent, sound(app, 0, 100, isTranscribed: true), sound(app, 100, 300, isTranscribed: false)]),
+            (200, [silent, sound(app, 100, 300, isTranscribed: false)]),
+            (400, []),
+        ] {
+            let moment = try await moment(agent, at: seconds)
+            #expect(moment["speech"] == [])
+            #expect(sounds(moment["sounds"]?.array) == expected, "\(seconds)")
+        }
+        let items = try await timeline(agent, from: 0, to: 400, ["speech"])
+        #expect(sounds(items) == [sound(app, 100, 300, isTranscribed: false)])
+        #expect(items.first?["bundleID"]?.string == Self.player)
+        #expect(items.first?["reason"] == "Not transcribed yet.")
+        #expect(try await timeline(agent, from: 0, to: 400).isEmpty)
+    }
+
+    /// Nothing else is recorded for hours, and the sound that waits is told of once.
+    @Test(.timeLimit(.minutes(1))) func soundThatWaitsIsFoundWhereNothingElseIs() async throws {
+        let (library, device) = try await makeLibrary()
+        let sound = try await library.beginSound(.microphone, at: date(9 * 3_600))
+        try await library.endSound(id: sound.id, at: date(9 * 3_600 + 60), byteCount: 1)
+        let begun = try await library.beginSound(.microphone, at: date(30 * 3_600))
+        for hours in [0.0, 20, 29] { try await store(CameraStateSource.kind, from: hours * 3_600, to: hours * 3_600 + 5, in: library, device: device) }
+        let items = try await timeline(tools(library), from: 0, to: 31 * 3_600, ["speech"])
+        #expect(items.map { $0["start"]?.string } == [9.0, 30].map { AgentTools.format(date($0 * 3_600)) })
+        // One still being recorded has no end.
+        #expect(items.last?["end"] == .null)
+        #expect(begun.id != sound.id)
+    }
+
+    /// A sound says when an excluded app was at work as much as its words do.
+    @Test(.timeLimit(.minutes(1))) func soundOfAnExcludedAppIsNotToldOf() async throws {
+        let (library, device) = try await makeLibrary()
+        for track in [SoundTrack.microphone, .application(Self.vault), .application(Self.player)] {
+            try await recordSound(track, to: 300, transcribedTo: 0, in: library, device: device)
+        }
+        try await store(AudioStateSource.inputUseKind, from: 100, to: 200, value: #"{"bundleID":"com.example.VAULT"}"#, in: library, device: device)
+        let app = sound(.application(Self.player), 0, 300, isTranscribed: false)
+        let before = sound(.microphone, 0, 100, isTranscribed: false), after = sound(.microphone, 200, 300, isTranscribed: false)
+
+        let closed = tools(library, excluding: [Self.vault])
+        #expect(sounds(try await moment(closed, at: 50)["sounds"]?.array) == [before, app])
+        #expect(sounds(try await moment(closed, at: 150)["sounds"]?.array) == [app])
+        #expect(sounds(try await moment(closed, at: 250)["sounds"]?.array) == [app, after])
+        let told = sounds(try await timeline(closed, from: 0, to: 400, ["speech"]))
+        #expect(told.count == 3 && [before, app, after].allSatisfy(told.contains), "\(told)")
+        #expect(sounds(try await moment(tools(library), at: 150)["sounds"]?.array).count == 3)
+    }
+}

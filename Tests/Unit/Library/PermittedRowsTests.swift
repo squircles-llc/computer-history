@@ -65,6 +65,8 @@ import Testing
         var events: [(record: EventRecord, isGiven: Bool)] = []
         var speech: [(track: SoundTrack, sentences: [(start: Double, end: Double, word: String, isGiven: Bool)])] = []
         var markers: [Double] = []
+        /// When the excluded app used sound, as widely as it can have: in order and apart.
+        var excludedSound: [(start: Double, end: Double)] = []
     }
 
     private func generate(seed: UInt64, device: Int64) -> Records {
@@ -141,6 +143,13 @@ import Testing
             }
             records.speech.append((track, sentences))
         }
+        for use in sound.sorted(by: { $0.0 < $1.0 }) {
+            if let last = records.excludedSound.last, use.0 <= last.end {
+                records.excludedSound[records.excludedSound.count - 1].end = max(last.end, use.1)
+            } else {
+                records.excludedSound.append((use.0, use.1))
+            }
+        }
         records.markers = (0..<12).map { _ in Double(Int.random(in: 0..<1_200, using: &random)) }
         return records
     }
@@ -158,12 +167,29 @@ import Testing
         }
         try await library.sealChunk(id: 1, frameCount: records.frames.count, byteCount: 1)
         for event in records.events where event.isGiven || !givenOnly { try await library.insert(event.record) }
-        for (track, sentences) in records.speech where !givenOnly || sentences.contains(where: \.isGiven) {
-            let sound = try await library.beginSound(track, at: start)
-            try await library.endSound(id: sound.id, at: date(Records.length), byteCount: 1)
-            try await library.storeTestSpeech(sentences.filter { $0.isGiven || !givenOnly }.map {
-                HeardSpeech(startDate: date($0.start), endDate: date($0.end), text: $0.word)
-            }, forSound: sound.id, deviceID: device)
+        for (track, sentences) in records.speech {
+            var parts: [(start: Double, end: Double)] = [(0, Records.length)]
+            if givenOnly {
+                if case .application(let app) = track {
+                    if app.lowercased() == Self.vault { continue }
+                } else {
+                    // Recording stops while an excluded app uses sound, and begins a new sound after it.
+                    parts = []
+                    var first = 0.0
+                    for use in records.excludedSound {
+                        if use.start > first { parts.append((first, use.start)) }
+                        first = max(first, use.end)
+                    }
+                    if first < Records.length { parts.append((first, Records.length)) }
+                }
+            }
+            for part in parts {
+                let sound = try await library.beginSound(track, at: date(part.start))
+                try await library.endSound(id: sound.id, at: date(part.end), byteCount: 1)
+                try await library.storeTestSpeech(sentences.filter { ($0.isGiven || !givenOnly) && $0.start >= part.start && $0.end <= part.end }.map {
+                    HeardSpeech(startDate: date($0.start), endDate: date($0.end), text: $0.word)
+                }, forSound: sound.id, deviceID: device)
+            }
         }
         for marker in records.markers { try await library.addMarker(at: date(marker)) }
     }

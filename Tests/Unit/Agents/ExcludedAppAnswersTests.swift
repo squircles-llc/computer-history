@@ -327,7 +327,7 @@ struct ExcludedAppAnswersTests {
             let found = try await moment(closed, seconds)
             #expect(found["speech"]?.array?.compactMap { $0["start"]?.string } == speech.map { AgentTools.format(date($0)) })
             #expect(found["screen"]?["time"]?.string == picture.map { AgentTools.format(date($0)) })
-            if picture == nil { #expect(found["screen"] == "No screen was recorded at or near this moment.") }
+            if picture == nil { #expect(found["screen"] == "No picture of the screen is held for this moment.") }
             #expect(found["windows"]?.array?.count == 1)
             // An agent with no excluded app is answered the same: it cannot tell whether any is.
             #expect(try await moment(open, seconds) == found)
@@ -347,7 +347,7 @@ struct ExcludedAppAnswersTests {
         let texts = try #require(near["results"]?.array).map { $0["passage"]?["text"]?.string }
         #expect(texts.count == 2 && Set(texts) == [nil, "picture 3"])
         let picture = await closed.call("moment_image", arguments: ["link": .string(LibraryLink.format(date(50)))])
-        #expect(picture["content"]?.array?.first?["text"] == "No screen was recorded at or near this moment.")
+        #expect(picture["content"]?.array?.first?["text"] == "No picture of the screen is held for this moment.")
 
         // A passage of such a picture is not known. One that a later picture shows too is
         // first there.
@@ -372,10 +372,10 @@ struct ExcludedAppAnswersTests {
         let link = JSONValue.string(LibraryLink.span(window.uuid).url(scheme: "test-links").absoluteString)
         let moment = try answer(await closed.call("moment", arguments: ["link": link]))
         #expect(moment["span"]?["bundleID"] == "com.example.Editor")
-        #expect(moment["screen"] == "No screen was recorded at or near this moment.")
+        #expect(moment["screen"] == "No picture of the screen is held for this moment.")
         let refused = await closed.call("moment_image", arguments: ["link": link])
         #expect(refused["isError"] == true && refused["content"]?.array?.count == 1)
-        #expect(refused["content"]?.array?.first?["text"] == "No screen was recorded at or near this moment.")
+        #expect(refused["content"]?.array?.first?["text"] == "No picture of the screen is held for this moment.")
     }
 
     /// The excluded app's visit has no picture, so its moment would be the picture before it,

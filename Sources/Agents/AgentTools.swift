@@ -60,10 +60,13 @@ nonisolated struct AgentTools: Sendable {
     let imageProvider: FrameImageProvider
     let exclusions: AgentExclusions
     let scheme: String
+    /// Finishes the movies that hold pictures taken by a date, which nothing can read until then.
+    let finishPictures: @Sendable (_ date: Date) async -> Void
 
     init(
         library: Library, people: PeopleDirectory, semanticIndex: SemanticIndex?, pictureSearch: PictureSearch?, reranker: Reranker?,
-        imageProvider: FrameImageProvider, exclusions: AgentExclusions, scheme: String = LibraryLink.scheme
+        imageProvider: FrameImageProvider, exclusions: AgentExclusions, scheme: String = LibraryLink.scheme,
+        finishPictures: @escaping @Sendable (_ date: Date) async -> Void = { _ in }
     ) {
         self.library = library
         self.people = people
@@ -73,6 +76,7 @@ nonisolated struct AgentTools: Sendable {
         self.imageProvider = imageProvider
         self.exclusions = exclusions
         self.scheme = scheme
+        self.finishPictures = finishPictures
     }
 
     /// The most characters of one text an answer holds; the rest is cut and the cut is said.
@@ -156,9 +160,12 @@ nonisolated struct AgentTools: Sendable {
             "name": "timeline",
             "title": "Timeline",
             "description": """
-            What happened in a period, in order: which window was in front and when, and when nothing was recorded and why. \
-            Ask for more with include: states (spans of kinds such as screenLocked, audioInputInUse, cameraInUse, noInput), \
-            events (clicks, keys, typed text, copies, apps launched and quit), speech (what was said).
+            What happened in a period, in order: which window was in front and when, and when nothing was recorded and why, \
+            with when this Mac was locked (screenLocked) or asleep (asleep, displaysAsleep). \
+            Ask for more with include: states (spans of kinds such as audioInputInUse, cameraInUse, noInput), \
+            events (clicks, keys, typed text, copies, apps launched and quit), \
+            speech (what was said, with the words, and as items of kind sound the recorded sound whose words are not held: \
+            nothing can be told of what was said then).
             """,
             "inputSchema": [
                 "type": "object",
@@ -182,7 +189,8 @@ nonisolated struct AgentTools: Sendable {
             "title": "Moment",
             "description": """
             Everything held about one moment: the text read on screen, the windows on screen, the text of the window in front, \
-            what was said, the states that held, and the events and markers within 30 seconds. Give any link or a time. \
+            the states that held, and what was said, the sounds recorded, the events and the markers within 30 seconds. Give any link or a time. \
+            Of a sound with transcribed false, words can be missing from speech: nothing can be told of what was said then. \
             A link to a span, passage or thing goes to the moment search would show for it, and the answer says what the link names.
             """,
             "inputSchema": [
@@ -290,6 +298,8 @@ nonisolated struct AgentTools: Sendable {
 
     /// The result of a call, as the protocol's `CallToolResult`.
     func call(_ name: String, arguments: [String: JSONValue]) async -> [String: JSONValue] {
+        // The app's own work, so before the call reads as an agent, which may not write.
+        if let date = Self.lastPictureDate(of: name, arguments, scheme: scheme) { await finishPictures(date) }
         // Check the result for direct callers too. The connection keeps its
         // own earlier revision until it has written the complete reply.
         let revision = revision
@@ -300,6 +310,20 @@ nonisolated struct AgentTools: Sendable {
             return await perform(name, arguments: arguments)
         }
         return holds(revision) ? answer : Self.changedMeanwhile
+    }
+
+    /// By when the pictures were taken that a call can give; `nil` when it gives none.
+    private static func lastPictureDate(of name: String, _ arguments: [String: JSONValue], scheme: String) -> Date? {
+        switch name {
+        case "search":
+            guard let period = try? period(arguments) as DateInterval?? else { return nil }
+            return period?.end ?? .distantFuture
+        case "moment", "moment_image":
+            guard let link = try? link(arguments["link"], scheme: scheme) else { return nil }
+            // What else a link names can have been on screen until now.
+            return if case .moment(let date) = link { date } else { .distantFuture }
+        default: return nil
+        }
     }
 
     private func perform(_ name: String, arguments: [String: JSONValue]) async -> [String: JSONValue] {
@@ -480,7 +504,7 @@ nonisolated struct AgentTools: Sendable {
         var items: [(date: Date, item: JSONValue)] = []
         var start: Date? = period.start
         while let from = start, items.count <= limit {
-            let (spans, events, end, next) = try await library.read { library in
+            let (spans, speech, sounds, events, next) = try await library.read { library in
                 // A part ends after so many hours, or so many records, whichever comes first: no
                 // more than the answer can hold.
                 let end = min(period.end, from.addingTimeInterval(Self.timelinePart), try library.endOfTimelinePart(after: from, size: min(Library.permittedPartSize / 8, limit + 1)) ?? .distantFuture)
@@ -491,22 +515,33 @@ nonisolated struct AgentTools: Sendable {
                     let isWanted = switch span.kind {
                     case SpanRecord.windowKind: include.contains("windows") && window?.isFront == true
                     case SpanRecord.unavailableKind: include.contains("notRecorded")
+                    case SessionStateSource.screenLockedKind, SessionStateSource.asleepKind, SessionStateSource.displaysAsleepKind:
+                        include.contains("notRecorded") || include.contains("states")
                     case SpanRecord.speechKind: include.contains("speech")
                     default: include.contains("states")
                     }
                     return isWanted ? (span, window) : nil
                 }
                 let events = include.contains("events") ? try library.events(from: from, to: end).filter { from == period.start || $0.date > from } : []
+                // Past a time of which nothing is held in one step.
+                let activity = end < period.end ? try library.firstActivity(after: end) : nil
+                let next = activity.flatMap { $0 <= period.end ? max(end, $0.addingTimeInterval(-1)) : nil }
+                // No span or event says that a sound waits, so the time stepped over is asked for too.
+                let sounds = include.contains("speech") ? try gate.sounds(from: from, to: next ?? period.end, in: library).filter {
+                    $0.item.textState != .read && $0.item.startDate <= next ?? period.end && $0.item.endDate ?? .distantFuture > from
+                        && (from == period.start || $0.item.startDate > from)
+                } : []
+                let speech = try gate.pass(library.speech(of: wanted.map(\.span).filter { $0.kind == SpanRecord.speechKind }), of: \.span, in: library)
                 return (
-                    try gate.pass(wanted, of: \.span, in: library), gate.pass(events), end,
-                    // Past a time of which nothing is held in one step.
-                    end < period.end ? try library.firstActivity(after: end) : nil
+                    try gate.pass(wanted.filter { $0.span.kind != SpanRecord.speechKind }, of: \.span, in: library), speech, sounds, gate.pass(events), next
                 )
             }
             var found = spans.map { (date: $0.item.span.startDate, item: describe($0.part(\.span), window: $0.item.window, devices: devices)) }
+            found += speech.map { ($0.item.span.startDate, describe($0, devices: devices) { .string($0.passages.map(\.text).joined(separator: "\n")) }) }
+            found += sounds.map { ($0.item.startDate, Self.describe($0)) }
             found += events.map { ($0.item.date, Self.describe($0, devices: devices)) }
             items += found.sorted { $0.date < $1.date }
-            start = next.flatMap { $0 <= period.end ? max(end, $0.addingTimeInterval(-1)) : nil }
+            start = next
             if start != nil { try await Library.pauseBetweenParts() }
         }
         var answer: [String: JSONValue] = [
@@ -520,6 +555,9 @@ nonisolated struct AgentTools: Sendable {
     }
 
     // MARK: moment
+
+    /// The same whatever the reason, so that it does not say that something was left out.
+    private static let noPicture = "No picture of the screen is held for this moment."
 
     private func moment(_ arguments: [String: JSONValue]) async throws -> JSONValue {
         let link = try Self.link(arguments["link"], scheme: scheme)
@@ -561,7 +599,7 @@ nonisolated struct AgentTools: Sendable {
             }
             answer["screen"] = .object(shown)
         } else {
-            answer["screen"] = "No screen was recorded at or near this moment."
+            answer["screen"] = .string(Self.noPicture)
         }
         answer["windows"] = .array(moment.windows.map { describe($0.part(\.span), window: $0.item.value, devices: devices) })
         if let windowText = moment.windowText?.item {
@@ -570,11 +608,8 @@ nonisolated struct AgentTools: Sendable {
             answer["windowText"] = .object(text)
         }
         answer["states"] = .array(moment.states.map { describe($0, window: nil, devices: devices) })
-        answer["speech"] = .array(moment.speech.map { speech in
-            var item = describe(speech.part(\.span), window: nil, devices: devices).object ?? [:]
-            item["text"] = Self.text(of: speech.item.text)
-            return .object(item)
-        })
+        answer["speech"] = .array(moment.speech.map { describe($0, devices: devices, text: Self.text) })
+        answer["sounds"] = .array(moment.sounds.map(Self.describe))
         answer["events"] = .array(moment.events.map { Self.describe($0, devices: devices) })
         answer["markers"] = .array(moment.markers.map { .string(Self.format($0)) })
         return .object(answer)
@@ -606,7 +641,7 @@ nonisolated struct AgentTools: Sendable {
         // The picture is the one `moment` describes at this time.
         let date = try await target(of: link, gate).date
         let moment = try await library.read { library in try gate.moment(at: date, in: library) }
-        guard let frame = moment.picture?.item.reference else { throw Refusal("No screen was recorded at or near this moment.") }
+        guard let frame = moment.picture?.item.reference else { throw Refusal(Self.noPicture) }
         // The checks above are of this frame alone, so no other picture of its movie may stand in for it.
         guard let image = try? await imageProvider.image(for: frame, requireExactSample: true),
               let png = Self.png(of: image, scale: frame.scale ?? 1) else {
@@ -747,6 +782,29 @@ nonisolated struct AgentTools: Sendable {
             }
         }
         // An end of null says the span still holds; other empty fields are left out.
+        return .object(item.filter { $0.value != .null || $0.key == "end" })
+    }
+
+    private func describe(
+        _ speech: AgentGate.Passed<MomentRecord.Speech>, devices: [Int64: DeviceRecord], text: (TextReading) -> JSONValue
+    ) -> JSONValue {
+        var item = describe(speech.part(\.span), window: nil, devices: devices).object ?? [:]
+        item["text"] = text(speech.item.text)
+        return .object(item)
+    }
+
+    private static func describe(_ passed: AgentGate.Passed<SoundStretch>) -> JSONValue {
+        let sound = passed.item
+        var item: [String: JSONValue] = [
+            "kind": "sound", "track": .string(sound.track.kind), "start": .string(format(sound.startDate)), "end": JSONValue(sound.endDate.map(format)),
+            "transcribed": .bool(sound.textState == .read),
+        ]
+        item["bundleID"] = JSONValue(sound.track.bundleID)
+        switch sound.textState {
+        case .read: break
+        case .notRead, .unfinished: item["reason"] = "Not transcribed yet."
+        case .unreadable: item["reason"] = "Could not be transcribed."
+        }
         return .object(item.filter { $0.value != .null || $0.key == "end" })
     }
 

@@ -62,6 +62,40 @@ nonisolated struct AgentGate: Sendable {
         return low > 0 && stretches[low - 1].end > span.startDate
     }
 
+    /// The stretches of recorded sound that touch the time from `start` to `end` and may be
+    /// told of, oldest first. They are those of a library that never recorded an excluded
+    /// app: none of its own track, and of a track that can hold any app's sound only what lies
+    /// outside the times when an excluded app used sound, as if recording had stopped there.
+    func sounds(from start: Date, to end: Date, in library: isolated Library) throws -> [Passed<SoundStretch>] {
+        let named = try library.soundStretches(from: start, to: end).filter { !excluded.isExcluded($0.track.bundleID) }
+        let shared = named.filter { Self.mayBeOfAnyApp($0.track) }
+        var uses: [DateInterval] = []
+        if let start = shared.map(\.startDate).min(), let end = shared.map({ $0.endDate ?? .distantFuture }).max() {
+            uses = try excludedSoundTime(from: start, to: end, in: library)
+        }
+        return named.flatMap { Self.mayBeOfAnyApp($0.track) ? Self.parts(of: $0, outside: uses) : [$0] }
+            .filter { $0.startDate <= end && $0.endDate ?? .distantFuture > start }
+            .sorted { $0.startDate < $1.startDate }
+            .map(Passed.init)
+    }
+
+    /// What is left of a sound without the stretches, which are in order and apart.
+    private static func parts(of sound: SoundStretch, outside stretches: [DateInterval]) -> [SoundStretch] {
+        let end = sound.endDate ?? .distantFuture
+        var parts: [SoundStretch] = []
+        var rest = sound
+        for stretch in stretches where stretch.end > rest.startDate && stretch.start < end {
+            if stretch.start > rest.startDate {
+                var part = rest
+                part.endDate = stretch.start
+                parts.append(part)
+            }
+            guard stretch.end < end else { return parts }
+            rest.startDate = stretch.end
+        }
+        return parts + [rest]
+    }
+
     func pass(_ events: [EventRecord]) -> [Passed<EventRecord>] {
         events.filter { !RecordedApp.isExcluded(kind: $0.kind, identifier: $0.identifier, value: $0.value, by: excluded) }.map(Passed.init)
     }
@@ -91,6 +125,7 @@ nonisolated struct AgentGate: Sendable {
         let windowText: Passed<MomentRecord.WindowText>?
         let states: [Passed<SpanRecord>]
         let speech: [Passed<MomentRecord.Speech>]
+        let sounds: [Passed<SoundStretch>]
         let events: [Passed<EventRecord>]
         let markers: [Date]
     }
@@ -104,7 +139,10 @@ nonisolated struct AgentGate: Sendable {
             windows: try pass(moment.windows, of: \.span, in: library),
             windowText: try pass([moment.windowText].compactMap(\.self), of: \.span, in: library).first,
             states: try pass(moment.spans.filter { $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind }, in: library),
-            speech: try pass(moment.speech, of: \.span, in: library), events: pass(moment.events), markers: moment.markers
+            speech: try pass(moment.speech, of: \.span, in: library),
+            sounds: try sounds(from: moment.surroundings.start, to: moment.surroundings.end, in: library)
+                .filter { $0.item.startDate <= moment.surroundings.end && $0.item.endDate ?? .distantFuture > moment.surroundings.start },
+            events: pass(moment.events), markers: moment.markers
         )
     }
 
@@ -140,8 +178,10 @@ nonisolated struct AgentGate: Sendable {
     /// Whether the span is speech on a track that can hold any app's sound with nothing to
     /// say which: what the microphones heard, and what the Mac played with every app together.
     private static func mayBeOfAnyApp(_ span: SpanRecord) -> Bool {
-        span.kind == SpanRecord.speechKind && [SoundTrack.microphone.kind, SoundTrack.mixed.kind].contains(span.identifier)
+        span.kind == SpanRecord.speechKind && span.identifier.flatMap { SoundTrack(kind: $0, bundleID: nil) }.map(mayBeOfAnyApp) == true
     }
+
+    private static func mayBeOfAnyApp(_ track: SoundTrack) -> Bool { track == .microphone || track == .mixed }
 
     /// The times when an excluded app used a microphone or played sound, each with its full
     /// uncertainty, of what touches the time asked for, in order and apart. Playback keeps

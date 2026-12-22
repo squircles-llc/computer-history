@@ -592,7 +592,7 @@ struct AgentAccessTests {
         let agent = tools(library, location, excluding: ["private"])
         let link = JSONValue.string(LibraryLink.format(start + 3))
         let opened = try answer(await agent.call("moment", arguments: ["link": link]))
-        #expect(opened["screen"] == "No screen was recorded at or near this moment.")
+        #expect(opened["screen"] == "No picture of the screen is held for this moment.")
         #expect(await agent.call("moment_image", arguments: ["link": link])["isError"] == true)
         agent.exclusions.set([])
         let clear = try answer(await agent.call("moment", arguments: ["link": link]))
@@ -1569,7 +1569,7 @@ struct AgentAccessTests {
         let device = try await library.deviceID(identifier: "test-device", model: "Test")
         try await library.storeTestSpeech([HeardSpeech(startDate: start, endDate: start.addingTimeInterval(1), text: "said aloud")], forSound: sound.id, deviceID: device)
         let moment = try answer(await tools(library, location, excluding: ["com.example.vault"]).call("moment", arguments: ["link": .string(LibraryLink.format(start))]))
-        #expect(moment["screen"] == "No screen was recorded at or near this moment.")
+        #expect(moment["screen"] == "No picture of the screen is held for this moment.")
         #expect(moment["speech"]?.array?.compactMap { $0["text"]?["passages"]?.array?.first?["text"]?.string } == ["said aloud"])
     }
 
@@ -1646,7 +1646,7 @@ struct AgentAccessTests {
 
         // The excluded app's moment shows nothing of it, and its own link leads nowhere.
         let hidden = try answer(await tools.call("moment", arguments: ["link": .string(LibraryLink.format(start.addingTimeInterval(600)))]))
-        #expect(hidden["screen"] == "No screen was recorded at or near this moment.")
+        #expect(hidden["screen"] == "No picture of the screen is held for this moment.")
         #expect(hidden["windows"] == [])
         let app = await tools.call("moment", arguments: ["link": "test-links://app/secret"])
         #expect(app["isError"] == true)

@@ -221,9 +221,9 @@ nonisolated final class PermittedRows {
             CREATE TEMP TRIGGER answer_deletedPeriod AFTER INSERT ON main.deletedPeriod BEGIN SELECT mayHideAnything(); END;
             """
         )
-        // SQLite opens the tree of times with statements of its own, which read its tables
-        // directly. It is opened here, and stays open.
-        _ = try database.query("SELECT id FROM spanTime LIMIT 1") { _ in }
+        // SQLite opens a tree of times with statements of its own, which read its tables
+        // directly. Both are opened here, and stay open.
+        for tree in ["spanTime", "soundTime"] { _ = try database.query("SELECT id FROM \(tree) LIMIT 1") { _ in } }
         database.authorize(Self.allows)
     }
 
@@ -288,12 +288,12 @@ nonisolated final class PermittedRows {
     private static let clause = definitions.map { "\($0.name) AS NOT MATERIALIZED (\($0.rows))" }.joined(separator: ",\n")
 
     /// The tables that do not say of what app a row is. Texts, pictures and files are found
-    /// through the rows above. `spanTime` holds only the times of spans and is always joined
-    /// to them.
+    /// through the rows above. `spanTime` and `soundTime` hold only the times of spans and
+    /// sounds and are always joined to them.
     private static let open: Set<String> = [
         "chunk", "deletedPeriod", "device", "deviceAlias", "entry", "entryUse", "framePicture", "importSegment", "interactionLabel", "json_each", "marker",
         "passage", "passageHash", "passageText", "passageTextBlock", "picture", "reading", "readingHash", "readingLayout", "readingLayoutBlock",
-        "readingPassage", "recentEntryUse", "site", "soundFile", "soundWindow", "spanTime",
+        "readingPassage", "recentEntryUse", "site", "soundFile", "soundTime", "soundWindow", "spanTime",
     ]
 
     // MARK: Statements
