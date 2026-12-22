@@ -28,8 +28,8 @@ nonisolated struct WindowCondition: Sendable, Equatable {
         return same(bundleIDs, other.bundleIDs) && same(hosts, other.hosts)
     }
 
-    /// Sound names the app that played it. It cannot identify a tab of that app.
-    var includesSpeech: Bool { hosts.isEmpty }
+    /// Sound, and what played, name the app that played it. They cannot identify a tab of that app.
+    var includesSound: Bool { hosts.isEmpty }
 
     nonisolated struct SQL {
         let sql: String
@@ -41,11 +41,14 @@ nonisolated struct WindowCondition: Sendable, Equatable {
     /// that the statement is the same whatever their number; there is one parameter for each
     /// kind asked for, numbered from `firstParameter` in the order apps and sites. `1` when
     /// nothing is asked for.
-    func sql(span: String, firstParameter: Int) -> SQL {
+    /// - Parameter bundleID: The SQL for the span's app. Only the plain one leads to the spans by
+    ///   the indexes on it.
+    func sql(span: String, firstParameter: Int, bundleID: ((_ span: String) -> String)? = nil) -> SQL {
         var conditions: [String] = []
         var bindings: [(any SQLiteBindable)?] = []
         if !bundleIDs.isEmpty {
-            conditions.append("json_extract(\(span).value, '$.bundleID') IN (SELECT value FROM json_each(?\(firstParameter + bindings.count)))")
+            let app = bundleID?(span) ?? "json_extract(\(span).value, '$.bundleID')"
+            conditions.append("\(app) IN (SELECT value FROM json_each(?\(firstParameter + bindings.count)))")
             bindings.append(Self.jsonArray(bundleIDs))
         }
         if !hosts.isEmpty {
@@ -70,6 +73,15 @@ nonisolated struct WindowCondition: Sendable, Equatable {
         }
         let sql = conditions.isEmpty ? "1" : conditions.map { "(\($0))" }.joined(separator: " AND ")
         return SQL(sql: sql, bindings: bindings)
+    }
+
+    /// The app a span is of. What a browser's media process plays is the browser's
+    /// (`NowPlayingValue.applicationBundleID`).
+    static func applicationBundleID(of span: String) -> String {
+        """
+        CASE WHEN \(span).kind = 'nowPlaying' THEN COALESCE(json_extract(\(span).value, '$.parentBundleID'), json_extract(\(span).value, '$.bundleID'))
+        ELSE json_extract(\(span).value, '$.bundleID') END
+        """
     }
 
     /// The library's SQL function that gives the host of a page's address as sites are kept,

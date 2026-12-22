@@ -185,16 +185,14 @@ import Testing
         #expect(try await isFoundWithNoPicture("morning", at: 12, in: library))
     }
 
-    @Test(.timeLimit(.minutes(1))) func aShortPauseKeepsTheLastPicture() async throws {
+    @Test(.timeLimit(.minutes(1))) func aShortPauseLeavesWhatWasSaidWithNoPicture() async throws {
         let (library, device) = try await recording()
         try await say("Breakfast", from: 12, to: 16, in: library, on: device)
         try await library.insert(SpanRecord(
             kind: SpanRecord.unavailableKind, deviceID: device, startDate: date(10), endDate: date(17), resolution: 0,
             identifier: ActivityRecorder.logIdentifier, value: #"{"reason":"paused"}"#, source: "test"
         ))
-        let result = try #require(try await library.search(SearchQuery(text: "breakfast")).first)
-        #expect(result.date == date(12))
-        #expect(result.frame?.date == start)
+        #expect(try await isFoundWithNoPicture("breakfast", at: 12, in: library))
     }
 
     @Test(.timeLimit(.minutes(1))) func aSentenceNeverBorrowsAFuturePictureOrAnotherDevicesPicture() async throws {

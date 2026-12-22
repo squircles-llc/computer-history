@@ -132,8 +132,10 @@ final class SearchResultTile: NSView {
         let title = result.frame?.windowTitle.flatMap { $0.isEmpty ? nil : $0 }
         // Without a picture, the app of what was found names the moment.
         let bareApp = result.frame == nil ? result.bundleID ?? result.playbackBundleID : nil
+        // What was said is not of the app in front, so nothing is missing when it names none.
+        let noApp: String? = if case .marker = result.id { Self.unknownApp } else { nil }
         nameLabel.stringValue = result.interaction?.value.titleWithGroup ?? result.nameMatch.map(Self.text(of:))
-            ?? (namesWindow ? title : nil) ?? result.frame.map(appName(of:)) ?? bareApp.map(apps.name(for:)) ?? ""
+            ?? (namesWindow ? title : nil) ?? result.frame.map(appName(of:)) ?? bareApp.map(apps.name(for:)) ?? noApp ?? ""
         if let interaction = result.interaction?.value {
             showPerson(person, in: interaction)
         } else {
@@ -240,7 +242,11 @@ final class SearchResultTile: NSView {
     private func appName(of frame: FrameReference) -> String {
         if !frame.bundleID.isEmpty { return apps.name(for: frame.bundleID) }
         if !frame.appName.isEmpty { return frame.appName }
-        return String(localized: "Unknown App", comment: "The name under a search result whose moment has no app recorded in front.")
+        return Self.unknownApp
+    }
+
+    private static var unknownApp: String {
+        String(localized: "Unknown App", comment: "The name under a search result whose moment has no app recorded in front.")
     }
 
     private func appIcon(of frame: FrameReference) -> NSImage? {

@@ -501,6 +501,8 @@ nonisolated struct SearchResult: Sendable, Identifiable {
         /// A text that was held, or something that played, at a moment with no picture, by
         /// its span.
         case span(Int64)
+        /// A marker at a moment with no picture, by its time.
+        case marker(Date)
         case interaction(InteractionRecord.Row)
     }
 
@@ -648,6 +650,8 @@ nonisolated struct SearchMoment: Sendable {
         /// The span of what was found, where the moment has no picture: none was recorded
         /// then, or none is left. The app is the one the span is of, when known.
         case span(Int64, bundleID: String?)
+        /// The time of a marker with no picture, and the app in front then, when known.
+        case marker(Date, bundleID: String?)
     }
 
     let place: Place
@@ -675,11 +679,17 @@ nonisolated struct SearchMoment: Sendable {
         return switch place {
         case .frame(let frame): .frame(frame.id)
         case .span(let id, _): .span(id)
+        case .marker(let date, _): .marker(date)
         }
     }
 
     var frame: FrameReference? { if case .frame(let frame) = place { frame } else { nil } }
-    var bundleID: String? { if case .span(_, let bundleID) = place { bundleID } else { nil } }
+    var bundleID: String? {
+        switch place {
+        case .frame: nil
+        case .span(_, let bundleID), .marker(_, let bundleID): bundleID
+        }
+    }
 }
 
 nonisolated struct LibraryStatistics: Sendable {

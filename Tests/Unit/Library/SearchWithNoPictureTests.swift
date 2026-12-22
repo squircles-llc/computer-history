@@ -203,6 +203,115 @@ import Testing
         try await library.close()
     }
 
+    /// What played is found when the search is kept to the app that played it. What a
+    /// browser's media process plays is the browser's. A site cannot be told of it.
+    @Test func whatPlayedIsFoundWithinItsApp() async throws {
+        let (library, device) = try await makeLibrary()
+        for (first, play) in [
+            (2000.0, NowPlayingValue(bundleID: "com.example.player", title: "Hawfinch", artist: "Singer")),
+            (3000.0, NowPlayingValue(bundleID: "com.example.media", parentBundleID: "com.example.browser", title: "Goldcrest", artist: "Singer")),
+        ] {
+            try await library.insert(SpanRecord(
+                kind: SpanRecord.nowPlayingKind, deviceID: device, startDate: date(first), endDate: date(first + 200), resolution: 0, identifier: "1",
+                value: StateReading.encoded(play), source: "test"
+            ))
+        }
+        // The browser itself plays while a page of the site is in front.
+        try await library.insert(frontWindow(
+            id: 301, bundleID: "com.example.browser", appName: "Browser", windowTitle: "Page", url: "https://www.example.org/", displayID: 1,
+            startDate: date(5000), endDate: date(5200)
+        ))
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.nowPlayingKind, deviceID: device, startDate: date(5010), endDate: date(5100), resolution: 0, identifier: "2",
+            value: StateReading.encoded(NowPlayingValue(bundleID: "com.example.browser", title: "Ortolan", artist: "Singer")), source: "test"
+        ))
+        func found(_ text: String, _ apps: Set<String>, _ hosts: Set<String> = []) async throws -> [Date] {
+            try await library.search(SearchQuery(text: text, bundleIDs: apps, hosts: hosts)).map(\.date)
+        }
+        for hidden in [nil, ExcludedApps(["com.example.bank"])] {
+            try await Library.$hiddenApps.withValue(hidden) { () async throws -> Void in
+                #expect(try await found("hawfinch", ["com.example.player"]) == [date(2000)])
+                #expect(try await found("hawfinch", ["com.example.browser"]).isEmpty)
+                #expect(try await found("goldcrest", ["com.example.browser"]) == [date(3000)])
+                #expect(try await found("goldcrest", ["com.example.player"]).isEmpty)
+                #expect(try await found("ortolan", ["com.example.browser"]).isEmpty == false)
+                #expect(try await found("ortolan", ["com.example.browser"], ["www.example.org"]).isEmpty)
+                let earlier = SearchQuery(text: "hawfinch", bundleIDs: ["com.example.player"], period: DateInterval(start: date(0), end: date(100)))
+                #expect(try await library.search(earlier).isEmpty)
+            }
+        }
+        // An app that may not be seen hides what it played, whichever process played it.
+        try await Library.$hiddenApps.withValue(ExcludedApps(["com.example.browser"])) { () async throws -> Void in
+            #expect(try await library.search(SearchQuery(text: "goldcrest", bundleIDs: ["com.example.browser"])).isEmpty)
+        }
+        try await library.close()
+    }
+
+    /// A sentence said just after deleted recordings, while the screen had not changed since
+    /// before them, is found: with no picture, whether the picture before them is left or not.
+    @Test(arguments: [false, true]) func whatWasSaidJustAfterADeletionIsFound(isStretch: Bool) async throws {
+        let (library, device) = try await makeLibrary()
+        try await insertWindow(101, of: "com.example.notes", title: "Plan", from: 0, to: 600, isPictured: true, in: library)
+        try await say("The budget is final.", from: 501.5, to: 504, device: device, in: library)
+        #expect(try await library.search(SearchQuery(text: "budget")).map(\.frame?.id) == [101])
+        if isStretch {
+            let request = try #require(try await library.requestDeletion(from: date(400), to: date(500)))
+            try #require(try await library.runDeletions()[request]).requireComplete()
+        } else {
+            try await library.purge(before: date(500)).requireComplete()
+        }
+        #expect(try await (library.frame(id: 101) != nil) == isStretch)
+        let result = try #require(try await library.search(SearchQuery(text: "budget")).first)
+        #expect(result.frame == nil && result.date == date(501.5))
+        try await library.close()
+    }
+
+    /// A song that went on over a picture from before the period searched is found with it.
+    @Test func whatPlayedOverAnOldPictureIsFoundInAPeriod() async throws {
+        let (library, device) = try await makeLibrary()
+        try await insertWindow(101, of: "com.example.notes", title: "Plan", from: 0, to: 100, isPictured: true, in: library)
+        try await library.insert(SpanRecord(
+            kind: SpanRecord.nowPlayingKind, deviceID: device, startDate: date(10), endDate: date(50), resolution: 0, identifier: "1",
+            value: StateReading.encoded(NowPlayingValue(bundleID: "com.example.player", title: "Hawfinch", artist: "Singer")), source: "test"
+        ))
+        let found = try await library.search(SearchQuery(text: "hawfinch", bundleIDs: ["com.example.player"], period: DateInterval(start: date(20), end: date(30))))
+        #expect(found.map(\.frame?.id) == [101])
+        #expect(found.map(\.date) == [date(20)])
+        try await library.close()
+    }
+
+    /// A marker keeps its moment also when there is no picture of it. The picture from before
+    /// an interruption does not stand in for it, however short the interruption was.
+    @Test func aMarkerWithNoPictureIsFound() async throws {
+        let (library, device) = try await makeLibrary()
+        try await insertWindow(101, of: "com.example.notes", title: "Plan", from: 0, to: 100, isPictured: true, in: library)
+        try await library.insert(SpanRecord(
+            kind: SessionStateSource.displaysAsleepKind, deviceID: device, startDate: date(100), endDate: date(130), resolution: 0, identifier: nil, value: "{}", source: "test"
+        ))
+        // The display slept again before the next window, of which no picture was taken.
+        try await library.insert(SpanRecord(
+            kind: SessionStateSource.displaysAsleepKind, deviceID: device, startDate: date(900), endDate: date(1000), resolution: 0, identifier: nil, value: "{}", source: "test"
+        ))
+        try await insertWindow(201, of: "com.example.mail", title: "Hawfinch", from: 1000, to: 1100, in: library)
+        for seconds in [50.0, 110, 120, 1050] { try await library.addMarker(at: date(seconds)) }
+        func marked(_ text: String = "", apps: Set<String> = []) async throws -> [SearchResult] {
+            try await library.search(SearchQuery(text: text, bundleIDs: apps, isLimitedToMarked: true))
+        }
+        let all = try await marked()
+        #expect(all.map(\.date) == [date(1050), date(120), date(110), date(50)])
+        #expect(all.map(\.frame?.id) == [nil, nil, nil, 101])
+        #expect(all.map(\.bundleID) == ["com.example.mail", nil, nil, nil])
+        #expect(try await marked("hawfinch").map(\.date) == [date(1050)])
+        #expect(try await marked("plan").map(\.date) == [date(50)])
+        #expect(try await marked(apps: ["com.example.mail"]).map(\.date) == [date(1050)])
+        #expect(try await marked(apps: ["com.example.notes"]).map(\.date) == [date(50)])
+        // An agent is given only those with a picture it can see.
+        try await Library.$hiddenApps.withValue(ExcludedApps(["com.example.bank"])) { () async throws -> Void in
+            #expect(try await marked().map(\.date) == [date(50)])
+        }
+        try await library.close()
+    }
+
     /// The last time of a passage counts a later moment with no picture.
     @Test func aPassageWasLastThereWhenItWasSaidWithNoPicture() async throws {
         let (library, device) = try await makeLibrary()
