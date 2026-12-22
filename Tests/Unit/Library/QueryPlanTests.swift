@@ -78,7 +78,7 @@ import Testing
             ("apps", [:]), ("devices", [:]), ("people", [:]),
             ("search", ["query": JSONValue.string("numbat")]), ("search", ["query": .string("numbat"), "apps": .array([.string(Self.apps[1])])]),
             ("search", ["query": .string("numbat"), "sites": .array([.string("example1.org")])]),
-            ("timeline", ["from": .string(from), "to": .string(to), "include": .array(["windows", "notRecorded", "speech", "states", "events"].map(JSONValue.string))]),
+            ("timeline", ["from": .string(from), "to": .string(to), "include": .array(["windows", "notRecorded", "speech", "states", "events", "pictures"].map(JSONValue.string))]),
             ("moment", ["link": .string(LibraryLink.moment(world.at(30)).url(scheme: "test-links").absoluteString)]),
             ("moment", ["link": .string(LibraryLink.site(host: "example1.org").url(scheme: "test-links").absoluteString)]),
             ("moment", ["link": .string(LibraryLink.app(bundleID: Self.apps[0]).url(scheme: "test-links").absoluteString)]),

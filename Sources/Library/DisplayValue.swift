@@ -53,6 +53,12 @@ nonisolated struct ConnectedDisplays: Sendable, Equatable {
         return display.bounds(mainHeight: main.height)
     }
 
+    /// The name of the display with this number, where the system gave it one.
+    func name(ofDisplay displayID: UInt32) -> String? {
+        let numbered = values.filter { $0.displayID == displayID }
+        return numbered.count == 1 ? numbered[0].name : nil
+    }
+
     func name(of window: WindowValue) -> String? {
         let mainHeight = values.first(where: \.isMain)?.height
         let found = matches(window.displayID) { display in

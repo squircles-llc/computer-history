@@ -144,7 +144,7 @@ struct ExcludedAppAnswersTests {
             let found = try await tools.timeline([
                 "from": .string(AgentTools.format(date(0))), "to": .string(AgentTools.format(date(40))), "include": ["speech"], "limit": .number(limit),
             ])
-            return (try #require(found["items"]?.array).map { $0["start"]?.string }, found["truncated"])
+            return (try #require(found["items"]?.array).filter { $0["kind"] != "sound" }.map { $0["start"]?.string }, found["truncated"])
         }
         #expect(try await starts(tools(library, excluding: [])).times.count == 4)
         let closed = tools(library, excluding: [Self.vault])

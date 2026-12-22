@@ -137,8 +137,10 @@ struct AgentMomentTests {
         let words = [HeardSpeech(startDate: date(10), endDate: date(12), text: "The harbor opens at nine.")]
         try await recordSound(.microphone, to: 60, transcribedTo: 60, saying: words, in: library, device: device)
         let items = try await timeline(tools(library), from: 0, to: 100, ["speech"])
-        #expect(items.map { $0["text"]?.string } == ["The harbor opens at nine."])
-        #expect(items.first?["value"]?["reading"] == nil)
+        let said = items.filter { $0["kind"] != "sound" }
+        #expect(said.map { $0["text"]?.string } == ["The harbor opens at nine."])
+        #expect(said.first?["value"]?["reading"] == nil)
+        #expect(sounds(items) == [sound(.microphone, 0, 60, isTranscribed: true)])
     }
 
     // MARK: Sound
@@ -162,9 +164,10 @@ struct AgentMomentTests {
             #expect(sounds(moment["sounds"]?.array) == expected, "\(seconds)")
         }
         let items = try await timeline(agent, from: 0, to: 400, ["speech"])
-        #expect(sounds(items) == [sound(app, 100, 300, isTranscribed: false)])
-        #expect(items.first?["bundleID"]?.string == Self.player)
-        #expect(items.first?["reason"] == "Not transcribed yet.")
+        let told = sounds(items), all = [silent, sound(app, 0, 100, isTranscribed: true), sound(app, 100, 300, isTranscribed: false)]
+        #expect(told.count == all.count && all.allSatisfy(told.contains), "\(told)")
+        #expect(items.last?["bundleID"]?.string == Self.player)
+        #expect(items.last?["reason"] == "Not transcribed yet.")
         #expect(try await timeline(agent, from: 0, to: 400).isEmpty)
     }
 

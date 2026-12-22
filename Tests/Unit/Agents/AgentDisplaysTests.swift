@@ -100,6 +100,50 @@ struct AgentDisplaysTests {
         #expect(moment["windows"]?.array?.contains { $0["app"] == "Chat" } == false)
     }
 
+    private func pictures(_ fixture: Fixture, excluding excluded: Set<String> = [], limit: Int = 500) async throws -> [[String?]] {
+        let result = await tools(fixture.library, excluding: excluded).call("timeline", arguments: [
+            "from": .string(AgentTools.format(date(0))), "to": .string(AgentTools.format(date(40_000))), "include": ["pictures"], "limit": .number(Double(limit)),
+        ])
+        let text = try #require(result["content"]?.array?.first?["text"]?.string)
+        let items = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))["items"]?.array ?? []
+        return items.map { [$0["kind"]?.string, $0["display"]?.string, $0["app"]?.string, $0["time"]?.string] }
+    }
+
+    /// A period tells when each picture was taken, also one hours after anything else happened.
+    @Test(.timeLimit(.minutes(1))) func aPeriodTellsWhenPicturesWereTaken() async throws {
+        let fixture = try await makeFixture()
+        try await fixture.library.insert(ChunkRecord(id: 3, relativePath: "3.mov", displayID: 1, width: 2880, height: 1800, startDate: date(36_000)))
+        try await fixture.library.insert(FrameRecord(id: 4, date: date(36_000), chunkID: 3, chunkIndex: 0, windowSpanID: nil))
+        try await fixture.library.sealChunk(id: 3, frameCount: 1, byteCount: 1)
+        let all: [[String?]] = [
+            ["picture", "Studio", "Chat", AgentTools.format(date(1))], ["picture", "Built-in Display", "Editor", AgentTools.format(date(2))],
+            ["picture", "Built-in Display", "Editor", AgentTools.format(date(300))], ["picture", "Built-in Display", nil, AgentTools.format(date(36_000))],
+        ]
+        #expect(try await pictures(fixture) == all)
+        #expect(try await pictures(fixture, limit: 2) == Array(all.prefix(2)))
+    }
+
+    /// One call gives what came before and after a moment too, as far as asked.
+    @Test(.timeLimit(.minutes(1))) func aMomentGivesWhatIsAroundIt() async throws {
+        let fixture = try await makeFixture()
+        for (seconds, expected) in [(nil, [300.0]), (299, [1, 2, 300])] as [(Double?, [Double])] {
+            var arguments: [String: JSONValue] = ["link": .string(LibraryLink.format(date(300)))]
+            arguments["around"] = seconds.map { .number($0) }
+            let result = await tools(fixture.library).call("moment", arguments: arguments)
+            let text = try #require(result["content"]?.array?.first?["text"]?.string)
+            let around = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))["around"]
+            #expect(around?["from"]?.string == AgentTools.format(date(300 - (seconds ?? 30))))
+            let items = around?["items"]?.array ?? []
+            #expect(items.filter { $0["kind"] == "picture" }.map { $0["time"]?.string } == expected.map { AgentTools.format(date($0)) })
+            #expect(items.contains { $0["kind"] == "window" && $0["app"] == "Editor" })
+        }
+    }
+
+    /// The chat is on screen all along, so none of the pictures may be told of.
+    @Test(.timeLimit(.minutes(1))) func aPeriodTellsOfNoPictureWithAnExcludedApp() async throws {
+        #expect(try await pictures(makeFixture(chat: Self.vault), excluding: [Self.vault]).isEmpty)
+    }
+
     /// A window's own frame is the area to ask for, and it comes with every pixel recorded.
     @Test(.timeLimit(.minutes(1))) func anAreaOfADisplayIsGivenWithEveryPixel() async throws {
         let fixture = try await makeFixture()

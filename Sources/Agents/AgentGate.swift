@@ -110,6 +110,11 @@ nonisolated struct AgentGate: Sendable {
         }.contains(where: isExcluded)
     }
 
+    /// The pictures taken from `start` to `end` that may be given, each with the displays connected then.
+    func pictures(from start: Date, to end: Date, in library: isolated Library) throws -> [Passed<(frame: FrameReference, displays: ConnectedDisplays)>] {
+        try library.frames(from: start, to: end).filter { try passes($0, in: library) }.map { Passed((frame: $0, displays: try library.connectedDisplays(at: $0.date))) }
+    }
+
     /// When the log does not tell everything about the excluded apps. Deleting recordings
     /// takes their windows and their uses of sound along up to a time, while a picture or a
     /// sentence from just before it can stay. No recorded end is less certain than a
@@ -134,8 +139,9 @@ nonisolated struct AgentGate: Sendable {
 
     /// What names no app (a key, typed text, what was selected or copied) is given, also
     /// while an excluded app was on screen.
-    func moment(at date: Date, in library: isolated Library) throws -> PassedMoment {
-        let moment = try library.moment(at: date)
+    /// - Parameter reach: How far before and after the moment what was said and done is given, in seconds.
+    func moment(at date: Date, reach: TimeInterval, in library: isolated Library) throws -> PassedMoment {
+        let moment = try library.moment(at: date, reach: reach)
         let active = moment.frame?.displayID ?? moment.windows.first { $0.value.isFront }?.value.displayID
         // While the display in use is not known, its last picture would pass for one of another display.
         let others = try active.map { try library.framesOnOtherDisplays(than: $0, at: date) } ?? []

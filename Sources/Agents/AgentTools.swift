@@ -164,8 +164,9 @@ nonisolated struct AgentTools: Sendable {
             with when this Mac was locked (screenLocked) or asleep (asleep, displaysAsleep). \
             Ask for more with include: states (spans of kinds such as audioInputInUse, cameraInUse, noInput), \
             events (clicks, keys, typed text, copies, apps launched and quit), \
-            speech (what was said, with the words, and as items of kind sound the recorded sound whose words are not held: \
-            nothing can be told of what was said then).
+            speech (what was said, with the words, and as items of kind sound every stretch of recorded sound: with transcribed true it has no words \
+            but those listed; with transcribed false nothing can be told of what was said then), \
+            pictures (when a picture of a display was taken, which is when what it showed had changed; give its link to moment for what it shows).
             """,
             "inputSchema": [
                 "type": "object",
@@ -174,7 +175,7 @@ nonisolated struct AgentTools: Sendable {
                     "to": time,
                     "include": [
                         "type": "array",
-                        "items": ["type": "string", "enum": ["windows", "notRecorded", "states", "events", "speech"]],
+                        "items": ["type": "string", "enum": ["windows", "notRecorded", "states", "events", "speech", "pictures"]],
                         "description": "What to list; windows and notRecorded when not given.",
                     ],
                     "limit": ["type": "integer", "minimum": 1, "maximum": 2000, "description": "At most this many items; 500 when not given."],
@@ -191,13 +192,17 @@ nonisolated struct AgentTools: Sendable {
             Everything held about one moment: the last picture of each display with the text recognized in it, which can hold misread letters (screens, the display in use first), \
             the windows on screen, each with its display and its frame in points (x, y, width, height, from the top left of the main display), \
             the text the app in front gave of its window (windowText, held from start to end; it can include what was scrolled out of sight), \
-            the states that held, and what was said, the sounds recorded, the events and the markers within 30 seconds. Give any link or a time. \
+            the states that held, and what was said, the sounds recorded, the events and the markers within 30 seconds, or as many as around says; \
+            and for the same time which window was in front and when, when nothing was recorded and why, and when each picture was taken (around, in order). Give any link or a time. \
             Of a sound with transcribed false, words can be missing from speech: nothing can be told of what was said then. \
             A link to a span, passage or thing goes to the moment search would show for it, and the answer says what the link names.
             """,
             "inputSchema": [
                 "type": "object",
-                "properties": ["link": linkOrTime],
+                "properties": [
+                    "link": linkOrTime,
+                    "around": ["type": "integer", "minimum": 1, "maximum": 900, "description": "How many seconds before and after the moment to tell of; 30 when not given."],
+                ],
                 "required": ["link"],
                 "additionalProperties": false,
             ],
@@ -330,10 +335,13 @@ nonisolated struct AgentTools: Sendable {
         case "search":
             guard let period = try? period(arguments) as DateInterval?? else { return nil }
             return period?.end ?? .distantFuture
+        case "timeline":
+            guard arguments["include"]?.array?.contains("pictures") == true else { return nil }
+            return (try? period(arguments) as DateInterval??)??.end
         case "moment", "moment_image":
             guard let link = try? link(arguments["link"], scheme: scheme) else { return nil }
             // What else a link names can have been on screen until now.
-            return if case .moment(let date) = link { date } else { .distantFuture }
+            return if case .moment(let date) = link { name == "moment" ? date.addingTimeInterval(reach(arguments)) : date } else { .distantFuture }
         default: return nil
         }
     }
@@ -508,8 +516,15 @@ nonisolated struct AgentTools: Sendable {
         guard let period = try Self.period(arguments), arguments["from"] != nil, arguments["to"] != nil else {
             throw Refusal("Give the period as from and to.")
         }
-        let include = Set(arguments["include"]?.array?.compactMap(\.string) ?? ["windows", "notRecorded"])
-        let limit = Self.integer(arguments["limit"], default: 500, in: 1...2000)
+        return try await timeline(
+            of: period, include: Set(arguments["include"]?.array?.compactMap(\.string) ?? ["windows", "notRecorded"]),
+            limit: Self.integer(arguments["limit"], default: Self.timelineLimit, in: 1...2000)
+        )
+    }
+
+    private static let timelineLimit = 500
+
+    private func timeline(of period: DateInterval, include: Set<String>, limit: Int) async throws -> JSONValue {
         let gate = AgentGate()
         let devices = try await deviceRecords()
         // The period is read a part at a time, with the library free between two parts, and no
@@ -517,10 +532,10 @@ nonisolated struct AgentTools: Sendable {
         var items: [(date: Date, item: JSONValue)] = []
         var start: Date? = period.start
         while let from = start, items.count <= limit {
-            let (spans, speech, sounds, events, next) = try await library.read { library in
+            let (spans, speech, sounds, events, pictures, next) = try await library.read { library in
                 // A part ends after so many hours, or so many records, whichever comes first: no
                 // more than the answer can hold.
-                let end = min(period.end, from.addingTimeInterval(Self.timelinePart), try library.endOfTimelinePart(after: from, size: min(Library.permittedPartSize / 8, limit + 1)) ?? .distantFuture)
+                let end = min(period.end, from.addingTimeInterval(Self.timelinePart), try library.endOfTimelinePart(after: from, size: min(Library.permittedPartSize / 8, limit + 1), withPictures: include.contains("pictures")) ?? .distantFuture)
                 let wanted = try library.spans(from: from, to: end).compactMap { span -> (span: SpanRecord, window: WindowValue?)? in
                     // What began before this part was in an earlier one, or is in the first.
                     guard from == period.start || span.startDate > from else { return nil }
@@ -537,22 +552,24 @@ nonisolated struct AgentTools: Sendable {
                 }
                 let events = include.contains("events") ? try library.events(from: from, to: end).filter { from == period.start || $0.date > from } : []
                 // Past a time of which nothing is held in one step.
-                let activity = end < period.end ? try library.firstActivity(after: end) : nil
+                let activity = end < period.end ? try library.firstActivity(after: end, withPictures: include.contains("pictures")) : nil
                 let next = activity.flatMap { $0 <= period.end ? max(end, $0.addingTimeInterval(-1)) : nil }
-                // No span or event says that a sound waits, so the time stepped over is asked for too.
+                // No span or event says that sound was recorded, so the time stepped over is asked for too.
                 let sounds = include.contains("speech") ? try gate.sounds(from: from, to: next ?? period.end, in: library).filter {
-                    $0.item.textState != .read && $0.item.startDate <= next ?? period.end && $0.item.endDate ?? .distantFuture > from
+                    $0.item.startDate <= next ?? period.end && $0.item.endDate ?? .distantFuture > from
                         && (from == period.start || $0.item.startDate > from)
                 } : []
+                let pictures = include.contains("pictures") ? try gate.pictures(from: from, to: end, in: library).filter { from == period.start || $0.item.frame.date > from } : []
                 let speech = try gate.pass(library.speech(of: wanted.map(\.span).filter { $0.kind == SpanRecord.speechKind }), of: \.span, in: library)
                 return (
-                    try gate.pass(wanted.filter { $0.span.kind != SpanRecord.speechKind }, of: \.span, in: library), speech, sounds, gate.pass(events), next
+                    try gate.pass(wanted.filter { $0.span.kind != SpanRecord.speechKind }, of: \.span, in: library), speech, sounds, gate.pass(events), pictures, next
                 )
             }
             var found = spans.map { (date: $0.item.span.startDate, item: describe($0.part(\.span), window: $0.item.window, devices: devices)) }
             found += speech.map { ($0.item.span.startDate, describe($0, devices: devices) { .string($0.passages.map(\.text).joined(separator: "\n")) }) }
             found += sounds.map { ($0.item.startDate, Self.describe($0)) }
             found += events.map { ($0.item.date, Self.describe($0, devices: devices)) }
+            found += pictures.map { ($0.item.frame.date, describe($0)) }
             items += found.sorted { $0.date < $1.date }
             start = next
             if start != nil { try await Library.pauseBetweenParts() }
@@ -574,6 +591,7 @@ nonisolated struct AgentTools: Sendable {
 
     private func moment(_ arguments: [String: JSONValue]) async throws -> JSONValue {
         let link = try Self.link(arguments["link"], scheme: scheme)
+        let reach = Self.reach(arguments)
         let gate = AgentGate()
         let devices = try await deviceRecords()
         var answer: [String: JSONValue] = [:]
@@ -591,7 +609,7 @@ nonisolated struct AgentTools: Sendable {
             answer["passage"] = .object(item)
         }
         let date = target.date
-        let moment = try await library.read { library in try gate.moment(at: date, in: library) }
+        let moment = try await library.read { library in try gate.moment(at: date, reach: reach, in: library) }
         // The screen keeps its own link. A still can predate the text that led here.
         answer["moment"] = self.link(link.kind == "moment" ? .moment(date) : .moment(of: date))
         answer["time"] = .string(Self.format(date))
@@ -616,7 +634,16 @@ nonisolated struct AgentTools: Sendable {
         answer["sounds"] = .array(moment.sounds.map(Self.describe))
         answer["events"] = .array(moment.events.map { Self.describe($0, devices: devices) })
         answer["markers"] = .array(moment.markers.map { .string(Self.format($0)) })
+        answer["around"] = try await timeline(
+            of: DateInterval(start: date.addingTimeInterval(-reach), end: date.addingTimeInterval(reach)),
+            include: ["windows", "notRecorded", "pictures"], limit: Self.timelineLimit
+        )
         return .object(answer)
+    }
+
+    /// How far before and after a moment to tell of, in seconds.
+    private static func reach(_ arguments: [String: JSONValue]) -> TimeInterval {
+        TimeInterval(integer(arguments["around"], default: 30, in: 1...900))
     }
 
     /// One display's picture, with the window it shows in front and the text read in it.
@@ -670,7 +697,7 @@ nonisolated struct AgentTools: Sendable {
         let gate = AgentGate()
         // The picture is the one `moment` describes at this time.
         let date = try await target(of: link, gate).date
-        let moment = try await library.read { library in try gate.moment(at: date, in: library) }
+        let moment = try await library.read { library in try gate.moment(at: date, reach: 0, in: library) }
         let display = arguments["displayID"]?.number
         guard let picture = moment.pictures.first(where: { display == nil || Double($0.item.displayID) == display })?.item else {
             throw Refusal(Self.noPicture)
@@ -849,6 +876,20 @@ nonisolated struct AgentTools: Sendable {
         case .unreadable: item["reason"] = "Could not be transcribed."
         }
         return .object(item.filter { $0.value != .null || $0.key == "end" })
+    }
+
+    /// A picture in a list: when it was taken, of which display, and the window in front there.
+    private func describe(_ passed: AgentGate.Passed<(frame: FrameReference, displays: ConnectedDisplays)>) -> JSONValue {
+        let (frame, displays) = passed.item
+        var item: [String: JSONValue] = ["kind": "picture", "time": .string(Self.format(frame.date)), "moment": link(.moment(of: frame.date))]
+        if let display = frame.displayID {
+            item["displayID"] = .number(Double(display))
+            item["display"] = JSONValue(displays.name(ofDisplay: display))
+        }
+        if !frame.bundleID.isEmpty { item["bundleID"] = .string(frame.bundleID) }
+        if !frame.appName.isEmpty { item["app"] = .string(frame.appName) }
+        item["window"] = JSONValue(frame.windowTitle)
+        return .object(item.filter { $0.value != .null })
     }
 
     /// What a record says it is about. A message or a call has none to give: its identifier

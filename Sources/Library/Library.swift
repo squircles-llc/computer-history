@@ -8201,25 +8201,38 @@ actor Library {
     }
 
     /// When a part of a timeline that begins at `date` ends, so that it holds no more than
-    /// `size` spans that begin in it and no more than `size` events, hidden or not. `nil`
-    /// when fewer are left.
-    func endOfTimelinePart(after date: Date, size: Int = permittedPartSize / 4) throws -> Date? {
+    /// `size` spans that begin in it and no more than `size` events, nor pictures when those
+    /// are asked for, hidden or not. `nil` when fewer are left.
+    func endOfTimelinePart(after date: Date, size: Int = permittedPartSize / 4, withPictures: Bool = false) throws -> Date? {
         let spans = try endOfPart("SELECT startDate FROM span WHERE startDate > ?1 ORDER BY startDate", [date], size: size) { $0.date(0) }
         let events = try endOfPart("SELECT date FROM event WHERE date > ?1 ORDER BY date", [date], size: size) { $0.date(0) }
-        return [spans, events].compactMap(\.self).min()
+        let pictures = withPictures ? try endOfPart("SELECT date FROM frame WHERE date > ?1 ORDER BY date", [date], size: size) { $0.date(0) } : nil
+        return [spans, events, pictures].compactMap(\.self).min()
     }
 
-    /// When the next span or event begins.
-    func firstActivity(after date: Date) throws -> Date? {
+    /// When the next span or event begins, or the next picture was taken when those are asked for.
+    func firstActivity(after date: Date, withPictures: Bool = false) throws -> Date? {
         try database.query(
             """
             SELECT MIN(first) FROM (
                 SELECT * FROM (SELECT startDate AS first FROM span WHERE startDate > ?1 ORDER BY startDate LIMIT 1)
                 UNION ALL
                 SELECT * FROM (SELECT date FROM event WHERE date > ?1 ORDER BY date LIMIT 1)
+                \(withPictures ? "UNION ALL SELECT * FROM (SELECT date FROM frame WHERE date > ?1 ORDER BY date LIMIT 1)" : "")
             )
             """, [date]
         ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
+    }
+
+    /// The pictures taken from `start` to `end`, of every display, in order. Those of a movie
+    /// still open are left out: nothing can read them yet.
+    func frames(from start: Date, to end: Date) throws -> [FrameReference] {
+        try database.query(
+            """
+            SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
+            WHERE frame.date >= ? AND frame.date <= ? ORDER BY frame.date, frame.id
+            """, [start, end], map: Self.frameReference
+        )
     }
 
     // MARK: Moments
