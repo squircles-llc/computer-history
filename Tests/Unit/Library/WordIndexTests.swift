@@ -968,7 +968,7 @@ struct WordIndexTests {
         try await record(1, in: library, minutes: 0, lines: ["Cafe\u{0301} Menu.pdf"])
         try await record(2, in: library, minutes: 10, lines: ["свіже мʼясо на ринку"])
         try await record(3, in: library, minutes: 20, lines: ["l'homme qui rit", "don't panic"])
-        try await record(4, in: library, minutes: 30, lines: ["كتب أحمد مُحَمَّد في المدرسة"])
+        try await record(4, in: library, minutes: 30, lines: ["كتب أحمد مُحَمَّد في المدرسة", "معك مجالا واسعا"])
         try await record(5, in: library, minutes: 40, lines: ["یہ کتاب ہے", "سال ۲۰۲۶"])
         try await record(6, in: library, minutes: 50, lines: ["नमस्ते दुनिया", "ﬁnal ｒｅｐｏｒｔ"])
 
@@ -990,6 +990,9 @@ struct WordIndexTests {
         #expect(try await found("احمد", in: library) == [4])
         #expect(try await found("محمد", in: library) == [4])
         #expect(try await found("المدرسه", in: library) == [4])
+        // Vowel marks typed in the search, and not in the text, are left out too.
+        #expect(try await found("مَعَك", in: library) == [4])
+        #expect(try await found("مجالًا", in: library) == [4])
         #expect(try await found("كتاب", in: library) == [5])
         #expect(try await found("يه", in: library) == [5])
         // Digits of every script are the same digits.
