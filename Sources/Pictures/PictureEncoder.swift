@@ -38,10 +38,11 @@ actor PictureEncoder {
     /// other hand, calls for a fresh instance of the models.
     nonisolated struct Loader: Sendable {
         let checkPlacement: @Sendable (URL) async throws -> Void
+        let renewFiles: @Sendable (URL) throws -> Void
         let loadFinder: @Sendable (URL) throws -> Find
         let loadEncoder: @Sendable (URL) throws -> Encode
 
-        static let coreML = Loader(checkPlacement: PictureEncoder.checkPlacement(ofEncoderAt:), loadFinder: PictureEncoder.loadFinder(in:), loadEncoder: PictureEncoder.loadEncoder(in:))
+        static let coreML = Loader(checkPlacement: PictureEncoder.checkPlacement(ofEncoderAt:), renewFiles: PictureEncoder.renewFiles(at:), loadFinder: PictureEncoder.loadFinder(in:), loadEncoder: PictureEncoder.loadEncoder(in:))
     }
 
     /// The version of the code that makes the stored pictures of a frame with the models'
@@ -61,6 +62,7 @@ actor PictureEncoder {
     private let loader: Loader
     /// Share the check, and keep the plan's verdict even when it rules the encoder out.
     private var encoderPlacement: Task<Void, any Error>?
+    private var hasRenewedFiles = false
     /// A rejected placement lasts for this installation. Capture and search need to
     /// see it without waiting on an actor that may be making a prediction.
     private nonisolated let rejected = Atomic(false)
@@ -200,7 +202,7 @@ actor PictureEncoder {
     /// A plan can fail to load while the system is busy. A late waiter on that failure
     /// must not forget a newer attempt that another caller has already begun.
     func ensurePlacement() async throws {
-        let placement = encoderPlacement ?? Task { try await loader.checkPlacement(PictureModel.imageEncoderURL(in: directory)) }
+        let placement = encoderPlacement ?? Task { try await checkPlacement() }
         encoderPlacement = placement
         do {
             try await placement.value
@@ -212,6 +214,36 @@ actor PictureEncoder {
             }
             throw error
         }
+    }
+
+    /// When the plan cannot be loaded, the encoder's files are renewed, once, and the plan is loaded again.
+    ///
+    /// For a plan, Core ML keeps a copy of the model's weights in the app's caches. macOS removes that copy
+    /// when the disk is nearly full, and Core ML then fails to load the plan every time: it neither notices
+    /// that the copy is gone nor makes it again. Loading a model has no such fault.
+    private func checkPlacement() async throws {
+        let url = PictureModel.imageEncoderURL(in: directory)
+        do {
+            try await loader.checkPlacement(url)
+        } catch {
+            if error is PlacementError || Task.isCancelled || hasRenewedFiles { throw error }
+            hasRenewedFiles = true
+            logger.error("Could not load the plan of the image encoder, whose files are renewed: \(error.localizedDescription)")
+            try loader.renewFiles(url)
+            try await loader.checkPlacement(url)
+        }
+    }
+
+    /// Puts a copy of a compiled model in its place. Core ML knows a model by its files on disk and not by
+    /// what they hold, so it makes everything it keeps for the model again.
+    static func renewFiles(at url: URL) throws {
+        let manager = FileManager.default
+        let model = url.resolvingSymlinksInPath()
+        let folder = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: model, create: true)
+        defer { try? manager.removeItem(at: folder) }
+        let copy = folder.appending(path: model.lastPathComponent, directoryHint: .isDirectory)
+        try manager.copyItem(at: model, to: copy)
+        _ = try manager.replaceItemAt(model, withItemAt: copy)
     }
 
     /// The image encoder runs on the Neural Engine and nowhere else: its 16-bit arithmetic
