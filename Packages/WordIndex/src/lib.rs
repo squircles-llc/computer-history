@@ -31,7 +31,7 @@ use tantivy::directory::{CompositeFile, Directory, DirectoryLock, FileHandle, Lo
 use tantivy::fastfield::Column;
 use tantivy::index::{SegmentComponent, SegmentId};
 use tantivy::merge_policy::{LogMergePolicy, MergePolicy, NoMergePolicy};
-use tantivy::query::{BooleanQuery, Bm25StatisticsProvider, ConstScoreQuery, Occur, Query, RegexQuery, TermQuery, TermSetQuery};
+use tantivy::query::{BooleanQuery, Bm25StatisticsProvider, ConstScoreQuery, FuzzyTermQuery, Occur, Query, RegexQuery, TermQuery, TermSetQuery};
 use tantivy::schema::{Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, FAST, INDEXED};
 use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, TextAnalyzer, Token, TokenFilter, TokenStream, Tokenizer};
 use tantivy::termdict::TermDictionary;
@@ -776,12 +776,37 @@ impl WordIndex {
             None => None,
         };
         let statistics = statistics.as_ref().map(|statistics| statistics as &dyn Bm25StatisticsProvider);
-        let found = self.ranked(&searcher, &words, Occur::Must, limit, among.clone(), statistics, recency)?;
-        // With one word, every and any are the same entries.
-        if !found.is_empty() || words.every.len() == 1 {
+        let found = self.ranked(&searcher, &words, Occur::Must, limit, among.clone(), statistics, recency, false)?;
+        if !found.is_empty() {
             return Ok(found);
         }
-        self.ranked(&searcher, &words, Occur::Should, limit, among, statistics, recency)
+        // With one word, every and any are the same entries.
+        if words.every.len() > 1 {
+            let found = self.ranked(&searcher, &words, Occur::Should, limit, among.clone(), statistics, recency, false)?;
+            if !found.is_empty() {
+                return Ok(found);
+            }
+        }
+        // Nothing holds any of the words: a word misread or mistyped by one letter is found.
+        if !words.every.iter().any(|(word, _)| is_forgiven(word)) {
+            return Ok(Vec::new());
+        }
+        self.ranked(&searcher, &words, Occur::Must, limit, among, statistics, recency, true)
+    }
+
+    /// A word, or with `forgiving` and a word `is_forgiven` takes, the word or any held word
+    /// one letter from it: one letter added, left out, changed, or two side by side swapped
+    /// (Damerau–Levenshtein distance 1, as Lucene's `FuzzyQuery` and Tantivy's
+    /// `FuzzyTermQuery` count it). A word being typed is any held word that begins so.
+    fn word_query(&self, word: &str, is_prefix: bool, forgiving: bool) -> Box<dyn Query> {
+        let exact = self.term_query(word, is_prefix);
+        if !forgiving || !is_forgiven(word) {
+            return exact;
+        }
+        let term = Term::from_field_text(self.text, word);
+        let near: Box<dyn Query> =
+            if is_prefix { Box::new(FuzzyTermQuery::new_prefix(term, 1, true)) } else { Box::new(FuzzyTermQuery::new(term, 1, true)) };
+        Box::new(BooleanQuery::new(vec![(Occur::Should, exact), (Occur::Should, near)]))
     }
 
     /// The entries that hold the words, every one (`Occur::Must`) or any (`Occur::Should`),
@@ -789,11 +814,11 @@ impl WordIndex {
     /// count in the score of an entry that holds them, and are asked of none.
     fn ranked(
         &self, searcher: &Searcher, words: &QueryWords, occur: Occur, limit: usize, among: Option<Arc<Vec<u64>>>,
-        statistics: Option<&dyn Bm25StatisticsProvider>, recency: Numbers,
+        statistics: Option<&dyn Bm25StatisticsProvider>, recency: Numbers, forgiving: bool,
     ) -> tantivy::Result<Vec<u64>> {
         let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
         for (word, typed) in &words.every {
-            clauses.push((occur, self.term_query(word, *typed)));
+            clauses.push((occur, self.word_query(word, *typed, forgiving)));
         }
         for (word, typed) in &words.other {
             clauses.push((Occur::Should, self.term_query(word, *typed)));
@@ -817,13 +842,22 @@ impl WordIndex {
         if words.is_empty() || among.is_empty() {
             return Ok(Vec::new());
         }
-        let mut clauses: Vec<(Occur, Box<dyn Query>)> =
-            words.every.iter().map(|(term, typed)| (Occur::Must, self.term_query(term, *typed))).collect();
-        let asked = among.iter().map(|identifier| Term::from_field_u64(self.identifier, *identifier));
-        clauses.push((Occur::Must, Box::new(TermSetQuery::new(asked))));
         let searcher = self.reader.searcher();
-        let found = searcher.search(&BooleanQuery::new(clauses), &DocSetCollector)?;
-        self.identifiers_of(&searcher, found.into_iter())
+        // As a search: a word one letter away holds only when no entry asked holds the words.
+        for forgiving in [false, true] {
+            if forgiving && !words.every.iter().any(|(word, _)| is_forgiven(word)) {
+                break;
+            }
+            let mut clauses: Vec<(Occur, Box<dyn Query>)> =
+                words.every.iter().map(|(term, typed)| (Occur::Must, self.word_query(term, *typed, forgiving))).collect();
+            let asked = among.iter().map(|identifier| Term::from_field_u64(self.identifier, *identifier));
+            clauses.push((Occur::Must, Box::new(TermSetQuery::new(asked))));
+            let found = searcher.search(&BooleanQuery::new(clauses), &DocSetCollector)?;
+            if !found.is_empty() {
+                return self.identifiers_of(&searcher, found.into_iter());
+            }
+        }
+        Ok(Vec::new())
     }
 }
 
@@ -1101,16 +1135,60 @@ fn lines_holding(words: &str, prefix: bool, text: &str) -> Vec<u32> {
     let words = query_words(words, prefix);
     let mut analyzer = word_analyzer();
     let mut found = Vec::new();
+    let mut near = Vec::new();
     for (number, line) in text.split('\n').enumerate() {
         let mut stream = analyzer.token_stream(line);
+        let mut is_near = false;
         while let Some(token) = stream.next() {
             if words.all().any(|(word, typed)| if *typed { token.text.starts_with(word.as_str()) } else { token.text == *word }) {
                 found.push(number as u32);
                 break;
             }
+            is_near = is_near || words.every.iter().any(|(word, typed)| is_forgiven(word) && is_one_letter_from(&token.text, word, *typed));
+        }
+        if is_near && found.last() != Some(&(number as u32)) {
+            near.push(number as u32);
         }
     }
-    found
+    // As a search: lines with a word one letter away are marked only when no line holds a word.
+    if found.is_empty() { near } else { found }
+}
+
+/// Whether a word is found one letter away when nothing holds it: a word of three letters or
+/// more, with no digit, which a number or a code would not be, and not of Chinese, Japanese
+/// or Korean, whose one character changed is another word.
+fn is_forgiven(word: &str) -> bool {
+    word.chars().count() >= 3 && !word.chars().any(|c| c.is_numeric() || is_east_asian(c))
+}
+
+/// Whether `held` is one letter from `word` as `word_query` counts it, or with `typed`,
+/// begins with something one letter from it.
+fn is_one_letter_from(held: &str, word: &str, typed: bool) -> bool {
+    let held: Vec<char> = held.chars().collect();
+    let word: Vec<char> = word.chars().collect();
+    if typed {
+        let lengths = word.len().saturating_sub(1)..=word.len() + 1;
+        return lengths.into_iter().any(|length| length <= held.len() && distance_at_most_one(&held[..length], &word));
+    }
+    distance_at_most_one(&held, &word)
+}
+
+fn distance_at_most_one(a: &[char], b: &[char]) -> bool {
+    if a == b {
+        return true;
+    }
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    if long.len() - short.len() > 1 {
+        return false;
+    }
+    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    if short.len() == long.len() {
+        // One changed, or two side by side swapped.
+        a[start + 1..] == b[start + 1..]
+            || (start + 1 < a.len() && a[start] == b[start + 1] && a[start + 1] == b[start] && a[start + 2..] == b[start + 2..])
+    } else {
+        short[start..] == long[start + 1..]
+    }
 }
 
 /// Runs a body of the C interface. A fault or an error inside it becomes `failure`.

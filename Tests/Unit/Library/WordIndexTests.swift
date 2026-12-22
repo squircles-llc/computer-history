@@ -1004,6 +1004,25 @@ struct WordIndexTests {
         #expect(try await found("final report", in: library) == [6])
     }
 
+    /// A word misread or mistyped by one letter is found when nothing holds the words as
+    /// typed, and marked where it stands; numbers are never taken for others.
+    @Test(.timeLimit(.minutes(1))) func aWordOneLetterAwayIsFoundWhenNothingElseIs() async throws {
+        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "Forgiving"))
+        try await record(1, in: library, minutes: 0, lines: ["the lighthouse keeper", "tea at four"])
+        try await record(2, in: library, minutes: 10, lines: ["invoice 2025"])
+
+        #expect(try await found("lighthose", in: library) == [1])
+        #expect(try await found("lighthose kepeer", in: library) == [1])
+        #expect(try await found("lightho", in: library) == [1])
+        #expect(try await library.search(SearchQuery(text: "lighthose")).first?.matches.count == 1)
+        #expect(try await found("2026", in: library).isEmpty)
+        #expect(try await found("tae", in: library) == [1])
+
+        // Once a moment holds the word as typed, only it is found.
+        try await record(3, in: library, minutes: 20, lines: ["lighthose cafe"])
+        #expect(try await found("lighthose", in: library) == [3])
+    }
+
     @Test(.timeLimit(.minutes(1))) func theIndexFollowsNewTextDeletionsAndItsOwnLoss() async throws {
         let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)
