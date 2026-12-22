@@ -4180,7 +4180,8 @@ actor Library {
                 }
             }
             let isSure = { (moment: SearchMoment) in (moment.picture?.probability ?? 0) >= Self.surePictureProbability }
-            let fused = Self.fusing(text: found, pictures: shown.filter(isSure))
+            let placed = try await screensShowing(terms, instead: found.map(\.moment), periods: periods)
+            let fused = Self.fusing(text: zip(placed, found).map { (moment: $0, votes: $1.votes) }, pictures: shown.filter(isSure))
             moments = fused.map(\.moment)
             votes = fused.map(\.votes)
             uncertain = Self.following(moments, with: shown.filter { !isSure($0) }.sorted { ($0.picture?.probability ?? 0) > ($1.picture?.probability ?? 0) })
@@ -5254,10 +5255,9 @@ actor Library {
         return values
     }
 
-    /// The text recognized in each of the frames whose text holds every word, by frame. A
-    /// frame's text is the entries its reading shows, so a word of the description of the
-    /// frame's window counts as held, in any part of the description.
-    private func recognizedText(ofFrames frameIDs: [Int64], holdingEvery terms: [String]) async throws -> [Int64: TextReading] {
+    /// The frames whose recognized text holds every word, each word as `recognizedText(ofFrames:holdingEvery:)` takes it.
+    private func frames(_ frameIDs: [Int64], holdingEvery terms: [String]) async throws -> Set<Int64> {
+        guard !frameIDs.isEmpty else { return [] }
         let uses = try database.query(
             """
             SELECT frame.id, use.entryID FROM json_each(?1) AS asked JOIN frame ON frame.id = asked.value
@@ -5277,6 +5277,60 @@ actor Library {
             )
             holding = Set(uses.filter { entries.contains($0.1) }.map(\.0))
         }
+        return holding
+    }
+
+    /// A moment found in a window's own text, which no picture holds, is shown at a picture
+    /// of the same visit to the window whose recognized text holds every word, where one
+    /// does: the latest of them. The text said what the page held, and the picture that
+    /// shows the words is the screen of the page that was being read.
+    private func screensShowing(_ terms: [String], instead moments: [SearchMoment], periods: [DateInterval]?) async throws -> [SearchMoment] {
+        let held = moments.enumerated().compactMap { index, moment -> (Int, Int64)? in
+            guard let frame = moment.frame, moment.source != .recognition, moment.source != .transcription, !moment.isFoundByPicture else { return nil }
+            return (index, frame.id)
+        }
+        guard !terms.isEmpty, !held.isEmpty else { return moments }
+        let showing = try await frames(held.map(\.1), holdingEvery: terms)
+        let away = held.filter { !showing.contains($0.1) }
+        guard !away.isEmpty else { return moments }
+        // The pictures of each visit, latest first, inside the search's times.
+        let during = SearchStretches.packed(periods)
+        let pictures = try database.query(
+            """
+            SELECT asked.value, frame.id FROM json_each(?1) AS asked JOIN frame AS seen ON seen.id = asked.value
+            JOIN frame ON frame.id IN (
+                SELECT shown.id FROM \(Self.viewableFrames)
+                WHERE shown.windowSpanID = seen.windowSpanID AND shown.readingID IS NOT NULL AND \(SearchStretches.holds("shown.date", in: "?2"))
+                ORDER BY shown.id DESC LIMIT \(Self.orderLength)
+            )
+            ORDER BY asked.value, frame.id DESC
+            """,
+            [Self.jsonArray(away.map(\.1)), during]
+        ) { (seen: $0.integer(0), frame: $0.integer(1)) }
+        let holding = try await frames(Array(Set(pictures.map(\.frame))), holdingEvery: terms)
+        var better: [Int64: Int64] = [:]
+        for picture in pictures where better[picture.seen] == nil && holding.contains(picture.frame) {
+            better[picture.seen] = picture.frame
+        }
+        guard !better.isEmpty else { return moments }
+        let references = try database.query(
+            "SELECT \(Self.frameColumns) FROM json_each(?1) AS asked JOIN frame ON frame.id = asked.value \(Self.frameJoins)",
+            [Self.jsonArray(Array(Set(better.values)))]
+        ) { Self.frameReference($0) }
+        let byID = Dictionary(uniqueKeysWithValues: references.map { ($0.id, $0) })
+        var result = moments
+        for (index, frameID) in away {
+            guard let frame = better[frameID].flatMap({ byID[$0] }) else { continue }
+            result[index] = result[index].shown(at: frame)
+        }
+        return result
+    }
+
+    /// The text recognized in each of the frames whose text holds every word, by frame. A
+    /// frame's text is the entries its reading shows, so a word of the description of the
+    /// frame's window counts as held, in any part of the description.
+    private func recognizedText(ofFrames frameIDs: [Int64], holdingEvery terms: [String]) async throws -> [Int64: TextReading] {
+        let holding = try await frames(frameIDs, holdingEvery: terms)
         guard !holding.isEmpty else { return [:] }
         // The frames' readings and the passages of each, then the layouts and the text of
         // all of them in one read of the blocks: frames near in time hold the same passages.

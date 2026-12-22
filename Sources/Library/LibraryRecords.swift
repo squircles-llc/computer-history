@@ -657,8 +657,8 @@ nonisolated struct SearchMoment: Sendable {
         case marker(Date, bundleID: String?)
     }
 
-    let place: Place
-    let date: Date
+    private(set) var place: Place
+    private(set) var date: Date
     /// The picture of the frame that matched the query, when one did.
     var picture: FoundPicture?
     /// Whether the picture led here (`SearchResult.isFoundByPicture`).
@@ -687,6 +687,15 @@ nonisolated struct SearchMoment: Sendable {
     }
 
     var frame: FrameReference? { if case .frame(let frame) = place { frame } else { nil } }
+
+    /// The same moment, shown at another frame of what led to it.
+    func shown(at frame: FrameReference) -> SearchMoment {
+        var moment = self
+        moment.place = .frame(frame)
+        moment.date = frame.date
+        return moment
+    }
+
     var bundleID: String? {
         switch place {
         case .frame: nil

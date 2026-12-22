@@ -100,6 +100,25 @@ struct SearchEntryTests {
         #expect(try await count("passage", of: library, at: location) == 4)
     }
 
+    /// A window's own text holds the whole page; a picture shows a part of it. The moment
+    /// found in the page's text is shown where a picture of that visit shows the words.
+    @Test(.timeLimit(.minutes(1))) func textOfAWholePageIsShownWhereThePageShowedTheWords() async throws {
+        let (library, _) = try await makeLibrary()
+        try await open(1, in: library, minutes: 0, until: 10, title: "Almanac")
+        let id = try await library.deviceID(identifier: "test-device", model: "Test")
+        try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: id, startDate: date(1), endDate: date(9), resolution: 5,
+            identifier: nil, value: StateReading.encoded(WindowContentValue(bundleID: "editor", reading: nil, elementCount: 1, isTruncated: nil)), source: "test"
+        ), text: TextReading(windowLines: ["spring tides at the harbor", "oystercatchers nest on the dunes"]))
+        try await record(1, in: library, minutes: 2, window: 1, text: "spring tides at the harbor")
+        try await record(2, in: library, minutes: 4, window: 1, text: "table of contents")
+        try await library.commit()
+        // The page's text and the first picture lead to the same screen, the one that shows the words.
+        #expect(try await found("harbor tides", in: library) == [1])
+        // No picture shows these words: the latest picture of the page stands for them.
+        #expect(try await found("oystercatchers dunes", in: library) == [2])
+    }
+
     @Test(.timeLimit(.minutes(1))) func replacingTheLastChildRemovesAnUnreferencedDescriptionAndInvalidatesItsEntries() async throws {
         let (library, location) = try await makeLibrary()
         try await open(1, in: library, minutes: 0, title: "Marsh")
