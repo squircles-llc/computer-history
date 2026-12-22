@@ -196,6 +196,38 @@ struct WordIndexTests {
         try checkWords()
     }
 
+    /// The mark is written with a commit, kept through merges, and read as the index opens
+    /// again; one set and not committed is lost with what was queued beside it.
+    @Test(.timeLimit(.minutes(1))) func theMarkGoesWithTheCommitAndOutlivesMerges() async throws {
+        let location = makeLocation()
+        let path = location.wordIndexDirectory.path(percentEncoded: false)
+        try await Self.thread.run {
+            var opening = WordIndexOpening.failed
+            let index = try #require(word_index_open(path, &opening))
+            #expect(word_index_mark(index) == -1)
+            for identifier in UInt64(1)...3 {
+                let text = Array("harbor\(identifier)".utf8)
+                try #require(word_index_add(index, identifier, text, text.count) == 0)
+                word_index_set_mark(index, Int64(identifier) * 10)
+                #expect(word_index_commit(index) == 0)
+            }
+            while true {
+                var merge: OpaquePointer?
+                #expect(word_index_next_merge(index, .all, &merge) == 0)
+                guard let merge else { break }
+                #expect(word_index_finish_merge(merge) == .merged)
+            }
+            word_index_set_mark(index, 99)
+            word_index_close(index)
+        }
+        try await Self.thread.run {
+            var opening = WordIndexOpening.failed
+            let index = try #require(word_index_open(path, &opening))
+            defer { word_index_close(index) }
+            #expect(word_index_mark(index) == 30)
+        }
+    }
+
     /// The engine refuses the end of a merge when a commit took one of its segments away.
     /// That is told apart from a failure, and the index is whole after it.
     @Test(.timeLimit(.minutes(1))) func aMergeOfARemovedSegmentIsObsolete() async throws {

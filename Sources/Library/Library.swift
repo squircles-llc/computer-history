@@ -6075,26 +6075,84 @@ actor Library {
     }
 
     /// Entries with the parts of their text: the title, address and file of each one's
-    /// document, each kept as a passage of the description, and its own passage. The
-    /// entries name their passages, and the text of all of them is read at once.
+    /// document, each kept as a passage of the description, its own passage, and the names
+    /// of the apps whose windows showed the document. The entries name their passages, and
+    /// the text of all of them is read at once.
     /// - Parameter chosen: The rest of the statement, which says which entries and in what order.
     private func entryTexts(_ chosen: String, _ bindings: [(any SQLiteBindable)?]) throws -> [EntryText] {
         let entries = try database.query(
             """
-            SELECT entry.id, \(Self.descriptionPart(.title)), \(Self.descriptionPart(.address)), \(Self.descriptionPart(.document)), entry.passageID
+            SELECT entry.id, \(Self.descriptionPart(.title)), \(Self.descriptionPart(.address)), \(Self.descriptionPart(.document)), entry.passageID,
+                entry.descriptionID
             FROM entry \(chosen)
             """,
             bindings
-        ) { row in (id: row.integer(0), parts: (1...4).map { row.optionalInteger($0) }) }
+        ) { row in (id: row.integer(0), parts: (1...4).map { row.optionalInteger($0) }, description: row.optionalInteger(5)) }
         let texts = try passageTexts(Set(entries.flatMap { $0.parts.compactMap(\.self) }))
+        let applications = try applicationNames(ofDescriptions: Set(entries.compactMap(\.description)))
         return try entries.map { entry in
             let parts = try entry.parts.map { passage -> String? in
                 guard let passage else { return nil }
                 guard let text = texts[passage] else { throw ValueBlocks.MissingValue(table: BlockedColumn.passageText.recent, row: passage) }
                 return text
             }
-            return EntryText(id: entry.id, title: parts[0], address: parts[1], document: parts[2], passage: parts[3])
+            return EntryText(
+                id: entry.id, title: parts[0], address: parts[1], document: parts[2], passage: parts[3],
+                applications: entry.description.flatMap { applications[$0] } ?? []
+            )
         }
+    }
+
+    /// The newest span of any kind, or 0 when there is none: spans are numbered as they are
+    /// stored, so a window stored later has a higher number.
+    func newestSpan() throws -> Int64 {
+        try database.query("SELECT MAX(id) FROM span") { $0.optionalInteger(0) }.first.flatMap(\.self) ?? 0
+    }
+
+    /// The entries of each document that a window span after `mark`, and up to `newest`,
+    /// showed in an app that had not shown it before, although another app had. An entry is
+    /// made only after its document's first window, so the first app's name is in every one.
+    func entriesOfDocumentsShownInAnotherApplication(windowsAfter mark: Int64, through newest: Int64) throws -> [Int64] {
+        try database.query(
+            """
+            WITH shown AS (
+                SELECT DISTINCT json_extract(window.value, '$.reading') AS description
+                FROM span AS window
+                WHERE window.id > ?1 AND window.id <= ?2 AND window.kind = 'window' AND json_extract(window.value, '$.reading') IS NOT NULL
+                    AND EXISTS (
+                        SELECT 1 FROM span AS before WHERE json_extract(before.value, '$.reading') = json_extract(window.value, '$.reading')
+                            AND before.kind = 'window' AND before.id < window.id
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM span AS before WHERE json_extract(before.value, '$.reading') = json_extract(window.value, '$.reading')
+                            AND before.kind = 'window' AND before.id < window.id
+                            AND json_extract(before.value, '$.applicationName') IS json_extract(window.value, '$.applicationName')
+                    )
+            )
+            SELECT entry.id FROM shown JOIN entry ON entry.descriptionID = shown.description ORDER BY entry.id
+            """,
+            [mark, newest]
+        ) { $0.integer(0) }
+    }
+
+    /// The names of the apps whose windows had each description, each name once, in order.
+    /// The name is the one the window's span kept, so an app that was renamed is found by
+    /// the name it had then.
+    private func applicationNames(ofDescriptions descriptions: Set<Int64>) throws -> [Int64: [String]] {
+        guard !descriptions.isEmpty else { return [:] }
+        var names: [Int64: [String]] = [:]
+        _ = try database.query(
+            """
+            SELECT json_extract(window.value, '$.reading'), json_extract(window.value, '$.applicationName')
+            FROM json_each(?) AS asked JOIN span AS window ON json_extract(window.value, '$.reading') = asked.value
+            WHERE window.kind = 'window'
+            GROUP BY 1, 2 ORDER BY 1, 2
+            """,
+            [Self.jsonArray(Array(descriptions))]
+        ) { row in
+            if let name = ApplicationAppearance.displayName(row.optionalText(1)) { names[row.integer(0), default: []].append(name) }
+        }
+        return names
     }
 
     /// The passage that is one part of an entry's description, in SQL.

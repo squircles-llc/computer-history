@@ -159,7 +159,9 @@ import Testing
             }
             for read in Self.spanReads(of: lines, in: sql) {
                 let constraint = read.how.firstMatch(of: /\(([^()]*)\)/).map { String($0.1) }
-                let isWhole = (read.line.contains("SCAN ") || constraint == nil)
+                // SQLite reads one row for the highest or lowest key alone, by its min/max optimization.
+                let isKeyEnd = read.line.contains("SEARCH ") && Self.oneLine(sql).wholeMatch(of: /SELECT (MAX|MIN)\(id\) FROM span/) != nil
+                let isWhole = (read.line.contains("SCAN ") || constraint == nil) && !isKeyEnd
                     && !Self.scansByDesign.contains { Self.oneLine(sql).contains($0.statement) && read.how.contains("INDEX \($0.index)") }
                 let isByKind = constraint?.hasPrefix("kind") == true
                 let isResolution = read.how.contains("INDEX span_resolution") && constraint == "kind=?"

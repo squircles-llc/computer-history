@@ -39,6 +39,9 @@ actor WordIndex {
         private var pointer: OpaquePointer?
         /// `nil` until the index was compared with the library once.
         var marks: Marks?
+        /// The newest window span whose app's name every entry in the index holds, when the
+        /// entry's document was shown in it; `nil` until it is read from the files.
+        var windowMark: Int64?
         /// Which segments the next round of merges writes again, because they may hold words of
         /// entries that were removed.
         var rewrites = WordIndexRewrites.none
@@ -388,14 +391,31 @@ actor WordIndex {
     /// Reads the whole library, whoever's search asks for the index.
     private func catchUp(with library: Library) async throws -> Engine {
         guard Library.hiddenApps == nil else { return try await Library.$hiddenApps.withValue(nil) { try await catchUp(with: library) } }
+        // Read before the entries, so that a window recorded meanwhile is looked at next time.
+        let newestWindow = try await library.newestSpan()
         let current = try await library.entryMarks()
-        if let engine, engine.marks == current {
-            if engine.rewrites != .none { mergeInBackground(engine) }
-            return engine
+        if let engine, engine.marks == current, let mark = engine.windowMark {
+            // Most new spans are not windows, and few windows show a document in a new app:
+            // the mark then moves with the next commit, which nothing else needs now.
+            if mark < newestWindow, try await library.entriesOfDocumentsShownInAnotherApplication(windowsAfter: mark, through: newestWindow).isEmpty {
+                try await engine.use { word_index_set_mark($0, newestWindow) }
+                engine.windowMark = newestWindow
+            }
+            if engine.windowMark == newestWindow {
+                if engine.rewrites != .none { mergeInBackground(engine) }
+                return engine
+            }
         }
         defer { progress = nil }
         let engine = try await open()
         do {
+            if engine.windowMark == nil {
+                let mark = try await engine.use { word_index_mark($0) }
+                // An index with no mark holds no entry yet, or was being made from nothing: every
+                // entry it is given from now on is read with the apps' names as they are now.
+                if mark < 0 { try await engine.use { word_index_set_mark($0, newestWindow) } }
+                engine.windowMark = mark < 0 ? newestWindow : mark
+            }
             var lastIdentifier = current.lastIdentifier
             if let marks = engine.marks, marks.removalCount == current.removalCount {
                 // Identifiers only rise, so what is new is what lies above the last one held.
@@ -413,6 +433,7 @@ actor WordIndex {
             } else {
                 lastIdentifier = max(lastIdentifier, try await reconcile(engine, with: library, upTo: current.lastIdentifier))
             }
+            try await addApplications(shownAfter: engine.windowMark ?? newestWindow, through: newestWindow, to: engine, from: library)
             try await change(engine) { index in
                 guard word_index_commit(index) == 0 else { throw Failure() }
             }
@@ -470,6 +491,28 @@ actor WordIndex {
             logger.info("Reconciled the word index: \(missing.count) entries added, \(extra.count) removed")
         }
         return last
+    }
+
+    /// Writes again the entries of each document that a window of another app showed after
+    /// `mark`: an entry holds the names of the apps that had shown its document when it was
+    /// added. The new mark is committed with them, so an app that stops between the two finds
+    /// the windows still to be looked at.
+    private func addApplications(shownAfter mark: Int64, through newest: Int64, to engine: Engine, from library: Library) async throws {
+        guard newest > mark else { return }
+        let stale = try await library.entriesOfDocumentsShownInAnotherApplication(windowsAfter: mark, through: newest)
+        if !stale.isEmpty {
+            let identifiers = stale.map(UInt64.init)
+            try await change(engine) { index in
+                guard word_index_remove(index, identifiers, identifiers.count) == 0 else { throw Failure() }
+            }
+            var added = 0
+            for start in stride(from: 0, to: stale.count, by: Self.batchSize) {
+                let entries = try await library.entryTexts(identifiers: Array(stale[start..<min(start + Self.batchSize, stale.count)]))
+                _ = try await add(entries, to: engine, countingFrom: &added)
+            }
+        }
+        try await engine.use { word_index_set_mark($0, newest) }
+        engine.windowMark = newest
     }
 
     /// Adds entries and returns the identifier of the last, or `nil` when there are none.

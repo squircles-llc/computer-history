@@ -55,8 +55,13 @@ void word_index_close(WordIndex *_Nonnull index);
 int32_t word_index_add(WordIndex *_Nonnull index, uint64_t identifier, const uint8_t *_Nonnull text, size_t length);
 // Queues entries to be removed.
 int32_t word_index_remove(WordIndex *_Nonnull index, const uint64_t *_Nonnull identifiers, size_t count);
-// Makes what was queued durable and visible to searches.
+// Makes what was queued durable and visible to searches, with the mark last set.
 int32_t word_index_commit(WordIndex *_Nonnull index);
+// Sets a number that the caller keeps with the entries: the next commit writes it with
+// them, and opening the index reads the last one committed. -1 is none.
+void word_index_set_mark(WordIndex *_Nonnull index, int64_t mark);
+// The mark last set, or read as the index was opened; -1 when there is none.
+int64_t word_index_mark(WordIndex *_Nonnull index);
 
 // Starts the next merge of the index's segments and gives it in `merge`, or NULL there when
 // the index needs none. No merge starts by itself, and one is finished before the next is

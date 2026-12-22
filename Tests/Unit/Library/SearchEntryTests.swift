@@ -396,7 +396,7 @@ struct SearchEntryTests {
         ]), forFrame: 1)
 
         let texts = try await library.entryTexts(after: 0, upTo: .max, limit: 10)
-        #expect(texts.map(\.words) == ["Compass", "Compass\nneedle points north", "weather widget"])
+        #expect(texts.map(\.words) == ["editor\nCompass", "editor\nCompass\nneedle points north", "weather widget"])
         #expect(texts.map(\.title) == ["Compass", "Compass", nil])
         // The description by itself has nothing but its title for the model to read.
         #expect(texts.map(\.content) == ["Compass", "needle points north", "weather widget"])
@@ -414,6 +414,55 @@ struct SearchEntryTests {
         let passage = EntryText(id: 2, title: "Tides", address: "https://example.com/tides", document: "/tides.txt", passage: "twice a day")
         #expect(passage.words == "Tides\nhttps://example.com/tides\n/tides.txt\ntwice a day")
         #expect(passage.content == "twice a day")
+        let shown = EntryText(id: 3, title: "Tides", address: nil, document: nil, passage: "twice a day", applications: ["Safari", "Notes"])
+        #expect(shown.words == "Safari\nNotes\nTides\ntwice a day")
+        #expect(shown.content == "twice a day")
+    }
+
+    /// A moment is found by the name of the app it was in beside what it showed, under the
+    /// name each app had: the app's name is a word of every entry of its windows' documents,
+    /// and not of text in no document.
+    @Test(.timeLimit(.minutes(1))) func aMomentIsFoundByItsAppsNameBesideWhatItShowed() async throws {
+        let (library, _) = try await makeLibrary()
+        try await open(1, in: library, minutes: 0, until: 5, app: "Numbers", title: "Household")
+        try await record(1, in: library, minutes: 1, window: 1, text: "rent and groceries")
+        try await open(2, in: library, minutes: 10, until: 15, app: "Pages", title: "Letter")
+        try await record(2, in: library, minutes: 11, window: 2, text: "rent is due")
+        // The same document in a second app: each name is a word of its entries.
+        try await open(3, in: library, minutes: 20, until: 25, app: "Keynote", title: "Household")
+        try await library.insert(FrameRecord(id: 3, date: date(21), chunkID: 1, chunkIndex: 3, windowSpanID: 3))
+
+        #expect(try await found("numbers rent", in: library) == [1])
+        #expect(try await found("pages rent", in: library) == [2])
+        #expect(Set(try await found("keynote household", in: library)).contains(3))
+        let texts = try await library.entryTexts(after: 0, upTo: .max, limit: 10)
+        #expect(texts.first { $0.title == "Household" && $0.passage == nil }?.applications == ["Keynote", "Numbers"])
+    }
+
+    /// One page seen in two browsers: the text read the same in both is one entry, and it
+    /// holds the second browser's name once that browser shows the page, though the entry
+    /// was in the index of words before.
+    @Test(.timeLimit(.minutes(1))) func aPageSeenInTwoBrowsersIsFoundByEithersName() async throws {
+        let (library, _) = try await makeLibrary()
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "com.apple.Safari", appName: "Safari", windowTitle: "Tide Tables", url: "https://example.com/tides",
+            displayID: 1, startDate: date(0), endDate: date(5)
+        ))
+        try await record(1, in: library, minutes: 1, window: 1, text: "high water at noon")
+        // Another moment holds both words, so a search for both never falls back to either alone.
+        try await open(3, in: library, minutes: 6, until: 8, app: "Notes", title: "Chores")
+        try await record(3, in: library, minutes: 7, window: 3, text: "chrome polish at noon")
+        #expect(try await found("safari noon", in: library) == [1])
+        #expect(try await found("chrome noon", in: library) == [3])
+
+        try await library.insert(frontWindow(
+            id: 4, bundleID: "com.google.Chrome", appName: "Google Chrome", windowTitle: "Tide Tables", url: "https://example.com/tides",
+            displayID: 1, startDate: date(10), endDate: date(15)
+        ))
+        try await record(2, in: library, minutes: 11, window: 4, text: "high water at noon")
+        // The page's entry was in the index before Chrome showed it, and now holds Chrome's name too.
+        #expect(try await found("chrome noon", in: library).sorted() == [2, 3])
+        #expect(try await found("safari noon", in: library) == [2])
     }
 
     /// The entries that hold every word come before any that hold some, and those that hold
@@ -477,7 +526,7 @@ struct SearchEntryTests {
         // The passage and the description are both still there, and nothing shows the one in the other.
         #expect(try await count("entry", of: library, at: location) == 3)
         #expect(try await count("passage", of: library, at: location) == 3)
-        #expect(try await library.entryTexts(after: 0, upTo: .max, limit: 10).map(\.words) == ["Logbook", "Logbook\nclear skies", "fog all morning"])
+        #expect(try await library.entryTexts(after: 0, upTo: .max, limit: 10).map(\.words) == ["editor\nLogbook", "editor\nLogbook\nclear skies", "fog all morning"])
         // No entry holds both words now; the two that hold one each are found.
         #expect(Set(try await found("logbook fog", in: library)) == [2, 3])
         #expect(try await found("fog", in: library) == [3])
@@ -581,8 +630,8 @@ struct SearchEntryTests {
         let texts = try await library.entryTexts(after: 0, upTo: .max, limit: 100).map(\.words)
         #expect(texts.count == 9)
         #expect(Set(texts) == [
-            "Alpha", "Beta", "shared paragraph", "menu bar", "Alpha\nshared paragraph", "Beta\nshared paragraph", "Alpha\nonly here",
-            "Beta\nhidden text", "hello there",
+            "Editor\nAlpha", "Editor\nBeta", "shared paragraph", "menu bar", "Editor\nAlpha\nshared paragraph", "Editor\nBeta\nshared paragraph",
+            "Editor\nAlpha\nonly here", "Editor\nBeta\nhidden text", "hello there",
         ])
         // The frames of each document name the reading in that document, with the same text.
         let shown = try database.query(

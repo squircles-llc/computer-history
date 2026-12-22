@@ -44,7 +44,7 @@ use tantivy::{
 /// terms. A folder written with another number is not opened. What the documents are is
 /// part of the design because nothing else in a folder tells it: a folder that holds other
 /// texts under their own identifiers would be read as entries.
-const DESIGN: &str = "4";
+const DESIGN: &str = "5";
 const DESIGN_FILE: &str = "design";
 /// Longest word, in characters. A longer run of letters and digits is cut into pieces of
 /// this length, as Lucene's standard tokenizer does.
@@ -202,6 +202,9 @@ pub struct WordIndex {
     holds_unnamed_files: bool,
     /// The generations of the marks that were in the folder as it was opened.
     generations: HashSet<u64>,
+    /// A number the caller keeps with the index's entries (`word_index_set_mark`), written
+    /// with each commit and read back as the index is opened; -1 when there is none.
+    mark: Mutex<i64>,
 }
 
 /// Whether a character is written in Chinese, Japanese or Korean script: Han, kana or
@@ -519,6 +522,7 @@ impl WordIndex {
         let holds_unnamed_files = !remove_unnamed_files(&index, directory)?;
         let generations = marks_generations(directory);
         let reader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
+        let mark = index.load_metas()?.payload.and_then(|payload| payload.parse().ok()).unwrap_or(-1);
         Ok(WordIndex {
             directory: directory.to_path_buf(),
             hold,
@@ -530,6 +534,7 @@ impl WordIndex {
             prefix,
             holds_unnamed_files,
             generations,
+            mark: Mutex::new(mark),
         })
     }
 
@@ -545,7 +550,12 @@ impl WordIndex {
         // broken off can have left one that cannot be removed. Running no operations takes a
         // number and does nothing else.
         while self.generations.contains(&(writer.run([])? + 1)) {}
-        writer.commit()?;
+        // The mark goes with the entries it was set beside, or with none of them. A merge
+        // keeps the payload of the last commit.
+        let mark = *self.mark.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut commit = writer.prepare_commit()?;
+        if mark >= 0 { commit.set_payload(&mark.to_string()) }
+        commit.commit()?;
         drop(writer);
         self.reader.reload()
     }
@@ -1109,6 +1119,22 @@ pub unsafe extern "C" fn word_index_remove(index: *mut WordIndex, identifiers: *
 pub unsafe extern "C" fn word_index_commit(index: *mut WordIndex) -> i32 {
     let index = &*index;
     guarded(-1, || index.commit().map(|_| 0))
+}
+
+/// # Safety
+/// `index` is open.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_set_mark(index: *mut WordIndex, mark: i64) {
+    let index = &*index;
+    *index.mark.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = mark;
+}
+
+/// # Safety
+/// `index` is open.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_mark(index: *mut WordIndex) -> i64 {
+    let index = &*index;
+    *index.mark.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// # Safety

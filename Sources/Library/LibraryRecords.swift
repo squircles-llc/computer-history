@@ -410,11 +410,14 @@ nonisolated struct EntryText: Sendable, Equatable {
     var document: String?
     /// The passage's text; `nil` for a description by itself.
     var passage: String?
+    /// The names of the apps whose windows showed the document, as each app was named then.
+    var applications: [String] = []
 
-    /// What the index of words holds: the title, the address and the file, each on a line
-    /// of its own, then the passage.
+    /// What the index of words holds: the names of the apps, the title, the address and the
+    /// file, each on a line of its own, then the passage. A search names a moment by its app
+    /// as often as by what it showed ("budget in Numbers").
     var words: String {
-        [title, address, document, passage].compactMap(\.self).joined(separator: "\n")
+        (applications + [title, address, document, passage].compactMap(\.self)).joined(separator: "\n")
     }
 
     /// What the embedding model reads beside the title: the passage; for a description by
