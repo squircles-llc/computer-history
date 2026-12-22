@@ -99,7 +99,7 @@ import Testing
             case .permission: .permitted
             case .element: .element(Self.element)
             case .focus(let readsSelection, _): .focus(AccessibilityFocus(process: 10, selection: readsSelection ? "chosen" : nil))
-            case .focusedWindow(let process): .focusedWindow(UInt(process) + 1)
+            case .focusedWindow(let process): .focusedWindow(AccessibilityWindow(id: UInt(process) + 1, title: "Notes"))
             case .windowContent(_, let asksForTree): .windowContent(content, tree: asksForTree ? .taken : nil)
             case .windowDocument: .windowDocument(url: "https://example.com/", document: nil)
             case .notifications: .notifications([.init(identifier: nil, frame: CGRect(x: 1, y: 2, width: 3, height: 4), area: .zero)])
@@ -112,7 +112,7 @@ import Testing
         #expect(await reader.press(button: "Files & Folders", of: 10) == false)
         #expect(await reader.element(at: CGPoint(x: 4, y: 5)) == .answered(.value(Self.element)))
         #expect(await reader.focus(readsSelection: true) == .answered(.value(AccessibilityFocus(process: 10, selection: "chosen"))))
-        #expect(await reader.focusedWindow(of: 41) == .answered(42))
+        #expect(await reader.focusedWindow(of: 41) == .answered(AccessibilityWindow(id: 42, title: "Notes")))
         let read = await reader.windowContent(of: 10, asksForTree: true).answer
         #expect(read?.content == content && read?.tree == .taken)
         #expect(await reader.windowDocument(of: 10, observation: 0).answer?.url == "https://example.com/")
@@ -620,7 +620,7 @@ import Testing
         let content = WindowContent(lines: ["a"], elementCount: 1, isTruncated: true)
         let outcomes: [AccessibilityOutcome] = [
             .refused, .busy, .tooLong, .answer(.permitted), .answer(.elementUnknown), .answer(.element(Self.element)),
-            .answer(.focus(AccessibilityFocus(process: 3, subrole: AccessibilityFocus.secureTextFieldSubrole, isSelectionCut: true))), .answer(.focusUnknown), .answer(.focusedWindow(nil)), .answer(.windowContent(content, tree: .unanswered)),
+            .answer(.focus(AccessibilityFocus(process: 3, subrole: AccessibilityFocus.secureTextFieldSubrole, isSelectionCut: true))), .answer(.focusUnknown), .answer(.focusedWindow(nil)), .answer(.focusedWindow(AccessibilityWindow(id: 7, title: "a", document: "/tmp/a.txt"))), .answer(.windowContent(content, tree: .unanswered)),
             .answer(.windowDocument(url: nil, document: "/tmp/a.txt")), .answer(.notifications(nil)),
         ]
         for outcome in outcomes {

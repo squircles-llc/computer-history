@@ -51,14 +51,14 @@ struct AccessibilityServiceTests {
 
     @Test(.timeLimit(.minutes(1))) func eachQuestionHasItsAnswerByItsNumber() {
         let service = Service { question in
-            if case .focusedWindow(let process) = question { return .focusedWindow(UInt(process)) }
+            if case .focusedWindow(let process) = question { return .focusedWindow(AccessibilityWindow(id: UInt(process))) }
             return .permitted
         }
         service.ask(5, .focusedWindow(process: 50))
         service.ask(6, .permission)
         let replies = [service.reply(), service.reply()].compactMap { $0 }.sorted { $0.number < $1.number }
         #expect(replies.map(\.number) == [5, 6])
-        #expect(replies.map(\.outcome) == [.answer(.focusedWindow(50)), .answer(.permitted)])
+        #expect(replies.map(\.outcome) == [.answer(.focusedWindow(AccessibilityWindow(id: 50))), .answer(.permitted)])
         close(service.questions)
         #expect(service.returned.wait(timeout: .now() + 10) == .success)
         close(service.answers)

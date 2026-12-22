@@ -13,9 +13,10 @@ nonisolated final class WindowContentSource: StateSource {
 
     private struct LastRead {
         var pid: pid_t
-        /// The window read, by what the accessibility process tells its element by: a reading
-        /// stands only for its own window.
-        var window: UInt?
+        /// The window read and the page it showed: a reading stands only for its own.
+        var window: AccessibilityWindow?
+        /// Whether the window was read out of turn because it went on to another page.
+        var isForNewPage: Bool
         /// When the read began, in the time the Mac was awake (`systemUptime`), and how
         /// long it took in that time. A read that the Mac slept through did not make its
         /// app work for as long as the sleep.
@@ -71,10 +72,18 @@ nonisolated final class WindowContentSource: StateSource {
             forgetLastRead()
             return []
         }
-        if let last, last.pid == pid, last.window == window {
+        var isForNewPage = false
+        if let last, last.pid == pid, last.window?.id == window?.id {
             let sinceInput = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
             let isDue = Self.isDue(sinceLastRead: now - last.uptime, lastDuration: last.duration, sinceLastInput: sinceInput)
-            if !isDue { return last.reading.map { [$0] } ?? [] }
+            if let window, let earlier = last.window, window.showsOtherPage(than: earlier) {
+                // The text of the page before is not on screen any more. Reading a new page
+                // at once is allowed once in the time that a slow app is to be left alone.
+                isForNewPage = !isDue
+                if !isDue, last.isForNewPage { return [] }
+            } else if !isDue {
+                return last.reading.map { [$0] } ?? []
+            }
         }
         let asksForTree = !askedProcesses.withLock { $0.contains(pid) }
         // A read that had no answer is no reading, and is made again at the next read.
@@ -106,7 +115,7 @@ nonisolated final class WindowContentSource: StateSource {
         }
         // An app that was just asked to build its tree has not built it yet: what was read
         // stands until the next read, which is not made to wait.
-        let read = LastRead(pid: pid, window: window, uptime: isBuildingTree ? -.infinity : now, duration: duration, reading: reading)
+        let read = LastRead(pid: pid, window: window, isForNewPage: isForNewPage, uptime: isBuildingTree ? -.infinity : now, duration: duration, reading: reading)
         // What was read across an exclusion or a pause is of the observation before it.
         state.withLock { state in
             if state.observation == observation { state.lastRead = read }

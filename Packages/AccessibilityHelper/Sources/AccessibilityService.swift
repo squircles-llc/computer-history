@@ -146,7 +146,8 @@ enum AccessibilityService {
         case .focus(let readsSelection, let excluded):
             return inspector.focus(readsSelection: readsSelection, excluding: Set(excluded))
         case .focusedWindow(let process):
-            return .focusedWindow(AccessibilityTree().focusedWindow(ofProcess: process).map { CFHash($0.element) })
+            let tree = AccessibilityTree()
+            return .focusedWindow(tree.focusedWindow(ofProcess: process).map(tree.window))
         case .windowContent(let process, let asksForTree):
             let tree = asksForTree ? askForTree(process) : nil
             let reader = AccessibilityTree()

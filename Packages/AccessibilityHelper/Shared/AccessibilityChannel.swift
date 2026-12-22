@@ -8,7 +8,7 @@ nonisolated enum AccessibilityChannel {
     /// process of another build (the app was replaced on disk while it ran) is not
     /// understood in part, with what it does not say taken as said. It changes with
     /// every change of what a message holds.
-    static let version = 2
+    static let version = 3
 
     /// A message says the version it is of.
     protocol Message: Codable, Sendable {

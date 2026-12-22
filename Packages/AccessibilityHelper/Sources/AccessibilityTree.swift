@@ -25,6 +25,16 @@ struct AccessibilityTree: WindowContentTree, Sendable {
         return Element(element: focused as! AXUIElement)
     }
 
+    /// What a window says it shows. An answer that fails leaves out what it was asked.
+    func window(_ element: Element) -> AccessibilityWindow {
+        var values: CFArray?
+        let names = [kAXTitleAttribute, kAXDocumentAttribute] as CFArray
+        AXUIElementCopyMultipleAttributeValues(element.element, names, [], &values)
+        let found = (values as? [AnyObject]) ?? []
+        func text(_ index: Int) -> String? { found.count == 2 ? found[index] as? String : nil }
+        return AccessibilityWindow(id: CFHash(element.element), title: text(0), document: text(1))
+    }
+
     func attributes(ofEach elements: [Element], with relation: WindowContentRelation) -> [WindowContentAnswer<WindowContentAttributes<Element>>] {
         let names = Self.texts + [relation == .children ? kAXChildrenAttribute : kAXParentAttribute]
         guard elements.count > 1 else { return elements.map { Self.attributes(of: $0, names: names as CFArray) } }

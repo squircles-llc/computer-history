@@ -72,6 +72,17 @@ import Testing
         #expect(!WindowContentSource.isDue(sinceLastRead: 5, lastDuration: 0.3, sinceLastInput: 1))
         #expect(WindowContentSource.isDue(sinceLastRead: 12, lastDuration: 0.3, sinceLastInput: 1))
     }
+
+    /// The text of one tab must not stand for the next, and a clock in a title is no new page.
+    @Test func aWindowGoesOnToAnotherPageByItsDocumentOrElseItsTitle() {
+        let page = AccessibilityWindow(id: 1, title: "Inbox (1)", document: "https://example.com/inbox")
+        #expect(!AccessibilityWindow(id: 1, title: "Inbox (2)", document: "https://example.com/inbox").showsOtherPage(than: page))
+        #expect(AccessibilityWindow(id: 1, title: "Inbox (1)", document: "https://example.com/sent").showsOtherPage(than: page))
+        #expect(AccessibilityWindow(id: 1, title: "Inbox (1)").showsOtherPage(than: page))
+        let channel = AccessibilityWindow(id: 1, title: "design")
+        #expect(AccessibilityWindow(id: 1, title: "team").showsOtherPage(than: channel))
+        #expect(!channel.showsOtherPage(than: channel))
+    }
 }
 
 /// Search over the text of windows.

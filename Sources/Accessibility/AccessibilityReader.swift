@@ -219,8 +219,8 @@ nonisolated final class AccessibilityReader: Sendable {
         }
     }
 
-    /// What tells the focused window of a process from its other windows.
-    func focusedWindow(of process: pid_t) async -> Asked<UInt?> {
+    /// The focused window of a process, and the page it shows.
+    func focusedWindow(of process: pid_t) async -> Asked<AccessibilityWindow?> {
         guard case .focusedWindow(let window) = await answer(to: .focusedWindow(process: process), within: Self.limit) else { return .unanswered }
         return .answered(window)
     }

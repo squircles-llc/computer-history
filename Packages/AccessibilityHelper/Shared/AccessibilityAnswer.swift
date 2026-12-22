@@ -15,7 +15,7 @@ nonisolated enum AccessibilityAnswer: Codable, Sendable, Equatable {
     /// Which element has the keyboard, or whether it is a password field, is not known: a
     /// request about it failed. That is not an answer that no password field has it.
     case focusUnknown
-    case focusedWindow(UInt?)
+    case focusedWindow(AccessibilityWindow?)
     /// - Parameter tree: What the process did with the request to build its tree, when it was asked.
     case windowContent(WindowContent?, tree: TreeRequest?)
     case windowDocument(url: String?, document: String?)
