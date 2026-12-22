@@ -382,7 +382,7 @@ import Testing
         let answer = await closed.call("moment", arguments: ["link": .string(LibraryLink.format(date(1_980)))])
         let moment = try JSONDecoder().decode(JSONValue.self, from: Data(#require(answer["content"]?.array?.first?["text"]?.string).utf8))
         // It comes with its own time.
-        #expect(moment["screen"]?["time"]?.string == AgentTools.format(date(10)))
+        #expect(moment["screens"]?.array?.first?["time"]?.string == AgentTools.format(date(10)))
     }
 
     // MARK: Beside the user

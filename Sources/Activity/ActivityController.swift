@@ -192,8 +192,8 @@ final class ActivityController {
 
     /// Submit the observation while the sample still belongs to its capture round.
     /// Only a completed observation can distinguish the desktop from a discarded read.
-    nonisolated func frontWindow(at date: Date) -> Task<FrontWindow.Observation, Never> {
-        recorder.frontWindow(windows, at: date)
+    nonisolated func frontWindow(on display: UInt32, at date: Date) -> Task<FrontWindow.Observation, Never> {
+        recorder.frontWindow(windows, on: display, at: date)
     }
 
     /// Whether what plays on this Mac can be read: `false` once the system answered no way of

@@ -260,7 +260,7 @@ import Testing
             """)
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) {
-            recorder.frontWindow(source, at: $0)
+            recorder.frontWindow(source, on: $1, at: $0)
         }
         let start = Date(timeIntervalSince1970: 1_000_000)
         recorder.start(at: start)

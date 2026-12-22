@@ -25,16 +25,6 @@ nonisolated struct SystemStateSource: StateSource {
         let source: String
     }
 
-    private struct DisplayValue: Encodable {
-        let height: Double
-        let isMain: Bool
-        let name: String
-        let scale: Double
-        let width: Double
-        let x: Double
-        let y: Double
-    }
-
     private struct InputSourceValue: Encodable {
         let name: String
     }
@@ -63,7 +53,7 @@ nonisolated struct SystemStateSource: StateSource {
                 readings.append(StateReading(
                     kind: Self.displayKind, identifier: CFUUIDCreateString(nil, uuid) as String,
                     value: DisplayValue(
-                        height: screen.frame.height, isMain: number == CGMainDisplayID(), name: screen.localizedName,
+                        displayID: number, height: screen.frame.height, isMain: number == CGMainDisplayID(), name: screen.localizedName,
                         scale: screen.backingScaleFactor, width: screen.frame.width, x: screen.frame.minX, y: screen.frame.minY
                     )
                 ))

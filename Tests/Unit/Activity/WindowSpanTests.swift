@@ -46,7 +46,7 @@ import Testing
         for i in 1...20 {
             let date = start.addingTimeInterval(Double(i))
             source.readings = [window(i, app: "editor", title: String(i), isFront: true)]
-            guard case .observed(let front?) = await recorder.frontWindow(source, at: date).value else {
+            guard case .observed(let front?) = await recorder.frontWindow(source, on: 1, at: date).value else {
                 Issue.record("A front window should have been observed")
                 return
             }
@@ -78,7 +78,7 @@ import Testing
             CREATE TRIGGER refuse BEFORE INSERT ON frame BEGIN SELECT RAISE(ROLLBACK, 'stopped'); END
             """)
         source.readings = [window(1, app: "editor", title: "Notes", isFront: true)]
-        guard case .observed(let front?) = await recorder.frontWindow(source, at: start).value else {
+        guard case .observed(let front?) = await recorder.frontWindow(source, on: 1, at: start).value else {
             Issue.record("A front window should have been observed")
             return
         }
@@ -95,7 +95,7 @@ import Testing
         // before the encoder takes it and must not be consulted again.
         source.readings = [window(2, app: "mail", title: "Inbox", isFront: true)]
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
-        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) { _ in
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) { _, _ in
             Task { .observed(front) }
         }
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Notes"]), displayID: 1, date: start))
@@ -226,8 +226,8 @@ import Testing
         defer { held.release() }
         let editor = ChangingWindow(held: held, current: window(2, app: "editor", title: "Notes", isFront: true))
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
-        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) { date in
-            recorder.frontWindow(editor, at: date)
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) { date, display in
+            recorder.frontWindow(editor, on: display, at: date)
         }
         let date = Date()
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Notes"]), displayID: 1, date: date))
@@ -253,8 +253,8 @@ import Testing
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
         let held = TestSuspension()
         defer { held.release() }
-        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) { date in
-            let observation = recorder.frontWindow(source, at: date)
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) { date, display in
+            let observation = recorder.frontWindow(source, on: display, at: date)
             return Task {
                 let answer = await observation.value
                 await held.suspendOnce()
@@ -304,6 +304,34 @@ import Testing
         #expect(try await library.frame(at: date(11))?.bundleID == "a")
         // The marker on the deleted recording went with it.
         #expect(try await library.markerDates(from: date(0), to: date(20)) == [date(12)])
+    }
+
+    /// The source lists windows from front to back, and only one of them is the one in use.
+    @Test(.timeLimit(.minutes(1))) func aFrameHasTheWindowInFrontOnItsOwnDisplay() async throws {
+        let (library, _) = try makeLibrary()
+        func reading(_ id: Int, app: String, display: UInt32, others: [UInt32]? = nil, isFront: Bool = false) -> StateReading {
+            var value = WindowValue(bundleID: app, applicationName: app, title: nil, url: nil, displayID: display, frame: [0, 0, 8, 6], isFront: isFront)
+            value.otherDisplayIDs = others
+            return StateReading(kind: SpanRecord.windowKind, identifier: String(id), value: value, bundleID: app)
+        }
+        let source = Source()
+        source.readings = [
+            reading(1, app: "chat", display: 2), reading(2, app: "editor", display: 1, isFront: true),
+            reading(3, app: "mail", display: 2), reading(4, app: "map", display: 3, others: [4]),
+        ]
+        let recorder = ActivityRecorder(library: library, sources: [source], clock: TestClock()) { false }
+        let start = Date()
+        recorder.start(at: start)
+        await recorder.drain()
+        for (display, app) in [(UInt32(1), "editor"), (2, "chat"), (3, "map"), (4, "map"), (5, nil)] as [(UInt32, String?)] {
+            guard case .observed(let window) = await recorder.frontWindow(source, on: display, at: start.addingTimeInterval(1)).value else {
+                Issue.record("The windows should have been read")
+                continue
+            }
+            let spans = try await library.spans(from: start, to: .distantFuture, kinds: [SpanRecord.windowKind])
+            #expect(spans.first { $0.id == window?.spanID }?.bundleID == app)
+        }
+        await recorder.stop()
     }
 
     /// The apps recorded in front, the one used last first, each by the name of its latest

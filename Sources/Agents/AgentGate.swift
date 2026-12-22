@@ -120,7 +120,9 @@ nonisolated struct AgentGate: Sendable {
 
     /// What is held about a moment, as an agent may be given it.
     struct PassedMoment: Sendable {
-        let picture: Passed<MomentRecord.Frame>?
+        /// The picture of each display, that of the display in use first.
+        let pictures: [Passed<MomentRecord.Frame>]
+        let displays: ConnectedDisplays
         let windows: [Passed<(span: SpanRecord, value: WindowValue)>]
         let windowText: Passed<MomentRecord.WindowText>?
         let states: [Passed<SpanRecord>]
@@ -134,8 +136,11 @@ nonisolated struct AgentGate: Sendable {
     /// while an excluded app was on screen.
     func moment(at date: Date, in library: isolated Library) throws -> PassedMoment {
         let moment = try library.moment(at: date)
+        let active = moment.frame?.displayID ?? moment.windows.first { $0.value.isFront }?.value.displayID
+        let frames = try [moment.frame].compactMap(\.self) + library.framesOnOtherDisplays(than: active, at: date)
         return PassedMoment(
-            picture: try moment.frame.flatMap { try passes($0.reference, in: library) ? Passed($0) : nil },
+            pictures: try frames.filter { try passes($0.reference, in: library) }.map(Passed.init),
+            displays: try library.connectedDisplays(at: date),
             windows: try pass(moment.windows, of: \.span, in: library),
             windowText: try pass([moment.windowText].compactMap(\.self), of: \.span, in: library).first,
             states: try pass(moment.spans.filter { $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind }, in: library),

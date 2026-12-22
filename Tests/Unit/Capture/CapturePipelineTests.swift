@@ -86,7 +86,7 @@ import Testing
             library: library, seeds: try await library.identifierSeeds(), preferences: preferences, permissions: permissions,
             screen: system.screen, announcements: system.announcements, clock: system.clock, textReader: TestReader(),
             stateBox: CaptureStateBox(), counterparts: { _ in [] }, onStateChange: {},
-            frontWindow: { _ in Task { await held.suspendOnce(); return .observed(nil) } }
+            frontWindow: { _, _ in Task { await held.suspendOnce(); return .observed(nil) } }
         )
         // Capture that starts waits for its first image to be stored, which is held here.
         try await held.waitForArrival(during: controller.restart(after: .zero))
@@ -150,7 +150,7 @@ import Testing
                 if refuses.withLock({ $0 }) { throw CocoaError(.fileWriteOutOfSpace) }
                 try await receiver.append(frame)
             }
-        ) { _ in Task { .observed(nil) } }
+        ) { _, _ in Task { .observed(nil) } }
         let image = TestImages.pixelBuffer(lines: ["Still"], width: 400, height: 300)
         let first = CaptureSample(pixelBuffer: image, displayID: 1, date: Date())
         pipeline.submit(first)

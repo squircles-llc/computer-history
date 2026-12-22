@@ -126,7 +126,7 @@ final class AppServices {
             announcements: system.announcements, clock: system.clock, textReader: system.textReader,
             stateBox: captureState, counterparts: counterparts, onStateChange: { activity.captureStateDidChange() }
         ) {
-            activity.frontWindow(at: $0)
+            activity.frontWindow(on: $1, at: $0)
         }
         self.capture = capture
         var excludedBundleIDs = preferences.excludedBundleIDs

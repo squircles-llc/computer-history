@@ -84,12 +84,12 @@ final class CaptureController {
     ///   - textReader: Reads the text of the frames.
     ///   - stateBox: Where the state is kept for the activity log to read.
     ///   - onStateChange: Called when the state changed, after `stateBox` has it.
-    ///   - frontWindow: Reports the window in front at the time a frame was taken.
+    ///   - frontWindow: Reports the window in front on a display at the time a frame was taken.
     init(
         library: Library, seeds: IdentifierSeeds, preferences: Preferences, permissions: PermissionMonitor, screen: ScreenSource,
         announcements: SystemAnnouncements, clock: any Clock<Duration>, textReader: any TextReader, stateBox: CaptureStateBox,
         counterparts: @escaping @Sendable (String) -> [String], onStateChange: @escaping () -> Void,
-        frontWindow: @escaping @Sendable (Date) -> Task<FrontWindow.Observation, Never>
+        frontWindow: @escaping @Sendable (Date, CGDirectDisplayID) -> Task<FrontWindow.Observation, Never>
     ) {
         self.counterparts = counterparts
         self.stateBox = stateBox

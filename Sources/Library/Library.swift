@@ -8289,24 +8289,7 @@ actor Library {
     ///   frame can be stamped at the exclusive end of the window it shows.
     ///   An explicit nil means that the timeline shows no picture.
     func moment(at date: Date, reach: TimeInterval = 30, showing displayedFrame: FrameReference?) throws -> MomentRecord {
-        var frame: MomentRecord.Frame?
-        if let reference = displayedFrame {
-            frame = try database.query(
-                """
-                SELECT chunk.displayID, chunk.width, chunk.height, frame.textState, frame.readingID
-                FROM frame JOIN chunk ON chunk.id = frame.chunkID WHERE frame.id = ?
-                """,
-                [reference.id]
-            ) { row in
-                (UInt32(row.integer(0)), Int(row.integer(1)), Int(row.integer(2)),
-                 TextState(rawValue: row.integer(3)) ?? .notRead, row.isNull(4) ? nil : row.integer(4))
-            }.first.map { display, width, height, textState, readingID in
-                MomentRecord.Frame(
-                    reference: reference, displayID: display, pixelWidth: width, pixelHeight: height, textState: textState,
-                    text: try readingID.flatMap { try Self.reading(id: $0, in: database) }
-                )
-            }
-        }
+        let frame = try displayedFrame.flatMap(frameRecord)
         let spans = try momentSpans(at: date, picture: frame?.reference)
         var windowText: MomentRecord.WindowText?
         if let span = spans.last(where: { $0.kind == WindowContentSource.kind }),
@@ -8346,6 +8329,65 @@ actor Library {
             markers: try markerDates(from: surroundings.start, to: surroundings.end),
             devices: imported.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: try devices().filter { imported.contains($0.id) }.map { ($0.id, $0) })
         )
+    }
+
+    private func frameRecord(of reference: FrameReference) throws -> MomentRecord.Frame? {
+        try database.query(
+            """
+            SELECT chunk.displayID, chunk.width, chunk.height, frame.textState, frame.readingID
+            FROM frame JOIN chunk ON chunk.id = frame.chunkID WHERE frame.id = ?
+            """,
+            [reference.id]
+        ) { row in
+            (UInt32(row.integer(0)), Int(row.integer(1)), Int(row.integer(2)),
+             TextState(rawValue: row.integer(3)) ?? .notRead, row.isNull(4) ? nil : row.integer(4))
+        }.first.map { display, width, height, textState, readingID in
+            MomentRecord.Frame(
+                reference: reference, displayID: display, pixelWidth: width, pixelHeight: height, textState: textState,
+                text: try readingID.flatMap { try Self.reading(id: $0, in: database) }
+            )
+        }
+    }
+
+    func connectedDisplays(at date: Date) throws -> ConnectedDisplays {
+        ConnectedDisplays(values: try spans(from: date, to: date, kinds: [SystemStateSource.displayKind]).filter { !$0.isImported }.compactMap {
+            try? JSONDecoder().decode(DisplayValue.self, from: Data($0.value.utf8))
+        })
+    }
+
+    /// How far before a moment the last picture of another display is looked for.
+    private static let stillDisplayReach: TimeInterval = 86_400
+    /// Each display has one open movie at most, so this many numbers before a movie is as far
+    /// back as one that was still open when it began.
+    private static let maximumOpenChunkCount: Int64 = 16
+
+    /// The last picture of each display but `active` by a moment, while the display stayed
+    /// connected and recording went on: a display is recorded only when what it shows changes.
+    func framesOnOtherDisplays(than active: UInt32?, at date: Date) throws -> [MomentRecord.Frame] {
+        let reach = date.addingTimeInterval(-Self.stillDisplayReach)
+        let breaks = try spans(from: reach, to: date, kinds: ActivityController.unrecordedKinds).filter(ActivityController.isUnrecorded)
+        let start = breaks.map { $0.endDate ?? .distantFuture }.max() ?? reach
+        guard start <= date else { return [] }
+        // The numbers of movies rise with time, so those of the stretch lie between two.
+        let ends = try ["ASC", "DESC"].map { order in
+            try database.query("SELECT chunkID FROM frame WHERE date BETWEEN ? AND ? ORDER BY date \(order) LIMIT 1", [start, date]) { $0.integer(0) }.first
+        }
+        guard let first = ends[0], let last = ends[1] else { return [] }
+        let chunks = (min(first, last) - Self.maximumOpenChunkCount, max(first, last) + Self.maximumOpenChunkCount)
+        let displays = try database.query(
+            "SELECT DISTINCT displayID FROM chunk WHERE id BETWEEN ? AND ? AND isSealed = 1 ORDER BY displayID", [chunks.0, chunks.1]
+        ) { UInt32($0.integer(0)) }
+        let connected = try connectedDisplays(at: date)
+        return try displays.filter { $0 != active }.compactMap { display in
+            try database.query(
+                """
+                SELECT \(Self.frameColumns) FROM chunk CROSS JOIN frame ON frame.chunkID = chunk.id
+                LEFT JOIN span AS window ON window.id = frame.windowSpanID
+                WHERE chunk.id BETWEEN ?1 AND ?2 AND chunk.isSealed = 1 AND chunk.displayID = ?3 AND frame.date BETWEEN ?4 AND ?5
+                ORDER BY chunk.id DESC, frame.date DESC LIMIT 1
+                """, [chunks.0, chunks.1, Int64(display), start, date], map: Self.frameReference
+            ).first.flatMap(frameRecord)
+        }.filter(connected.holds)
     }
 
     /// Whether what a sound holds at `position`, in samples from its start, was transcribed:

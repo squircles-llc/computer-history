@@ -91,7 +91,7 @@ struct AgentMomentTests {
             value: StateReading.encoded(window), source: "test"
         ))
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
-        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) { _ in
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) { _, _ in
             FrontWindow(spanID: span, frame: nil)
         }
         let image = TestImages.pixelBuffer(lines: ["Harbor"], width: 640, height: 360)
@@ -105,7 +105,7 @@ struct AgentMomentTests {
 
         switch tool {
         case "moment":
-            #expect(try await moment(asked, at: 5)["screen"]?["time"]?.string == AgentTools.format(date(1)))
+            #expect(try await moment(asked, at: 5)["screens"]?.array?.first?["time"]?.string == AgentTools.format(date(1)))
         case "moment_image":
             let answer = await asked.call(tool, arguments: ["link": .string(LibraryLink.format(date(5)))])
             #expect(answer["content"]?.array?.first?["type"] == "image")

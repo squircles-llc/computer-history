@@ -86,7 +86,7 @@ import Testing
         let work = OrderedTasks(priority: .utility)
         let pipeline = CapturePipeline(
             library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: clock, work: work
-        ) { _ in Task { .observed(nil) } }
+        ) { _, _ in Task { .observed(nil) } }
         let recorder = Recorder(pipeline: pipeline, indexer: indexer, work: work)
         pipeline.observeStorage { [weak pipeline, reported = recorder.reported] in
             if let pipeline { reported.states.withLock { $0.append(pipeline.storage) } }
@@ -439,7 +439,7 @@ import Testing
         // A movie is being written, and a moment between the two is opened.
         let next = CapturePipeline(
             library: library, indexer: recorder.indexer, seeds: try await library.identifierSeeds(), clock: TestClock(), work: recorder.work
-        ) { _ in Task { .observed(nil) } }
+        ) { _, _ in Task { .observed(nil) } }
         let later = Recorder(pipeline: next, indexer: recorder.indexer, work: recorder.work)
         try await gather(sample("Two", after: 60), as: 2, by: later, in: library, seenFrom: database)
         #expect(next.unreadableFrom == start.addingTimeInterval(60))
@@ -663,7 +663,7 @@ import Testing
         let controller = CaptureController(
             library: library, seeds: try await library.identifierSeeds(), preferences: preferences, permissions: permissions,
             screen: system.screen, announcements: system.announcements, clock: clock, textReader: TestReader(),
-            stateBox: CaptureStateBox(), counterparts: { _ in [] }, onStateChange: {}, frontWindow: { _ in Task { .observed(nil) } }
+            stateBox: CaptureStateBox(), counterparts: { _ in [] }, onStateChange: {}, frontWindow: { _, _ in Task { .observed(nil) } }
         )
         try database.execute("CREATE TRIGGER refuse BEFORE INSERT ON chunk BEGIN SELECT RAISE(ABORT, 'refused'); END")
         await controller.restart(after: .zero).value

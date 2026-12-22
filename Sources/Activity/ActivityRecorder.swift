@@ -316,14 +316,14 @@ actor ActivityRecorder {
 
     /// Enqueue the observation with the sample. Looking up a previously open
     /// window cannot establish which app was in front when the image was taken.
-    nonisolated func frontWindow(_ windows: any StateSource, at date: Date) -> Task<FrontWindow.Observation, Never> {
+    nonisolated func frontWindow(_ windows: any StateSource, on display: UInt32, at date: Date) -> Task<FrontWindow.Observation, Never> {
         requested.withLock { choices in
             let revision = choices.revision
-            return work.add { await self.windowForFrame(windows, at: date, revision: revision) }
+            return work.add { await self.windowForFrame(windows, on: display, at: date, revision: revision) }
         }
     }
 
-    private func windowForFrame(_ windows: any StateSource, at date: Date, revision: Int) async -> FrontWindow.Observation {
+    private func windowForFrame(_ windows: any StateSource, on display: UInt32, at date: Date, revision: Int) async -> FrontWindow.Observation {
         // A log that failed to start, or had to stop, stores no window, and so no frame.
         if !isRunning, let failure { return .notStored(failure) }
         guard revision == applied.revision, isRunning, isCurrent, !applied.isPaused, !applied.turnedOff.contains(.screen),
@@ -334,7 +334,7 @@ actor ActivityRecorder {
             let readings = await windows.read()
             guard isCurrent else { return .invalidated }
             try await record(readings, of: windows.kinds, announcedKinds: [], at: date)
-            for reading in readings {
+            if let reading = Self.frontReading(of: readings, on: display) {
                 if let id = spanIDs[reading], var window = Self.frontWindow(value: reading.value, id: id) {
                     if let gathered, gathered.previous[reading] != id {
                         let starts = gathered.transitions.reversed().lazy.flatMap { $0.starts }
@@ -369,8 +369,16 @@ actor ActivityRecorder {
     }
 
     private static func frontWindow(value: String, id: Int64) -> FrontWindow? {
-        guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8)), window.isFront else { return nil }
-        return FrontWindow(spanID: id, frame: window.bounds)
+        (try? JSONDecoder().decode(WindowValue.self, from: Data(value.utf8))).map { FrontWindow(spanID: id, frame: $0.bounds) }
+    }
+
+    /// The window in front on a display: the one the user works in when it is there, and
+    /// otherwise the first of the list, which the source gives from front to back.
+    private static func frontReading(of readings: [StateReading], on display: UInt32) -> StateReading? {
+        let there = readings.lazy.compactMap { reading in
+            (try? JSONDecoder().decode(WindowValue.self, from: Data(reading.value.utf8))).map { (reading: reading, window: $0) }
+        }.filter { $0.window.displayID == display || $0.window.otherDisplayIDs?.contains(display) == true }
+        return (there.first { $0.window.isFront } ?? there.first)?.reading
     }
 
     /// Reads one source now, writes what changed as of `date`, and returns what holds with

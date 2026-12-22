@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// The window in front at the moment a frame was captured: its span in the log, and what
+/// The window in front on a frame's display at the moment the frame was captured: its span in the log, and what
 /// the text indexer needs to know about it.
 nonisolated struct FrontWindow: Sendable {
     /// A desktop without a foreground window is a valid observation. A read

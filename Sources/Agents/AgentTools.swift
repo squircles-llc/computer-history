@@ -188,7 +188,8 @@ nonisolated struct AgentTools: Sendable {
             "name": "moment",
             "title": "Moment",
             "description": """
-            Everything held about one moment: the text read on screen, the windows on screen, the text of the window in front, \
+            Everything held about one moment: the last picture of each display with the text read in it (screens, the display in use first), \
+            the windows on screen, each with its display and its frame in points (x, y, width, height, from the top left of the main display), the text of the window in front, \
             the states that held, and what was said, the sounds recorded, the events and the markers within 30 seconds. Give any link or a time. \
             Of a sound with transcribed false, words can be missing from speech: nothing can be told of what was said then. \
             A link to a span, passage or thing goes to the moment search would show for it, and the answer says what the link names.
@@ -204,10 +205,13 @@ nonisolated struct AgentTools: Sendable {
         [
             "name": "moment_image",
             "title": "Moment Image",
-            "description": "The picture of the screen recorded at a moment, at its size in points, as PNG. Give any link or a time.",
+            "description": "The picture of a display recorded at a moment, at its size in points, as PNG. Give any link or a time.",
             "inputSchema": [
                 "type": "object",
-                "properties": ["link": linkOrTime],
+                "properties": [
+                    "link": linkOrTime,
+                    "displayID": ["type": "integer", "description": "The display, as moment gives it in screens; the display in use when not given."],
+                ],
                 "required": ["link"],
                 "additionalProperties": false,
             ],
@@ -406,6 +410,7 @@ nonisolated struct AgentTools: Sendable {
                 item["bundleID"] = .string(frame.bundleID)
                 item["window"] = JSONValue(frame.windowTitle)
                 item["url"] = JSONValue(frame.url)
+                item["displayID"] = JSONValue(frame.displayID.map(Double.init))
             } else if let app = result.bundleID {
                 // The moment was recorded without a picture, or its pictures are gone.
                 item["bundleID"] = .string(app)
@@ -582,26 +587,13 @@ nonisolated struct AgentTools: Sendable {
         // The screen keeps its own link. A still can predate the text that led here.
         answer["moment"] = self.link(link.kind == "moment" ? .moment(date) : .moment(of: date))
         answer["time"] = .string(Self.format(date))
-        if let frame = moment.picture?.item {
-            var shown: [String: JSONValue] = [
-                "moment": self.link(.moment(of: frame.reference.date)),
-                "time": .string(Self.format(frame.reference.date)),
-            ]
-            shown["app"] = .string(frame.reference.appName)
-            shown["bundleID"] = .string(frame.reference.bundleID)
-            shown["window"] = JSONValue(frame.reference.windowTitle)
-            shown["url"] = JSONValue(frame.reference.url)
-            // A frame that waits to be read again keeps the text it was read with before.
-            switch frame.textState {
-            case _ where frame.text != nil, .read: shown["text"] = Self.text(of: frame.text)
-            case .notRead, .unfinished: shown["text"] = "Not read yet."
-            case .unreadable: shown["text"] = "Could not be read."
-            }
-            answer["screen"] = .object(shown)
-        } else {
-            answer["screen"] = .string(Self.noPicture)
-        }
-        answer["windows"] = .array(moment.windows.map { describe($0.part(\.span), window: $0.item.value, devices: devices) })
+        answer["screens"] = .array(moment.pictures.map { describe($0.item, on: moment.displays) })
+        if moment.pictures.isEmpty { answer["screensNote"] = .string(Self.noPicture) }
+        answer["windows"] = .array(moment.windows.map {
+            var item = describe($0.part(\.span), window: $0.item.value, devices: devices).object ?? [:]
+            if let name = moment.displays.name(of: $0.item.value) { item["display"] = .string(name) }
+            return .object(item)
+        })
         if let windowText = moment.windowText?.item {
             var text = Self.text(of: windowText.text).object ?? [:]
             if windowText.isTruncated { text["readUntil"] = "The app's text was read up to a limit; there was more." }
@@ -613,6 +605,28 @@ nonisolated struct AgentTools: Sendable {
         answer["events"] = .array(moment.events.map { Self.describe($0, devices: devices) })
         answer["markers"] = .array(moment.markers.map { .string(Self.format($0)) })
         return .object(answer)
+    }
+
+    /// One display's picture, with the window it shows in front and the text read in it.
+    private func describe(_ frame: MomentRecord.Frame, on displays: ConnectedDisplays) -> JSONValue {
+        var shown: [String: JSONValue] = [
+            "moment": link(.moment(of: frame.reference.date)), "time": .string(Self.format(frame.reference.date)),
+            "displayID": .number(Double(frame.displayID)),
+        ]
+        shown["display"] = JSONValue(displays.name(of: frame))
+        if !frame.reference.bundleID.isEmpty || !frame.reference.appName.isEmpty {
+            shown["app"] = .string(frame.reference.appName)
+            shown["bundleID"] = .string(frame.reference.bundleID)
+        }
+        shown["window"] = JSONValue(frame.reference.windowTitle)
+        shown["url"] = JSONValue(frame.reference.url)
+        // A frame that waits to be read again keeps the text it was read with before.
+        switch frame.textState {
+        case _ where frame.text != nil, .read: shown["text"] = Self.text(of: frame.text)
+        case .notRead, .unfinished: shown["text"] = "Not read yet."
+        case .unreadable: shown["text"] = "Could not be read."
+        }
+        return .object(shown.filter { $0.value != .null })
     }
 
     /// The moment a link goes to, with the span or the passage it names. The walk for a
@@ -641,7 +655,10 @@ nonisolated struct AgentTools: Sendable {
         // The picture is the one `moment` describes at this time.
         let date = try await target(of: link, gate).date
         let moment = try await library.read { library in try gate.moment(at: date, in: library) }
-        guard let frame = moment.picture?.item.reference else { throw Refusal(Self.noPicture) }
+        let display = arguments["displayID"]?.number
+        guard let frame = moment.pictures.first(where: { display == nil || Double($0.item.displayID) == display })?.item.reference else {
+            throw Refusal(Self.noPicture)
+        }
         // The checks above are of this frame alone, so no other picture of its movie may stand in for it.
         guard let image = try? await imageProvider.image(for: frame, requireExactSample: true),
               let png = Self.png(of: image, scale: frame.scale ?? 1) else {
@@ -649,7 +666,7 @@ nonisolated struct AgentTools: Sendable {
         }
         let caption: JSONValue = [
             "moment": self.link(.moment(of: frame.date)), "time": .string(Self.format(frame.date)),
-            "app": .string(frame.appName), "window": JSONValue(frame.windowTitle),
+            "app": .string(frame.appName), "window": JSONValue(frame.windowTitle), "displayID": JSONValue(frame.displayID.map(Double.init)),
         ]
         return [
             "content": [
@@ -771,6 +788,9 @@ nonisolated struct AgentTools: Sendable {
             item["url"] = JSONValue(window.url)
             item["document"] = JSONValue(window.document)
             item["front"] = .bool(window.isFront)
+            item["displayID"] = .number(Double(window.displayID))
+            if let others = window.otherDisplayIDs { item["otherDisplayIDs"] = .array(others.map { .number(Double($0)) }) }
+            if let frame = window.frame { item["frame"] = .array(frame.map { .number($0) }) }
         } else {
             item["identifier"] = JSONValue(Self.identifier(span.identifier, ofKind: span.kind))
             if var value = (try? JSONDecoder().decode(JSONValue.self, from: Data(span.value.utf8)))?.object {

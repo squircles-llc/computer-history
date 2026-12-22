@@ -268,7 +268,7 @@ struct AgentAccessTests {
         #expect(row["bundleID"]?.string == "editor")
         let opened = try answer(await search.call("moment", arguments: ["link": try #require(row["moment"])]))
         #expect(opened["time"]?.string == AgentTools.format(start + 1))
-        #expect(opened["screen"]?["time"] == nil)
+        #expect(opened["screens"]?.array?.first?["time"] == nil)
     }
 
     @Test(.timeLimit(.minutes(1))) func aBlockedTitleCannotHideAnEarlierInsertWithALaterDate() async throws {
@@ -351,7 +351,7 @@ struct AgentAccessTests {
         let moment = try #require(row["moment"])
         let direct = try answer(await agent.call("moment", arguments: ["link": moment]))
         #expect(direct["time"]?.string == observed)
-        #expect(direct["screen"]?["time"]?.string == AgentTools.format(start + 1))
+        #expect(direct["screens"]?.array?.first?["time"]?.string == AgentTools.format(start + 1))
         for restricted in [false, true] {
             agent.exclusions.set(restricted ? ["private"] : [])
             let opened = try answer(await agent.call("moment", arguments: ["link": link]))
@@ -359,7 +359,7 @@ struct AgentAccessTests {
             #expect(opened["moment"] == row["moment"])
             #expect(opened["passage"]?["first"]?.string == observed)
             #expect(opened["passage"]?["last"]?.string == observed)
-            #expect(opened["screen"]?["time"]?.string == AgentTools.format(start + 1))
+            #expect(opened["screens"]?.array?.first?["time"]?.string == AgentTools.format(start + 1))
             #expect(opened["windowText"]?["passages"]?.array?.first?["text"]?.string == "Hawfinch")
             for (lo, hi, found) in [(1, 1, false), (1, 2, true), (2, 2, true), (2, 3, true), (3, 3, false), (4, 4, false)] {
                 let results = try await agent.search([
@@ -373,7 +373,7 @@ struct AgentAccessTests {
         let later = try answer(await agent.call("moment", arguments: ["link": link]))
         #expect(later["passage"]?["first"]?.string == observed)
         #expect(later["passage"]?["last"]?.string == AgentTools.format(start + 3))
-        #expect(later["screen"]?["time"]?.string == AgentTools.format(start + 3))
+        #expect(later["screens"]?.array?.first?["time"]?.string == AgentTools.format(start + 3))
         for instant in [start + 2, start + 3] {
             let time = JSONValue.string(LibraryLink.format(instant))
             let hits = try await agent.search(["query": "hawfinch", "from": time, "to": time])
@@ -441,7 +441,7 @@ struct AgentAccessTests {
         for link in [time, passage] {
             let opened = try answer(await agent.call("moment", arguments: ["link": link]))
             #expect(opened["time"]?.string == AgentTools.format(expectedTime))
-            #expect(opened["screen"]?["time"]?.string == AgentTools.format(start + (second ? picture : 1)))
+            #expect(opened["screens"]?.array?.first?["time"]?.string == AgentTools.format(start + (second ? picture : 1)))
             #expect(opened["windowText"]?["passages"]?.array?.first?["text"]?.string == "Hawfinch")
         }
         let firstOnly = try await agent.search([
@@ -459,7 +459,7 @@ struct AgentAccessTests {
             let result = try #require(try await agent.search(query)["results"]?.array?.first)
             #expect(result["bundleID"]?.string == "reader" && result["app"] == nil)
             let opened = try answer(await agent.call("moment", arguments: ["link": passage]))
-            #expect(opened["screen"]?["time"] == nil)
+            #expect(opened["screens"]?.array?.first?["time"] == nil)
             #expect(opened["windowText"]?["passages"]?.array?.first?["text"]?.string == "Hawfinch")
             return
         }
@@ -566,12 +566,12 @@ struct AgentAccessTests {
             let result = try #require(try await agent.search(query)["results"]?.array?.first)
             #expect(result["bundleID"]?.string == "reader" && result["app"] == nil)
             let opened = try answer(await agent.call("moment", arguments: ["link": link]))
-            #expect(opened["screen"]?["time"] == nil)
+            #expect(opened["screens"]?.array?.first?["time"] == nil)
             #expect(opened["windowText"]?["passages"]?.array?.first?["text"]?.string == "Hawfinch")
         } else {
             #expect(try await agent.search(query) == initial)
             let opened = try answer(await agent.call("moment", arguments: ["link": link]))
-            #expect(opened["screen"]?["time"]?.string == AgentTools.format(start + 1))
+            #expect(opened["screens"]?.array?.first?["time"]?.string == AgentTools.format(start + 1))
             #expect(opened["windowText"]?["passages"]?.array?.first?["text"]?.string == "Hawfinch")
         }
         agent.exclusions.set(["reader"])
@@ -592,11 +592,11 @@ struct AgentAccessTests {
         let agent = tools(library, location, excluding: ["private"])
         let link = JSONValue.string(LibraryLink.format(start + 3))
         let opened = try answer(await agent.call("moment", arguments: ["link": link]))
-        #expect(opened["screen"] == "No picture of the screen is held for this moment.")
+        #expect(opened["screensNote"] == "No picture of the screen is held for this moment.")
         #expect(await agent.call("moment_image", arguments: ["link": link])["isError"] == true)
         agent.exclusions.set([])
         let clear = try answer(await agent.call("moment", arguments: ["link": link]))
-        #expect(clear["screen"]?["time"]?.string == AgentTools.format(start + 1))
+        #expect(clear["screens"]?.array?.first?["time"]?.string == AgentTools.format(start + 1))
     }
 
     @Test(.timeLimit(.minutes(1))) func aPassageStartsAtItsFirstViewablePicture() async throws {
@@ -645,7 +645,7 @@ struct AgentAccessTests {
         try await addExcludedWindow(in: library, from: start + 12, to: start + 14)
         let bare = try answer(await agent.call("moment", arguments: ["link": link]))
         #expect(bare["passage"]?["last"]?.string == AgentTools.format(start + 10))
-        #expect(bare["screen"]?["time"] == nil)
+        #expect(bare["screens"]?.array?.first?["time"] == nil)
         agent.exclusions.set([])
         let restored = try answer(await agent.call("moment", arguments: ["link": link]))
         #expect(restored["passage"]?["first"]?.string == AgentTools.format(start))
@@ -1569,7 +1569,7 @@ struct AgentAccessTests {
         let device = try await library.deviceID(identifier: "test-device", model: "Test")
         try await library.storeTestSpeech([HeardSpeech(startDate: start, endDate: start.addingTimeInterval(1), text: "said aloud")], forSound: sound.id, deviceID: device)
         let moment = try answer(await tools(library, location, excluding: ["com.example.vault"]).call("moment", arguments: ["link": .string(LibraryLink.format(start))]))
-        #expect(moment["screen"] == "No picture of the screen is held for this moment.")
+        #expect(moment["screensNote"] == "No picture of the screen is held for this moment.")
         #expect(moment["speech"]?.array?.compactMap { $0["text"]?["passages"]?.array?.first?["text"]?.string } == ["said aloud"])
     }
 
@@ -1640,13 +1640,13 @@ struct AgentAccessTests {
         // Following the passage's link gives its text and its moment.
         let moment = try answer(await tools.call("moment", arguments: ["link": .string(passage)]))
         #expect(moment["passage"]?["text"] == "budget for the spring")
-        #expect(moment["screen"]?["app"] == "Editor")
-        #expect(moment["screen"]?["text"]?["passages"]?.array?.first?["text"] == "budget for the spring")
+        #expect(moment["screens"]?.array?.first?["app"] == "Editor")
+        #expect(moment["screens"]?.array?.first?["text"]?["passages"]?.array?.first?["text"] == "budget for the spring")
         #expect(moment["windows"]?.array?.first?["link"]?.string?.hasPrefix("test-links://span/") == true)
 
         // The excluded app's moment shows nothing of it, and its own link leads nowhere.
         let hidden = try answer(await tools.call("moment", arguments: ["link": .string(LibraryLink.format(start.addingTimeInterval(600)))]))
-        #expect(hidden["screen"] == "No picture of the screen is held for this moment.")
+        #expect(hidden["screensNote"] == "No picture of the screen is held for this moment.")
         #expect(hidden["windows"] == [])
         let app = await tools.call("moment", arguments: ["link": "test-links://app/secret"])
         #expect(app["isError"] == true)

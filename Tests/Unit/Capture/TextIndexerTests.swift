@@ -279,7 +279,7 @@ import Testing
         let controller = CaptureController(
             library: library, seeds: try await library.identifierSeeds(), preferences: preferences, permissions: permissions,
             screen: system.screen, announcements: system.announcements, clock: clock, textReader: Reader(failures: [Offline()]),
-            stateBox: CaptureStateBox(), counterparts: { _ in [] }, onStateChange: {}, frontWindow: { _ in Task { .observed(nil) } }
+            stateBox: CaptureStateBox(), counterparts: { _ in [] }, onStateChange: {}, frontWindow: { _, _ in Task { .observed(nil) } }
         )
         await controller.restart(after: .zero).value
         await controller.finishFrameInWork()

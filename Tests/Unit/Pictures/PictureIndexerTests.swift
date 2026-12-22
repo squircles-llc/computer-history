@@ -199,7 +199,7 @@ import Testing
         }
         let pictures = PictureIndexer(library: library, encoder: PictureEncoder(model: model, directory: TemporaryFolder.current, loader: loader), clock: clock)
         let text = TextIndexer(library: library, clock: clock, reader: TestReader())
-        let pipeline = CapturePipeline(library: library, indexer: text, seeds: try await library.identifierSeeds(), clock: clock) { _ in Task { .observed(nil) } }
+        let pipeline = CapturePipeline(library: library, indexer: text, seeds: try await library.identifierSeeds(), clock: clock) { _, _ in Task { .observed(nil) } }
         await pipeline.setPictureIndexer(pictures)
         for index in 0..<3 {
             let buffer = TestImages.pixelBuffer(lines: ["Page \(index)"], width: 640, height: 360)
@@ -239,7 +239,7 @@ import Testing
         }
         let pictures = PictureIndexer(library: library, encoder: PictureEncoder(model: model, directory: TemporaryFolder.current, loader: loader), clock: clock)
         let text = TextIndexer(library: library, clock: clock, reader: TestReader())
-        let pipeline = CapturePipeline(library: library, indexer: text, seeds: try await library.identifierSeeds(), clock: clock) { _ in Task { .observed(nil) } }
+        let pipeline = CapturePipeline(library: library, indexer: text, seeds: try await library.identifierSeeds(), clock: clock) { _, _ in Task { .observed(nil) } }
         await pipeline.setPictureIndexer(pictures)
         for (index, first) in ["The same page", "The same page.", "Another page altogether, with more lines"].enumerated() {
             let page = first.hasSuffix(".") ? "The same page" : first

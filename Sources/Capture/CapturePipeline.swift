@@ -30,7 +30,7 @@ actor CapturePipeline {
     /// Absent while the picture models are not installed.
     private var pictureIndexer: PictureIndexer?
     private let storeFrame: ChunkWriter.Store
-    private let frontWindow: @Sendable (Date) -> Task<FrontWindow.Observation, Never>
+    private let frontWindow: @Sendable (Date, CGDirectDisplayID) -> Task<FrontWindow.Observation, Never>
     private let work: OrderedTasks
     /// A sample counts as unreadable as soon as it is submitted, including a late sample
     /// taken before a recent seal. A scroll to any earlier moment can skip the queue.
@@ -64,11 +64,11 @@ actor CapturePipeline {
 
     /// - Parameters:
     ///   - storeFrame: Stores an encoded frame in its movie; a test gives one that fails.
-    ///   - frontWindow: Reports the window in front at the time a sample was taken.
+    ///   - frontWindow: Reports the window in front on a display at the time a sample was taken.
     init(
         library: Library, indexer: TextIndexer, seeds: IdentifierSeeds, clock: some Clock<Duration>,
         work: OrderedTasks = OrderedTasks(priority: .utility), storeFrame: @escaping ChunkWriter.Store = { try await $0.append($1) },
-        frontWindow: @escaping @Sendable (Date) -> Task<FrontWindow.Observation, Never>
+        frontWindow: @escaping @Sendable (Date, CGDirectDisplayID) -> Task<FrontWindow.Observation, Never>
     ) {
         let start = clock.now
         elapsed = { start.duration(to: clock.now) }
@@ -101,7 +101,7 @@ actor CapturePipeline {
         }
         let captured = elapsed()
         let moment = frames.captured(sample)
-        let observation = frontWindow(sample.date)
+        let observation = frontWindow(sample.date, sample.displayID)
         work.add { await self.store(sample, at: captured, moment: moment, observation: observation) }
     }
 

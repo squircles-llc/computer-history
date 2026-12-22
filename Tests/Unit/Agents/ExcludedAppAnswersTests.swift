@@ -326,8 +326,8 @@ struct ExcludedAppAnswersTests {
         for (seconds, speech, picture) in [(44.0, [], nil), (102, [101], nil), (161, [160, 160, 160], 150.0)] as [(Double, [Double], Double?)] {
             let found = try await moment(closed, seconds)
             #expect(found["speech"]?.array?.compactMap { $0["start"]?.string } == speech.map { AgentTools.format(date($0)) })
-            #expect(found["screen"]?["time"]?.string == picture.map { AgentTools.format(date($0)) })
-            if picture == nil { #expect(found["screen"] == "No picture of the screen is held for this moment.") }
+            #expect(found["screens"]?.array?.first?["time"]?.string == picture.map { AgentTools.format(date($0)) })
+            if picture == nil { #expect(found["screensNote"] == "No picture of the screen is held for this moment.") }
             #expect(found["windows"]?.array?.count == 1)
             // An agent with no excluded app is answered the same: it cannot tell whether any is.
             #expect(try await moment(open, seconds) == found)
@@ -372,7 +372,7 @@ struct ExcludedAppAnswersTests {
         let link = JSONValue.string(LibraryLink.span(window.uuid).url(scheme: "test-links").absoluteString)
         let moment = try answer(await closed.call("moment", arguments: ["link": link]))
         #expect(moment["span"]?["bundleID"] == "com.example.Editor")
-        #expect(moment["screen"] == "No picture of the screen is held for this moment.")
+        #expect(moment["screensNote"] == "No picture of the screen is held for this moment.")
         let refused = await closed.call("moment_image", arguments: ["link": link])
         #expect(refused["isError"] == true && refused["content"]?.array?.count == 1)
         #expect(refused["content"]?.array?.first?["text"] == "No picture of the screen is held for this moment.")

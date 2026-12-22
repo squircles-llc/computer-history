@@ -48,7 +48,7 @@ extension CapturePipeline {
         frontWindow: @escaping @Sendable (Date) async -> FrontWindow?
     ) {
         let work = OrderedTasks(priority: .utility)
-        self.init(library: library, indexer: indexer, seeds: seeds, clock: clock) { date in
+        self.init(library: library, indexer: indexer, seeds: seeds, clock: clock) { date, _ in
             work.add { FrontWindow.Observation.observed(await frontWindow(date)) }
         }
     }
