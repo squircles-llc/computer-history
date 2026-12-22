@@ -69,19 +69,19 @@ nonisolated struct AgentGate: Sendable {
     /// Whether a picture may be given: no excluded app was in front or had a window on
     /// screen as it was taken, and the log can still say so.
     func passes(_ frame: FrameReference, in library: isolated Library) throws -> Bool {
-        guard !excluded.isExcluded(frame.bundleID), try frame.date >= beginningOfCompleteLog(in: library) else { return false }
+        guard !excluded.isExcluded(frame.bundleID),
+              try !incompleteLog(in: library).contains(where: { $0.start <= frame.date && frame.date < $0.end }) else { return false }
         return try !Library.$hiddenApps.withValue(nil) {
             try library.spans(from: frame.date, to: frame.date, kinds: [SpanRecord.windowKind])
         }.contains(where: isExcluded)
     }
 
-    /// When the log begins to tell everything about the excluded apps. Deleting old recordings
+    /// When the log does not tell everything about the excluded apps. Deleting recordings
     /// takes their windows and their uses of sound along up to a time, while a picture or a
     /// sentence from just before it can stay. No recorded end is less certain than a
     /// checkpoint of the log, so one that went can have lasted that much longer.
-    private func beginningOfCompleteLog(in library: isolated Library) throws -> Date {
-        guard let end = try library.deletedPeriods().map(\.end).max() else { return .distantPast }
-        return end.addingTimeInterval(ActivityRecorder.checkpointInterval)
+    private func incompleteLog(in library: isolated Library) throws -> [DateInterval] {
+        try library.deletedPeriods().map { DateInterval(start: $0.start, end: $0.end.addingTimeInterval(ActivityRecorder.checkpointInterval)) }
     }
 
     /// What is held about a moment, as an agent may be given it.
@@ -159,6 +159,6 @@ nonisolated struct AgentGate: Sendable {
             return DateInterval(start: start, end: max(start, use.endDate?.addingTimeInterval(use.resolution) ?? .distantFuture))
         }
         // Where the log no longer says who used sound, any excluded app can have.
-        return Library.merged(try uses + [DateInterval(start: .distantPast, end: beginningOfCompleteLog(in: library))])
+        return Library.merged(try uses + incompleteLog(in: library))
     }
 }

@@ -11,6 +11,7 @@ import Testing
     /// window that is never shown.
     @MainActor private struct Overlay {
         let controller: TimelineViewController
+        let library: Library
         let window: NSWindow
         /// The time the frames are counted back from.
         let recordedAt: Date
@@ -104,7 +105,7 @@ import Testing
         window.contentViewController = controller
         window.setContentSize(NSSize(width: 1920, height: 1080))
         controller.view.layoutSubtreeIfNeeded()
-        return Overlay(controller: controller, window: window, recordedAt: now, clock: clock)
+        return Overlay(controller: controller, library: library, window: window, recordedAt: now, clock: clock)
     }
 
     /// Opens the overlay and moves it to the white screen 400 seconds ago, as the user would
@@ -258,6 +259,44 @@ import Testing
             await frameView.settled()
         }
         #expect(shown.count == 1)
+    }
+
+    /// "Delete Recordings…" asks for a period about the moment shown. Cancel changes nothing;
+    /// Delete takes the picture shown and leaves a break on the timeline.
+    @Test(.timeLimit(.minutes(1))) func aPeriodIsDeletedFromTheTimeline() async throws {
+        let overlay = try await makeOverlay()
+        defer { overlay.close() }
+        let controller = overlay.controller
+        let moment = overlay.recordedAt.addingTimeInterval(-390)
+        await controller.prepare(on: nil, opening: .moment(moment))
+        controller.didOpen(isVisible: false)
+        let shown = try #require(controller.currentFrame)
+        var answers = [NSApplication.ModalResponse.alertSecondButtonReturn, .alertFirstButtonReturn]
+        var asked: [NSAlert] = []
+        controller.ask = {
+            asked.append($0)
+            return answers.removeFirst()
+        }
+        func choose() throws {
+            let menu = controller.moreMenu()
+            menu.performActionForItem(at: try #require(menu.items.firstIndex { $0.title == "Delete Recordings…" }))
+        }
+        try choose()
+        while asked.count < 1 { await Task.yield() }
+        await Task.yield()
+        #expect(try await overlay.library.pendingDeletions().isEmpty)
+        #expect(controller.currentFrame == shown)
+
+        // Sound read ahead does not play on once its recording is deleted.
+        let play = try #require(controller.view.descendants(ofType: NSButton.self).first { $0.accessibilityLabel() == "Play" })
+        play.performClick(nil)
+        #expect(play.accessibilityLabel() == "Pause")
+        try choose()
+        while try await overlay.library.frame(id: shown.id) != nil { try await Task.sleep(for: .milliseconds(10)) }
+        while controller.currentFrame == shown { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(asked.count == 2)
+        #expect(play.accessibilityLabel() == "Play")
+        #expect(try await !overlay.library.deletedPeriods().isEmpty)
     }
 
     /// Changing the presentation keeps the recording for Copy Image, even upon reopening.

@@ -453,6 +453,20 @@ import Testing
         try await library.close()
     }
 
+    /// The log is missing only in a stretch that the user deleted: what was recorded before it
+    /// is given as before, and nothing of the minute after it.
+    @Test(.timeLimit(.minutes(1))) func aDeletedStretchHidesNothingFromBeforeIt() async throws {
+        let (library, device) = try await open()
+        _ = try await library.insert(window(2, Self.editor, 0, 500, device: device))
+        try await movie([(1, 50, 2), (2, 210, 2), (3, 259, 2), (4, 260, 2)], in: library)
+        _ = try await library.requestDeletion(from: date(100), to: date(200))
+        for deletion in try await library.runDeletions().values { try deletion.requireComplete() }
+        for apps in [[Self.vault], []] as [Set<String>] {
+            #expect(try await identifiers("SELECT id FROM frame ORDER BY id", in: library, hiding: apps) == [1, 4])
+        }
+        try await library.close()
+    }
+
     /// The log says that a microphone was not recorded, and why. An agent is not told when
     /// that was because of an excluded app.
     @Test(.timeLimit(.minutes(1)), arguments: [[], [vault]] as [Set<String>]) func noToolTellsWhenAMicrophoneWasLeftOut(excluded: Set<String>) async throws {

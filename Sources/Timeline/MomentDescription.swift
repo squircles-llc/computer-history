@@ -494,7 +494,8 @@ struct MomentDescription: Equatable {
         self.stateLines = stateLines.filter { $0 != state }
         quotes = said.map(\.quote)
         actions = done.map(\.action)
-        if let nothing = moment.unavailableSources.first(where: { $0.identifier == ActivityRecorder.logIdentifier }),
+        let unrecorded = moment.unavailableSources.filter { $0.identifier == ActivityRecorder.logIdentifier }
+        if let nothing = unrecorded.first(where: TimelineLayout.isDeleted) ?? unrecorded.first,
            let line = Self.notRecordedLine(for: [nothing]) {
             headline = Headline(
                 symbolName: line.symbolName, text: line.text, note: since(nothing), group: .notRecorded,
@@ -884,12 +885,12 @@ struct MomentDescription: Equatable {
 
     /// Why the screen was not recorded, from the spans that say so at a moment
     /// (`ActivityController.isUnrecorded`). Use the reason that covers
-    /// the most, that nothing was recorded before that the Mac slept, that the Mac slept before
+    /// the most, that recordings were deleted first, that nothing was recorded before that the Mac slept, that the Mac slept before
     /// that its displays did, and that before that the screen alone was not available.
     static func notRecordedLine(for spans: [SpanRecord]) -> NotRecordedLine? {
         func rank(_ span: SpanRecord) -> Int? {
             switch (span.kind, span.identifier) {
-            case (SpanRecord.unavailableKind, ActivityRecorder.logIdentifier): 0
+            case (SpanRecord.unavailableKind, ActivityRecorder.logIdentifier): TimelineLayout.isDeleted(span) ? -1 : 0
             case (SessionStateSource.asleepKind, _): 1
             case (SessionStateSource.displaysAsleepKind, _): 2
             case (SpanRecord.unavailableKind, Permission.screenRecording.identifier): 3
@@ -973,6 +974,7 @@ struct MomentDescription: Equatable {
         case "permissionMissing":
             String(localized: "Not allowed in \(SystemSettingsNames.privacyAndSecurity ?? SystemSettingsNames.systemSettings)", comment: "Why something was not recorded at a moment: the app was not allowed to record it. The placeholder is the name of System Settings' Privacy & Security, or of System Settings.")
         case "paused": String(localized: "Recording paused", comment: "Why nothing was recorded at a moment: the user paused recording.")
+        case ActivityRecorder.deletedReason: String(localized: "Recordings deleted", comment: "Why there is nothing at a moment: the user deleted what was recorded then.")
         case ActivityRecorder.notRunningReason:
             String(localized: "\(notRunningName(value)) was not running", comment: "Why nothing was recorded at a moment. The placeholder is the name of the app that was not running: this app’s name as translated for the Finder, or another app’s name as it gives it; where your language gives this app’s name another form in this sentence, write that form instead of the placeholder.")
         case RecordingSwitch.turnedOffReason where identifier == RecordingSwitch.screen.logIdentifier:

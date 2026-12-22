@@ -1418,6 +1418,10 @@ actor Library {
         Migration("soundUsesByProcess", sql: """
         CREATE INDEX span_soundUse ON span(identifier) WHERE kind IN ('audioInputInUse', 'audioOutputInUse');
         """),
+        // Where the stretch begins that a request deletes; none for everything before its moment.
+        Migration("deletedStretches", sql: """
+        ALTER TABLE deletion ADD COLUMN startDate REAL;
+        """),
     ]
 
     /// The SQL condition of the partial index `span_resolution`, word for word (migration
@@ -7217,7 +7221,10 @@ actor Library {
                     )
                 }
             }
-            if try Self.cut(&touched, by: batch.pauses.ended, in: database) { try deleteOrphanedRows() }
+            // Neither a pause nor a stretch that the user deleted holds any of a report. What was
+            // deleted up to a time has no report from before it that goes on.
+            let deleted = try deletedPeriods().filter { $0.start > .distantPast }
+            if try Self.cut(&touched, by: Self.merged(batch.pauses.ended + deleted), in: database) { try deleteOrphanedRows() }
             if batch.source == BiomeStream.nowPlaying.source {
                 let removed = try Self.separatePlays(of: batch.deviceID, changed: touched, in: database)
                 // A pause may have split the report first. Count one record,
@@ -8124,10 +8131,16 @@ actor Library {
         let id: Int64
         /// The apps' identifiers as a JSON array; `nil` for all recordings.
         let apps: String?
-        /// When it was asked for. Only what was recorded before it is deleted, so the request
-        /// can run again at any time.
+        /// Where the stretch begins whose recordings are deleted; `nil` for every recording
+        /// before the moment.
+        var start: Date?
+        /// When it was asked for, or where the stretch ends, which is no later. Only what was
+        /// recorded before it is deleted, so the request can run again at any time.
         let moment: Date
         let rowsGone: Bool
+
+        /// Whether it deletes all recordings before its moment, while nothing records.
+        var clears: Bool { apps == nil && start == nil }
     }
 
     /// What a pass of deletions did.
@@ -8170,10 +8183,29 @@ actor Library {
         }
     }
 
+    /// The seconds of the shortest stretch that can be deleted: a sound is cut by its packets,
+    /// and one much shorter could hold none (`soundKeptBeforeMoment`).
+    static let shortestStretch: TimeInterval = 1
+
+    /// Stores the user's request to delete what was recorded of everything in a stretch of
+    /// time, from its start up to its end, which is not later than now.
+    /// - Returns: Its number, `nil` for a stretch shorter than `shortestStretch`.
+    func requestDeletion(from start: Date, to end: Date, now: Date = Date()) throws -> Int64? {
+        guard !isClosed else { throw LibraryClosedError() }
+        let end = min(end, now)
+        guard end.timeIntervalSince(start) >= Self.shortestStretch else { return nil }
+        return try change {
+            try database.run("INSERT INTO deletion (startDate, moment) VALUES (?, ?)", start, end)
+            return database.lastInsertedRowID
+        }
+    }
+
     /// The requests that are not done, oldest first.
     func pendingDeletions() throws -> [DeletionRequest] {
-        try database.query("SELECT id, apps, moment, rowsGone FROM deletion ORDER BY id") {
-            DeletionRequest(id: $0.integer(0), apps: $0.optionalText(1), moment: $0.date(2), rowsGone: $0.bool(3))
+        try database.query("SELECT id, apps, startDate, moment, rowsGone FROM deletion ORDER BY id") {
+            DeletionRequest(
+                id: $0.integer(0), apps: $0.optionalText(1), start: $0.isNull(2) ? nil : $0.date(2), moment: $0.date(3), rowsGone: $0.bool(4)
+            )
         }
     }
 
@@ -8223,7 +8255,7 @@ actor Library {
     ///
     /// The records of all recordings go first, for every such request together, a turn at a
     /// time, once the activity log has ended the states of the run before; `afterClearing`
-    /// follows whether that succeeded or not. The records of apps go next, then the old
+    /// follows whether that succeeded or not. The records of apps and of stretches go next, then the old
     /// recordings, up to the start of the movies that hold the cutoff
     /// (`retentionBoundary(before:)`), with the sounds that hold that boundary cut at it. What is left on the disk and in the indexes goes last, once for all of
     /// them. Each request is then noted: it goes when it is done, else it keeps its problems. A
@@ -8232,8 +8264,8 @@ actor Library {
     ///
     /// Capture of the screen and sound and the activity log must be stopped while the records
     /// of all recordings are cleared. The activity log must have committed what it holds before
-    /// the records of apps go (`mayDeleteRecordsOfApps`): after a failed commit it writes again
-    /// what it held.
+    /// the records of apps and of stretches go (`mayDeleteRecordsOfApps`): after a failed commit
+    /// it writes again what it held.
     func runDeletions(
         _ batch: [DeletionRequest], before cutoff: Date? = nil, mayDeleteRecordsOfApps: Bool = true,
         afterClearing: @Sendable () async -> Void = {}, removeEntryVectors: @Sendable () async throws -> Void = {}
@@ -8242,17 +8274,21 @@ actor Library {
         await Task.yield()
         var pass = DeletionPass()
         for request in batch { pass.requests[request.id] = RecordingsDeletion() }
-        let clears = batch.filter { $0.apps == nil && !$0.rowsGone }
+        let clears = batch.filter { $0.clears && !$0.rowsGone }
         if let last = clears.last, let moment = clears.map(\.moment).max() {
             let cleared = await clear(before: moment, requests: clears.map(\.id))
             // What went is counted once.
             for request in clears { pass.requests[request.id] = request == last ? cleared : RecordingsDeletion(problems: cleared.problems) }
             await afterClearing()
         }
-        for request in batch where request.apps != nil && !request.rowsGone {
+        for request in batch where !request.clears && !request.rowsGone {
             guard !isEnding else { return pass }
             var result = RecordingsDeletion()
-            await deleteRows(of: request, mayDeleteRecordsOfApps: mayDeleteRecordsOfApps, into: &result)
+            if let start = request.start {
+                await deleteStretch(from: start, of: request, mayDeleteRecords: mayDeleteRecordsOfApps, into: &result)
+            } else {
+                await deleteRows(of: request, mayDeleteRecordsOfApps: mayDeleteRecordsOfApps, into: &result)
+            }
             pass.requests[request.id] = result
         }
         if let cutoff {
@@ -8887,6 +8923,240 @@ actor Library {
             logger.error("Could not delete the recordings of excluded apps: \(String(describing: error))")
             result.note(.recordsNotDeleted)
         }
+    }
+
+    /// Deletes what was recorded from `start` up to a request's moment, while the recorders go
+    /// on, and nothing of what was recorded outside: the frames with their pixels, a movie a
+    /// turn; that part of the sounds, a sound a turn; then the markers, the events and the
+    /// states, a page of rows a turn. A state that held across an edge is kept outside the
+    /// stretch, in two parts when it held on both sides. One that another device or the system
+    /// reported inside goes whole: only that report told of it. A run of typing that meets the
+    /// stretch goes whole, as its text has no time for each key. What the log says of recording
+    /// itself, such as that it was paused or that a source was off, stays: the importer goes by it.
+    ///
+    /// The log then says that the stretch was deleted, as it says that nothing was recorded
+    /// while recording was paused, so no picture from before stands for the time in it. While a
+    /// movie or a sound of the stretch is left, being written or not readable, the windows and
+    /// the uses of sound that tell whose it is stay too, and the request is not done.
+    private func deleteStretch(from start: Date, of request: DeletionRequest, mayDeleteRecords: Bool, into result: inout RecordingsDeletion) async {
+        runningDeletion = request.id
+        defer { runningDeletion = nil }
+        let end = request.moment
+        do {
+            guard mayDeleteRecords, !spansLeftOpen else {
+                result.note(.recordsNotDeleted)
+                return
+            }
+            let chunkIDs = try database.query(
+                "SELECT DISTINCT chunkID FROM frame WHERE date >= ? AND date < ? ORDER BY chunkID", [start, end]
+            ) { $0.integer(0) }
+            for id in chunkIDs {
+                guard !isEnding else { return }
+                await deleteFrames(ofApps: nil, since: start, before: end, inChunk: id, into: &result)
+                await Task.yield()
+            }
+            for sound in try sounds(ofStretchFrom: start, to: end) {
+                guard !isEnding else { return }
+                if let last = sound.endDate, sound.startDate >= start, last <= end {
+                    try change { try deleteSounds(ids: [sound.id]) }
+                    result.deleted.sounds += 1
+                    removeJustListed()
+                    await finished(.sound)
+                } else {
+                    await cut(sound, into: &result) { sound in
+                        Self.cuts([max(Self.sample(start, of: sound), 0)..<max(Self.sample(end, of: sound), 0)], of: sound, keepingAfter: end)
+                    }
+                }
+                await Task.yield()
+            }
+            while !isEnding {
+                let turn = try deleteRecords(ofStretchFrom: start, to: end, atMost: Self.rowsPerTurn, request: request.id)
+                result.deleted += turn.deleted
+                await finished(.page)
+                guard turn.hasMore else {
+                    if turn.isLeft, result.isComplete { result.note(.recordsNotDeleted) }
+                    break
+                }
+                await Task.yield()
+            }
+        } catch {
+            guard !isEnding else { return }
+            logger.error("Could not delete a stretch of time: \(String(describing: error))")
+            result.note(.recordsNotDeleted)
+        }
+    }
+
+    /// The sounds that hold sound of a stretch that a deletion takes: beside a cut a sound can
+    /// keep `soundKeptBeforeMoment` before the end.
+    private func sounds(ofStretchFrom start: Date, to end: Date) throws -> [SoundRecord] {
+        try database.query(
+            """
+            SELECT \(Self.soundColumns) FROM soundTime AS held CROSS JOIN sound ON sound.id = held.id CROSS JOIN soundFile ON soundFile.id = sound.fileID
+            WHERE held.startDate < ?2 AND held.endDate > ?1 AND \(Self.isSoundBefore("?2"))
+                AND (sound.endDate IS NULL OR sound.endDate > ?1 + 0.001) ORDER BY sound.startDate, sound.id
+            """,
+            [start, end], map: Self.soundRecord
+        ).compactMap { $0 }
+    }
+
+    /// One turn of deleting the records of a stretch, `count` rows of each kind at most. The
+    /// last notes the stretch deleted and, when nothing of it is left, the request's rows gone.
+    private func deleteRecords(
+        ofStretchFrom start: Date, to end: Date, atMost count: Int, request: Int64
+    ) throws -> (deleted: RecordingsDeletion.Counts, hasMore: Bool, isLeft: Bool) {
+        importRevision.invalidate()
+        return try change(checkpointIfDue: false) {
+            recordingChanged()
+            permittedRows.recordsWereDeleted()
+            var deleted = RecordingsDeletion.Counts()
+            let holdsFrames = try !database.query("SELECT 1 FROM frame WHERE date >= ? AND date < ? LIMIT 1", [start, end]) { _ in true }.isEmpty
+            let holdsSounds = try !sounds(ofStretchFrom: start, to: end).isEmpty
+            // The windows say which apps the frames that are left show, and the uses of sound
+            // whose sound the sounds hold.
+            var kept = [SpanRecord.speechKind]
+            if holdsFrames { kept.append(SpanRecord.windowKind) }
+            if holdsSounds { kept += [AudioStateSource.inputUseKind, AudioStateSource.outputUseKind] }
+
+            try database.run("DELETE FROM marker WHERE date >= ? AND date < ?", start, end)
+            deleted.markers = database.changedRowCount
+            try database.run(
+                """
+                DELETE FROM event WHERE id IN (
+                    SELECT id FROM event WHERE date >= ?1 - 86400 AND date < ?2 AND (date >= ?1 OR (
+                        kind = '\(InputEventRecorder.typedTextKind)' AND date + COALESCE(json_extract(value, '$.duration'), 0) > ?1
+                    )) LIMIT ?3
+                )
+                """, start, end, count
+            )
+            deleted.events = database.changedRowCount
+
+            let met = try database.query(
+                """
+                SELECT span.id, span.startDate, span.endDate, span.resolution, \(Self.importedSource)
+                FROM spanTime CROSS JOIN span ON span.id = spanTime.id
+                WHERE spanTime.startDate <= ?2 AND spanTime.endDate >= ?1 AND span.startDate < ?2
+                    AND (span.startDate >= ?1 OR span.endDate IS NULL OR span.endDate > ?1)
+                    AND span.kind NOT IN (SELECT value FROM json_each(?3))
+                    AND NOT (span.kind = '\(SpanRecord.unavailableKind)' AND span.identifier IS '\(ActivityRecorder.logIdentifier)')
+                    AND NOT (\(Self.importBoundary)) LIMIT ?4
+                """, [start, end, StateReading.encoded(kept), count]
+            ) {
+                (id: $0.integer(0), start: $0.date(1), end: $0.isNull(2) ? nil : $0.date(2) as Date?, resolution: $0.double(3), isImported: $0.bool(4))
+            }
+            // The number of a deleted row can be used again at once, so none is acted on twice.
+            var gone = Set<Int64>()
+            for span in met where !gone.contains(span.id) {
+                let goesOn = span.end.map { $0 > end } ?? true
+                // One report can have several parts: a pause or a deletion took what lay between.
+                var isPartOfEarlierReport = false
+                if span.isImported, span.start >= start {
+                    let parts = try database.query(
+                        """
+                        SELECT DISTINCT part.id, part.startDate FROM importOrigin AS own
+                        JOIN importOrigin AS other ON other.segmentID = own.segmentID AND other.offset = own.offset
+                        JOIN span AS part ON part.id = other.spanID WHERE own.spanID = ?
+                        """, [span.id]
+                    ) { (id: $0.integer(0), start: $0.date(1)) }
+                    isPartOfEarlierReport = parts.contains { $0.start < start }
+                    if !isPartOfEarlierReport {
+                        // The report itself goes, and with it all that only it told of.
+                        for part in parts where part.id != span.id {
+                            try database.run("DELETE FROM span WHERE id = ?", part.id)
+                            gone.insert(part.id)
+                            deleted.spans += database.changedRowCount
+                        }
+                    }
+                }
+                if span.start < start {
+                    if goesOn {
+                        // The recorder and the importer know a state that still holds by its
+                        // number, so that stays with the later part.
+                        try copySpan(span.id, endingAt: start)
+                        try database.run("UPDATE span SET startDate = ? WHERE id = ?", end, span.id)
+                    } else {
+                        // The start is as uncertain as before. An estimated end is not kept.
+                        try database.run(
+                            "UPDATE span SET endDate = ?, resolution = ? WHERE id = ?", start, span.isImported ? 0 : span.resolution, span.id
+                        )
+                    }
+                } else if goesOn, !span.isImported || isPartOfEarlierReport {
+                    try database.run("UPDATE span SET startDate = ? WHERE id = ?", end, span.id)
+                } else if try !database.query("SELECT 1 FROM frame WHERE windowSpanID = ? LIMIT 1", [span.id], map: { _ in true }).isEmpty {
+                    // The frame of the very end shows a window that ended there.
+                    try database.run("UPDATE span SET startDate = ?1, endDate = ?1 WHERE id = ?2", end, span.id)
+                } else {
+                    try database.run("DELETE FROM span WHERE id = ?", span.id)
+                    deleted.spans += 1
+                }
+            }
+            if deleted != .zero || !met.isEmpty { try noteOrphanedRows() }
+            guard deleted.events < count, met.count < count else { return (deleted, true, false) }
+
+            if kept.count == 1 {
+                try noteStretchDeleted(from: start, to: end)
+                // The icon of a site tells that the site was visited.
+                try database.run(
+                    """
+                    DELETE FROM site WHERE host NOT IN (
+                        SELECT host FROM (
+                            SELECT DISTINCT \(WindowCondition.hostFunction)(json_extract(value, '$.url')) AS host FROM span
+                            WHERE kind = '\(SpanRecord.windowKind)' AND json_extract(value, '$.url') IS NOT NULL
+                        ) WHERE host IS NOT NULL
+                    )
+                    """
+                )
+                try database.run("UPDATE deletion SET rowsGone = 1 WHERE id = ?", request)
+            }
+            // What the system reports later of the stretch does not come back.
+            try noteDeleted(from: start, to: end)
+            try noteEntryRemoval()
+            entryRemovalCount += 1
+            progressChanges = nil
+            return (deleted, false, kept.count > 1)
+        }
+    }
+
+    /// Keeps the part of a span up to `end` as a span of its own, with the frames that show the
+    /// window then and all the records that reported it.
+    private func copySpan(_ id: Int64, endingAt end: Date) throws {
+        let copy = try database.query(
+            """
+            INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
+            SELECT kind, deviceID, startDate, ?, CASE WHEN \(Self.importedSource) THEN 0 ELSE resolution END, identifier, value, source, ?
+            FROM span WHERE id = ?
+            RETURNING id
+            """, [end, UUID.timeOrdered(), id]
+        ) { $0.integer(0) }.first
+        guard let copy else { return }
+        try database.run("UPDATE frame SET windowSpanID = ? WHERE windowSpanID = ? AND date < ?", copy, id, end)
+        try database.run(
+            """
+            INSERT INTO importOrigin (segmentID, offset, length, spanID, part)
+            SELECT segmentID, offset, length, ?, (
+                SELECT MAX(part) + 1 FROM importOrigin AS piece WHERE piece.segmentID = origin.segmentID AND piece.offset = origin.offset
+            ) FROM importOrigin AS origin WHERE spanID = ?
+            """, copy, id
+        )
+    }
+
+    /// Says in the log of the Mac that recorded there that the recordings of a stretch were deleted.
+    private func noteStretchDeleted(from start: Date, to end: Date) throws {
+        guard let device = try database.query(
+            """
+            SELECT COALESCE(
+                (SELECT deviceID FROM span WHERE \(Self.isFrontWindow) AND startDate <= ?1 ORDER BY startDate DESC LIMIT 1),
+                (SELECT id FROM device WHERE identifier IS NOT NULL ORDER BY id LIMIT 1)
+            )
+            """, [end], map: { $0.optionalInteger(0) }
+        ).first ?? nil else { return }
+        try database.run(
+            """
+            INSERT INTO span (kind, deviceID, startDate, endDate, resolution, identifier, value, source, uuid)
+            VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)
+            """,
+            SpanRecord.unavailableKind, device, start, end, ActivityRecorder.logIdentifier,
+            StateReading.encoded(["reason": ActivityRecorder.deletedReason]), ActivityRecorder.sourceName, UUID.timeOrdered()
+        )
     }
 
     /// Clears what was recorded before `moment` for requests for all recordings, while nothing
@@ -9569,12 +9839,12 @@ actor Library {
     /// The chunk with the apps' frames in it, or with all of them with `nil`; `nil` when it is gone.
     /// The SQL of the frames of the movie `?1` in their order, each with its number, its place
     /// in the movie and whether it goes: taken before the date `?3` and, `ofApps`, showing one
-    /// of the apps in the JSON array `?2`. Each frame is looked up alone: its window by its
+    /// of the apps in the JSON array `?2`, else taken from the date `?2` on. Each frame is looked up alone: its window by its
     /// number, and the windows of its time by the R*Tree of spans, padded by the longest
     /// resolution of a window.
     static func framesInChunk(ofApps: Bool) -> String {
         let pad = longestResolution(of: [SpanRecord.windowKind])
-        let isOfApps = !ofApps ? "frame.date < ?3" : """
+        let isOfApps = !ofApps ? "frame.date >= ?2 AND frame.date < ?3" : """
             frame.date < ?3 AND (
                 EXISTS (SELECT 1 FROM span AS window WHERE window.id = frame.windowSpanID
                     AND \(isWindow(ofApps: "?2", span: "window")) AND \(isOnDisplay("chunk.displayID", window: "window")))
@@ -9588,7 +9858,7 @@ actor Library {
             """
     }
 
-    private func chunkOfApps(_ id: Int64, apps: String?, before moment: Date) throws -> ChunkOfApps? {
+    private func chunkOfApps(_ id: Int64, apps: String?, since start: Date, before moment: Date) throws -> ChunkOfApps? {
         guard let (relativePath, isSealed, width, height) = try database.query(
             "SELECT relativePath, isSealed, width, height FROM chunk WHERE id = ?", [id],
             map: { ($0.text(0), $0.integer(1) != 0, Int($0.integer(2)), Int($0.integer(3))) }
@@ -9597,7 +9867,7 @@ actor Library {
         var deleted = Set<Int64>()
         for (frame, index, isOfApps) in try database.query(
             Self.framesInChunk(ofApps: apps != nil),
-            [id, apps, moment],
+            [id, (apps as (any SQLiteBindable)?) ?? start, moment],
             map: { ($0.integer(0), Int($0.integer(1)), $0.integer(2) != 0) }
         ) {
             frames.append(FrameInChunk(id: frame, index: index))
@@ -9606,18 +9876,20 @@ actor Library {
         return ChunkOfApps(id: id, relativePath: relativePath, isSealed: isSealed, width: width, height: height, frames: frames, deleted: deleted)
     }
 
-    /// Deletes the frames of apps from before `moment` in one chunk, or all frames from before it
-    /// with `nil`, with their pixels, a try at a time. The old file goes as soon as the commit
+    /// Deletes the frames of apps from before `moment` in one chunk, or all frames from `start`
+    /// up to it with `nil`, with their pixels, a try at a time. The old file goes as soon as the commit
     /// that stopped naming it is on the disk, so that the disk never holds every chunk twice.
-    private func deleteFrames(ofApps apps: String?, before moment: Date, inChunk id: Int64, into result: inout RecordingsDeletion) async {
+    private func deleteFrames(
+        ofApps apps: String?, since start: Date = .distantPast, before moment: Date, inChunk id: Int64, into result: inout RecordingsDeletion
+    ) async {
         for attempt in 1...Self.chunkRewriteAttempts {
             do {
-                guard let chunk = try chunkOfApps(id, apps: apps, before: moment), !chunk.deleted.isEmpty else { return }
+                guard let chunk = try chunkOfApps(id, apps: apps, since: start, before: moment), !chunk.deleted.isEmpty else { return }
                 guard chunk.isSealed || waitingChunks.withLock({ $0.setAside.contains(id) }) else {
                     result.note(.chunksBeingWritten)
                     return
                 }
-                try await deleteFrames(of: chunk, apps: apps, before: moment)
+                try await deleteFrames(of: chunk, apps: apps, since: start, before: moment)
                 removeJustListed()
                 result.deleted.frames += chunk.deleted.count
                 if chunk.deleted.count == chunk.frames.count { result.deleted.chunks += 1 }
@@ -9634,13 +9906,13 @@ actor Library {
         }
     }
 
-    private func deleteFrames(of chunk: ChunkOfApps, apps: String?, before moment: Date) async throws {
+    private func deleteFrames(of chunk: ChunkOfApps, apps: String?, since start: Date, before moment: Date) async throws {
         let kept = chunk.frames.filter { !chunk.deleted.contains($0.id) }
         let path = location.pathInLibrary(ofChunk: chunk.relativePath)
         guard !kept.isEmpty else {
             try change {
                 recordingChanged()
-                guard try chunkOfApps(chunk.id, apps: apps, before: moment) == chunk else { throw ChunkChangedError() }
+                guard try chunkOfApps(chunk.id, apps: apps, since: start, before: moment) == chunk else { throw ChunkChangedError() }
                 permittedRows.recordsWereDeleted()
                 try database.run("DELETE FROM frame WHERE chunkID = ?", chunk.id)
                 try database.run("DELETE FROM chunk WHERE id = ?", chunk.id)
@@ -9651,7 +9923,7 @@ actor Library {
         }
         _ = try await rewriteMovie(ofChunk: chunk.id, at: chunk.relativePath, width: chunk.width, height: chunk.height, keeping: kept) {
             recordingChanged()
-            guard try chunkOfApps(chunk.id, apps: apps, before: moment) == chunk else { throw ChunkChangedError() }
+            guard try chunkOfApps(chunk.id, apps: apps, since: start, before: moment) == chunk else { throw ChunkChangedError() }
             permittedRows.recordsWereDeleted()
             try database.run("DELETE FROM frame WHERE id IN (SELECT value FROM json_each(?))", Self.jsonArray(Array(chunk.deleted)))
             try noteOrphanedRows()

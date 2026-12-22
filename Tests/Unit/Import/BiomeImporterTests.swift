@@ -1312,6 +1312,133 @@ import Testing
         #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["N2"])
     }
 
+    /// Devices report late of a stretch that the user deleted. An event in it is not stored, and
+    /// a state from before it is kept outside it alone. A state that began in it is not stored,
+    /// and ends the one before it.
+    @Test func whatIsReportedLateOfADeletedStretchStaysOut() async throws {
+        let setup = try makeSetup()
+        _ = try #require(try await setup.library.requestDeletion(from: at(100), to: at(200)))
+        for deletion in try await setup.library.runDeletions().values { try deletion.requireComplete() }
+        try setup.fixture.write([99, 100, 199, 200].map {
+            Fixture.notification(from: "com.example", identifier: "N\($0)", at: at(TimeInterval($0)))
+        }, to: .notificationUsage, device: phone)
+        try setup.fixture.write([
+            Fixture.appInFocus("com.example.across", starting: true, at: at(50)),
+            Fixture.appInFocus("com.example.across", starting: false, at: at(250)),
+        ], to: .appInFocus, device: phone)
+        try setup.fixture.write([
+            Fixture.appInFocus("com.example.before", starting: true, at: at(50)),
+            Fixture.appInFocus("com.example.inside", starting: true, at: at(150)),
+            Fixture.appInFocus("com.example.after", starting: true, at: at(300)),
+        ], to: .appInFocus, device: tablet)
+        let reports = await setup.importer.read()
+        #expect(reports[.notificationUsage]?.deletedCount == 2)
+        #expect(try await events(setup.library, EventRecord.notificationKind).map(\.identifier) == ["N99", "N200"])
+        let apps = try await spans(setup.library, SpanRecord.appFocusKind)
+        func stretches(_ app: String) -> [[Date?]] { apps.filter { $0.identifier == app }.map { [$0.startDate, $0.endDate] } }
+        #expect(stretches("com.example.across") == [[at(50), at(100)], [at(200), at(250)]])
+        #expect(stretches("com.example.before") == [[at(50), at(100)]])
+        #expect(stretches("com.example.inside").isEmpty)
+        #expect(stretches("com.example.after") == [[at(300), nil]])
+    }
+
+    /// Two stretches that meet: what is between the parts of one report is no report of its own.
+    @Test(arguments: [
+        ([[100, 200], [200, 300]], [[50, 100], [300, nil]]), ([[100, 200], [0, 100]], []), ([[100, 200], [150, 400]], [[50, 100], [400, nil]]),
+    ] as [([[TimeInterval]], [[TimeInterval?]])]) func aReportCutTwiceStaysOneReport(stretches: [[TimeInterval]], left: [[TimeInterval?]]) async throws {
+        let setup = try makeSetup()
+        try setup.fixture.write([Fixture.appInFocus("com.example.across", starting: true, at: at(50))], to: .appInFocus, device: phone)
+        _ = await setup.importer.read()
+        for stretch in stretches {
+            _ = try #require(try await setup.library.requestDeletion(from: at(stretch[0]), to: at(stretch[1])))
+            for deletion in try await setup.library.runDeletions().values { try deletion.requireComplete() }
+        }
+        _ = await setup.importer.read()
+        let apps = try await spans(setup.library, SpanRecord.appFocusKind).sorted { $0.startDate < $1.startDate }
+        #expect(apps.map { [$0.startDate, $0.endDate] } == left.map { $0.map { $0.map(at) } })
+    }
+
+    /// The parts of a report go together. The number of one can go to a part of another state
+    /// that is cut in the same turn, and that part stays.
+    @Test func aNumberUsedAgainKeepsTheStateThatHasIt() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.write([
+            Fixture.appInFocus("com.example.call", starting: true, at: at(50)), Fixture.appInFocus("com.example.call", starting: false, at: at(300)),
+        ], to: .appInFocus, device: phone)
+        _ = await setup.importer.read()
+        let deviceID = try await setup.library.deviceID(identifier: mac.identifier, model: mac.model)
+        try await setup.library.insert(SpanRecord(
+            kind: "test", deviceID: deviceID, startDate: at(10), endDate: at(400), resolution: 0, identifier: nil, value: "{}", source: "test"
+        ))
+        for stretch in [[100.0, 200], [40, 350]] {
+            _ = try #require(try await setup.library.requestDeletion(from: at(stretch[0]), to: at(stretch[1])))
+            for deletion in try await setup.library.runDeletions().values { try deletion.requireComplete() }
+        }
+        #expect(try await spans(setup.library, SpanRecord.appFocusKind).isEmpty)
+        let kept = try await spans(setup.library, "test").sorted { $0.startDate < $1.startDate }
+        #expect(kept.map { [$0.startDate, $0.endDate] } == [[at(10), at(40)], [at(350), at(400)]])
+    }
+
+    /// A source was off for a while in a pause, which ended what it told of. Deleting that while
+    /// does not bring the state back after the pause.
+    @Test func aSourceThatWasOffInAPauseStaysToldAfterADeletion() async throws {
+        let setup = try makeSetup()
+        let log = startLog(setup.library, at: at(-1))
+        await log.drain()
+        try setup.fixture.write([Fixture.nowPlaying("Before", state: 1, at: at(0))], to: .nowPlaying)
+        _ = await setup.importer.read()
+        log.configure(isPaused: true, excludedBundleIDs: [], at: at(20))
+        log.configure(isPaused: true, excludedBundleIDs: [], turnedOff: [.nowPlaying], at: at(30))
+        log.configure(isPaused: true, excludedBundleIDs: [], at: at(40))
+        await log.drain()
+        _ = try #require(try await setup.library.requestDeletion(from: at(28), to: at(42)))
+        for deletion in try await setup.library.runDeletions().values { try deletion.requireComplete() }
+        log.configure(isPaused: false, excludedBundleIDs: [], at: at(50))
+        await log.stop(at: at(60))
+        _ = await setup.importer.read()
+        #expect(try await spans(setup.library, SpanRecord.nowPlayingKind).map(\.endDate) == [at(20)])
+    }
+
+    /// The report of a change in the stretch comes late. What began as the stretch ended stays.
+    @Test func aLateChangeLeavesWhatBeganAtTheEndOfTheStretch() async throws {
+        let setup = try makeSetup()
+        try setup.fixture.write([
+            Fixture.appInFocus("com.example.before", starting: true, at: at(50)), Fixture.appInFocus("com.example.after", starting: true, at: at(200)),
+        ], to: .appInFocus, device: phone)
+        _ = await setup.importer.read()
+        _ = try #require(try await setup.library.requestDeletion(from: at(100), to: at(200)))
+        for deletion in try await setup.library.runDeletions().values { try deletion.requireComplete() }
+        try setup.fixture.write([
+            Fixture.appInFocus("com.example.before", starting: true, at: at(50)), Fixture.appInFocus("com.example.after", starting: true, at: at(200)),
+            Fixture.appInFocus("com.example.inside", starting: true, at: at(150)),
+        ], to: .appInFocus, device: phone)
+        _ = await setup.importer.read()
+        let apps = try await spans(setup.library, SpanRecord.appFocusKind).sorted { $0.startDate < $1.startDate }
+        #expect(apps.map(\.identifier) == ["com.example.before", "com.example.after"])
+        #expect(apps.map { [$0.startDate, $0.endDate] } == [[at(50), at(100)], [at(200), nil]])
+    }
+
+    /// Part of a pause is deleted while the pause goes on. A state from before it goes on after it.
+    @Test func aStateGoesOnAfterAPauseOfWhichAPartWasDeleted() async throws {
+        let setup = try makeSetup()
+        let log = startLog(setup.library, at: at(-1))
+        await log.drain()
+        try setup.fixture.write([Fixture.focus("work", starting: true, at: at(0))], to: .focusMode, device: phone)
+        _ = await setup.importer.read()
+        log.configure(isPaused: true, excludedBundleIDs: [], at: at(30))
+        await log.drain()
+        _ = try #require(try await setup.library.requestDeletion(from: at(35), to: at(40)))
+        for deletion in try await setup.library.runDeletions().values { try deletion.requireComplete() }
+        _ = await setup.importer.read()
+        #expect(try await spans(setup.library, SpanRecord.focusKind).map { [$0.startDate, $0.endDate] } == [[at(0), at(30)]])
+        log.configure(isPaused: false, excludedBundleIDs: [], at: at(50))
+        await log.drain()
+        _ = await setup.importer.read()
+        let states = try await spans(setup.library, SpanRecord.focusKind).sorted { $0.startDate < $1.startDate }
+        #expect(states.map { [$0.startDate, $0.endDate] } == [[at(0), at(30)], [at(50), nil]])
+        await log.stop(at: at(60))
+    }
+
     @Test func anExcludedAppInFrontEndsTheAppBeforeItAtTheLatest() async throws {
         let setup = try makeSetup()
         let log = startLog(setup.library, at: at(-1))

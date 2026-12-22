@@ -188,7 +188,7 @@ nonisolated struct TimelineLayout {
         self.unrecorded = unrecorded.filter { span in
             let lower = offset(for: span.startDate)
             let upper = offset(for: span.endDate ?? now)
-            return !screenGaps.contains { $0.lowerBound <= lower && upper <= $0.upperBound }
+            return Self.isDeleted(span) || !screenGaps.contains { $0.lowerBound <= lower && upper <= $0.upperBound }
         }.sorted { $0.startDate < $1.startDate }
     }
 
@@ -562,13 +562,20 @@ nonisolated struct TimelineLayout {
         return time > clockDate(at: gap.lowerBound).timeIntervalSince1970 && time < clockDate(at: gap.upperBound).timeIntervalSince1970 ? gap : nil
     }
 
+    /// Whether a span says that what was recorded then was deleted.
+    static func isDeleted(_ span: SpanRecord) -> Bool {
+        span.identifier == ActivityRecorder.logIdentifier
+            && (try? JSONDecoder().decode([String: String].self, from: Data(span.value.utf8)))?["reason"] == ActivityRecorder.deletedReason
+    }
+
     /// Reasons for a short interruption. A break that already cuts the bars
-    /// has only the cover's own caption.
+    /// has only the cover's own caption, and that its recordings were deleted.
     func unrecorded(at date: Date, pictureAt pictureDate: Date?) -> [SpanRecord] {
         let offset = date.timeIntervalSince(start)
-        guard date < end, !screenGaps.contains(where: { $0.contains(offset) }) else { return [] }
+        guard date < end else { return [] }
+        let isInGap = screenGaps.contains { $0.contains(offset) }
         return unrecorded.prefix { $0.startDate.timeIntervalSince1970 <= date.timeIntervalSince1970 }
-            .filter { $0.holds(date, pictureAt: pictureDate) }
+            .filter { $0.holds(date, pictureAt: pictureDate) && (!isInGap || Self.isDeleted($0)) }
     }
 
     /// The recorded moment nearest to `offset`: the offset itself, or the nearer edge of

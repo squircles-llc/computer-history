@@ -420,8 +420,8 @@ nonisolated final class PermittedRows {
     /// by its bundle identifier as recorded, then the uses of sound by their processes.
     private struct Gathering {
         let permission: Permission
-        /// Before the first record: up to a time, nothing vouches for what was before a deletion.
-        let deleted: Double?
+        /// The stretches whose records were deleted: nothing vouches for what is left of them.
+        let deleted: [(start: Double, end: Double)]
         var apps: [String]
         var processes: [String]
         var lastRow = Int64.min
@@ -490,7 +490,9 @@ nonisolated final class PermittedRows {
                 // on screen or used sound. A picture or a sentence from just before it can stay, and no
                 // recorded end is less certain than a checkpoint of the log, so nothing vouches for
                 // those until that much later.
-                let deleted = try database.query("SELECT MAX(endDate) FROM deletedPeriod") { $0.isNull(0) ? nil : $0.double(0) }.first ?? nil
+                let deleted = try database.query("SELECT startDate, endDate FROM deletedPeriod") {
+                    (start: $0.double(0), end: $0.double(1) + ActivityRecorder.checkpointInterval)
+                }
                 pendings.append(Gathering(
                     permission: permission, deleted: deleted, apps: named.filter { permission.isExcluded($0) }, processes: processes.filter { permission.isExcluded($0) }
                 ))
@@ -535,8 +537,7 @@ nonisolated final class PermittedRows {
             } else {
                 func stretches(_ times: [(start: Double, end: Double)]) -> Stretches {
                     var stretches = Stretches()
-                    if let deleted = work.deleted { stretches.add(from: -.infinity, to: deleted + ActivityRecorder.checkpointInterval) }
-                    for time in times.sorted(by: { $0.start < $1.start }) { stretches.add(from: time.start, to: time.end) }
+                    for time in (times + work.deleted).sorted(by: { $0.start < $1.start }) { stretches.add(from: time.start, to: time.end) }
                     return stretches
                 }
                 work.permission.screenTime = stretches(work.screenTime)

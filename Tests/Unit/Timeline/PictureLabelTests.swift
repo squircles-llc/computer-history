@@ -110,6 +110,8 @@ import Testing
         #expect(line([screen, displays]) == "Displays asleep")
         #expect(line([screen]) == "Screen could not be captured")
         #expect(line([screen, paused(from: 0, to: 1)]) == "Recording paused")
+        let deleted = span(SpanRecord.unavailableKind, from: 0, to: 1, identifier: ActivityRecorder.logIdentifier, reason: ActivityRecorder.deletedReason)
+        #expect(line([paused(from: 0, to: 1), deleted]) == "Recordings deleted")
         // Another source turned off takes no pictures with it.
         #expect(line([span(SpanRecord.unavailableKind, from: 0, to: 1, identifier: WindowContentSource.kind, reason: "turnedOff")]) == nil)
         // Without the Accessibility permission the screen is still recorded.

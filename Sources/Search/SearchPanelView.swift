@@ -141,6 +141,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// The results shown, in their order.
     var resultIDs: [SearchResult.ID] { results.map(\.id) }
     /// A new order of the results shown, held while the pointer is over them.
+    private var showsNextResultsAtOnce = false
     private var heldResults: (results: [SearchResult], query: SearchQuery, closeCount: Int?)?
     /// How many of the results, from the first, a model judged to answer the query, once the
     /// second stage has judged them; `nil` before. The results after them stand under a
@@ -664,6 +665,17 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         queryDidChange(debounced: false)
     }
 
+    /// Runs the current query again and shows its answer at once, also under the pointer: what
+    /// was deleted stays neither in the results nor among the suggestions.
+    func recordingsWereDeleted() {
+        heldResults = nil
+        collectionView.cancelPress()
+        loadCatalog()
+        guard !query.isEmpty else { return }
+        showsNextResultsAtOnce = true
+        refresh()
+    }
+
     func clear() {
         markedButton.state = .off
         setTokens([], text: "")
@@ -1024,10 +1036,11 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         // the last, with the heading where it was, move nothing.
         let movesNothing = newResults.starts(with: oldResults, by: { $0.id == $1.id }) && newSplit == oldSplit && oldSplit == oldResults.count
             && (newCloseCount == nil) == (closeCount == nil)
-        if isSameQuery, collectionView.isPointerInside, !movesNothing {
+        if isSameQuery, collectionView.isPointerInside, !movesNothing, !showsNextResultsAtOnce {
             heldResults = (newResults, query, newCloseCount)
             return
         }
+        showsNextResultsAtOnce = false
         heldResults = nil
         resultsQuery = query
         scrollView.isHidden = newResults.isEmpty

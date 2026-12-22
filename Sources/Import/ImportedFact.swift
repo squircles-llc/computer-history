@@ -15,6 +15,15 @@ nonisolated struct ImportedFact: Sendable, Equatable {
         /// Something that several devices may each report: one row for all reports with
         /// one key. A span when it has a length, else an event.
         case shared(kind: String, key: String, value: String, duration: TimeInterval?)
+
+        /// What is left of the change when its state may not be stored: the end of the state before.
+        var ending: Change? {
+            switch self {
+            case .begin(let kind, _, _, let exactly): .end(kind: kind, identifier: nil, exactly: exactly)
+            case .end: self
+            case .event, .shared: nil
+            }
+        }
     }
 
     var change: Change

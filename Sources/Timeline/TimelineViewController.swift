@@ -27,6 +27,10 @@ final class TimelineViewController: NSViewController {
     var beginSavePanel: ((NSSavePanel, @escaping (NSApplication.ModalResponse) -> Void) -> Void)?
     /// Shows an error in an alert in front.
     var presentError: ((any Error) -> Void)?
+    /// Called to ask the user something over the overlay.
+    var ask: ((NSAlert) async -> NSApplication.ModalResponse)?
+    /// Recordings were deleted while the overlay was closed: what it kept can be of them.
+    private var keepsDeletedRecordings = false
 
     private let services: AppServices
     /// Confirms what an action did, on the screen the user is at.
@@ -601,6 +605,13 @@ final class TimelineViewController: NSViewController {
         let openingDate = presentDate()
         await reloadLayout(through: openingDate, loadingBefore: isResuming ? nil : openingDate)
         if case .moment(let date) = opening, date < loadedStart { await loadEarlier(until: date) }
+        if keepsDeletedRecordings, isResuming {
+            currentFrame = nil
+            frameView.show(nil)
+            openedResult = nil
+            searchPanel.recordingsWereDeleted()
+        }
+        keepsDeletedRecordings = false
         if !isResuming {
             // The picture held is of the moment the overlay was left on, which it does not
             // come back to.
@@ -1999,6 +2010,9 @@ final class TimelineViewController: NSViewController {
         add(String(localized: "Copy Image", comment: "A command that copies the picture of the screen shown."), #selector(copyImage), key: .copyImage, isEnabled: hasFrame)
         add(Self.getInfoTitle, #selector(showMomentInfo), key: .getInfo, isEnabled: !isAtNow)
         menu.addItem(.separator())
+        add(String(localized: "Delete Recordings…", comment: "A command in the timeline’s More menu. It asks for a period of time and deletes what was recorded then."),
+            #selector(deletePeriod), isEnabled: !layout.isEmpty)
+        menu.addItem(.separator())
         add(String(localized: "Cinema Mode", comment: "A checkmarked command in the timeline’s More menu. It shows the whole recorded screen above the controls in a dark cinema."),
             #selector(toggleCinemaMode), key: .toggleCinemaMode, checked: services.preferences.isCinemaModeEnabled)
         menu.addItem(.separator())
@@ -2008,6 +2022,51 @@ final class TimelineViewController: NSViewController {
         // "Close" plus the name of what closes, as in Apple's "Close Quick Look".
         add(String(localized: "Close Timeline", comment: "A command that closes the timeline."), #selector(closeOverlay), key: .closeOverlay)
         return menu
+    }
+
+    /// Asks for a period, about the moment shown at first, and deletes what was recorded then.
+    @objc private func deletePeriod() {
+        guard let ask else { return }
+        let question = PeriodDeletionAlert(around: isAtNow ? nil : layout.date(at: playheadOffset), now: presentDate())
+        Task {
+            guard await ask(question.alert) == .alertFirstButtonReturn, let period = question.period else { return }
+            // Try Again deletes what was recorded until the user confirmed, and nothing after it.
+            await delete(from: period.start, to: min(period.end, Date()), ask: ask)
+        }
+    }
+
+    private func delete(from start: Date, to end: Date, ask: @escaping (NSAlert) async -> NSApplication.ModalResponse) async {
+        // The sound playing was read ahead.
+        setPlaying(false)
+        let deletion = await services.deleteRecordings(from: start, to: end)
+        await showDeletion()
+        // What is left is told in the alert, and only a deletion that left nothing is confirmed.
+        let hasUntold = (try? await services.library.untoldDeletionProblems().isEmpty) != true
+        guard hasUntold || deletion.problem != nil else {
+            toasts.show(
+                symbol: NSImage(systemSymbolName: "trash.fill", accessibilityDescription: nil) ?? NSImage(),
+                title: String(localized: "Recordings Deleted", comment: "Shown briefly after the recordings of a period the user chose were deleted."),
+                over: isOpen ? view.window : nil
+            )
+            return
+        }
+        await SettingsCatalog.tellDeletionProblems(
+            after: deletion, retrying: { [services] in await services.deleteRecordings(from: start, to: end) },
+            services: services, strings: .app, ask: { await ask($0) }
+        )
+        await showDeletion()
+    }
+
+    /// Takes what was deleted off the timeline and out of the search's results.
+    private func showDeletion() async {
+        guard isOpen else {
+            keepsDeletedRecordings = true
+            return
+        }
+        await reloadLayout(through: now)
+        searchPanel.recordingsWereDeleted()
+        // Nothing of what was loaded may be left: the timeline is at Now then.
+        if isAtNow, currentFrame != nil { playheadDidMove(to: playheadOffset) }
     }
 
     @objc private func toggleCinemaMode() {

@@ -16,7 +16,7 @@ actor ActivityRecorder {
     /// How often a checkpoint is stored. If the app ends without closing its spans, they
     /// are ended at the last checkpoint, so this is how exact that end can be.
     static let checkpointInterval: TimeInterval = 60
-    private static let sourceName = "ActivityRecorder"
+    nonisolated static let sourceName = "ActivityRecorder"
     /// Every source the log writes rows under: its own, and the ways what plays is read,
     /// which name the spans of what played (`StateReading.method`).
     nonisolated static let writtenSources = [sourceName] + otherSources
@@ -27,6 +27,8 @@ actor ActivityRecorder {
     /// The reason of such a span while the user paused recording, also for the time the app
     /// did not run between a pause at quitting and a pause at the next launch.
     nonisolated static let pausedReason = "paused"
+    /// Why a stretch holds nothing: the user deleted what was recorded in it.
+    nonisolated static let deletedReason = "deleted"
     /// The reason of such a span for the time the app did not run while recording was on.
     /// The span's value also names the app (`NotRunningValue`).
     nonisolated static let notRunningReason = "notRunning"

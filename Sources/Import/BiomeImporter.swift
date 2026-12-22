@@ -466,21 +466,19 @@ actor BiomeImporter {
                 report.excludedCount += 1
                 // What an excluded app began is not stored, and still ends what was before it;
                 // its end still ends what it began before it was excluded.
-                switch fact.change {
-                case .begin(let kind, _, _, let exactly):
-                    records.append(ImportBatch.Record(
-                        offset: record.offset, length: record.length,
-                        fact: ImportedFact(change: .end(kind: kind, identifier: nil, exactly: exactly), date: fact.date)
-                    ))
-                case .end:
-                    records.append(ImportBatch.Record(offset: record.offset, length: record.length, fact: ImportedFact(change: fact.change, date: fact.date)))
-                case .event, .shared:
-                    break
+                if let ending = fact.change.ending {
+                    records.append(ImportBatch.Record(offset: record.offset, length: record.length, fact: ImportedFact(change: ending, date: fact.date)))
                 }
             } else if let earliest, fact.date < earliest {
                 report.tooOldCount += 1
-            } else if deleted.contains(where: { $0.contains(fact.date) }) {
+            } else if let stretch = deleted.first(where: { $0.start <= fact.date && fact.date < $0.end }) {
                 report.deletedCount += 1
+                // What was reported in the stretch is not stored. What it says ended or was
+                // followed by another state does not go on after the stretch. It is dated just
+                // before the stretch ends, as another state can begin with the end.
+                if stretch.start > .distantPast, let ending = fact.change.ending {
+                    records.append(ImportBatch.Record(offset: record.offset, length: record.length, fact: ImportedFact(change: ending, date: stretch.end.addingTimeInterval(-0.001))))
+                }
             } else {
                 records.append(ImportBatch.Record(offset: record.offset, length: record.length, fact: fact, excludedAt: exclusion?.start))
             }

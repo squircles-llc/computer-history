@@ -405,6 +405,30 @@ import Testing
         grid.pointerDidExit()
     }
 
+    /// A result whose recording was deleted goes at once, also while the pointer is over the results.
+    @Test(.timeLimit(.minutes(1))) func aDeletedResultGoesUnderThePointer() async throws {
+        let (panel, window, library) = try await makePanelWithBudgets()
+        defer { close(window) }
+        let grid = try #require(panel.descendants(ofType: SearchResultsGrid.self).first)
+        let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
+        panel.showAtRest()
+        await type("budget", in: field, of: panel)
+        await panel.settled()
+        let before = panel.resultIDs
+        try #require(before.count == 7)
+        grid.pointerDidEnter()
+        // The records of the third picture alone.
+        let date = Date(timeIntervalSinceReferenceDate: 800_000_000 + 1800)
+        let request = try #require(try await library.requestDeletion(from: date.addingTimeInterval(-60), to: date.addingTimeInterval(60)))
+        let deletions = try await library.runDeletions()
+        #expect(deletions[request]?.deleted.frames == 1)
+        panel.recordingsWereDeleted()
+        await panel.settled()
+        while panel.resultIDs.count == 7 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(panel.resultIDs.count == 6 && Set(panel.resultIDs).isSubset(of: before))
+        grid.pointerDidExit()
+    }
+
     /// The grid and each result made follow the pointer as soon as they are in the window,
     /// before the pointer first moves: a pointer already resting over a result shows it.
     @Test func theGridAndItsResultsFollowThePointerFromTheStart() async throws {

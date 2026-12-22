@@ -56,6 +56,8 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     /// The display the overlay covers, from the request to open it until it is closed.
     private var coveredDisplay: DisplayFrame?
     private var displayObserver: (any NSObjectProtocol)?
+    /// Whether an alert of the overlay's own waits for its answer.
+    private var isAsking = false
     private var gesture = ScrollGestureMonitor.Gesture.idle
     /// Preserve phases, direction changes and momentum while the library is opening.
     private var scrollsWhileOpening: [NSEvent]?
@@ -96,6 +98,27 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
         viewController.onClose = { [weak self] in self?.close() }
         viewController.beginSavePanel = { [foreground] in foreground.begin($0, completion: $1) }
         viewController.presentError = { [foreground] in _ = foreground.runModal(NSAlert(error: $0)) }
+        viewController.ask = { [weak self, foreground, panel] alert in
+            self?.isAsking = true
+            defer { self?.isAsking = false }
+            // Run from a turn of the run loop, the alert leaves the main queue running
+            // (`Notices.openAlert(for:whenEnded:)`).
+            return await withCheckedContinuation { answered in
+                CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+                    MainActor.assumeIsolated {
+                        // A modal session gives the alert its own level as it begins, which is
+                        // below the overlay's, so it is raised once the session runs.
+                        RunLoop.main.perform(inModes: [.modalPanel]) {
+                            MainActor.assumeIsolated {
+                                if panel.isVisible { alert.window.level = panel.level + 1 }
+                            }
+                        }
+                        answered.resume(returning: foreground.runModal(alert))
+                    }
+                }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+            }
+        }
         panel.keyHandler = { [viewController] in viewController.performKey(with: $0) }
         panel.gestureHandler = { [weak self] event in
             guard let self else { return false }
@@ -251,9 +274,9 @@ final class TimelineWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        // Popovers and menus of the overlay take key status without the user leaving it.
+        // Popovers, menus and the overlay's own alert take key status without the user leaving it.
         DispatchQueue.main.async { [self] in
-            guard panel.isVisible, !panel.isKeyWindow else { return }
+            guard panel.isVisible, !panel.isKeyWindow, !isAsking else { return }
             if let keyWindow = NSApp.keyWindow, keyWindow.parent === panel { return }
             close()
         }

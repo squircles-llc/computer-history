@@ -26,6 +26,7 @@ final class AppServices {
     let rerankerModel: ModelStore
     let audio: AudioCaptureController
     let speechIndexer: SpeechIndexer
+    private let settledSound: SettledSound
     let transcriptionModel: ModelStore
     /// Plays the recorded sound under the timeline's playhead.
     let playback: SoundPlayer
@@ -94,7 +95,7 @@ final class AppServices {
         self.importer = importer
         self.activity = activity
         // The transcription of the microphones waits for what the recorder has settled of what was played.
-        let settledSound = SettledSound()
+        settledSound = SettledSound()
         let speechIndexer = SpeechIndexer(library: library, clock: system.clock, settled: settledSound)
         self.speechIndexer = speechIndexer
         let audio = AudioCaptureController(
@@ -323,13 +324,19 @@ final class AppServices {
     /// Hands in a request to delete what was recorded of the apps until `moment`, when the user
     /// confirmed it, and waits until it has run.
     func deleteRecordings(ofApps apps: Set<String>, at moment: Date = Date()) async -> RecordingsDeletion {
-        await request(apps, at: moment)
+        await request { try await $0.requestDeletion(ofApps: apps, at: moment) }
+    }
+
+    /// Hands in a request to delete all that was recorded from `start` up to `end`, when the
+    /// user confirmed it, and waits until it has run. Recording goes on.
+    func deleteRecordings(from start: Date, to end: Date) async -> RecordingsDeletion {
+        await request { try await $0.requestDeletion(from: start, to: end) }
     }
 
     /// Hands in a request to delete all that was recorded until `moment`, when the user
     /// confirmed it, and waits until it has run. Recording stops while their records are cleared.
     func deleteAllRecordings(at moment: Date = Date()) async -> RecordingsDeletion {
-        await request(nil, at: moment)
+        await request { try await $0.requestDeletion(ofApps: nil, at: moment) }
     }
 
     /// Try Again: runs every request that is not done, and tells its problems again.
@@ -344,11 +351,14 @@ final class AppServices {
         }
     }
 
-    /// - Parameter moment: When the user asked: what was recorded from then on is kept.
-    private func request(_ apps: Set<String>?, at moment: Date) async -> RecordingsDeletion {
+    /// - Parameter store: Stores the request and returns its number, `nil` when there is nothing to delete.
+    private func request(_ store: (Library) async throws -> Int64?) async -> RecordingsDeletion {
         guard !isQuitting else { return RecordingsDeletion(problem: .notDeleted) }
         let id: Int64
-        do { id = try await library.requestDeletion(ofApps: apps, at: moment) } catch {
+        do {
+            guard let stored = try await store(library) else { return RecordingsDeletion() }
+            id = stored
+        } catch {
             Logger(subsystem: "Library", category: "Deletion").error("Could not store a request to delete recordings: \(String(describing: error))")
             return RecordingsDeletion(problem: .notDeleted)
         }
@@ -368,7 +378,7 @@ final class AppServices {
     /// recordings. A request stored meanwhile waits for the next batch. The recorders are
     /// readied for the batch first: stopped while the records of all recordings are cleared,
     /// and started again as soon as that is done; what they hold is committed before the
-    /// records of apps go.
+    /// records of apps and of stretches go.
     /// - Returns: What the pass did, `nil` when none ran.
     private func runDeletions(before cutoff: Date?) async -> Library.DeletionPass? {
         guard !isQuitting else { return nil }
@@ -379,7 +389,7 @@ final class AppServices {
         }
         // A sound of an earlier run that is still open holds the states of all later time.
         await SoundRecorder.endSoundsLeftUnended(in: library)
-        let clears = batch.contains { $0.apps == nil && !$0.rowsGone }
+        let clears = batch.contains { $0.clears && !$0.rowsGone }
         if clears {
             suspendRecording()
             await capture.shutDown()
@@ -387,9 +397,10 @@ final class AppServices {
             await activity.shutDown()
         }
         var isLogSaved = true
-        if batch.contains(where: { $0.apps != nil && !$0.rowsGone }) {
+        if batch.contains(where: { !$0.clears && !$0.rowsGone }) {
             await capture.sealForViewing()
-            await audio.settle()
+            // Sound that is being recorded has no part in a stretch that ended before it began.
+            if await holdsLiveSound(batch) { await audio.settle() }
             // After a failed commit the activity log writes again what it holds, which could
             // bring back records of the apps after their deletion.
             isLogSaved = await activity.save()
@@ -406,6 +417,20 @@ final class AppServices {
         }
         NotificationCenter.default.post(name: .libraryDidFinishCleanup, object: library)
         return pass
+    }
+
+    /// Whether a request can take sound of a file being written, or not yet written. What was
+    /// heard can wait long for its file, so the recorder's own word counts, not the clock.
+    private func holdsLiveSound(_ requests: [Library.DeletionRequest]) async -> Bool {
+        let settled = settledSound.current
+        guard let open = try? await library.unendedSounds() else { return true }
+        return Self.holdsLiveSound(requests, settledBefore: settled, filesBegunAt: open.map(\.startDate))
+    }
+
+    nonisolated static func holdsLiveSound(_ requests: [Library.DeletionRequest], settledBefore settled: Date, filesBegunAt begun: [Date]) -> Bool {
+        let waiting = requests.filter { !$0.rowsGone }
+        guard let last = waiting.map(\.moment).max(), waiting.allSatisfy({ $0.start != nil }), last < settled else { return true }
+        return begun.contains { $0 < last }
     }
 
     private func suspendRecording() {
