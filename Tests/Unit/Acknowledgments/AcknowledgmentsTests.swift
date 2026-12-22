@@ -67,16 +67,17 @@ struct AcknowledgmentsTests {
         #expect(acknowledgments.components.count { $0.kind == .model } == 6)
     }
 
-    @Test func thePackagesTheWordIndexBringsInAreListedUnderTheOneItTakes() throws {
+    @Test func thePackagesTheWordIndexBringsInAreListedUnderTheOnesItTakes() throws {
         let acknowledgments = try Acknowledgments.load()
-        // The word index takes tantivy alone; every other package comes with it.
+        // The word index takes tantivy and unicode-normalization; every other package comes
+        // with one of them or both.
         let taken = acknowledgments.taken.filter { $0.kind == .package }
-        #expect(taken.map(\.name) == ["tantivy"])
-        let tantivy = try #require(taken.first)
-        let included = acknowledgments.included(in: tantivy)
-        #expect(included.count == acknowledgments.components.count { $0.kind == .package } - 1)
-        #expect(included.count > 100)
-        #expect(included.allSatisfy { $0.includedIn == [tantivy.id] })
+        #expect(taken.map(\.name).sorted() == ["tantivy", "unicode-normalization"])
+        let tantivy = try #require(taken.first { $0.name == "tantivy" })
+        #expect(acknowledgments.included(in: tantivy).count > 100)
+        let packages = acknowledgments.components.filter { $0.kind == .package }
+        let takenIDs = Set(taken.map(\.id))
+        #expect(packages.filter { !takenIDs.contains($0.id) }.allSatisfy { !$0.includedIn.isEmpty && Set($0.includedIn).isSubset(of: takenIDs) })
         // Every model names the folder it is installed in; nothing else does.
         #expect(acknowledgments.components.allSatisfy { ($0.kind == .model) == ($0.folder != nil) })
     }

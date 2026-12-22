@@ -960,6 +960,47 @@ struct WordIndexTests {
         #expect(marked.first?.matches.count == 1)
     }
 
+    /// A word is the same word however Unicode writes it: with its accents as characters of
+    /// their own, with any apostrophe, with digits of any script, and in Arabic, Persian and
+    /// Urdu with or without the forms and marks that a search does not tell apart.
+    @Test(.timeLimit(.minutes(1))) func aWordIsFoundHoweverItsCharactersAreWritten() async throws {
+        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "Words"))
+        try await record(1, in: library, minutes: 0, lines: ["Cafe\u{0301} Menu.pdf"])
+        try await record(2, in: library, minutes: 10, lines: ["свіже мʼясо на ринку"])
+        try await record(3, in: library, minutes: 20, lines: ["l'homme qui rit", "don't panic"])
+        try await record(4, in: library, minutes: 30, lines: ["كتب أحمد مُحَمَّد في المدرسة"])
+        try await record(5, in: library, minutes: 40, lines: ["یہ کتاب ہے", "سال ۲۰۲۶"])
+        try await record(6, in: library, minutes: 50, lines: ["नमस्ते दुनिया", "ﬁnal ｒｅｐｏｒｔ"])
+
+        // Accents typed as characters of their own, or composed, or left off.
+        #expect(try await found("café", in: library) == [1])
+        #expect(try await found("cafe\u{0301}", in: library) == [1])
+        #expect(try await found("cafe menu", in: library) == [1])
+        // Ukrainian writes the apostrophe as a letter; the one typed is the same.
+        #expect(try await found("м'ясо", in: library) == [2])
+        #expect(try await found("мʼясо", in: library) == [2])
+        #expect(try await found("м’ясо", in: library) == [2])
+        // French and English words with an apostrophe are found as before: whole, and by their parts.
+        #expect(try await found("l'homme", in: library) == [3])
+        #expect(try await found("l’homme", in: library) == [3])
+        #expect(try await found("homme", in: library) == [3])
+        #expect(try await found("don't", in: library) == [3])
+        #expect(try await found("don’t", in: library) == [3])
+        // Arabic with or without hamza and short vowels; Persian and Urdu letters as Arabic ones.
+        #expect(try await found("احمد", in: library) == [4])
+        #expect(try await found("محمد", in: library) == [4])
+        #expect(try await found("المدرسه", in: library) == [4])
+        #expect(try await found("كتاب", in: library) == [5])
+        #expect(try await found("يه", in: library) == [5])
+        // Digits of every script are the same digits.
+        #expect(try await found("2026", in: library) == [5])
+        // A mark stays inside its word: the Devanagari word is one word, not two.
+        #expect(try await found("नमस्ते", in: library) == [6])
+        #expect(try await found("ते", in: library).isEmpty)
+        // Ligatures and full-width letters are the plain letters.
+        #expect(try await found("final report", in: library) == [6])
+    }
+
     @Test(.timeLimit(.minutes(1))) func theIndexFollowsNewTextDeletionsAndItsOwnLoss() async throws {
         let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
         let location = LibraryLocation(directory: directory)

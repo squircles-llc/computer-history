@@ -9,6 +9,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 tantivy = { version = "0.27", default-features = false, features = ["mmap", "stemmer"] }
+unicode-normalization = "0.1"
 
 [profile.release]
 opt-level = 3

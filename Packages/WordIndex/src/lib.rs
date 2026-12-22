@@ -40,11 +40,13 @@ use tantivy::{
     Term, TERMINATED,
 };
 
+mod tables;
+
 /// The design of the index: what its documents are, its fields and how text becomes
 /// terms. A folder written with another number is not opened. What the documents are is
 /// part of the design because nothing else in a folder tells it: a folder that holds other
 /// texts under their own identifiers would be read as entries.
-const DESIGN: &str = "5";
+const DESIGN: &str = "6";
 const DESIGN_FILE: &str = "design";
 /// Longest word, in characters. A longer run of letters and digits is cut into pieces of
 /// this length, as Lucene's standard tokenizer does.
@@ -258,6 +260,8 @@ impl Tokenizer for Words {
     type TokenStream<'a> = WordStream;
 
     fn token_stream<'a>(&'a mut self, text: &'a str) -> WordStream {
+        // The words are those of the text as `searchable` writes it, and so are their places.
+        let text = &*searchable(text);
         let mut tokens = Vec::new();
         let mut start = None;
         for (place, character) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
@@ -275,15 +279,79 @@ impl Tokenizer for Words {
     }
 }
 
+/// Text as its words are kept and looked for: in Unicode's compatibility composition (NFKC,
+/// Unicode Standard Annex #15), so that a word typed with its accents as letters of their own
+/// (as some file names keep them), or drawn with a ligature, a full-width letter or an Arabic
+/// presentation form, is the word typed plainly. Then:
+/// - every apostrophe as U+0027: what Unicode's confusables (Unicode Technical Standard #39)
+///   map to it and is no letter of an alphabet nor a mark, such as U+2019 and U+02BC, which
+///   Ukrainian writes inside words (`tables.py`);
+/// - every decimal digit as its ASCII digit, as Lucene's `DecimalDigitFilter` does;
+/// - Arabic and Persian letters as Lucene's `ArabicNormalizer` and `PersianNormalizer` write
+///   them: the forms of alef with hamza or madda as alef, alef maksura, Farsi yeh and yeh
+///   barree as yeh, teh marbuta, heh goal and heh with yeh as heh, keheh as kaf, and the
+///   short vowels, shadda, sukun, hamza above and the stretching tatweel left out. Urdu is
+///   written with the same letters.
+/// Text in ASCII is as it is.
+fn searchable(text: &str) -> std::borrow::Cow<'_, str> {
+    use unicode_normalization::{is_nfkc_quick, IsNormalized, UnicodeNormalization};
+    if text.is_ascii() {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let folds = |c: char| folded(c) != Some(c);
+    if is_nfkc_quick(text.chars()) == IsNormalized::Yes && !text.chars().any(folds) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    std::borrow::Cow::Owned(text.nfkc().filter_map(folded).collect())
+}
+
+/// One character as `searchable` writes it, or `None` when it is left out.
+fn folded(c: char) -> Option<char> {
+    let code = c as u32;
+    if code < 0x80 {
+        return Some(c);
+    }
+    if tables::APOSTROPHES.binary_search(&code).is_ok() {
+        return Some('\'');
+    }
+    let zero = match tables::DIGIT_ZEROS.binary_search(&code) {
+        Ok(place) => Some(tables::DIGIT_ZEROS[place]),
+        Err(0) => None,
+        Err(place) => Some(tables::DIGIT_ZEROS[place - 1]).filter(|zero| code - zero < 10),
+    };
+    if let Some(zero) = zero {
+        return char::from_digit(code - zero, 10);
+    }
+    match c {
+        // Alef with madda, hamza above, hamza below.
+        '\u{0622}' | '\u{0623}' | '\u{0625}' => Some('\u{0627}'),
+        // Alef maksura, Farsi yeh, yeh barree.
+        '\u{0649}' | '\u{06CC}' | '\u{06D2}' => Some('\u{064A}'),
+        // Teh marbuta, heh goal, heh with yeh above.
+        '\u{0629}' | '\u{06C1}' | '\u{06C0}' => Some('\u{0647}'),
+        // Keheh.
+        '\u{06A9}' => Some('\u{0643}'),
+        // Tatweel; fathatan to sukun; hamza above.
+        '\u{0640}' | '\u{064B}'..='\u{0652}' | '\u{0654}' => None,
+        _ => Some(c),
+    }
+}
+
+/// Whether a character belongs to a word: a letter, a digit, or a mark that rests on one,
+/// such as a Devanagari virama or an accent that has no letter composed with it.
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || unicode_normalization::char::is_combining_mark(c)
+}
+
 /// Text between spaces whose words are joined by other characters: the whole of it, without
 /// what stands before its first word and after its last, unless it holds Chinese, Japanese
 /// or Korean, whose sentences have no spaces, or is longer than a word may be.
 fn joined(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
     let chunk = &text[start..end];
-    let Some(first) = chunk.find(char::is_alphanumeric) else { return };
-    let last = chunk.rfind(char::is_alphanumeric).map_or(chunk.len(), |place| place + chunk[place..].chars().next().map_or(1, char::len_utf8));
+    let Some(first) = chunk.find(is_word) else { return };
+    let last = chunk.rfind(is_word).map_or(chunk.len(), |place| place + chunk[place..].chars().next().map_or(1, char::len_utf8));
     let core = &chunk[first..last];
-    if core.chars().all(char::is_alphanumeric) || core.chars().any(is_east_asian) || core.chars().count() > LONGEST_WORD {
+    if core.chars().all(is_word) || core.chars().any(is_east_asian) || core.chars().count() > LONGEST_WORD {
         return;
     }
     push(tokens, text, start + first, start + last);
@@ -294,7 +362,12 @@ fn runs(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
     // The start of the run being read, and whether it is East Asian.
     let mut run: Option<(usize, bool)> = None;
     for (place, character) in text[start..end].char_indices().map(|(place, c)| (start + place, c)).chain(std::iter::once((end, ' '))) {
-        let kind = character.is_alphanumeric().then(|| is_east_asian(character));
+        // A mark stays with the word it rests on, of whichever script.
+        let kind = if unicode_normalization::char::is_combining_mark(character) {
+            run.map(|(_, east_asian)| east_asian).or(Some(false))
+        } else {
+            character.is_alphanumeric().then(|| is_east_asian(character))
+        };
         if let Some((from, east_asian)) = run {
             if kind != Some(east_asian) {
                 if east_asian {
@@ -349,7 +422,8 @@ fn parts(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
         let after = characters.get(index + 1).map(|(_, c)| *c);
         let lower_to_upper = before.is_lowercase() && here.is_uppercase();
         let upper_to_word = before.is_uppercase() && here.is_uppercase() && after.is_some_and(char::is_lowercase);
-        let letter_to_digit = before.is_alphabetic() != here.is_alphabetic();
+        let mark = unicode_normalization::char::is_combining_mark(before) || unicode_normalization::char::is_combining_mark(here);
+        let letter_to_digit = !mark && before.is_alphabetic() != here.is_alphabetic();
         if lower_to_upper || upper_to_word || letter_to_digit {
             cuts.push(characters[index].0);
         }
@@ -449,6 +523,8 @@ struct QueryWords {
 fn query_words(text: &str, prefix: bool) -> QueryWords {
     let mut analyzer = word_analyzer();
     let mut stream = analyzer.token_stream(text);
+    // The places of the words are in the text as `searchable` writes it.
+    let end = searchable(text).len();
     let mut tokens: Vec<(usize, usize, String)> = Vec::new();
     while let Some(token) = stream.next() {
         tokens.push((token.offset_from, token.offset_to, token.text.clone()));
@@ -457,7 +533,7 @@ fn query_words(text: &str, prefix: bool) -> QueryWords {
     let mut other = BTreeSet::new();
     for (from, to, word) in &tokens {
         let has_parts = tokens.iter().any(|(start, end, _)| start >= from && end <= to && (start, end) != (from, to));
-        let term = (word.clone(), prefix && *to == text.len());
+        let term = (word.clone(), prefix && *to == end);
         if has_parts {
             other.insert(term);
         } else {
