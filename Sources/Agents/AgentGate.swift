@@ -137,7 +137,9 @@ nonisolated struct AgentGate: Sendable {
     func moment(at date: Date, in library: isolated Library) throws -> PassedMoment {
         let moment = try library.moment(at: date)
         let active = moment.frame?.displayID ?? moment.windows.first { $0.value.isFront }?.value.displayID
-        let frames = try [moment.frame].compactMap(\.self) + library.framesOnOtherDisplays(than: active, at: date)
+        // While the display in use is not known, its last picture would pass for one of another display.
+        let others = try active.map { try library.framesOnOtherDisplays(than: $0, at: date) } ?? []
+        let frames = [moment.frame].compactMap(\.self) + others
         return PassedMoment(
             pictures: try frames.filter { try passes($0.reference, in: library) }.map(Passed.init),
             displays: try library.connectedDisplays(at: date),
@@ -145,8 +147,7 @@ nonisolated struct AgentGate: Sendable {
             windowText: try pass([moment.windowText].compactMap(\.self), of: \.span, in: library).first,
             states: try pass(moment.spans.filter { $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind }, in: library),
             speech: try pass(moment.speech, of: \.span, in: library),
-            sounds: try sounds(from: moment.surroundings.start, to: moment.surroundings.end, in: library)
-                .filter { $0.item.startDate <= moment.surroundings.end && $0.item.endDate ?? .distantFuture > moment.surroundings.start },
+            sounds: try sounds(from: moment.surroundings.start, to: moment.surroundings.end, in: library),
             events: pass(moment.events), markers: moment.markers
         )
     }

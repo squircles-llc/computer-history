@@ -57,11 +57,15 @@ nonisolated final class WindowStateSource: StateSource {
             let app = Self.application(of: pid, fallbackName: window[kCGWindowOwnerName] as? String, known: &applications)
             return !excluded.isExcluded(app.bundleID)
         }
+        let front = Self.front(of: visible.compactMap { window in
+            guard let id = window[kCGWindowNumber] as? CGWindowID, let frame = Self.frame(of: window) else { return nil }
+            let display = Self.display(of: frame)
+            return (id, [display] + (Self.displays(of: frame, besides: display) ?? []))
+        }, focused: frontID)
         var readings: [StateReading] = []
         for window in included {
             guard let id = window[kCGWindowNumber] as? CGWindowID, let pid = window[kCGWindowOwnerPID] as? pid_t,
-                  let frame = (window[kCGWindowBounds] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }),
-                  frame.width > 1, frame.height > 1 else { continue }
+                  let frame = Self.frame(of: window) else { continue }
             let application = Self.application(of: pid, fallbackName: window[kCGWindowOwnerName] as? String, known: &applications)
             let title = (window[kCGWindowName] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let isFront = id == frontID
@@ -77,9 +81,28 @@ nonisolated final class WindowStateSource: StateSource {
                     await reader.windowDocument(of: pid, observation: observation)
                 }
             }
-            readings.append(StateReading(kind: SpanRecord.windowKind, identifier: String(id), value: value, bundleID: application.bundleID))
+            var reading = StateReading(kind: SpanRecord.windowKind, identifier: String(id), value: value, bundleID: application.bundleID)
+            reading.frontDisplays = Set(front.filter { $0.value == id }.keys)
+            readings.append(reading)
         }
         return readings
+    }
+
+    /// The window in front on each display: the one the user works in on the displays it is
+    /// on, and on any other the first of `windows`, which are listed front to back. The windows
+    /// of excluded apps belong in the list: one in front does not make the next one the window
+    /// in front.
+    static func front(of windows: [(id: CGWindowID, displays: [CGDirectDisplayID])], focused: CGWindowID?) -> [CGDirectDisplayID: CGWindowID] {
+        var front: [CGDirectDisplayID: CGWindowID] = [:]
+        for window in windows.filter({ $0.id == focused }) + windows {
+            for display in window.displays where front[display] == nil { front[display] = window.id }
+        }
+        return front
+    }
+
+    /// Where a listed window is, unless it is too small to be seen.
+    private static func frame(of window: [CFString: Any]) -> CGRect? {
+        (window[kCGWindowBounds] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }.flatMap { $0.width > 1 && $0.height > 1 ? $0 : nil }
     }
 
     /// What the front window shows now. Two tabs can have the same title, so the window is

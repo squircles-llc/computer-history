@@ -40,9 +40,17 @@ nonisolated struct ConnectedDisplays: Sendable, Equatable {
         values.isEmpty || !matches(frame.displayID) { $0.hasPixels(width: frame.pixelWidth, height: frame.pixelHeight) }.isEmpty
     }
 
-    func name(of frame: MomentRecord.Frame) -> String? {
+    private func display(of frame: MomentRecord.Frame) -> DisplayValue? {
         let found = matches(frame.displayID) { $0.hasPixels(width: frame.pixelWidth, height: frame.pixelHeight) }
-        return found.count == 1 ? found[0].name : nil
+        return found.count == 1 ? found[0] : nil
+    }
+
+    func name(of frame: MomentRecord.Frame) -> String? { display(of: frame)?.name }
+
+    /// Where the display of a frame was, in global display coordinates.
+    func bounds(of frame: MomentRecord.Frame) -> CGRect? {
+        guard let display = display(of: frame), let main = values.first(where: \.isMain) else { return nil }
+        return display.bounds(mainHeight: main.height)
     }
 
     func name(of window: WindowValue) -> String? {

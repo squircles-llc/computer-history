@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
 @testable import App
 
@@ -51,16 +53,18 @@ struct AgentDisplaysTests {
         ))
     }
 
-    private func moment(_ fixture: Fixture, at seconds: TimeInterval, excluding excluded: Set<String> = []) async throws -> JSONValue {
+    private func tools(_ library: Library, excluding excluded: Set<String> = []) -> AgentTools {
         let exclusions = AgentExclusions()
         exclusions.set(excluded)
-        let library = fixture.library
-        let tools = AgentTools(
+        return AgentTools(
             library: library, people: PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil,
             pictureSearch: nil, reranker: nil, imageProvider: FrameImageProvider(location: library.location, clock: TestClock()),
             exclusions: exclusions, scheme: "test-links"
         )
-        let result = await tools.call("moment", arguments: ["link": .string(LibraryLink.format(date(seconds)))])
+    }
+
+    private func moment(_ fixture: Fixture, at seconds: TimeInterval, excluding excluded: Set<String> = []) async throws -> JSONValue {
+        let result = await tools(fixture.library, excluding: excluded).call("moment", arguments: ["link": .string(LibraryLink.format(date(seconds)))])
         let text = try #require(result["content"]?.array?.first?["text"]?.string)
         return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
     }
@@ -94,5 +98,103 @@ struct AgentDisplaysTests {
         let moment = try await moment(fixture, at: 310, excluding: [Self.vault])
         #expect(!screens(moment).contains { $0[1] == "Chat" })
         #expect(moment["windows"]?.array?.contains { $0["app"] == "Chat" } == false)
+    }
+
+    /// A window's own frame is the area to ask for, and it comes with every pixel recorded.
+    @Test(.timeLimit(.minutes(1))) func anAreaOfADisplayIsGivenWithEveryPixel() async throws {
+        let fixture = try await makeFixture()
+        let library = fixture.library
+        let url = library.location.chunkURL(relativePath: "2.mov")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let writer = try await ChunkWriter(url: url, width: 2880, height: 1800)
+        for _ in 0..<2 { _ = try await writer.append(TestImages.pixelBuffer(lines: ["Plan"], width: 2880, height: 1800)) }
+        _ = try await writer.finish()
+        let tools = tools(library)
+        func size(_ area: [JSONValue]) async throws -> [Int]? {
+            let answer = await tools.call("moment_image", arguments: ["link": .string(LibraryLink.format(date(310))), "displayID": 1, "area": .array(area)])
+            guard let data = answer["content"]?.array?.first?["data"]?.string.flatMap({ Data(base64Encoded: $0) }),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+            return [image.width, image.height]
+        }
+        #expect(try await size([100, 200, 50, 40]) == [100, 80])
+        // What lies outside the display is left out, and an area of another display is refused.
+        #expect(try await size([1400, 880, 100, 100]) == [80, 40])
+        #expect(try await size([1500, 100, 800, 600]) == nil)
+        #expect(try await size([0, 0, 10]) == nil)
+    }
+
+    /// Recordings from before each picture had the window of its own display name the window
+    /// in use instead. What an excluded app hides is the same for both: every picture taken
+    /// while a window of it was on either display, and no other.
+    @Test(.timeLimit(.minutes(2)), arguments: 1...6 as ClosedRange<UInt64>)
+    func anExcludedAppHidesTheSamePicturesOnEitherDisplay(seed: UInt64) async throws {
+        struct Step { let apps: [String], active: Int }
+        var state = seed
+        func random(_ count: UInt64) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % count)
+        }
+        let apps = ["com.example.Editor", "com.example.Chat", Self.vault]
+        var steps = [Step(apps: [Self.vault, apps[0]], active: 0), Step(apps: [Self.vault, apps[0]], active: 1),
+                     Step(apps: [apps[0], Self.vault], active: 0), Step(apps: [apps[0], Self.vault], active: 1), Step(apps: [apps[0], apps[1]], active: 0)]
+        steps += (0..<25).map { _ in Step(apps: [apps[random(3)], apps[random(3)]], active: random(2)) }
+
+        func library(ownWindow: Bool) async throws -> Fixture {
+            let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "AgentDisplaysTests-\(UUID().uuidString)"))
+            let library = try Library(location: location, device: DeviceIdentity(identifier: "test-device", model: "Test"))
+            let fixture = Fixture(library: library, device: try await library.deviceID(identifier: "test-device", model: "Test"))
+            for display in [1, 2] as [Int64] {
+                try await library.insert(ChunkRecord(id: display, relativePath: "\(display).mov", displayID: UInt32(display), width: 100, height: 100, startDate: start))
+            }
+            var frame: Int64 = 0
+            for (index, step) in steps.enumerated() {
+                let begun = Double(index) * 10
+                var windows: [Int64] = []
+                for display in [0, 1] {
+                    windows.append(try await store(SpanRecord.windowKind, StateReading.encoded(WindowValue(
+                        bundleID: step.apps[display], applicationName: step.apps[display], title: "Window \(index)", displayID: UInt32(display + 1),
+                        frame: [0, 0, 50, 50], isFront: display == step.active
+                    )), from: begun, to: begun + 10, in: fixture))
+                }
+                // The first pictures are of the instant at which the windows changed.
+                for (offset, display) in [(0.0, 0), (0, 1), (4, 1), (6, 0)] {
+                    frame += 1
+                    try await library.insert(FrameRecord(
+                        id: frame, date: date(begun + offset), chunkID: Int64(display + 1), chunkIndex: Int(frame), windowSpanID: windows[ownWindow ? display : step.active]
+                    ))
+                    try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "harbor \(frame)")]), forFrame: frame)
+                }
+            }
+            for display in [1, 2] as [Int64] { try await library.sealChunk(id: display, frameCount: steps.count * 2, byteCount: 1) }
+            return fixture
+        }
+        func isHidden(at seconds: Double) -> Bool { steps[min(Int(seconds / 10), steps.count - 1)].apps.contains(Self.vault) }
+
+        let earlier = try await library(ownWindow: false), now = try await library(ownWindow: true)
+        for seconds in stride(from: 0, to: Double(steps.count) * 10, by: 1) {
+            let before = try await moment(earlier, at: seconds, excluding: [Self.vault]), after = try await moment(now, at: seconds, excluding: [Self.vault])
+            func pictures(_ moment: JSONValue) -> [[JSONValue?]] { (moment["screens"]?.array ?? []).map { [$0["displayID"], $0["time"], $0["text"]] } }
+            #expect(pictures(before) == pictures(after), "\(seconds)")
+            // The links of windows are of their own library.
+            func windows(_ moment: JSONValue) -> [[String: JSONValue]] { (moment["windows"]?.array ?? []).map { ($0.object ?? [:]).filter { $0.key != "link" } } }
+            #expect(windows(before) == windows(after) && before["screensNote"] == after["screensNote"], "\(seconds)")
+            let told = String(decoding: after.encoded(), as: UTF8.self)
+            #expect(!told.localizedCaseInsensitiveContains("vault"), "\(seconds)")
+            if !isHidden(at: seconds) { #expect(!pictures(after).isEmpty, "\(seconds)") }
+            for picture in after["screens"]?.array ?? [] {
+                let taken = try #require(picture["time"]?.string.flatMap { try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) })
+                #expect(!isHidden(at: taken.timeIntervalSince(start)), "\(seconds)")
+            }
+        }
+        for fixture in [earlier, now] {
+            let result = await tools(fixture.library, excluding: [Self.vault]).call("search", arguments: ["query": "harbor", "limit": 100])
+            let text = try #require(result["content"]?.array?.first?["text"]?.string)
+            let results = try #require(JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))["results"]?.array)
+            #expect(!results.isEmpty && !text.localizedCaseInsensitiveContains("vault"))
+            for found in results {
+                let taken = try #require(found["time"]?.string.flatMap { try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) })
+                #expect(!isHidden(at: taken.timeIntervalSince(start)))
+            }
+        }
     }
 }

@@ -8363,7 +8363,7 @@ actor Library {
 
     /// The last picture of each display but `active` by a moment, while the display stayed
     /// connected and recording went on: a display is recorded only when what it shows changes.
-    func framesOnOtherDisplays(than active: UInt32?, at date: Date) throws -> [MomentRecord.Frame] {
+    func framesOnOtherDisplays(than active: UInt32, at date: Date) throws -> [MomentRecord.Frame] {
         let reach = date.addingTimeInterval(-Self.stillDisplayReach)
         let breaks = try spans(from: reach, to: date, kinds: ActivityController.unrecordedKinds).filter(ActivityController.isUnrecorded)
         let start = breaks.map { $0.endDate ?? .distantFuture }.max() ?? reach

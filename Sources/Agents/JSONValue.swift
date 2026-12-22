@@ -25,6 +25,8 @@ nonisolated enum JSONValue: Sendable, Equatable, Codable, ExpressibleByStringLit
 
     /// `nil` becomes `null`.
     init(_ string: String?) { self = string.map(JSONValue.string) ?? .null }
+    /// `nil` becomes `null`.
+    init(_ number: Double?) { self = number.map(JSONValue.number) ?? .null }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.singleValueContainer()

@@ -361,6 +361,7 @@ struct AgentAccessTests {
             #expect(opened["passage"]?["last"]?.string == observed)
             #expect(opened["screens"]?.array?.first?["time"]?.string == AgentTools.format(start + 1))
             #expect(opened["windowText"]?["passages"]?.array?.first?["text"]?.string == "Hawfinch")
+            #expect(opened["windowText"]?["source"] == "app")
             for (lo, hi, found) in [(1, 1, false), (1, 2, true), (2, 2, true), (2, 3, true), (3, 3, false), (4, 4, false)] {
                 let results = try await agent.search([
                     "query": "hawfinch", "from": .string(LibraryLink.format(start + Double(lo))),
@@ -1642,6 +1643,7 @@ struct AgentAccessTests {
         #expect(moment["passage"]?["text"] == "budget for the spring")
         #expect(moment["screens"]?.array?.first?["app"] == "Editor")
         #expect(moment["screens"]?.array?.first?["text"]?["passages"]?.array?.first?["text"] == "budget for the spring")
+        #expect(moment["screens"]?.array?.first?["text"]?["source"] == "picture")
         #expect(moment["windows"]?.array?.first?["link"]?.string?.hasPrefix("test-links://span/") == true)
 
         // The excluded app's moment shows nothing of it, and its own link leads nowhere.

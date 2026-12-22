@@ -373,12 +373,12 @@ actor ActivityRecorder {
     }
 
     /// The window in front on a display: the one the user works in when it is there, and
-    /// otherwise the first of the list, which the source gives from front to back.
+    /// otherwise the one the source says is. `nil` while no recorded window is in front there.
     private static func frontReading(of readings: [StateReading], on display: UInt32) -> StateReading? {
-        let there = readings.lazy.compactMap { reading in
-            (try? JSONDecoder().decode(WindowValue.self, from: Data(reading.value.utf8))).map { (reading: reading, window: $0) }
-        }.filter { $0.window.displayID == display || $0.window.otherDisplayIDs?.contains(display) == true }
-        return (there.first { $0.window.isFront } ?? there.first)?.reading
+        readings.first { reading in
+            guard let window = try? JSONDecoder().decode(WindowValue.self, from: Data(reading.value.utf8)), window.isFront else { return false }
+            return window.displayID == display || window.otherDisplayIDs?.contains(display) == true
+        } ?? readings.first { $0.frontDisplays.contains(display) }
     }
 
     /// Reads one source now, writes what changed as of `date`, and returns what holds with

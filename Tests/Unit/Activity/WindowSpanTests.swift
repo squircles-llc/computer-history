@@ -312,24 +312,31 @@ import Testing
         func reading(_ id: Int, app: String, display: UInt32, others: [UInt32]? = nil, isFront: Bool = false) -> StateReading {
             var value = WindowValue(bundleID: app, applicationName: app, title: nil, url: nil, displayID: display, frame: [0, 0, 8, 6], isFront: isFront)
             value.otherDisplayIDs = others
-            return StateReading(kind: SpanRecord.windowKind, identifier: String(id), value: value, bundleID: app)
+            var reading = StateReading(kind: SpanRecord.windowKind, identifier: String(id), value: value, bundleID: app)
+            reading.frontDisplays = Set(front.filter { $0.value == id }.keys.map { UInt32($0) })
+            return reading
         }
+        // Window 9 is of an excluded app, in front on display 6, and has no reading.
+        let front = WindowStateSource.front(
+            of: [(1, [2]), (2, [1]), (3, [2]), (4, [3, 4]), (9, [6]), (5, [6])], focused: 2
+        ).mapValues { Int($0) }
         let source = Source()
         source.readings = [
-            reading(1, app: "chat", display: 2), reading(2, app: "editor", display: 1, isFront: true),
+            reading(5, app: "behind", display: 6), reading(1, app: "chat", display: 2), reading(2, app: "editor", display: 1, isFront: true),
             reading(3, app: "mail", display: 2), reading(4, app: "map", display: 3, others: [4]),
         ]
         let recorder = ActivityRecorder(library: library, sources: [source], clock: TestClock()) { false }
         let start = Date()
         recorder.start(at: start)
         await recorder.drain()
-        for (display, app) in [(UInt32(1), "editor"), (2, "chat"), (3, "map"), (4, "map"), (5, nil)] as [(UInt32, String?)] {
+        for (display, app) in [(UInt32(1), "editor"), (2, "chat"), (3, "map"), (4, "map"), (5, nil), (6, nil)] as [(UInt32, String?)] {
             guard case .observed(let window) = await recorder.frontWindow(source, on: display, at: start.addingTimeInterval(1)).value else {
                 Issue.record("The windows should have been read")
                 continue
             }
             let spans = try await library.spans(from: start, to: .distantFuture, kinds: [SpanRecord.windowKind])
-            #expect(spans.first { $0.id == window?.spanID }?.bundleID == app)
+            let front = try spans.first { $0.id == window?.spanID }.map { try JSONDecoder().decode(WindowValue.self, from: Data($0.value.utf8)) }
+            #expect(front?.bundleID == app)
         }
         await recorder.stop()
     }

@@ -22,6 +22,10 @@ nonisolated struct StateReading: Sendable, Hashable {
     /// The way the state was read, when a source has more than one; it becomes the span's
     /// source. `nil` for the log's own reading.
     var method: String?
+    /// The displays on which a window is the one in front. It says which window a picture of
+    /// a display is of, and is no part of the state: it is not stored, and a change in it
+    /// begins no span.
+    var frontDisplays: Set<UInt32> = []
 
     init<Value: Encodable>(
         kind: String, identifier: String? = nil, value: Value, began: Date? = nil, bundleID: String? = nil, text: TextReading? = nil,

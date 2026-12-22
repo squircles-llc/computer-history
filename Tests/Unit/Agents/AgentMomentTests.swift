@@ -91,7 +91,7 @@ struct AgentMomentTests {
             value: StateReading.encoded(window), source: "test"
         ))
         let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
-        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) { _, _ in
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock()) { _ in
             FrontWindow(spanID: span, frame: nil)
         }
         let image = TestImages.pixelBuffer(lines: ["Harbor"], width: 640, height: 360)

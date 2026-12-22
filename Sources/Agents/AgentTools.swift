@@ -188,8 +188,9 @@ nonisolated struct AgentTools: Sendable {
             "name": "moment",
             "title": "Moment",
             "description": """
-            Everything held about one moment: the last picture of each display with the text read in it (screens, the display in use first), \
-            the windows on screen, each with its display and its frame in points (x, y, width, height, from the top left of the main display), the text of the window in front, \
+            Everything held about one moment: the last picture of each display with the text recognized in it, which can hold misread letters (screens, the display in use first), \
+            the windows on screen, each with its display and its frame in points (x, y, width, height, from the top left of the main display), \
+            the text the app in front gave of its window (windowText, held from start to end; it can include what was scrolled out of sight), \
             the states that held, and what was said, the sounds recorded, the events and the markers within 30 seconds. Give any link or a time. \
             Of a sound with transcribed false, words can be missing from speech: nothing can be told of what was said then. \
             A link to a span, passage or thing goes to the moment search would show for it, and the answer says what the link names.
@@ -205,12 +206,19 @@ nonisolated struct AgentTools: Sendable {
         [
             "name": "moment_image",
             "title": "Moment Image",
-            "description": "The picture of a display recorded at a moment, at its size in points, as PNG. Give any link or a time.",
+            "description": """
+            The picture of a display recorded at a moment, as PNG: the whole display at its size in points, or an area of it with every pixel recorded. \
+            Give an area to read small text, codes and digits. Give any link or a time.
+            """,
             "inputSchema": [
                 "type": "object",
                 "properties": [
                     "link": linkOrTime,
                     "displayID": ["type": "integer", "description": "The display, as moment gives it in screens; the display in use when not given."],
+                    "area": [
+                        "type": "array", "items": ["type": "number"], "minItems": 4, "maxItems": 4,
+                        "description": "x, y, width and height in points, as the frame of a window or of a display in moment.",
+                    ],
                 ],
                 "required": ["link"],
                 "additionalProperties": false,
@@ -596,6 +604,10 @@ nonisolated struct AgentTools: Sendable {
         })
         if let windowText = moment.windowText?.item {
             var text = Self.text(of: windowText.text).object ?? [:]
+            text["source"] = "app"
+            text["bundleID"] = JSONValue((try? JSONDecoder().decode(WindowContentValue.self, from: Data(windowText.span.value.utf8)))?.bundleID)
+            text["start"] = .string(Self.format(windowText.span.startDate))
+            text["end"] = JSONValue(windowText.span.endDate.map(Self.format))
             if windowText.isTruncated { text["readUntil"] = "The app's text was read up to a limit; there was more." }
             answer["windowText"] = .object(text)
         }
@@ -614,6 +626,7 @@ nonisolated struct AgentTools: Sendable {
             "displayID": .number(Double(frame.displayID)),
         ]
         shown["display"] = JSONValue(displays.name(of: frame))
+        shown["frame"] = displays.bounds(of: frame).map(Self.rectangle)
         if !frame.reference.bundleID.isEmpty || !frame.reference.appName.isEmpty {
             shown["app"] = .string(frame.reference.appName)
             shown["bundleID"] = .string(frame.reference.bundleID)
@@ -622,7 +635,10 @@ nonisolated struct AgentTools: Sendable {
         shown["url"] = JSONValue(frame.reference.url)
         // A frame that waits to be read again keeps the text it was read with before.
         switch frame.textState {
-        case _ where frame.text != nil, .read: shown["text"] = Self.text(of: frame.text)
+        case _ where frame.text != nil, .read:
+            let size = CGSize(width: frame.pixelWidth, height: frame.pixelHeight)
+            let text = Self.text(of: frame.text.map { reading in FrameContent(reading)?.inReadingOrder(size: size).reading ?? reading })
+            shown["text"] = text.object.map { .object($0.merging(["source": "picture"]) { $1 }) } ?? text
         case .notRead, .unfinished: shown["text"] = "Not read yet."
         case .unreadable: shown["text"] = "Could not be read."
         }
@@ -656,14 +672,21 @@ nonisolated struct AgentTools: Sendable {
         let date = try await target(of: link, gate).date
         let moment = try await library.read { library in try gate.moment(at: date, in: library) }
         let display = arguments["displayID"]?.number
-        guard let frame = moment.pictures.first(where: { display == nil || Double($0.item.displayID) == display })?.item.reference else {
+        guard let picture = moment.pictures.first(where: { display == nil || Double($0.item.displayID) == display })?.item else {
             throw Refusal(Self.noPicture)
         }
+        let frame = picture.reference
+        let area = try Self.area(arguments["area"])
         // The checks above are of this frame alone, so no other picture of its movie may stand in for it.
-        guard let image = try? await imageProvider.image(for: frame, requireExactSample: true),
-              let png = Self.png(of: image, scale: frame.scale ?? 1) else {
-            throw Refusal("The picture could not be made.")
+        guard var image = try? await imageProvider.image(for: frame, requireExactSample: true) else { throw Refusal("The picture could not be made.") }
+        if let area {
+            guard let bounds = moment.displays.bounds(of: picture) else { throw Refusal("Where this display was is not known, so no area of it can be given.") }
+            guard let part = Self.pixels(of: area, in: bounds, width: image.width, height: image.height), let cropped = image.cropping(to: part) else {
+                throw Refusal("The area is not on this display, which is at \(String(decoding: Self.rectangle(bounds).encoded(), as: UTF8.self)).")
+            }
+            image = cropped
         }
+        guard let png = Self.png(of: image, scale: area == nil ? frame.scale ?? 1 : 1) else { throw Refusal("The picture could not be made.") }
         let caption: JSONValue = [
             "moment": self.link(.moment(of: frame.date)), "time": .string(Self.format(frame.date)),
             "app": .string(frame.appName), "window": JSONValue(frame.windowTitle), "displayID": JSONValue(frame.displayID.map(Double.init)),
@@ -790,7 +813,7 @@ nonisolated struct AgentTools: Sendable {
             item["front"] = .bool(window.isFront)
             item["displayID"] = .number(Double(window.displayID))
             if let others = window.otherDisplayIDs { item["otherDisplayIDs"] = .array(others.map { .number(Double($0)) }) }
-            if let frame = window.frame { item["frame"] = .array(frame.map { .number($0) }) }
+            item["frame"] = window.bounds.map(Self.rectangle)
         } else {
             item["identifier"] = JSONValue(Self.identifier(span.identifier, ofKind: span.kind))
             if var value = (try? JSONDecoder().decode(JSONValue.self, from: Data(span.value.utf8)))?.object {
@@ -860,6 +883,30 @@ nonisolated struct AgentTools: Sendable {
         var answer: [String: JSONValue] = ["passages": .array(passages)]
         if left < 0 { answer["cut"] = .string("The text was cut at \(textBudget) characters.") }
         return .object(answer)
+    }
+
+    private static func rectangle(_ frame: CGRect) -> JSONValue {
+        .array([frame.minX, frame.minY, frame.width, frame.height].map { .number(Double($0)) })
+    }
+
+    /// The part of a picture asked for, in its pixels, from a rectangle in the coordinates
+    /// that windows and displays are given in.
+    static func pixels(of area: CGRect, in display: CGRect, width: Int, height: Int) -> CGRect? {
+        guard display.width > 0, display.height > 0 else { return nil }
+        let across = Double(width) / display.width, down = Double(height) / display.height
+        let part = CGRect(
+            x: (area.minX - display.minX) * across, y: (area.minY - display.minY) * down, width: area.width * across, height: area.height * down
+        ).integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        return part.isEmpty ? nil : part
+    }
+
+    private static func area(_ value: JSONValue?) throws -> CGRect? {
+        guard let value, value != .null else { return nil }
+        let numbers = (value.array ?? []).compactMap(\.number)
+        guard numbers.count == 4, numbers.allSatisfy({ $0.isFinite && abs($0) < 1_000_000 }), numbers[2] > 0, numbers[3] > 0 else {
+            throw Refusal("Give area as four numbers: x, y, width and height.")
+        }
+        return CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
     }
 
     private static func name(of part: TextReading.Part) -> String {

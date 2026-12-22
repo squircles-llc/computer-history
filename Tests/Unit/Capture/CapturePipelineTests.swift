@@ -15,7 +15,7 @@ import Testing
         let indexer = TextIndexer(library: library, clock: clock, reader: TestReader())
         let work = OrderedTasks(priority: .utility)
         let invalid = Mutex(loss == .invalidatedWindow)
-        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: clock, work: work) { _ in
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: clock, work: work) { _, _ in
             let result: FrontWindow.Observation = invalid.withLock { $0 } ? .invalidated : .observed(nil)
             return Task { result }
         }
