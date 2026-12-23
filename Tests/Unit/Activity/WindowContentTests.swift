@@ -98,6 +98,21 @@ import Testing
         #expect(WindowContentSource.newDocumentUptime(isOfNewDocument: false, earlier: nil, now: 101) == nil)
     }
 
+    /// Chrome can name the page before as the window's document for seconds after another page
+    /// is there. The page counts at once, and the document that follows it is no other page.
+    @Test func aPageCountsBeforeTheDocumentThatFollowsIt() {
+        let first = "https://example.com/harbor", second = "https://example.com/lapwing"
+        let before = AccessibilityWindow(id: 1, title: "Harbor", document: first, page: first)
+        let ahead = AccessibilityWindow(id: 1, title: "Lapwing", document: first, page: second)
+        #expect(ahead.showsOtherPage(than: before) && ahead.showsOtherDocument(than: before))
+        let after = AccessibilityWindow(id: 1, title: "Lapwing", document: second, page: second)
+        #expect(!after.showsOtherPage(than: ahead) && !after.showsOtherDocument(than: ahead))
+        // An app built on a web page shows another file at the same address.
+        let editor = AccessibilityWindow(id: 1, title: "a.txt", document: "file:///tmp/a.txt", page: "app://window")
+        let other = AccessibilityWindow(id: 1, title: "b.txt", document: "file:///tmp/b.txt", page: "app://window")
+        #expect(other.showsOtherPage(than: editor) && other.showsOtherDocument(than: editor))
+    }
+
     /// Safari's windows say no document. The address of the page tells that another one is there,
     /// which can still be loading; a title that changes alone does not.
     @Test func aWindowWithNoDocumentGoesOnByItsWebPage() {

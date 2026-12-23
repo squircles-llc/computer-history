@@ -50,9 +50,9 @@ struct PageSearchTests {
     /// A window that names a web page's address as its document has that address also while
     /// no page is found in it. A file is no page.
     @Test func aDocumentThatIsAWebAddressIsTheAddress() {
-        #expect(AccessibilityService.webAddress("https://example.com/a") == "https://example.com/a")
-        #expect(AccessibilityService.webAddress("HTTP://example.com") == "HTTP://example.com")
-        for other in ["file:///tmp/a.txt", "/tmp/a.txt", "", "about:blank", nil] { #expect(AccessibilityService.webAddress(other) == nil) }
+        #expect(AccessibilityWindow.webAddress("https://example.com/a") == "https://example.com/a")
+        #expect(AccessibilityWindow.webAddress("HTTP://example.com") == "HTTP://example.com")
+        for other in ["file:///tmp/a.txt", "/tmp/a.txt", "", "about:blank", nil] { #expect(AccessibilityWindow.webAddress(other) == nil) }
     }
 
     /// A question that is of no observation of its own uses what is known, and drops nothing.

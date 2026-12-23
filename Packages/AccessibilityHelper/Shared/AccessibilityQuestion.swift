@@ -16,7 +16,7 @@ nonisolated enum AccessibilityQuestion: Codable, Sendable, Equatable {
     /// - Parameter excluded: As for `element`.
     case focus(readsSelection: Bool, excluded: [pid_t] = [])
     /// What tells the focused window of a process from its other windows, and the page it
-    /// shows from the next. The page is searched for in a window that says no document.
+    /// shows from the next. The page is searched for in the window.
     case focusedWindow(process: pid_t)
     /// The text of the focused window of a process. With `asksForTree`, the process is
     /// first asked to build the tree of its content.

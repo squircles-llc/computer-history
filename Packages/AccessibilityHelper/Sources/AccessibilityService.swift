@@ -149,7 +149,7 @@ enum AccessibilityService {
             let tree = AccessibilityTree()
             return .focusedWindow(tree.focusedWindow(ofProcess: process).map { element in
                 var window = tree.window(element)
-                if window.document == nil { window.page = page(in: element, title: window.title, observation: nil) }
+                window.page = page(in: element, title: window.title, observation: nil)
                 return window
             })
         case .windowContent(let process, let asksForTree):
