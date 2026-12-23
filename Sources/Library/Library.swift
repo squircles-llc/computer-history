@@ -7999,7 +7999,7 @@ actor Library {
     func date(of link: LibraryLink, pause: @Sendable () async throws -> Void = pauseBetweenParts) async throws -> Date? {
         switch link {
         case .moment(let date):
-            return date
+            return try pictureDate(writtenAs: date) ?? date
         case .span(let uuid):
             guard let span = try span(uuid: uuid) else { return nil }
             if let frame = try lastFrame(ofWindowSpan: span.id) { return frame.date }
@@ -8099,6 +8099,16 @@ actor Library {
     nonisolated static func firstMoment(after date: Date) -> Date {
         let next = Date(timeIntervalSince1970: date.timeIntervalSince1970.nextUp)
         return next > date ? next : Date(timeIntervalSinceReferenceDate: date.timeIntervalSinceReferenceDate.nextUp)
+    }
+
+    /// The exact time of the picture whose time is written as `date`: to the millisecond,
+    /// rounded up (`LibraryLink.moment(of:)`). A picture taken while no window in front is known,
+    /// or as one closed, is shown at its own instant only, which the written time is just after.
+    private func pictureDate(writtenAs date: Date) throws -> Date? {
+        try database.query(
+            "SELECT MAX(date) FROM frame WHERE date >= ? AND date <= ?",
+            [date.addingTimeInterval(-LibraryLink.writtenPrecision), date]
+        ) { $0.isNull(0) ? nil : $0.date(0) }.first ?? nil
     }
 
     /// The last frame of a window span, when it was in front and recorded.

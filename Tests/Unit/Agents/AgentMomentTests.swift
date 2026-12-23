@@ -248,4 +248,51 @@ struct AgentMomentTests {
         }
         #expect(lines.allSatisfy { seen.contains($0) })
     }
+
+    // MARK: Times
+
+    /// Times are written to the millisecond. Each leads back to the picture or the event it is of,
+    /// also to a picture taken while no window in front was known, which is shown at its own instant only.
+    @Test(.timeLimit(.minutes(1)), arguments: [100.000_4, 100.000_6, 100.0, 5.000_4, 9.999_9])
+    func aTimeAsWrittenLeadsToWhatItIsTheTimeOf(seconds: TimeInterval) async throws {
+        let (library, device) = try await makeLibrary()
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "editor", appName: "Editor", windowTitle: "Osprey", url: nil, displayID: 1, startDate: start, endDate: date(9.999_9)
+        ))
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 640, height: 360, startDate: start))
+        try await library.insert(FrameRecord(id: 1, date: date(seconds), chunkID: 1, chunkIndex: 0, windowSpanID: seconds < 10 ? 1 : nil))
+        try await library.sealChunk(id: 1, frameCount: 1, byteCount: 1)
+        try await library.insert(EventRecord(kind: "click", deviceID: device, date: date(seconds), identifier: nil, value: "{}", source: "test"))
+        let asked = tools(library)
+        let items = try await timeline(asked, from: 0, to: 200, ["pictures", "events"])
+        let picture = try #require(items.first { $0["kind"] == "picture" }), event = try #require(items.first { $0["kind"] == "click" })
+        #expect(picture["time"] == event["time"])
+        for way in ["time", "moment"] {
+            let moment = try await ask(asked, "moment", ["link": try #require(picture[way])])
+            #expect(moment["screens"]?.array?.map { $0["time"] } == [picture["time"]], "\(way)")
+            #expect(moment["time"] == picture["time"])
+        }
+        let from = try await ask(asked, "timeline", ["from": try #require(event["time"]), "to": .string(LibraryLink.format(date(200))), "include": ["events"]])
+        #expect(from["items"]?.array?.count == 1 && from["from"] == event["time"])
+    }
+
+    /// A picture that is not given does not take the place of one that is, taken in the same millisecond.
+    @Test(.timeLimit(.minutes(1))) func aHiddenPictureDoesNotMoveATimeAsWritten() async throws {
+        let (library, _) = try await makeLibrary()
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "editor", appName: "Editor", windowTitle: "Osprey", url: nil, displayID: 1, startDate: start, endDate: date(50.000_3)
+        ))
+        try await library.insert(frontWindow(
+            id: 2, bundleID: Self.vault, appName: "Vault", windowTitle: "Codes", url: nil, displayID: 1, startDate: date(50.000_3), endDate: date(60)
+        ))
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 640, height: 360, startDate: start))
+        try await library.insert(FrameRecord(id: 1, date: date(50.000_2), chunkID: 1, chunkIndex: 0, windowSpanID: 1))
+        try await library.insert(FrameRecord(id: 2, date: date(50.000_6), chunkID: 1, chunkIndex: 1, windowSpanID: 2))
+        try await library.sealChunk(id: 1, frameCount: 2, byteCount: 1)
+        let link: [String: JSONValue] = ["link": .string(LibraryLink.moment(of: date(50.000_2)).url(scheme: "test-links").absoluteString)]
+        let open = try await ask(tools(library), "moment", link)
+        #expect(open["screens"]?.array?.map { $0["app"] } == ["Vault"])
+        let restricted = try await ask(tools(library, excluding: [Self.vault]), "moment", link)
+        #expect(restricted["screens"]?.array?.map { $0["app"] } == ["Editor"])
+    }
 }

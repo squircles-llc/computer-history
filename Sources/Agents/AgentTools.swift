@@ -537,6 +537,8 @@ nonisolated struct AgentTools: Sendable {
         // further than the limit.
         var items: [(date: Date, item: JSONValue)] = []
         var start: Date? = period.start
+        // An event or a picture whose time is written as the start of the period is of it.
+        let first = period.start.addingTimeInterval(-LibraryLink.writtenPrecision)
         while let from = start, items.count <= limit {
             let (spans, speech, sounds, events, pictures, next) = try await library.read { library in
                 // A part ends after so many hours, or so many records, whichever comes first: no
@@ -557,7 +559,7 @@ nonisolated struct AgentTools: Sendable {
                     return isWanted ? (span, window) : nil
                 }
                 let events = !include.contains("events") ? [] : from == period.start
-                    ? try library.typing(underWayAt: from) + library.events(from: from, to: end)
+                    ? try library.typing(underWayAt: first) + library.events(from: first, to: end)
                     : try library.events(from: from, to: end).filter { $0.date > from }
                 // Past a time of which nothing is held in one step.
                 let activity = end < period.end ? try library.firstActivity(after: end, withPictures: include.contains("pictures")) : nil
@@ -567,7 +569,7 @@ nonisolated struct AgentTools: Sendable {
                     $0.item.startDate <= next ?? period.end && $0.item.endDate ?? .distantFuture > from
                         && (from == period.start || $0.item.startDate > from)
                 } : []
-                let pictures = include.contains("pictures") ? try gate.pictures(from: from, to: end, in: library).filter { from == period.start || $0.item.frame.date > from } : []
+                let pictures = include.contains("pictures") ? try gate.pictures(from: from == period.start ? first : from, to: end, in: library).filter { from == period.start || $0.item.frame.date > from } : []
                 let speech = try gate.pass(library.speech(of: wanted.map(\.span).filter { $0.kind == SpanRecord.speechKind }), of: \.span, in: library)
                 return (
                     try gate.pass(wanted.filter { $0.span.kind != SpanRecord.speechKind }, of: \.span, in: library), speech, sounds, gate.pass(events), pictures, next
@@ -620,8 +622,13 @@ nonisolated struct AgentTools: Sendable {
         let date = target.date
         let moment = try await library.read { library in try gate.moment(at: date, reach: reach, in: library) }
         // The screen keeps its own link. A still can predate the text that led here.
-        answer["moment"] = self.link(link.kind == "moment" ? .moment(date) : .moment(of: date))
-        answer["time"] = .string(Self.format(date))
+        if case .moment(let asked) = link {
+            answer["moment"] = self.link(link)
+            answer["time"] = .string(Self.format(asked))
+        } else {
+            answer["moment"] = self.link(.moment(of: date))
+            answer["time"] = .string(Self.format(date))
+        }
         answer["screens"] = .array(moment.pictures.map { describe($0.item, on: moment.displays, textFrom: skipped) })
         if moment.pictures.isEmpty { answer["screensNote"] = .string(Self.noPicture) }
         answer["windows"] = .array(moment.windows.map {
@@ -696,7 +703,14 @@ nonisolated struct AgentTools: Sendable {
         case .passage(let hash):
             guard let passage = try await library.passage(hash: hash), let last = passage.lastDate else { throw Refusal.gone }
             return (last, nil, passage)
-        case .moment, .app, .site, .page, .file:
+        case .moment(let asked):
+            // The time may be that of a picture as written (`Library.date(of:)`). One that is
+            // not given does not say so by moving the time.
+            let picture = try await library.read { library in
+                try gate.pictures(from: asked.addingTimeInterval(-LibraryLink.writtenPrecision), to: asked, in: library).last
+            }
+            return (picture?.item.frame.date ?? asked, nil, nil)
+        case .app, .site, .page, .file:
             break
         }
         guard let date = try await library.date(of: link) else { throw Refusal.gone }
@@ -1027,8 +1041,15 @@ nonisolated struct AgentTools: Sendable {
 
     // MARK: Formats
 
-    /// A time in ISO 8601 in this Mac's time zone, to the millisecond.
+    /// A time in ISO 8601 in this Mac's time zone, to the millisecond, rounded up as links
+    /// write it: at the time written, what it is the time of has been taken or has begun.
     static func format(_ date: Date) -> String {
+        // `Date` holds no time of today more exactly than to a fraction of a microsecond.
+        let date = Date(timeIntervalSince1970: (date.timeIntervalSince1970 * 1000 - 0.001).rounded(.up) / 1000)
+        return formatted(date)
+    }
+
+    private static func formatted(_ date: Date) -> String {
         formatter.withLock { kept in
             // Making a formatter takes longer than many dates; one is kept for the time zone.
             let zone = TimeZone.current

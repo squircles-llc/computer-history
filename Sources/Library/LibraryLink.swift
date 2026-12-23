@@ -99,6 +99,11 @@ nonisolated enum LibraryLink: Sendable, Hashable {
 
     // MARK: Times
 
+    /// How far before a written time what it is the time of can lie, in seconds: times are
+    /// written to the millisecond, rounded up. It is a little less than one, so that what is
+    /// written as the millisecond before is not reached through the rounding of `Date`.
+    static let writtenPrecision = 0.000_998
+
     /// A time as links write it: ISO 8601 in UTC, to the millisecond.
     static func format(_ date: Date) -> String {
         formatter([.withInternetDateTime, .withFractionalSeconds]).string(from: date)
