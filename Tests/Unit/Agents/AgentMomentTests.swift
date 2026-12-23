@@ -203,4 +203,49 @@ struct AgentMomentTests {
         #expect(told.count == 3 && [before, app, after].allSatisfy(told.contains), "\(told)")
         #expect(sounds(try await moment(tools(library), at: 150)["sounds"]?.array).count == 3)
     }
+
+    /// Typing is one event at the time it began; it is of a period it went on into, and of no later one.
+    @Test(.timeLimit(.minutes(1))) func typingThatWentOnIntoAPeriodIsOfThePeriod() async throws {
+        let (library, device) = try await makeLibrary()
+        for (seconds, text) in [(0.0, "long"), (5, "short"), (25, "inside")] {
+            try await library.insert(EventRecord(
+                kind: InputEventRecorder.typedTextKind, deviceID: device, date: date(seconds), identifier: nil,
+                value: #"{"text":"\#(text)","duration":\#(text == "long" ? 30 : 2)}"#, source: "test"
+            ))
+        }
+        let typed = try await timeline(tools(library), from: 20, to: 40, ["events"]).map { $0["value"]?["text"]?.string }
+        #expect(typed == ["long", "inside"])
+        #expect(try await timeline(tools(library), from: 31, to: 40, ["events"]).isEmpty)
+        let moment = try await ask(tools(library), "moment", ["link": .string(LibraryLink.format(date(30))), "around": 10])
+        #expect(moment["events"]?.array?.map { $0["value"]?["text"]?.string } == ["long", "inside"])
+    }
+
+    @Test func anExcerptHoldsTheWordLookedFor() throws {
+        let text = String(repeating: "filler ", count: 100) + "the lapwing nests here " + String(repeating: "after ", count: 100)
+        let excerpt = try #require(AgentTools.excerpt(text, holding: ["lapwing"]).string)
+        #expect(excerpt.contains("the lapwing nests here") && excerpt.hasPrefix("…filler ") && excerpt.hasSuffix("…"))
+        #expect(excerpt.count <= AgentTools.excerptLength + 2)
+        // A word near the start, one that is not there and a short text leave the start as it is.
+        #expect(try #require(AgentTools.excerpt(text, holding: ["filler"]).string).hasPrefix("filler "))
+        #expect(try #require(AgentTools.excerpt(text, holding: ["plover"]).string).hasPrefix("filler "))
+        #expect(AgentTools.excerpt("a lapwing", holding: ["lapwing"]) == "a lapwing")
+    }
+
+    /// Nothing of a long text is lost between one answer and the next, also when an answer ends with a passage.
+    @Test(.timeLimit(.minutes(1))) func aLongTextIsReadOnWhereItWasCut() async throws {
+        let (library, device) = try await makeLibrary()
+        let lines = (0..<2_500).map { String(format: "line %04d", $0) }
+        try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: device, startDate: date(0), endDate: nil, resolution: 0, identifier: nil,
+            value: StateReading.encoded(WindowContentValue(bundleID: "editor", elementCount: 1)), source: "test"
+        ), text: TextReading(windowLines: lines))
+        var seen = "", next: Double? = 0
+        while let from = next {
+            let moment = try await ask(tools(library), "moment", ["link": .string(LibraryLink.format(date(5))), "textFrom": .number(from)])
+            let text = try #require(moment["windowText"])
+            seen += (text["passages"]?.array ?? []).compactMap { $0["text"]?.string }.joined().replacing("…", with: "")
+            next = text["cut"] == nil ? nil : from + Double(AgentTools.textBudget)
+        }
+        #expect(lines.allSatisfy { seen.contains($0) })
+    }
 }

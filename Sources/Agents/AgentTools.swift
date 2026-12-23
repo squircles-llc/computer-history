@@ -162,6 +162,8 @@ nonisolated struct AgentTools: Sendable {
             "description": """
             What happened in a period, in order: which window was in front and when, and when nothing was recorded and why, \
             with when this Mac was locked (screenLocked) or asleep (asleep, displaysAsleep). \
+            A source that was off or not permitted, such as clicks and keys, is among what was not recorded, with its identifier; \
+            when none is listed for a source, it was being recorded. Passwords never are, and what looks like a secret is replaced by [redacted]. \
             Ask for more with include: states (spans of kinds such as audioInputInUse, cameraInUse, noInput), \
             events (clicks, keys, typed text, copies, apps launched and quit), \
             speech (what was said, with the words, and as items of kind sound every stretch of recorded sound: with transcribed true it has no words \
@@ -192,16 +194,19 @@ nonisolated struct AgentTools: Sendable {
             Everything held about one moment: the last picture of each display with the text recognized in it, which can hold misread letters (screens, the display in use first), \
             the windows on screen, each with its display and its frame in points (x, y, width, height, from the top left of the main display), \
             the text the app in front gave of its window (windowText, held from start to end; it can include what was scrolled out of sight), \
-            the states that held, and what was said, the sounds recorded, the events and the markers within 30 seconds, or as many as around says; \
+            the states that held (a message or call near the moment is among them, with its own times), and what was said, the sounds recorded, the events and the markers within 30 seconds, or as many as around says; \
             and for the same time which window was in front and when, when nothing was recorded and why, and when each picture was taken (around, in order). Give any link or a time. \
             Of a sound with transcribed false, words can be missing from speech: nothing can be told of what was said then. \
-            A link to a span, passage or thing goes to the moment search would show for it, and the answer says what the link names.
+            A link to a span or thing goes to the moment search would show for it, and the answer says what the link names. \
+            A passage is the same text wherever it was: its link goes to the last time it was there (the answer has the first and the last), \
+            and the moment link of a search result goes to that result's own time.
             """,
             "inputSchema": [
                 "type": "object",
                 "properties": [
                     "link": linkOrTime,
                     "around": ["type": "integer", "minimum": 1, "maximum": 900, "description": "How many seconds before and after the moment to tell of; 30 when not given."],
+                    "textFrom": ["type": "integer", "minimum": 0, "description": "Where in a long text to begin, in characters, as an answer that was cut says; 0 when not given."],
                 ],
                 "required": ["link"],
                 "additionalProperties": false,
@@ -401,6 +406,7 @@ nonisolated struct AgentTools: Sendable {
         let pictures: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [PictureMatch])? = pictureSearch.map { search in
             { @concurrent @Sendable limit, scope in try await search.matches(for: text, in: scope, limit: limit) }
         }
+        let terms = query.terms
         var found = try await library.search(query, limit: limit * 2, related: related, pictures: pictures)
         var isJudged = false
         if !query.terms.isEmpty, !query.isLimitedToMarked, let ranked = try await reranker?.rerank(found, query: text, in: library) {
@@ -441,7 +447,7 @@ nonisolated struct AgentTools: Sendable {
                 ]
             }
             if let passageID = result.passageID, let hash = hashes[passageID], let text = texts[passageID] {
-                item["passage"] = ["link": link(.passage(hash)), "text": Self.cut(text, to: Self.excerptLength)]
+                item["passage"] = ["link": link(.passage(hash)), "text": Self.excerpt(text, holding: terms)]
             }
             if case .speech = result.id {
                 item["foundBy"] = "speech"
@@ -550,7 +556,9 @@ nonisolated struct AgentTools: Sendable {
                     }
                     return isWanted ? (span, window) : nil
                 }
-                let events = include.contains("events") ? try library.events(from: from, to: end).filter { from == period.start || $0.date > from } : []
+                let events = !include.contains("events") ? [] : from == period.start
+                    ? try library.typing(underWayAt: from) + library.events(from: from, to: end)
+                    : try library.events(from: from, to: end).filter { $0.date > from }
                 // Past a time of which nothing is held in one step.
                 let activity = end < period.end ? try library.firstActivity(after: end, withPictures: include.contains("pictures")) : nil
                 let next = activity.flatMap { $0 <= period.end ? max(end, $0.addingTimeInterval(-1)) : nil }
@@ -592,6 +600,7 @@ nonisolated struct AgentTools: Sendable {
     private func moment(_ arguments: [String: JSONValue]) async throws -> JSONValue {
         let link = try Self.link(arguments["link"], scheme: scheme)
         let reach = Self.reach(arguments)
+        let skipped = Self.integer(arguments["textFrom"], default: 0, in: 0...10_000_000)
         let gate = AgentGate()
         let devices = try await deviceRecords()
         var answer: [String: JSONValue] = [:]
@@ -613,7 +622,7 @@ nonisolated struct AgentTools: Sendable {
         // The screen keeps its own link. A still can predate the text that led here.
         answer["moment"] = self.link(link.kind == "moment" ? .moment(date) : .moment(of: date))
         answer["time"] = .string(Self.format(date))
-        answer["screens"] = .array(moment.pictures.map { describe($0.item, on: moment.displays) })
+        answer["screens"] = .array(moment.pictures.map { describe($0.item, on: moment.displays, textFrom: skipped) })
         if moment.pictures.isEmpty { answer["screensNote"] = .string(Self.noPicture) }
         answer["windows"] = .array(moment.windows.map {
             var item = describe($0.part(\.span), window: $0.item.value, devices: devices).object ?? [:]
@@ -621,7 +630,7 @@ nonisolated struct AgentTools: Sendable {
             return .object(item)
         })
         if let windowText = moment.windowText?.item {
-            var text = Self.text(of: windowText.text).object ?? [:]
+            var text = Self.text(of: windowText.text, from: skipped).object ?? [:]
             text["source"] = "app"
             text["bundleID"] = JSONValue((try? JSONDecoder().decode(WindowContentValue.self, from: Data(windowText.span.value.utf8)))?.bundleID)
             text["start"] = .string(Self.format(windowText.span.startDate))
@@ -630,7 +639,7 @@ nonisolated struct AgentTools: Sendable {
             answer["windowText"] = .object(text)
         }
         answer["states"] = .array(moment.states.map { describe($0, window: nil, devices: devices) })
-        answer["speech"] = .array(moment.speech.map { describe($0, devices: devices, text: Self.text) })
+        answer["speech"] = .array(moment.speech.map { describe($0, devices: devices, text: { Self.text(of: $0) }) })
         answer["sounds"] = .array(moment.sounds.map(Self.describe))
         answer["events"] = .array(moment.events.map { Self.describe($0, devices: devices) })
         answer["markers"] = .array(moment.markers.map { .string(Self.format($0)) })
@@ -647,7 +656,7 @@ nonisolated struct AgentTools: Sendable {
     }
 
     /// One display's picture, with the window it shows in front and the text read in it.
-    private func describe(_ frame: MomentRecord.Frame, on displays: ConnectedDisplays) -> JSONValue {
+    private func describe(_ frame: MomentRecord.Frame, on displays: ConnectedDisplays, textFrom skipped: Int) -> JSONValue {
         var shown: [String: JSONValue] = [
             "moment": link(.moment(of: frame.reference.date)), "time": .string(Self.format(frame.reference.date)),
             "displayID": .number(Double(frame.displayID)),
@@ -664,8 +673,10 @@ nonisolated struct AgentTools: Sendable {
         switch frame.textState {
         case _ where frame.text != nil, .read:
             let size = CGSize(width: frame.pixelWidth, height: frame.pixelHeight)
-            let text = Self.text(of: frame.text.map { reading in FrameContent(reading)?.inReadingOrder(size: size).reading ?? reading })
-            shown["text"] = text.object.map { .object($0.merging(["source": "picture"]) { $1 }) } ?? text
+            let text = Self.text(of: frame.text.map { reading in FrameContent(reading)?.inReadingOrder(size: size).reading ?? reading }, from: skipped)
+            var details: [String: JSONValue] = ["source": "picture"]
+            if frame.textState != .read { details["reading"] = "From an earlier reading: the picture waits to be read again." }
+            shown["text"] = text.object.map { .object($0.merging(details) { $1 }) } ?? text
         case .notRead, .unfinished: shown["text"] = "Not read yet."
         case .unreadable: shown["text"] = "Could not be read."
         }
@@ -912,18 +923,36 @@ nonisolated struct AgentTools: Sendable {
     }
 
     /// A reading's passages, each with its part, cut to the budget all together.
-    private static func text(of reading: TextReading?) -> JSONValue {
+    /// - Parameter skipped: How many characters of the passages to leave out from the start,
+    ///   for one who reads on where an answer was cut.
+    private static func text(of reading: TextReading?, from skipped: Int = 0) -> JSONValue {
         guard let reading, !reading.passages.isEmpty else { return "No text was found." }
-        var left = textBudget
         var passages: [JSONValue] = []
+        var position = 0
+        let end = skipped + textBudget
         for passage in reading.passages {
-            guard left > 0 else { break }
-            passages.append(["part": .string(name(of: passage.part)), "text": cut(passage.text, to: left)])
-            left -= passage.text.count
+            let start = position
+            position += passage.text.count
+            guard position > skipped, start < end else { continue }
+            let rest = String(passage.text.dropFirst(max(0, skipped - start)))
+            passages.append(["part": .string(name(of: passage.part)), "text": cut(rest, to: end - max(start, skipped))])
         }
         var answer: [String: JSONValue] = ["passages": .array(passages)]
-        if left < 0 { answer["cut"] = .string("The text was cut at \(textBudget) characters.") }
+        if position > end { answer["cut"] = .string("The text goes on: ask again with textFrom \(end). It has \(position) characters.") }
         return .object(answer)
+    }
+
+    /// The part of a passage that a list of results shows: its start, or, when the first word
+    /// looked for comes after that, the part around the word.
+    static func excerpt(_ text: String, holding terms: [String]) -> JSONValue {
+        guard text.count > excerptLength else { return .string(text) }
+        let words = text.split(whereSeparator: \.isWhitespace)
+        guard let first = WordIndex.lines(holdingAnyOf: terms, among: words.map(String.init)).min(),
+              text.distance(from: text.startIndex, to: words[first].endIndex) > excerptLength else { return cut(text, to: excerptLength) }
+        var start = first
+        while start > 0, text.distance(from: words[start - 1].startIndex, to: words[first].startIndex) <= excerptLength / 4 { start -= 1 }
+        guard case .string(let part) = cut(String(text[words[start].startIndex...]), to: excerptLength) else { return .null }
+        return .string("…" + part)
     }
 
     private static func rectangle(_ frame: CGRect) -> JSONValue {

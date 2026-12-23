@@ -154,7 +154,7 @@ nonisolated struct AgentGate: Sendable {
             states: try pass(moment.spans.filter { $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind }, in: library),
             speech: try pass(moment.speech, of: \.span, in: library),
             sounds: try sounds(from: moment.surroundings.start, to: moment.surroundings.end, in: library),
-            events: pass(moment.events), markers: moment.markers
+            events: pass(try library.typing(underWayAt: moment.surroundings.start) + moment.events), markers: moment.markers
         )
     }
 

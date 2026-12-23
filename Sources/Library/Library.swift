@@ -8200,6 +8200,21 @@ actor Library {
         }
     }
 
+    /// The typing that had begun before a time and was still under way at it. A run of typing
+    /// is one event, at the time it began, with how long it lasted; one that began more than
+    /// an hour before is not looked for.
+    func typing(underWayAt date: Date) throws -> [EventRecord] {
+        try events(from: date.addingTimeInterval(-3600), to: date).filter { event in
+            guard event.kind == InputEventRecorder.typedTextKind, event.date < date,
+                  let duration = (try? JSONDecoder().decode(TypingDuration.self, from: Data(event.value.utf8)))?.duration else { return false }
+            return event.date.addingTimeInterval(duration) >= date
+        }
+    }
+
+    private struct TypingDuration: Decodable {
+        let duration: Double
+    }
+
     /// When a part of a timeline that begins at `date` ends, so that it holds no more than
     /// `size` spans that begin in it and no more than `size` events, nor pictures when those
     /// are asked for, hidden or not. `nil` when fewer are left.
