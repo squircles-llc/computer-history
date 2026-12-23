@@ -15,14 +15,18 @@ extension AccessibilityService {
         let named = AXUIElementCopyMultipleAttributeValues(window, [kAXDocumentAttribute, kAXTitleAttribute] as CFArray, [], &values) == .success
             ? values as? [AnyObject] : nil
         let document = named?.first as? String
-        let title = named?.last as? String
-        let root = AccessibilityTree.Element(element: window)
-        let url = pages.withLock { pages in pages.address(in: root, title: title, observation: observation) { element in
+        let url = page(in: AccessibilityTree.Element(element: window), title: named?.last as? String, observation: observation)
+        return (url, document.flatMap { $0.isEmpty ? nil : $0 })
+    }
+
+    /// The address of the web page in a window.
+    /// - Parameter observation: `nil` for the one that is going on.
+    static func page(in window: AccessibilityTree.Element, title: String?, observation: Int?) -> String? {
+        pages.withLock { pages in pages.address(in: window, title: title, observation: observation) { element in
             var values: CFArray?
             let result = AXUIElementCopyMultipleAttributeValues(element.element, [kAXRoleAttribute, kAXChildrenAttribute, "AXURL"] as CFArray, [], &values)
             guard result == .success, let values = values as? [AnyObject], values.count == 3 else { return result == .cannotComplete ? .notAnswering : .none }
             return .value(PageSearch.Node(role: values[0] as? String, children: (values[1] as? [AXUIElement] ?? []).map(AccessibilityTree.Element.init), url: (values[2] as? URL)?.absoluteString))
         } }
-        return (url, document.flatMap { $0.isEmpty ? nil : $0 })
     }
 }

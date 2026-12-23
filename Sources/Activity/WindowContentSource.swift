@@ -77,9 +77,11 @@ nonisolated final class WindowContentSource: StateSource {
         var isOutOfTurn = false, isOfNewDocument = false
         if let last, last.pid == pid, last.window?.id == window?.id {
             let sinceInput = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-            let showsOtherPage = if let window, let earlier = last.window { window.showsOtherPage(than: earlier) } else { false }
-            // A title alone can change all the time, as that of a terminal at work does.
-            isOfNewDocument = showsOtherPage && window?.document != nil
+            var showsOtherPage = false
+            if let window, let earlier = last.window {
+                showsOtherPage = window.showsOtherPage(than: earlier)
+                isOfNewDocument = showsOtherPage && window.showsOtherDocument(than: earlier)
+            }
             let isDue = Self.isDue(
                 sinceLastRead: now - last.uptime, lastDuration: last.duration, sinceLastInput: sinceInput,
                 isKnownToChange: isOfNewDocument || last.isOfNewDocument

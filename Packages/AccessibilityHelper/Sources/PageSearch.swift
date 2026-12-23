@@ -37,13 +37,15 @@ enum PageSearch {
         private(set) var windows: [Element: Known] = [:]
 
         /// The address of the page in a window, asked of the window now.
-        /// - Parameter node: Asks one element.
+        /// - Parameters:
+        ///   - observation: `nil` for the one the memory is of.
+        ///   - node: Asks one element.
         mutating func address(
-            in window: Element, title: String?, observation: Int, now: () -> Date = Date.init,
+            in window: Element, title: String?, observation: Int?, now: () -> Date = Date.init,
             node: (Element) -> WindowContentAnswer<Node<Element>>
         ) -> String? {
             let start = now()
-            if observation != self.observation {
+            if let observation, observation != self.observation {
                 self.observation = observation
                 windows.removeAll()
             }

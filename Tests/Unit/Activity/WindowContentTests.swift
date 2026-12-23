@@ -86,6 +86,24 @@ import Testing
         #expect(AccessibilityWindow(id: 1, title: "team").showsOtherPage(than: channel))
         #expect(!channel.showsOtherPage(than: channel))
     }
+
+    /// Safari's windows say no document. The address of the page tells that another one is there,
+    /// which can still be loading; a title that changes alone does not.
+    @Test func aWindowWithNoDocumentGoesOnByItsWebPage() {
+        func window(_ title: String, _ page: String?) -> AccessibilityWindow { AccessibilityWindow(id: 1, title: title, page: page) }
+        let page = window("Harbor", "https://example.com/harbor")
+        for other in [window("Harbor", "https://example.com/lapwing"), window("Lapwing", "https://example.com/lapwing")] {
+            #expect(other.showsOtherPage(than: page) && other.showsOtherDocument(than: page))
+        }
+        // An app that shows all it has at one address goes on by its title.
+        let next = window("Lapwing", "https://example.com/harbor")
+        #expect(next.showsOtherPage(than: page) && !next.showsOtherDocument(than: page))
+        // An address that was not found says nothing.
+        #expect(!window("Harbor", nil).showsOtherPage(than: page) && !page.showsOtherPage(than: window("Harbor", nil)))
+        let named = AccessibilityWindow(id: 1, title: "Harbor", document: "https://example.com/harbor")
+        #expect(AccessibilityWindow(id: 1, title: "Harbor", document: "https://example.com/sent").showsOtherDocument(than: named))
+        #expect(!named.showsOtherDocument(than: named))
+    }
 }
 
 /// Search over the text of windows.

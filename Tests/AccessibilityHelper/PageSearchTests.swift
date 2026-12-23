@@ -22,7 +22,7 @@ struct PageSearchTests {
 
         /// One read of the window, with what the reads before left.
         func read(
-            _ root: Int = 0, title: String? = "Title", observation: Int = 0, memory: inout PageSearch.Memory<Int>,
+            _ root: Int = 0, title: String? = "Title", observation: Int? = 0, memory: inout PageSearch.Memory<Int>,
             at date: Date = Date(timeIntervalSince1970: 0), now: (() -> Date)? = nil
         ) -> (url: String?, asked: [Int]) {
             var asked: [Int] = []
@@ -45,6 +45,14 @@ struct PageSearchTests {
         let found = window.search()
         #expect(found.url == "https://example.com/" && found.path == [1, 0])
         #expect(found.asked == [0, 1, 2, 3, 4])
+    }
+
+    /// A question that is of no observation of its own uses what is known, and drops nothing.
+    @Test func aQuestionOfNoObservationKeepsWhatIsKnown() {
+        var memory = PageSearch.Memory<Int>()
+        #expect(window.read(observation: 3, memory: &memory).asked == [0, 1, 2, 3, 4])
+        #expect(window.read(observation: nil, memory: &memory).asked == [0, 2, 4])
+        #expect(window.read(observation: 3, memory: &memory).asked == [0, 2, 4])
     }
 
     /// An element that does not answer is passed by: the page beside it is found.

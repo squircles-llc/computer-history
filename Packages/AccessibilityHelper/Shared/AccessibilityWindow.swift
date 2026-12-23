@@ -8,12 +8,22 @@ nonisolated struct AccessibilityWindow: Codable, Sendable, Equatable {
     var title: String? = nil
     /// The address or the file that the window says it shows.
     var document: String? = nil
+    /// The address of the web page in a window that says no document, as those of Safari do.
+    var page: String? = nil
 
     /// Whether the window went on to another page since it was `earlier`. A title can also
     /// change while the page stays, as a clock or a count of messages in it does, so it is
-    /// asked only of a window that says no document.
+    /// asked only of a window that says no document. It is asked beside the address of a web
+    /// page, for an app built on one can show everything at one address.
     func showsOtherPage(than earlier: AccessibilityWindow) -> Bool {
         if document != earlier.document { return true }
+        if let page, let earlierPage = earlier.page, page != earlierPage { return true }
         return document == nil && title != earlier.title
+    }
+
+    /// Whether what the window went on to is another document or web page, which can still be
+    /// loading. A title alone can change all the time, as that of a terminal at work does.
+    func showsOtherDocument(than earlier: AccessibilityWindow) -> Bool {
+        document != nil && document != earlier.document || page != nil && page != earlier.page
     }
 }
