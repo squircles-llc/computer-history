@@ -27,6 +27,8 @@ enum PageSearch {
             var title: String?
             /// Where the page was: at each element from the window down, which of its children.
             var path: [Int]?
+            /// When the page that was known was gone, if no page was found since.
+            var lost: Date?
             /// The last search: when it began, and how long it took.
             var search: (date: Date, duration: TimeInterval)
         }
@@ -54,9 +56,10 @@ enum PageSearch {
             let limit = start.addingTimeInterval(timeLimit)
             if let known = windows[window] {
                 let isSameTitle = known.title == title
+                let isLoading = known.lost.map { start.timeIntervalSince($0) < loadingTime } ?? false
                 let isDue = PageSearch.isDue(
                     sinceLastSearch: start.timeIntervalSince(known.search.date), lastDuration: known.search.duration,
-                    isSameTitle: isSameTitle && known.path == nil
+                    isSameTitle: isSameTitle && known.path == nil && !isLoading
                 )
                 // A window that changed its title is searched as one never seen, so that the
                 // page found is the first one in it. Until that search is due, the page at
@@ -65,7 +68,8 @@ enum PageSearch {
                 guard isDue else { return nil }
             }
             let found = search(from: window, limit: limit, now: now, node: node)
-            windows[window] = Known(title: title, path: found?.path, search: (start, now().timeIntervalSince(start)))
+            let lost = found == nil ? windows[window].flatMap { $0.path == nil ? $0.lost : start } : nil
+            windows[window] = Known(title: title, path: found?.path, lost: lost, search: (start, now().timeIntervalSince(start)))
             return found?.url
         }
     }
@@ -80,6 +84,9 @@ enum PageSearch {
     static var pace: Double { 40 }
     /// How often a window in which no page was found is searched while it keeps its title.
     static var interval: TimeInterval { 30 }
+    /// For how long a window whose page is gone is searched at the pace alone: a browser can
+    /// have no element for the page while it goes on to the next one.
+    static var loadingTime: TimeInterval { 15 }
 
     /// Whether a window is searched again.
     /// - Parameter isSameTitle: Whether no page was found in it and it still has the title it had.

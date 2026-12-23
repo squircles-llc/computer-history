@@ -36,8 +36,9 @@ nonisolated struct AccessibilityWindow: Codable, Sendable, Equatable {
     }
 
     /// Whether what the window went on to is another document or web page, which can still be
-    /// loading. A title alone can change all the time, as that of a terminal at work does.
+    /// loading. A page that is gone counts, since the next one is not there yet. A title
+    /// alone can change all the time, as that of a terminal at work does.
     func showsOtherDocument(than earlier: AccessibilityWindow) -> Bool {
-        file != nil && file != earlier.file || address != nil && address != earlier.address
+        file != nil && file != earlier.file || address != earlier.address
     }
 }

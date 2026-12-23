@@ -124,6 +124,9 @@ import Testing
         // An app that shows all it has at one address goes on by its title.
         let next = window("Lapwing", "https://example.com/harbor")
         #expect(next.showsOtherPage(than: page) && !next.showsOtherDocument(than: page))
+        // The page before is gone and the next is not there yet: it can still be loading.
+        let gone = window("Lapwing", nil)
+        #expect(gone.showsOtherPage(than: page) && gone.showsOtherDocument(than: page))
         // An address that was not found says nothing.
         #expect(!window("Harbor", nil).showsOtherPage(than: page) && !page.showsOtherPage(than: window("Harbor", nil)))
         let named = AccessibilityWindow(id: 1, title: "Harbor", document: "https://example.com/harbor")
