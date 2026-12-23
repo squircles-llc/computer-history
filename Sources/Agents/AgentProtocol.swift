@@ -40,6 +40,8 @@ nonisolated struct AgentProtocol: Sendable {
     /// The first version whose schema lets an error leave out an `id` it could not read;
     /// before it, JSON-RPC's `"id": null` is written.
     static let optionalErrorIDVersion = "2025-11-25"
+    /// The first version in which a tool can describe its answer, and give it as a value too.
+    static let firstStructuredVersion = "2025-06-18"
     static let cancelledMethod = "notifications/cancelled"
 
     private static let versionKey = "io.modelcontextprotocol/protocolVersion"
@@ -167,7 +169,7 @@ nonisolated struct AgentProtocol: Sendable {
             guard meta?[Self.capabilitiesKey]?.object != nil else {
                 return .fixed(Self.error(id: id, .invalidParameters, "Every request names the client's capabilities in _meta.\(Self.capabilitiesKey)."))
             }
-            return await answer(message.method, message.params, id: id, stateless: true, revision: revision)
+            return await answer(message.method, message.params, id: id, structured: true, stateless: true, revision: revision)
         }
         if message.method == "initialize" {
             let version = Self.settle(message, in: session)
@@ -178,13 +180,13 @@ nonisolated struct AgentProtocol: Sendable {
                 "instructions": .string(tools.instructions()),
             ]))
         }
-        guard session.handshakeVersion.withLock({ $0 }) != nil else {
+        guard let version = session.handshakeVersion.withLock({ $0 }) else {
             return .fixed(Self.error(
                 id: id, .invalidParameters,
                 "Name the protocol version in _meta.\(Self.versionKey) (supported: \(Self.statelessVersions.joined(separator: ", "))), or open with initialize."
             ))
         }
-        return await answer(message.method, message.params, id: id, stateless: false, revision: revision)
+        return await answer(message.method, message.params, id: id, structured: version >= Self.firstStructuredVersion, stateless: false, revision: revision)
     }
 
     /// Whether a request is of 2026-07-28's era: it names a version in `_meta`, and not one
@@ -204,8 +206,11 @@ nonisolated struct AgentProtocol: Sendable {
         return version
     }
 
-    private func answer(_ method: String, _ params: JSONValue?, id: JSONValue, stateless: Bool, revision: AgentTools.Revision) async -> Reply {
-        let result: [String: JSONValue]
+    /// - Parameter structured: Whether the client's version knows `outputSchema` and `structuredContent`.
+    private func answer(
+        _ method: String, _ params: JSONValue?, id: JSONValue, structured: Bool, stateless: Bool, revision: AgentTools.Revision
+    ) async -> Reply {
+        var result: [String: JSONValue]
         switch method {
         case "server/discover" where stateless:
             result = [
@@ -217,7 +222,8 @@ nonisolated struct AgentProtocol: Sendable {
         case "ping" where !stateless:
             result = [:]
         case "tools/list":
-            result = ["tools": .array(AgentTools.definitions)]
+            let tools = AgentTools.definitions
+            result = ["tools": .array(structured ? tools : tools.map { .object(($0.object ?? [:]).filter { $0.key != "outputSchema" }) })]
         case "tools/call":
             guard let name = params?["name"]?.string else {
                 return .fixed(Self.error(id: id, .invalidParameters, "tools/call names a tool."))
@@ -226,6 +232,7 @@ nonisolated struct AgentProtocol: Sendable {
                 return .fixed(Self.error(id: id, .invalidParameters, "Unknown tool: \(name)"))
             }
             result = await tools.call(name, arguments: params?["arguments"]?.object ?? [:])
+            if !structured { result["structuredContent"] = nil }
         default:
             return .fixed(Self.error(id: id, .methodNotFound, "Method not found: \(method)"))
         }

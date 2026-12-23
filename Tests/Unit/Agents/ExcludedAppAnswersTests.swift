@@ -28,6 +28,7 @@ struct ExcludedAppAnswersTests {
     }
 
     private func answer(_ result: [String: JSONValue]) throws -> JSONValue {
+        #expect(try AnswerForm.faults(of: result) == [])
         let text = try #require(result["content"]?.array?.first?["text"]?.string)
         return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
     }

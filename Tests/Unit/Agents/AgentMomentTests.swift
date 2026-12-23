@@ -35,6 +35,7 @@ struct AgentMomentTests {
         let result = await tools.call(tool, arguments: arguments)
         let text = try #require(result["content"]?.array?.first?["text"]?.string)
         #expect(result["isError"] == false, "\(text)")
+        #expect(try AnswerForm.faults(of: result, from: tool) == [])
         return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
     }
 
@@ -338,6 +339,30 @@ struct AgentMomentTests {
             #expect(states.first { $0["kind"]?.string == SpanRecord.interactionKind }?["held"] == held)
             #expect(states.first { $0["kind"]?.string == CameraStateSource.kind }?["held"] == nil)
         }
+    }
+
+    /// What played or was in use near a moment is told of with its own times, and is told apart
+    /// from what held then. What is near is not what is far.
+    @Test(.timeLimit(.minutes(1))) func aStateThatEndedJustBeforeIsToldAsNotHeld() async throws {
+        let (library, device) = try await makeLibrary()
+        try await store(CameraStateSource.kind, from: 0, to: 20, in: library, device: device)
+        try await store(AudioStateSource.inputUseKind, from: 45, to: 100, in: library, device: device)
+        try await store(InputIdleSource.kind, from: 200, to: 300, in: library, device: device)
+        let agent = tools(library)
+        let answer = try await moment(agent, at: 30)
+        let states = try #require(answer["states"]?.array)
+        #expect(states.map { $0["kind"]?.string } == [CameraStateSource.kind, AudioStateSource.inputUseKind])
+        #expect(states.allSatisfy { $0["held"] == false } && answer["statesCut"] == nil)
+        // At a moment inside it, it is told as held.
+        let held = try #require(try await moment(agent, at: 10)["states"]?.array)
+        #expect(held.first { $0["kind"]?.string == CameraStateSource.kind }.map { $0["held"] == nil } == true)
+        // Many at once: those nearest are given, and that there are more is said.
+        for index in 0..<60 {
+            try await store(InputIdleSource.kind, from: 400 + Double(index) / 4, to: 400.1 + Double(index) / 4, in: library, device: device)
+        }
+        let full = try await moment(agent, at: 420)
+        let near = try #require(full["states"]?.array)
+        #expect(near.count < 60 && near.last?["start"]?.string == AgentTools.format(date(414.75)) && full["statesCut"] != nil)
     }
 
     /// A period with more items than asked for says where it goes on. Asked again from there it

@@ -45,6 +45,7 @@ struct AgentAccessTests {
 
     /// The JSON of a tool's text answer.
     private func answer(_ result: [String: JSONValue]) throws -> JSONValue {
+        #expect(try AnswerForm.faults(of: result) == [])
         let text = try #require(result["content"]?.array?.first?["text"]?.string)
         return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
     }
@@ -1506,6 +1507,17 @@ struct AgentAccessTests {
         let list = try await reply(handler, request("tools/list", id: 2, version: nil), in: session)
         #expect(list["result"]?["tools"]?.array?.count == 7)
         #expect(list["result"]?["resultType"] == nil)
+
+        // The form of an answer, and the answer as a value, came with 2025-06-18.
+        for (version, isKnown) in [("2025-11-25", true), ("2025-06-18", true), ("2025-03-26", false), ("2024-11-05", false)] {
+            let session = AgentSession()
+            _ = try await reply(handler, request("initialize", params: ["protocolVersion": .string(version)], version: nil), in: session)
+            let tools = try #require(try await reply(handler, request("tools/list", version: nil), in: session)["result"]?["tools"]?.array)
+            #expect(tools.filter { $0["outputSchema"] != nil }.count == (isKnown ? 6 : 0))
+            let call = try await reply(handler, request("tools/call", params: ["name": "apps"], version: nil), in: session)
+            #expect((call["result"]?["structuredContent"] != nil) == isKnown)
+            #expect(call["result"]?["content"]?.array?.first?["text"]?.string?.isEmpty == false)
+        }
 
         // A version this server does not know is answered with the newest it does.
         let other = try await reply(handler, request("initialize", params: ["protocolVersion": "2099-01-01"], version: nil))

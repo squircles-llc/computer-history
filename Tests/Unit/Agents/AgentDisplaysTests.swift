@@ -65,6 +65,7 @@ struct AgentDisplaysTests {
 
     private func moment(_ fixture: Fixture, at seconds: TimeInterval, excluding excluded: Set<String> = []) async throws -> JSONValue {
         let result = await tools(fixture.library, excluding: excluded).call("moment", arguments: ["link": .string(LibraryLink.format(date(seconds)))])
+        #expect(try AnswerForm.faults(of: result) == [])
         let text = try #require(result["content"]?.array?.first?["text"]?.string)
         return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
     }

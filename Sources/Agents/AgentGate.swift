@@ -151,11 +151,25 @@ nonisolated struct AgentGate: Sendable {
             displays: try library.connectedDisplays(at: date),
             windows: try pass(moment.windows, of: \.span, in: library),
             windowText: try pass([moment.windowText].compactMap(\.self), of: \.span, in: library).first,
-            states: try pass(moment.spans.filter { $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind }, in: library),
+            states: try pass(states(of: moment, in: library), in: library),
             speech: try pass(moment.speech, of: \.span, in: library),
             sounds: try sounds(from: moment.surroundings.start, to: moment.surroundings.end, in: library),
             events: pass(try library.typing(underWayAt: moment.surroundings.start) + moment.events), markers: moment.markers
         )
+    }
+
+    /// The states that held at a moment, and those that began or ended near it. What was in
+    /// front, what was said and why nothing was recorded are told of the time around apart.
+    private func states(of moment: MomentRecord, in library: isolated Library) throws -> [SpanRecord] {
+        let held = moment.spans.filter { $0.kind != SpanRecord.windowKind && $0.kind != WindowContentSource.kind }
+        let toldApart: Set<String> = [
+            SpanRecord.windowKind, WindowContentSource.kind, SpanRecord.speechKind, SpanRecord.unavailableKind,
+            SessionStateSource.screenLockedKind, SessionStateSource.asleepKind, SessionStateSource.displaysAsleepKind,
+        ]
+        let known = Set(moment.spans.map(\.id))
+        return held + (try library.spans(from: moment.surroundings.start, to: moment.surroundings.end).filter {
+            !known.contains($0.id) && !toldApart.contains($0.kind)
+        })
     }
 
     /// The results of a search that may be given, at most `limit`.

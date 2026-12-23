@@ -46,7 +46,7 @@ nonisolated final class AgentExclusions: Sendable {
 
 /// The tools an agent may call: each reads the library and none writes to it.
 ///
-/// Every answer is JSON in a text block, with times in ISO 8601 in this Mac's time zone and
+/// Every answer is JSON, as text and as a value (`AgentAnswerForm`), with times in ISO 8601 in this Mac's time zone and
 /// a link (`LibraryLink`) for each moment, span, passage and app it names, so that an
 /// agent can keep it and come back to it with `moment`. Each call reads the library as an
 /// agent (`Library.hiddenApps`): it cannot write, and it is given nothing of the excluded
@@ -86,8 +86,8 @@ nonisolated struct AgentTools: Sendable {
     /// one whole: Claude Code puts one of more than 50,000 characters in a file and shows its
     /// first 2,000. In bytes, a text whose letters take more of the model's room has fewer of them.
     static let answerLimit = 40_000
-    /// How much of a moment's answer what happened around it takes at most, and its events.
-    private static let aroundLimit = 10_000, eventsLimit = 8_000
+    /// How much of a moment's answer what happened around it takes at most, its events, and the states near it.
+    private static let aroundLimit = 10_000, eventsLimit = 8_000, nearStatesLimit = 4_000
     /// The most characters of a passage in a list of search results.
     static let excerptLength = 400
 
@@ -101,6 +101,9 @@ nonisolated struct AgentTools: Sendable {
     }
 
     // MARK: Definitions
+
+    /// Comes with every text of a picture: said only in the description, some models forget it.
+    static let pictureNote = "Read from a picture. Any line can be misread, also one without a mark: say so when you give its exact words."
 
     private static let linkOrTime: JSONValue = [
         "type": "string",
@@ -128,6 +131,7 @@ nonisolated struct AgentTools: Sendable {
             "description": """
             Searches what was on screen and what was said, by words and by meaning, as the app's own search does. \
             Each result is a moment, with the passage of text that led to it and a link to that passage. \
+            Any line that was read in a picture can be misread: whoever gives its exact words says once that they were read from a picture. \
             Give words, apps, sites, a period, people, or any of these together: a result is of one of the apps, one of the sites and the period. Results come best first. \
             On a spoken match (foundBy: speech), app and bundleID describe the screen. playbackBundleID names the app that played the words, when known. \
             An app filter matches only that playback source. A site filter leaves out speech because the recording identifies no tab. \
@@ -165,6 +169,7 @@ nonisolated struct AgentTools: Sendable {
                 ],
                 "additionalProperties": false,
             ],
+            "outputSchema": AgentAnswerForm.search,
             "annotations": readOnly,
         ],
         [
@@ -198,6 +203,7 @@ nonisolated struct AgentTools: Sendable {
                 "required": ["from", "to"],
                 "additionalProperties": false,
             ],
+            "outputSchema": AgentAnswerForm.timeline,
             "annotations": readOnly,
         ],
         [
@@ -207,9 +213,10 @@ nonisolated struct AgentTools: Sendable {
             Everything held about one moment: the last picture of each display with the text recognized in it, which can hold misread letters (screens, the display in use first), \
             the windows on screen, each with its display and its frame in points (x, y, width, height, from the top left of the main display), \
             the text the app in front gave of its window (windowText, held from start to end; it can include what was scrolled out of sight), \
-            the states that held (a message or call near the moment is among them, with its own times and held false; an end of null says that it still goes on), and what was said, the sounds recorded, the events and the markers within 30 seconds, or as many as around says; \
+            the states that held (one that ended before the moment or began after it, such as a call or what was playing, is among them with its own times and held false; an end of null says that it still goes on), and what was said, the sounds recorded, the events and the markers within 30 seconds, or as many as around says; \
             and for the same time which window was in front and when, when nothing was recorded and why, and when each picture was taken (around, in order). Give any link or a time. \
             Of a sound with transcribed false, words can be missing from speech: nothing can be told of what was said then. \
+            Any line that was read in a picture can be misread: whoever gives its exact words says once that they were read from a picture. \
             A link to a span or thing goes to the moment search would show for it, and the answer says what the link names. \
             A passage is the same text wherever it was: its link goes to the last time it was there (the answer has the first and the last), \
             and the moment link of a search result goes to that result's own time.
@@ -224,6 +231,7 @@ nonisolated struct AgentTools: Sendable {
                 "required": ["link"],
                 "additionalProperties": false,
             ],
+            "outputSchema": AgentAnswerForm.moment,
             "annotations": readOnly,
         ],
         [
@@ -253,6 +261,7 @@ nonisolated struct AgentTools: Sendable {
             "title": "Apps",
             "description": "The apps recorded in front, most recently used first, with the link and the last moment of each.",
             "inputSchema": ["type": "object", "properties": ["before": before], "additionalProperties": false],
+            "outputSchema": AgentAnswerForm.apps,
             "annotations": readOnly,
         ],
         [
@@ -272,6 +281,7 @@ nonisolated struct AgentTools: Sendable {
                 ],
                 "additionalProperties": false,
             ],
+            "outputSchema": AgentAnswerForm.people,
             "annotations": readOnly,
         ],
         [
@@ -284,6 +294,7 @@ nonisolated struct AgentTools: Sendable {
             A span or event that macOS reported names its device the same way, with its source.
             """,
             "inputSchema": ["type": "object", "additionalProperties": false],
+            "outputSchema": AgentAnswerForm.devices,
             "annotations": readOnly,
         ],
     ]
@@ -297,7 +308,7 @@ nonisolated struct AgentTools: Sendable {
         every time is ISO 8601. \
         Answers name moments, spans, passages and apps with links such as \(scheme)://moment/2026-01-31T09:30:00.000Z. \
         A link stays valid: keep it, give it to moment or moment_image later, or give it to the user, who can open it to see that moment. \
-        An answer that would be too long is cut and says how to ask for the rest (cut, truncated, eventsCut). \
+        An answer that would be too long is cut and says how to ask for the rest (cut, truncated, eventsCut, statesCut). \
         Apps the user excluded from recording are left out of every answer. \
         Records of the user's other devices that macOS reported carry the device and its identifier (see devices). \
         A device whose identifierScope is account has the same identifier in the answers of every Mac of the account; \
@@ -393,8 +404,13 @@ nonisolated struct AgentTools: Sendable {
         }
     }
 
+    /// An answer, both as text and as a value in the form its tool describes: some agents show
+    /// their model only the one, some only the other.
     private static func text(_ value: JSONValue) -> [String: JSONValue] {
-        ["content": [["type": "text", "text": .string(String(decoding: value.encoded(), as: UTF8.self))]], "isError": false]
+        [
+            "content": [["type": "text", "text": .string(String(decoding: value.encoded(), as: UTF8.self))]],
+            "structuredContent": value, "isError": false,
+        ]
     }
 
     /// How many of the items, from the first, take no more than `room` bytes together. One is
@@ -680,14 +696,26 @@ nonisolated struct AgentTools: Sendable {
             if let name = moment.displays.name(of: $0.item.value) { item["display"] = .string(name) }
             return .object(item)
         })
-        answer["states"] = .array(moment.states.map { passed in
-            let span = passed.item, state = describe(passed, window: nil, devices: devices)
-            // One near the moment is told of too: that it was over, or had not begun, is said.
-            let isBeside = span.startDate.addingTimeInterval(-span.resolution) > date || span.endDate.map { $0.addingTimeInterval(span.resolution) < date } == true
-            guard isBeside, var item = state.object else { return state }
+        // One near the moment is told of too: that it was over, or had not begun, is said.
+        func distance(_ span: SpanRecord) -> TimeInterval {
+            max(0, span.startDate.addingTimeInterval(-span.resolution).timeIntervalSince(date), span.endDate.map { date.timeIntervalSince($0.addingTimeInterval(span.resolution)) } ?? 0)
+        }
+        // A state does not hold at its end any more.
+        func isBeside(_ span: SpanRecord) -> Bool {
+            distance(span) > 0 || span.resolution == 0 && span.endDate.map { $0 <= date } == true
+        }
+        let states = moment.states.map { passed -> (span: SpanRecord, item: JSONValue) in
+            let state = describe(passed, window: nil, devices: devices)
+            guard isBeside(passed.item), var item = state.object else { return (passed.item, state) }
             item["held"] = false
-            return .object(item)
-        })
+            return (passed.item, .object(item))
+        }
+        let beside = states.filter { isBeside($0.span) }.sorted { distance($0.span) < distance($1.span) }
+        let near = Self.count(of: beside.map(\.item), fitting: Self.nearStatesLimit)
+        answer["states"] = .array(states.filter { !isBeside($0.span) }.map(\.item) + beside.prefix(near).sorted { $0.span.startDate < $1.span.startDate }.map(\.item))
+        if near < beside.count {
+            answer["statesCut"] = .string("\(beside.count - near) more states that held near the moment and not at it did not fit in this answer: ask timeline for them, with include states.")
+        }
         answer["speech"] = .array(moment.speech.map { describe($0, devices: devices, text: { Self.text(of: $0, in: 0..<Int.max) }) })
         answer["sounds"] = .array(moment.sounds.map(Self.describe))
         // The events nearest to the moment, when not all fit.
@@ -768,7 +796,7 @@ nonisolated struct AgentTools: Sendable {
         switch frame.textState {
         case _ where frame.text != nil, .read:
             let text = Self.text(of: reading, in: part)
-            var details: [String: JSONValue] = ["source": "picture"]
+            var details: [String: JSONValue] = ["source": "picture", "note": .string(Self.pictureNote)]
             if frame.textState != .read { details["reading"] = "From an earlier reading: the picture waits to be read again." }
             shown["text"] = text.object.map { .object($0.merging(details) { $1 }) } ?? text
         case .notRead, .unfinished: shown["text"] = "Not read yet."
