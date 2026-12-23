@@ -249,6 +249,80 @@ struct AgentMomentTests {
         #expect(lines.allSatisfy { seen.contains($0) })
     }
 
+    // MARK: Length
+
+    private func length(_ answer: JSONValue) -> Int { answer.encoded().count }
+
+    /// A long text, much typing and many windows at once: the answer stays under its limit, the
+    /// short text is whole, and what was cut is read on without loss.
+    @Test(.timeLimit(.minutes(2)), arguments: ["line", "行目"]) func aFullMomentStaysUnderTheLimit(_ word: String) async throws {
+        let (library, device) = try await makeLibrary()
+        let long = (0..<2_500).map { String(format: "\(word) %04d", $0) }
+        try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: device, startDate: date(0), endDate: nil, resolution: 0, identifier: nil,
+            value: StateReading.encoded(WindowContentValue(bundleID: "editor", elementCount: 1)), source: "test"
+        ), text: TextReading(windowLines: long))
+        try await library.insert(ChunkRecord(id: 1, relativePath: "missing.mov", displayID: 1, width: 1000, height: 1000, startDate: start))
+        for second in 0..<60 {
+            try await library.insert(frontWindow(
+                id: Int64(second + 101), bundleID: "editor", appName: "Editor", windowTitle: String(repeating: "title \(second) ", count: 20), url: nil,
+                displayID: 1, startDate: date(Double(second)), endDate: date(Double(second + 1))
+            ))
+            for part in 0..<4 {
+                try await library.insert(EventRecord(
+                    kind: "copied", deviceID: device, date: date(Double(second) + Double(part) / 4), identifier: nil,
+                    value: "{\"text\":\"\(second).\(part) \(String(repeating: "x", count: 100))\"}", source: "test"
+                ))
+            }
+        }
+        try await library.insert(FrameRecord(id: 1, date: date(30), chunkID: 1, chunkIndex: 0, windowSpanID: 131))
+        try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "plover")]), forFrame: 1)
+        try await library.sealChunk(id: 1, frameCount: 1, byteCount: 1)
+        var seen = "", from: Double? = 0, count = 0
+        while let next = from {
+            let moment = try await ask(tools(library), "moment", ["link": .string(LibraryLink.format(date(30))), "textFrom": .number(next)])
+            #expect(length(moment) <= AgentTools.answerLimit)
+            #expect(moment["around"]?["truncated"] != nil && moment["eventsCut"] != nil)
+            let events = try #require(moment["events"]?.array)
+            // Those nearest to the moment, in their order.
+            #expect(events.contains { $0["time"]?.string == AgentTools.format(date(30)) } && events.count > 20)
+            let text = try #require(moment["windowText"])
+            seen += (text["passages"]?.array ?? []).compactMap { $0["text"]?.string }.joined().replacing("…", with: "")
+            from = try text["cut"]?.string.map { cut in
+                let next = try #require(cut.firstMatch(of: #/textFrom (\d+)/#)).1
+                return try #require(Double(next))
+            }
+            #expect(moment["screens"]?.array?.count == 1)
+            count += 1
+            try #require(count < 20)
+        }
+        #expect(count > 1 && long.allSatisfy { seen.contains($0) })
+    }
+
+    /// A period of more than an answer holds is told of in parts, each of which says where the next begins.
+    @Test(.timeLimit(.minutes(1))) func aLongPeriodIsReadOnWithoutLoss() async throws {
+        let (library, device) = try await makeLibrary()
+        for index in 0..<200 {
+            try await library.insert(EventRecord(
+                kind: "copied", deviceID: device, date: date(Double(index)), identifier: nil,
+                value: "{\"text\":\"\(index) \(String(repeating: "x", count: 500))\"}", source: "test"
+            ))
+        }
+        var seen: Set<String> = [], from: String? = LibraryLink.format(date(0)), count = 0
+        while let next = from {
+            let part = try await ask(tools(library), "timeline", ["from": .string(next), "to": .string(LibraryLink.format(date(300))), "include": ["events"]])
+            #expect(length(part) <= AgentTools.answerLimit)
+            seen.formUnion((part["items"]?.array ?? []).compactMap { $0["time"]?.string })
+            let truncated = part["truncated"]?.string
+            // A higher limit would give no more.
+            #expect(truncated?.contains("limit") != true)
+            from = try truncated.map { String(try #require($0.firstMatch(of: #/next at ([^ ]+):/#)).1) }
+            count += 1
+            try #require(count < 20)
+        }
+        #expect(count > 2 && seen.count == 200)
+    }
+
     // MARK: Times
 
     /// A call near a moment is told of with what held then, and is told apart from it.

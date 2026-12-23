@@ -1054,6 +1054,14 @@ struct AgentAccessTests {
         #expect(results.last?["interaction"] == nil)
         let people = try answer(await tools.call("people", arguments: [:]))
         #expect(people["people"]?.array?.flatMap { $0["handles"]?.array ?? [] }.compactMap { $0["handle"]?.string } == ["ana@example.com"])
+        // A person is found by a part of the name or of the handle, and by when they were last in touch.
+        for (key, value, isListed) in [
+            ("name", "an", true), ("name", "ANA@example", true), ("name", "Ben", false),
+            ("before", AgentTools.format(start), true), ("before", AgentTools.format(start.addingTimeInterval(-1)), false),
+        ] {
+            let listed = try answer(await tools.call("people", arguments: [key: .string(value)]))["people"]?.array
+            #expect(listed?.isEmpty == !isListed, "\(key) \(value)")
+        }
         let unknown = await tools.call("search", arguments: ["people": ["nobody@example.com"]])
         #expect(unknown["isError"] == true)
     }
