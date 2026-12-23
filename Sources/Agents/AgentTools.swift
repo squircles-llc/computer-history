@@ -162,8 +162,10 @@ nonisolated struct AgentTools: Sendable {
             "description": """
             What happened in a period, in order: which window was in front and when, and when nothing was recorded and why, \
             with when this Mac was locked (screenLocked) or asleep (asleep, displaysAsleep). \
+            Where an item has within, its start and end can be off by up to so many seconds. \
             A source that was off or not permitted, such as clicks and keys, is among what was not recorded, with its identifier; \
-            when none is listed for a source, it was being recorded. Passwords never are, and what looks like a secret is replaced by [redacted]. \
+            when none is listed for a source, it was being recorded. What is typed into a password field never is, and what looks like a secret in typed, copied or selected text and in the text an app gave is replaced by [redacted]; \
+            a picture, and the text read in it, is as the screen was. \
             Ask for more with include: states (spans of kinds such as audioInputInUse, cameraInUse, noInput), \
             events (clicks, keys, typed text, copies, apps launched and quit), \
             speech (what was said, with the words, and as items of kind sound every stretch of recorded sound: with transcribed true it has no words \
@@ -194,7 +196,7 @@ nonisolated struct AgentTools: Sendable {
             Everything held about one moment: the last picture of each display with the text recognized in it, which can hold misread letters (screens, the display in use first), \
             the windows on screen, each with its display and its frame in points (x, y, width, height, from the top left of the main display), \
             the text the app in front gave of its window (windowText, held from start to end; it can include what was scrolled out of sight), \
-            the states that held (a message or call near the moment is among them, with its own times), and what was said, the sounds recorded, the events and the markers within 30 seconds, or as many as around says; \
+            the states that held (a message or call near the moment is among them, with its own times and held false; an end of null says that it still goes on), and what was said, the sounds recorded, the events and the markers within 30 seconds, or as many as around says; \
             and for the same time which window was in front and when, when nothing was recorded and why, and when each picture was taken (around, in order). Give any link or a time. \
             Of a sound with transcribed false, words can be missing from speech: nothing can be told of what was said then. \
             A link to a span or thing goes to the moment search would show for it, and the answer says what the link names. \
@@ -589,7 +591,8 @@ nonisolated struct AgentTools: Sendable {
             "items": .array(items.prefix(limit).map(\.item)),
         ]
         if items.count > limit {
-            answer["truncated"] = "There are more items; ask for a shorter period or a higher limit."
+            let next = Self.format(max(items[limit].date, period.start))
+            answer["truncated"] = .string("There are more items, the next at \(next): ask timeline again with from at that time, or with a higher limit. Items of that time and those that still held then come again.")
         }
         return .object(answer)
     }
@@ -645,7 +648,14 @@ nonisolated struct AgentTools: Sendable {
             if windowText.isTruncated { text["readUntil"] = "The app's text was read up to a limit; there was more." }
             answer["windowText"] = .object(text)
         }
-        answer["states"] = .array(moment.states.map { describe($0, window: nil, devices: devices) })
+        answer["states"] = .array(moment.states.map { passed in
+            let span = passed.item, state = describe(passed, window: nil, devices: devices)
+            // One near the moment is told of too: that it was over, or had not begun, is said.
+            let isBeside = span.startDate.addingTimeInterval(-span.resolution) > date || span.endDate.map { $0.addingTimeInterval(span.resolution) < date } == true
+            guard isBeside, var item = state.object else { return state }
+            item["held"] = false
+            return .object(item)
+        })
         answer["speech"] = .array(moment.speech.map { describe($0, devices: devices, text: { Self.text(of: $0) }) })
         answer["sounds"] = .array(moment.sounds.map(Self.describe))
         answer["events"] = .array(moment.events.map { Self.describe($0, devices: devices) })

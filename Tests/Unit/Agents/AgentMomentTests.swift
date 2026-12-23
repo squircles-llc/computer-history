@@ -251,6 +251,45 @@ struct AgentMomentTests {
 
     // MARK: Times
 
+    /// A call near a moment is told of with what held then, and is told apart from it.
+    @Test(.timeLimit(.minutes(1))) func aCallThatWasOverIsNotToldAsHeld() async throws {
+        let (library, device) = try await makeLibrary()
+        let call = StateReading.encoded(InteractionValue(type: "INStartCallIntent", bundleID: "com.example.phone", direction: "received", entities: []))
+        try await store(SpanRecord.interactionKind, from: 0, to: 20, value: call, in: library, device: device)
+        try await store(CameraStateSource.kind, from: 0, to: 60, in: library, device: device)
+        let agent = tools(library)
+        for (seconds, held) in [(10.0, nil), (30, false)] as [(TimeInterval, JSONValue?)] {
+            let states = try #require(try await moment(agent, at: seconds)["states"]?.array)
+            #expect(states.count == 2)
+            #expect(states.first { $0["kind"]?.string == SpanRecord.interactionKind }?["held"] == held)
+            #expect(states.first { $0["kind"]?.string == CameraStateSource.kind }?["held"] == nil)
+        }
+    }
+
+    /// A period with more items than asked for says where it goes on. Asked again from there it
+    /// leaves nothing out, also where several items are of one time or of one written time.
+    @Test(.timeLimit(.minutes(1))) func aPeriodCutAtItsLimitIsReadOnWithoutALoss() async throws {
+        let (library, device) = try await makeLibrary()
+        let times = [1.0, 2, 3, 4, 4, 4, 5.000_4, 5.000_6, 6, 7, 8, 9]
+        for (index, seconds) in times.enumerated() {
+            try await library.insert(EventRecord(
+                kind: "click", deviceID: device, date: date(seconds), identifier: nil, value: #"{"number":\#(index)}"#, source: "test"
+            ))
+        }
+        let asked = tools(library)
+        var from = LibraryLink.format(date(0)), found: Set<Double> = [], asks = 0
+        while true {
+            let answer = try await ask(asked, "timeline", ["from": .string(from), "to": .string(LibraryLink.format(date(10))), "include": ["events"], "limit": 5])
+            found.formUnion(try #require(answer["items"]?.array).compactMap { $0["value"]?["number"]?.number })
+            asks += 1
+            guard let truncated = answer["truncated"]?.string, asks < 10 else { break }
+            let next = try #require(truncated.firstMatch(of: #/the next at (\S+): /#)).output.1
+            #expect(String(next) != from)
+            from = String(next)
+        }
+        #expect(found.count == times.count && asks < 10)
+    }
+
     /// Times are written to the millisecond. Each leads back to the picture or the event it is of,
     /// also to a picture taken while no window in front was known, which is shown at its own instant only.
     @Test(.timeLimit(.minutes(1)), arguments: [100.000_4, 100.000_6, 100.0, 5.000_4, 9.999_9])

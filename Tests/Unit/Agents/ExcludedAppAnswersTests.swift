@@ -140,16 +140,22 @@ struct ExcludedAppAnswersTests {
             )
         }
         try await store(AudioStateSource.outputUseKind, from: 26, to: 45, value: ["bundleID": Self.vault], in: library, device: device)
-        func starts(_ tools: AgentTools, limit: Double = 500) async throws -> (times: [String?], rest: JSONValue?) {
+        func starts(_ tools: AgentTools, limit: Int = 500) async throws -> (all: [String?], times: [String?], rest: String?) {
             let found = try await tools.timeline([
-                "from": .string(AgentTools.format(date(0))), "to": .string(AgentTools.format(date(40))), "include": ["speech"], "limit": .number(limit),
+                "from": .string(AgentTools.format(date(0))), "to": .string(AgentTools.format(date(40))), "include": ["speech"], "limit": .number(Double(limit)),
             ])
-            return (try #require(found["items"]?.array).filter { $0["kind"] != "sound" }.map { $0["start"]?.string }, found["truncated"])
+            let items = try #require(found["items"]?.array)
+            return (items.map { $0["start"]?.string }, items.filter { $0["kind"] != "sound" }.map { $0["start"]?.string }, found["truncated"]?.string)
         }
         #expect(try await starts(tools(library, excluding: [])).times.count == 4)
         let closed = tools(library, excluding: [Self.vault])
         #expect(try await starts(closed).times == [10, 32].map { AgentTools.format(date($0)) })
-        #expect(try await starts(closed, limit: 1).rest == "There are more items; ask for a shorter period or a higher limit.")
+        // A list that was cut names the time of the next item that is given, never of a hidden one.
+        let given = try await starts(closed).all
+        for limit in 1..<given.count {
+            let next = try #require(given[limit])
+            #expect(try await starts(closed, limit: limit).rest?.contains("the next at \(next): ") == true)
+        }
     }
 
     /// The track of another app holds that app alone.
