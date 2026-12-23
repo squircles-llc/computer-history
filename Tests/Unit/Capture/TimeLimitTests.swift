@@ -104,4 +104,25 @@ struct TimeLimitTests {
         }
         #expect(priority == .utility)
     }
+
+    /// Work nobody waits for has the longer limit, and the shorter one from the moment it is
+    /// raised for someone who waits.
+    @Test(.timeLimit(.minutes(1))) func aRaiseShortensTheLimit() async throws {
+        let clock = TestClock()
+        let (starts, start) = AsyncStream.makeStream(of: Void.self)
+        let (raises, raise) = AsyncStream.makeStream(of: Void.self)
+        let waiting = Task(priority: .background) {
+            try await TimeLimit.run(.seconds(120), whenAwaited: .seconds(10), on: clock) {
+                start.yield()
+                while Task.currentPriority < .userInitiated { try await Task.sleep(for: .milliseconds(1)) }
+                raise.yield()
+                try await Task.sleep(for: .seconds(3600))
+            }
+        }
+        for await _ in starts { break }
+        waiting.escalatePriority(to: .userInitiated)
+        for await _ in raises { break }
+        await clock.advance(by: .seconds(10))
+        await #expect(throws: TimeLimit.Exceeded.self) { try await waiting.value }
+    }
 }

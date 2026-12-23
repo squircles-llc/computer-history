@@ -19,14 +19,20 @@ actor TextIndexer {
 
     /// Only this many captured frames are held in memory for reading; older ones are let go.
     private static let maximumPendingJobCount = 3
-    /// A frame one of whose requests to read takes longer than this is left unfinished, to be
-    /// read again later, so that one pathological image or a busy Neural Engine cannot hold
-    /// up the frames behind it. A request normally takes a tenth of a second. The limit is of
+    /// A frame someone waits for, one of whose requests to read takes longer than this, is left
+    /// unfinished, to be read again later, so that one pathological image cannot hold up the
+    /// frames behind it. A request normally takes a tenth of a second. The limit is of
     /// one request, not of a frame: a frame is read in up to a dozen requests, and while other
     /// work keeps the Neural Engine busy each waits, so a limit on the whole frame failed
     /// frames whose every request was in time. The time Vision takes to get its models ready
     /// is not counted: the sample has its own limit.
     static let recognitionTimeLimit: Duration = .seconds(10)
+    /// The same limit for a frame nobody waits for. At background priority a request shares the
+    /// efficiency cores with the other background work of the Mac, such as Spotlight's, and can
+    /// take half a minute and be right. Vision does not stop a request that is given up on, and
+    /// nothing else can be read until it returns, so a shorter limit would save no time and lose
+    /// the text. This one is for a request that never returns.
+    static let backgroundTimeLimit: Duration = .seconds(120)
 
     private let library: Library
     private let queue: FrameWorkQueue<Job>
@@ -55,13 +61,14 @@ actor TextIndexer {
     /// - Parameter reader: What reads the text: Vision's `TextRecognizer` in the app.
     init(
         library: Library, recognitionTimeLimit: Duration = TextIndexer.recognitionTimeLimit,
+        backgroundTimeLimit: Duration = TextIndexer.backgroundTimeLimit,
         clock: any Clock<Duration>, reader: any TextReader
     ) {
         self.library = library
         self.reader = reader
         // Compiling the models can itself take a minute. Allow twice that for the sample.
         preparationLimit = TimeLimit.Bound(duration: .seconds(120), clock: clock)
-        limit = TimeLimit.Bound(duration: recognitionTimeLimit, clock: clock)
+        limit = TimeLimit.Bound(duration: recognitionTimeLimit, backgroundDuration: backgroundTimeLimit, clock: clock)
         queue = FrameWorkQueue(maximumCapturedCount: Self.maximumPendingJobCount, clock: clock)
         queue.start(
             captured: { [weak self] job in _ = await self?.index(job) },
@@ -344,8 +351,8 @@ actor TextIndexer {
             }
             let outcome: Attempt
             if error is TimeLimit.Exceeded {
-                // Stop this run even if the request ends just after the deadline. On a
-                // busy engine a whole backlog could otherwise take ten seconds per frame.
+                // Stop this run even if the request ends just after the deadline. The
+                // frames that wait could otherwise each take as long.
                 logger.notice("A text request timed out. Further frames for that reader wait until the request returns.")
                 outcome = .stop
             } else if error is TextRecognizer.PictureFailed {

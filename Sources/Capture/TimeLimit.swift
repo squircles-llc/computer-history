@@ -8,6 +8,9 @@ nonisolated enum TimeLimit {
     /// A limit for each of several pieces of work, on a clock.
     struct Bound: Sendable {
         let duration: Duration
+        /// How long the work may take while nobody waits for it, from user-initiated priority
+        /// down; `duration` when nil.
+        var backgroundDuration: Duration?
         /// The clock `duration` is measured on; a test gives one it moves itself.
         let clock: any Clock<Duration>
 
@@ -25,7 +28,7 @@ nonisolated enum TimeLimit {
         func run<Value: Sendable>(inParallel: Bool = false, _ operation: @escaping @Sendable () async throws -> Value) async throws -> Value {
             let operations = inParallel ? parallel : serial
             operations.withLock { $0 += 1 }
-            return try await TimeLimit.run(duration, on: clock) {
+            return try await TimeLimit.run(backgroundDuration ?? duration, whenAwaited: duration, on: clock) {
                 defer { operations.withLock { $0 -= 1 } }
                 try Task.checkCancellation()
                 return try await operation()
@@ -37,9 +40,12 @@ nonisolated enum TimeLimit {
     /// `CancellationError` at once when the task that waits is cancelled. Work that is given
     /// up on is cancelled; work that does not heed cancellation is left to finish or not, and
     /// its result is dropped.
-    /// - Parameter clock: The clock `limit` is measured on; a test gives one it moves itself.
+    /// - Parameters:
+    ///   - awaitedLimit: The limit from user-initiated priority up, when it is another one. Work
+    ///     raised to that while it runs has this long from the raise, and no longer than `limit`.
+    ///   - clock: The clock the limits are measured on; a test gives one it moves itself.
     static func run<Value: Sendable>(
-        _ limit: Duration, on clock: any Clock<Duration>, _ operation: @escaping @Sendable () async throws -> Value
+        _ limit: Duration, whenAwaited awaitedLimit: Duration? = nil, on clock: any Clock<Duration>, _ operation: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
         let waiting = OSAllocatedUnfairLock<CheckedContinuation<Value, any Error>?>(initialState: nil)
         @Sendable func finish(_ result: Result<Value, any Error>) {
@@ -54,9 +60,18 @@ nonisolated enum TimeLimit {
         let tasks = OSAllocatedUnfairLock(initialState: Tasks())
         @Sendable func stop(with error: any Error) {
             finish(.failure(error))
-            let (timer, work) = tasks.withLock { ($0.timer, $0.work) }
-            timer?.cancel()
+            let (timers, work) = tasks.withLock { made in
+                made.isDone = true
+                return (made.timers, made.work)
+            }
+            for timer in timers { timer.cancel() }
             work?.cancel()
+        }
+        @Sendable func timer(_ limit: Duration, _ priority: TaskPriority) -> Task<Void, any Error> {
+            Task(priority: priority) {
+                try await clock.sleep(for: limit)
+                stop(with: Exceeded())
+            }
         }
         return try await withTaskCancellationHandler {
             try await withTaskPriorityEscalationHandler {
@@ -69,14 +84,15 @@ nonisolated enum TimeLimit {
                         // any it is raised to later. A raise is noted under the same lock, so
                         // none is lost while the tasks are made.
                         let priority = max(Task.currentPriority, made.raise ?? Task.currentPriority)
-                        made.timer = Task(priority: priority) {
-                            try await clock.sleep(for: limit)
-                            stop(with: Exceeded())
-                        }
+                        made.timers = [timer(priority >= .userInitiated ? awaitedLimit ?? limit : limit, priority)]
+                        made.isAwaited = priority >= .userInitiated
                         made.work = Task(priority: priority) {
                             let result: Result<Value, any Error>
                             do { result = .success(try await operation()) } catch { result = .failure(error) }
-                            tasks.withLock { $0.timer }?.cancel()
+                            for timer in tasks.withLock({ made in
+                                made.isDone = true
+                                return made.timers
+                            }) { timer.cancel() }
                             finish(result)
                         }
                     }
@@ -84,11 +100,16 @@ nonisolated enum TimeLimit {
                     if Task.isCancelled { stop(with: CancellationError()) }
                 }
             } onPriorityEscalated: { _, priority in
-                let (timer, work) = tasks.withLock { made in
+                let (timers, work) = tasks.withLock { made in
                     made.raise = max(made.raise ?? priority, priority)
-                    return (made.timer, made.work)
+                    let timers = made.timers
+                    if let awaitedLimit, priority >= .userInitiated, made.work != nil, !made.isAwaited, !made.isDone {
+                        made.isAwaited = true
+                        made.timers.append(timer(awaitedLimit, priority))
+                    }
+                    return (timers, made.work)
                 }
-                timer?.escalatePriority(to: priority)
+                for timer in timers { timer.escalatePriority(to: priority) }
                 work?.escalatePriority(to: priority)
             }
         } onCancel: {
@@ -98,7 +119,11 @@ nonisolated enum TimeLimit {
 
     /// The tasks of one wait, and the highest priority the waiting task was raised to.
     private struct Tasks {
-        var timer: Task<Void, any Error>?
+        /// The timer of the limit the work began with, and that of a raise.
+        var timers: [Task<Void, any Error>] = []
+        /// Whether the limit for awaited work holds.
+        var isAwaited = false
+        var isDone = false
         var work: Task<Void, Never>?
         var raise: TaskPriority?
     }

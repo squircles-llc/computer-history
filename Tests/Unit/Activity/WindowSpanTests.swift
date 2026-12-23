@@ -581,7 +581,7 @@ import Testing
         let (library, _) = try makeLibrary()
         let slow = TestReader(duration: .seconds(3600))
         let clock = TestClock()
-        let indexer = TextIndexer(library: library, recognitionTimeLimit: .milliseconds(10), clock: clock, reader: slow)
+        let indexer = TextIndexer(library: library, recognitionTimeLimit: .milliseconds(10), backgroundTimeLimit: .milliseconds(10), clock: clock, reader: slow)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Slow reading"]), displayID: 1, date: date(0)))
         // The reading's time limit passes.
@@ -592,7 +592,7 @@ import Testing
         #expect(try await library.textProgress() == (read: 0, total: 1))
 
         let busyClock = TestClock()
-        let busy = TextIndexer(library: library, recognitionTimeLimit: .milliseconds(10), clock: busyClock, reader: slow)
+        let busy = TextIndexer(library: library, recognitionTimeLimit: .milliseconds(10), backgroundTimeLimit: .milliseconds(10), clock: busyClock, reader: slow)
         async let limitPasses: Void = busyClock.advance(by: .milliseconds(10))
         #expect(await busy.readWaitingFrames() == false)
         await limitPasses
@@ -631,7 +631,7 @@ import Testing
         let clock = TestClock()
         let (started, start) = AsyncStream.makeStream(of: Void.self)
         let indexer = TextIndexer(
-            library: library, recognitionTimeLimit: .seconds(10), clock: clock, reader: RequestsReader(requests: 2, duration: .seconds(8), started: start)
+            library: library, recognitionTimeLimit: .seconds(10), backgroundTimeLimit: .seconds(10), clock: clock, reader: RequestsReader(requests: 2, duration: .seconds(8), started: start)
         )
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
         pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Read in two requests"]), displayID: 1, date: date(0)))
@@ -644,6 +644,23 @@ import Testing
         await indexer.drain()
         #expect(try await library.textProgress() == (read: 1, total: 1))
         #expect(try await library.search(SearchQuery(text: "requests")).count == 1)
+    }
+
+    /// A request that takes long while nobody waits for it is not given up on: its frame is read.
+    @Test(.timeLimit(.minutes(1))) func aSlowRequestInTheBackgroundIsWaitedFor() async throws {
+        let (library, _) = try makeLibrary()
+        let clock = TestClock()
+        let (started, start) = AsyncStream.makeStream(of: Void.self)
+        let indexer = TextIndexer(library: library, clock: clock, reader: RequestsReader(requests: 1, duration: .seconds(60), started: start))
+        let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
+        pipeline.submit(CaptureSample(pixelBuffer: TestImages.pixelBuffer(lines: ["Read slowly"]), displayID: 1, date: date(0)))
+        for await _ in started { break }
+        await clock.advance(by: .seconds(60))
+        await pipeline.seal()
+        // Awaited from background priority, since a wait from above raises the frame.
+        await Task(priority: .background) { await indexer.drain() }.result.get()
+        #expect(try await library.textProgress() == (read: 1, total: 1))
+        #expect(try await library.search(SearchQuery(text: "slowly")).count == 1)
     }
 
     /// A frame whose reading did not finish more often waits behind those that did not finish

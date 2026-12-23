@@ -127,7 +127,7 @@ import Testing
         pipeline.submit(CaptureSample(pixelBuffer: image, displayID: 1, date: start))
         await pipeline.seal()
         for await _ in starts { break }
-        await clock.advance(by: .seconds(10))
+        await clock.advance(by: TextIndexer.backgroundTimeLimit)
         await indexer.drain()
         #expect(try await library.moment(at: start, reach: 1).frame?.textState == .unfinished)
 
