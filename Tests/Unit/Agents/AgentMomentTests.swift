@@ -290,6 +290,28 @@ struct AgentMomentTests {
         #expect(found.count == times.count && asks < 10)
     }
 
+    /// Between two pages the app's text can be held for neither. That is said, and the text
+    /// of the page before is not given for the new one.
+    @Test(.timeLimit(.minutes(1))) func aWindowWhoseTextWasNotReadSaysSo() async throws {
+        let (library, device) = try await makeLibrary()
+        for (id, seconds) in [(1, 0.0), (2, 10)] as [(Int64, TimeInterval)] {
+            try await library.insert(frontWindow(
+                id: id, bundleID: "browser", appName: "Browser", windowTitle: "Page \(id)", url: nil, displayID: 1,
+                startDate: date(seconds), endDate: date(seconds + 10)
+            ))
+        }
+        try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: device, startDate: date(0), endDate: date(10), resolution: 0, identifier: nil,
+            value: StateReading.encoded(WindowContentValue(bundleID: "browser", elementCount: 1)), source: "test"
+        ), text: TextReading(windowLines: ["osprey"]))
+        let agent = tools(library)
+        let first = try await moment(agent, at: 5), second = try await moment(agent, at: 12)
+        #expect(first["windowText"] != nil && first["windowTextNote"] == nil)
+        #expect(second["windowText"] == nil && second["windowTextNote"] == .string(AgentTools.noWindowText))
+        // Where nothing was in front there is no window to speak of.
+        #expect(try await moment(agent, at: 40)["windowTextNote"] == nil)
+    }
+
     /// Times are written to the millisecond. Each leads back to the picture or the event it is of,
     /// also to a picture taken while no window in front was known, which is shown at its own instant only.
     @Test(.timeLimit(.minutes(1)), arguments: [100.000_4, 100.000_6, 100.0, 5.000_4, 9.999_9])

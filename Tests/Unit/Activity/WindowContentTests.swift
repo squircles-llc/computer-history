@@ -71,6 +71,9 @@ import Testing
         // An app that took long to answer is asked less often.
         #expect(!WindowContentSource.isDue(sinceLastRead: 5, lastDuration: 0.3, sinceLastInput: 1))
         #expect(WindowContentSource.isDue(sinceLastRead: 12, lastDuration: 0.3, sinceLastInput: 1))
+        // A new page is read while nobody touches the Mac too, but a slow app is still left alone.
+        #expect(WindowContentSource.isDue(sinceLastRead: 5, lastDuration: 0.05, sinceLastInput: 20, isKnownToChange: true))
+        #expect(!WindowContentSource.isDue(sinceLastRead: 5, lastDuration: 0.3, sinceLastInput: 20, isKnownToChange: true))
     }
 
     /// The text of one tab must not stand for the next, and a clock in a title is no new page.

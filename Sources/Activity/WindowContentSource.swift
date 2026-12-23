@@ -16,7 +16,9 @@ nonisolated final class WindowContentSource: StateSource {
         /// The window read and the page it showed: a reading stands only for its own.
         var window: AccessibilityWindow?
         /// Whether the window was read out of turn because it went on to another page.
-        var isForNewPage: Bool
+        var isOutOfTurn: Bool
+        /// Whether it had just gone on to another document, which can still be loading.
+        var isOfNewDocument: Bool
         /// When the read began, in the time the Mac was awake (`systemUptime`), and how
         /// long it took in that time. A read that the Mac slept through did not make its
         /// app work for as long as the sleep.
@@ -72,15 +74,21 @@ nonisolated final class WindowContentSource: StateSource {
             forgetLastRead()
             return []
         }
-        var isForNewPage = false
+        var isOutOfTurn = false, isOfNewDocument = false
         if let last, last.pid == pid, last.window?.id == window?.id {
             let sinceInput = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-            let isDue = Self.isDue(sinceLastRead: now - last.uptime, lastDuration: last.duration, sinceLastInput: sinceInput)
-            if let window, let earlier = last.window, window.showsOtherPage(than: earlier) {
+            let showsOtherPage = if let window, let earlier = last.window { window.showsOtherPage(than: earlier) } else { false }
+            // A title alone can change all the time, as that of a terminal at work does.
+            isOfNewDocument = showsOtherPage && window?.document != nil
+            let isDue = Self.isDue(
+                sinceLastRead: now - last.uptime, lastDuration: last.duration, sinceLastInput: sinceInput,
+                isKnownToChange: isOfNewDocument || last.isOfNewDocument
+            )
+            if showsOtherPage {
                 // The text of the page before is not on screen any more. Reading a new page
                 // at once is allowed once in the time that a slow app is to be left alone.
-                isForNewPage = !isDue
-                if !isDue, last.isForNewPage { return [] }
+                isOutOfTurn = !isDue
+                if !isDue, last.isOutOfTurn { return [] }
             } else if !isDue {
                 return last.reading.map { [$0] } ?? []
             }
@@ -115,7 +123,9 @@ nonisolated final class WindowContentSource: StateSource {
         }
         // An app that was just asked to build its tree has not built it yet: what was read
         // stands until the next read, which is not made to wait.
-        let read = LastRead(pid: pid, window: window, isForNewPage: isForNewPage, uptime: isBuildingTree ? -.infinity : now, duration: duration, reading: reading)
+        let read = LastRead(
+            pid: pid, window: window, isOutOfTurn: isOutOfTurn, isOfNewDocument: isOfNewDocument, uptime: isBuildingTree ? -.infinity : now, duration: duration, reading: reading
+        )
         // What was read across an exclusion or a pause is of the observation before it.
         state.withLock { state in
             if state.observation == observation { state.lastRead = read }
@@ -126,8 +136,12 @@ nonisolated final class WindowContentSource: StateSource {
     /// Whether the window should be read again. The app that is read pays for the read, so
     /// one that answers slowly is asked less often, and a window is not read again while
     /// nobody touches the Mac, except now and then for what changes by itself.
-    static func isDue(sinceLastRead: TimeInterval, lastDuration: TimeInterval, sinceLastInput: TimeInterval) -> Bool {
+    /// - Parameter isKnownToChange: The window went on to another document, or had just done so
+    ///   when it was read. That is reason enough, also while nobody touches the Mac.
+    static func isDue(
+        sinceLastRead: TimeInterval, lastDuration: TimeInterval, sinceLastInput: TimeInterval, isKnownToChange: Bool = false
+    ) -> Bool {
         guard sinceLastRead >= lastDuration * 40 else { return false }
-        return sinceLastInput <= sinceLastRead || sinceLastRead >= 30
+        return isKnownToChange || sinceLastInput <= sinceLastRead || sinceLastRead >= 30
     }
 }

@@ -602,6 +602,9 @@ nonisolated struct AgentTools: Sendable {
     /// The same whatever the reason, so that it does not say that something was left out.
     private static let noPicture = "No picture of the screen is held for this moment."
 
+    /// The same whatever the reason, as for a picture.
+    static let noWindowText = "No text from the app itself is held for the window in front at this moment. What its picture shows is in screens."
+
     private func moment(_ arguments: [String: JSONValue]) async throws -> JSONValue {
         let link = try Self.link(arguments["link"], scheme: scheme)
         let reach = Self.reach(arguments)
@@ -645,8 +648,11 @@ nonisolated struct AgentTools: Sendable {
             text["bundleID"] = JSONValue((try? JSONDecoder().decode(WindowContentValue.self, from: Data(windowText.span.value.utf8)))?.bundleID)
             text["start"] = .string(Self.format(windowText.span.startDate))
             text["end"] = JSONValue(windowText.span.endDate.map(Self.format))
+            if windowText.span.resolution > 0 { text["within"] = .number(windowText.span.resolution) }
             if windowText.isTruncated { text["readUntil"] = "The app's text was read up to a limit; there was more." }
             answer["windowText"] = .object(text)
+        } else if moment.windows.contains(where: \.item.value.isFront) {
+            answer["windowTextNote"] = .string(Self.noWindowText)
         }
         answer["states"] = .array(moment.states.map { passed in
             let span = passed.item, state = describe(passed, window: nil, devices: devices)

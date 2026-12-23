@@ -61,6 +61,46 @@ import Testing
         await recorder.stop()
     }
 
+    /// The text of the window its test shows, which counts how often it was asked.
+    private final class TextSource: StateSource, @unchecked Sendable {
+        let kinds: Set<String> = [WindowContentSource.kind]
+        var text = ""
+        var reads = 0
+        func read() async -> [StateReading] {
+            reads += 1
+            return [StateReading(kind: WindowContentSource.kind, value: ["text": text], bundleID: "browser")]
+        }
+    }
+
+    /// The text of a page ends with the first picture of the next page, whose own text begins
+    /// there. No moment of the new page has the text of the one before.
+    @Test(.timeLimit(.minutes(1))) func aNewPageHasItsOwnTextFromItsFirstPicture() async throws {
+        let (library, _) = try makeLibrary()
+        let source = Source(), text = TextSource()
+        let recorder = ActivityRecorder(
+            library: library, sources: [source, text], device: DeviceIdentity(identifier: "TEST", model: "Test1,1"), clock: TestClock()
+        ) { false }
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        source.readings = [window(1, app: "browser", title: "First", isFront: true)]
+        text.text = "first"
+        recorder.start(at: start)
+        await recorder.drain()
+        let reads = text.reads
+        // A picture of the same page is no reason to ask for its text again.
+        _ = await recorder.frontWindow(source, on: 1, at: start.addingTimeInterval(1)).value
+        await recorder.drain()
+        #expect(text.reads == reads)
+        source.readings = [window(1, app: "browser", title: "Second", isFront: true)]
+        text.text = "second"
+        let changed = start.addingTimeInterval(2)
+        _ = await recorder.frontWindow(source, on: 1, at: changed).value
+        await recorder.drain()
+        let spans = try await library.spans(from: start, to: changed.addingTimeInterval(1), kinds: [WindowContentSource.kind])
+        #expect(spans.map(\.startDate) == [start, changed])
+        #expect(spans.first?.endDate == changed && spans.last?.endDate == nil)
+        await recorder.stop()
+    }
+
     @Test(.timeLimit(.minutes(1))) func aFrameCannotUseAWindowIDReassignedAfterRollback() async throws {
         let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: UUID().uuidString))
         let library = try Library(location: location, commitInterval: nil)

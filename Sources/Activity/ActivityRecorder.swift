@@ -333,7 +333,9 @@ actor ActivityRecorder {
             guard isCurrent else { return .invalidated }
             let readings = await windows.read()
             guard isCurrent else { return .invalidated }
+            let previous = openFrontWindows
             try await record(readings, of: windows.kinds, announcedKinds: [], at: date)
+            if openFrontWindows != previous { readWindowText(at: date) }
             if let reading = Self.frontReading(of: readings, on: display) {
                 if let id = spanIDs[reading], var window = Self.frontWindow(value: reading.value, id: id) {
                     if let gathered, gathered.previous[reading] != id {
@@ -352,6 +354,19 @@ actor ActivityRecorder {
         } catch {
             reportFailure(error)
             return .notStored(error)
+        }
+    }
+
+    private var openFrontWindows: Set<StateReading> {
+        tracker.open.filter { $0.kind == SpanRecord.windowKind && (try? JSONDecoder().decode(WindowValue.self, from: Data($0.value.utf8)))?.isFront == true }
+    }
+
+    /// A picture shows a new page before the sources are read again. Its text begins, and that
+    /// of the page before ends, with that picture: else the old text stands for the new page.
+    /// The source judges whether it is another page. The picture does not wait for the text.
+    private func readWindowText(at date: Date) {
+        for source in sources where source.kinds.contains(WindowContentSource.kind) {
+            _ = work.add { await self.perform(read: source, at: date) }
         }
     }
 
