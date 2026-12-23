@@ -40,6 +40,16 @@ struct ReadingOrderTests {
         }
     }
 
+    /// Text recognition can give a line a box with no height or no width.
+    @Test func linesThatTakeNoRoomAreKept() {
+        let flat = [0, 200].flatMap { x in [10, 60].map { y in CGRect(x: x, y: y, width: 50, height: 0) } }
+        #expect(ReadingOrder.order(of: flat) == [0, 2, 1, 3])
+        for boxes in [flat, flat.map { CGRect(x: $0.minX, y: $0.minY, width: 0, height: 20) }, flat.map { CGRect(origin: $0.origin, size: .zero) }] {
+            #expect(ReadingOrder.order(of: boxes).sorted() == Array(boxes.indices))
+            #expect(ReadingOrder.order(of: boxes, isRightToLeft: true).sorted() == Array(boxes.indices))
+        }
+    }
+
     /// The parts of the screen stay apart: a window in front is read before what is behind it.
     @Test func theWindowInFrontIsReadFirst() {
         func line(_ text: String, _ x: CGFloat, _ y: CGFloat, front: Bool) -> FrameContent.Line {

@@ -13,8 +13,11 @@ nonisolated enum ReadingOrder {
     ///   unit rectangle will not do: gaps across are compared with gaps down.
     /// - Returns: The indices of `boxes` in the order they are read.
     static func order(of boxes: [CGRect], isRightToLeft: Bool = false) -> [Int] {
-        // Right to left is the same page seen in a mirror.
-        let boxes = isRightToLeft ? boxes.map { CGRect(x: -$0.maxX, y: $0.minY, width: $0.width, height: $0.height) } : boxes
+        // Right to left is the same page seen in a mirror. A line recognized with no height or
+        // width takes one pixel: every cut below has a line on each side only when all lines take room.
+        let boxes = boxes.map {
+            CGRect(x: isRightToLeft ? -$0.maxX : $0.minX, y: $0.minY, width: max(1, $0.width), height: max(1, $0.height))
+        }
         return Page(boxes: boxes).order(Array(boxes.indices))
     }
 
