@@ -14,9 +14,15 @@ extension AccessibilityService {
         var values: CFArray?
         let named = AXUIElementCopyMultipleAttributeValues(window, [kAXDocumentAttribute, kAXTitleAttribute] as CFArray, [], &values) == .success
             ? values as? [AnyObject] : nil
-        let document = named?.first as? String
+        let document = (named?.first as? String).flatMap { $0.isEmpty ? nil : $0 }
         let url = page(in: AccessibilityTree.Element(element: window), title: named?.last as? String, observation: observation)
-        return (url, document.flatMap { $0.isEmpty ? nil : $0 })
+        return (url ?? webAddress(document), document)
+    }
+
+    /// A document that is a web page's address. While a page loads, its element can be
+    /// missing or say no address, and the window of some browsers names it all the same.
+    static func webAddress(_ document: String?) -> String? {
+        document.flatMap { ["http", "https"].contains(URL(string: $0)?.scheme?.lowercased()) ? $0 : nil }
     }
 
     /// The address of the web page in a window.

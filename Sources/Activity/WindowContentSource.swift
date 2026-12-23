@@ -17,8 +17,9 @@ nonisolated final class WindowContentSource: StateSource {
         var window: AccessibilityWindow?
         /// Whether the window was read out of turn because it went on to another page.
         var isOutOfTurn: Bool
-        /// Whether it had just gone on to another document, which can still be loading.
-        var isOfNewDocument: Bool
+        /// When the window was first read with a document that can still have been loading
+        /// at this read, in the time the Mac was awake.
+        var newDocumentUptime: TimeInterval?
         /// When the read began, in the time the Mac was awake (`systemUptime`), and how
         /// long it took in that time. A read that the Mac slept through did not make its
         /// app work for as long as the sleep.
@@ -74,18 +75,19 @@ nonisolated final class WindowContentSource: StateSource {
             forgetLastRead()
             return []
         }
-        var isOutOfTurn = false, isOfNewDocument = false
+        var isOutOfTurn = false, newDocumentUptime: TimeInterval?
         if let last, last.pid == pid, last.window?.id == window?.id {
             let sinceInput = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-            var showsOtherPage = false
+            var showsOtherPage = false, isOfNewDocument = false
             if let window, let earlier = last.window {
                 showsOtherPage = window.showsOtherPage(than: earlier)
                 isOfNewDocument = showsOtherPage && window.showsOtherDocument(than: earlier)
             }
             let isDue = Self.isDue(
                 sinceLastRead: now - last.uptime, lastDuration: last.duration, sinceLastInput: sinceInput,
-                isKnownToChange: isOfNewDocument || last.isOfNewDocument
+                isKnownToChange: isOfNewDocument || last.newDocumentUptime != nil
             )
+            newDocumentUptime = Self.newDocumentUptime(isOfNewDocument: isOfNewDocument, earlier: last.newDocumentUptime, now: now)
             if showsOtherPage {
                 // The text of the page before is not on screen any more. Reading a new page
                 // at once is allowed once in the time that a slow app is to be left alone.
@@ -126,7 +128,7 @@ nonisolated final class WindowContentSource: StateSource {
         // An app that was just asked to build its tree has not built it yet: what was read
         // stands until the next read, which is not made to wait.
         let read = LastRead(
-            pid: pid, window: window, isOutOfTurn: isOutOfTurn, isOfNewDocument: isOfNewDocument, uptime: isBuildingTree ? -.infinity : now, duration: duration, reading: reading
+            pid: pid, window: window, isOutOfTurn: isOutOfTurn, newDocumentUptime: newDocumentUptime, uptime: isBuildingTree ? -.infinity : now, duration: duration, reading: reading
         )
         // What was read across an exclusion or a pause is of the observation before it.
         state.withLock { state in
@@ -138,12 +140,24 @@ nonisolated final class WindowContentSource: StateSource {
     /// Whether the window should be read again. The app that is read pays for the read, so
     /// one that answers slowly is asked less often, and a window is not read again while
     /// nobody touches the Mac, except now and then for what changes by itself.
-    /// - Parameter isKnownToChange: The window went on to another document, or had just done so
-    ///   when it was read. That is reason enough, also while nobody touches the Mac.
+    /// - Parameter isKnownToChange: The window went on to another document, or did so shortly
+    ///   before it was last read, so that the document can still have been loading. That is
+    ///   reason enough, also while nobody touches the Mac.
     static func isDue(
         sinceLastRead: TimeInterval, lastDuration: TimeInterval, sinceLastInput: TimeInterval, isKnownToChange: Bool = false
     ) -> Bool {
         guard sinceLastRead >= lastDuration * 40 else { return false }
         return isKnownToChange || sinceLastInput <= sinceLastRead || sinceLastRead >= 30
+    }
+
+    /// How long a document can take to load, or to be filled in by its own script. A page
+    /// is read again until it was read once after that time.
+    static let loadingTime: TimeInterval = 5
+
+    /// When the document that is read now was first read, if it can still be loading.
+    /// - Parameter earlier: The same of the read before.
+    static func newDocumentUptime(isOfNewDocument: Bool, earlier: TimeInterval?, now: TimeInterval) -> TimeInterval? {
+        if isOfNewDocument { return now }
+        return earlier.flatMap { now - $0 < loadingTime ? $0 : nil }
     }
 }

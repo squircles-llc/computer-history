@@ -87,6 +87,17 @@ import Testing
         #expect(!channel.showsOtherPage(than: channel))
     }
 
+    /// A page that is filled in after its first reads is read until it had the time to load.
+    @Test func aNewDocumentIsReadUntilItHadTheTimeToLoad() {
+        let first = WindowContentSource.newDocumentUptime(isOfNewDocument: true, earlier: nil, now: 100)
+        #expect(first == 100)
+        let second = WindowContentSource.newDocumentUptime(isOfNewDocument: false, earlier: first, now: 101)
+        #expect(second == 100)
+        #expect(WindowContentSource.newDocumentUptime(isOfNewDocument: false, earlier: second, now: 105) == nil)
+        #expect(WindowContentSource.newDocumentUptime(isOfNewDocument: true, earlier: second, now: 105) == 105)
+        #expect(WindowContentSource.newDocumentUptime(isOfNewDocument: false, earlier: nil, now: 101) == nil)
+    }
+
     /// Safari's windows say no document. The address of the page tells that another one is there,
     /// which can still be loading; a title that changes alone does not.
     @Test func aWindowWithNoDocumentGoesOnByItsWebPage() {
