@@ -132,7 +132,7 @@ nonisolated struct AgentTools: Sendable {
             "title": "Search",
             "description": """
             Searches what was on screen and what was said, by words and by meaning, as the app's own search does. \
-            If the library lacks a word, search may also try a corrected spelling. The answer then includes correction with typed, added and reason. Results for the added words come first, then any remaining results for the typed words. Each list keeps its own order. \
+            If the library lacks a word, search may also try a corrected spelling. The answer then includes correction with typed, added and reason. The first ten results for the added words come first, then the remaining results for the typed words, then the rest for the added words. Each list keeps its own order. \
             Set asTyped to true to search only the typed words. The usual prefix, one-letter and meaning matches still apply. \
             Each result is a moment, with the passage of text that led to it and a link to that passage. \
             Any line that was read in a picture can be misread: whoever gives its exact words says once that they were read from a picture. \
@@ -458,7 +458,7 @@ nonisolated struct AgentTools: Sendable {
         if chosen.text != query.text {
             answer["correction"] = [
                 "typed": .string(query.text), "added": .string(chosen.text),
-                "reason": "One or more words were not found as typed, so results for the added words come first.",
+                "reason": "One or more words were not found as typed, so the first results are for the added words.",
             ]
         }
         if namesNothing { return .object(answer) }

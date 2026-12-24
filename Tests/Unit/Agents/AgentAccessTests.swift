@@ -65,7 +65,7 @@ struct AgentAccessTests {
         let answer = try answer(await agent.call("search", arguments: ["query": "lytehows"]))
         #expect(answer["correction"] == [
             "typed": "lytehows", "added": "lighthouse",
-            "reason": "One or more words were not found as typed, so results for the added words come first.",
+            "reason": "One or more words were not found as typed, so the first results are for the added words.",
         ])
         let result = try #require(answer["results"]?.array?.first)
         #expect(result["passage"]?["text"]?.string?.contains("lighthouse") == true)

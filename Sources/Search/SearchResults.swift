@@ -6,10 +6,17 @@ nonisolated struct SearchResults: Sendable {
     let first: Matches
     let second: Matches?
 
+    /// The first ten results for the corrected words, then those for the typed words, then
+    /// the rest. A word the library lacks can be spelled right; its results stay in view.
     var ordered: [SearchResult] {
         guard let second else { return first.results }
-        return first.results + Library.following(first.results, with: second.results)
+        let leading = Array(first.results.prefix(Self.correctedFirst))
+        let typed = Library.following(leading, with: second.results)
+        return leading + typed + Library.following(leading + typed, with: Array(first.results.dropFirst(Self.correctedFirst)))
     }
+
+    /// The length of the first page the search was measured on.
+    static let correctedFirst = 10
 
     /// Both searches inherit the caller's exclusions and stop with the caller.
     static func find(

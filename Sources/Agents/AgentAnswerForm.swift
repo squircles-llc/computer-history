@@ -80,7 +80,7 @@ nonisolated enum AgentAnswerForm {
         "correction": object([
             "typed": text("The words as typed."), "added": text("The corrected words searched as well."),
             "reason": text("Why the search added these words."),
-        ], required: ["typed", "added", "reason"], "Given when results for a corrected spelling come first."),
+        ], required: ["typed", "added", "reason"], "Given when the first results are for a corrected spelling."),
         "results": list(object([
             "time": text("When it was on screen, said or sent."),
             "moment": text("Link of that time: give it to moment."),

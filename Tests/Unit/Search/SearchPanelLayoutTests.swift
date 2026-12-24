@@ -1029,6 +1029,17 @@ import Testing
         #expect(SearchPanelView.closeCount(in: [weaker]) == 0)
     }
 
+    /// A correct word the library lacks can be what the user meant: the typed results
+    /// follow the first page of corrected ones, and a moment both found shows once.
+    @Test func theTypedResultsFollowTheFirstTenCorrectedOnes() {
+        func match(_ id: Int64) -> SearchResult { SearchResult(moment: SearchMoment(place: .span(id, bundleID: nil), date: .now), matches: []) }
+        let corrected = (1...14).map { match(Int64($0)) }
+        let typed = [match(3), match(12), match(20), match(21)]
+        let ranked = SearchResults(first: (SearchQuery(text: "pity"), corrected), second: (SearchQuery(text: "pitaya"), typed))
+        let order: [Int64] = Array(1...10) + [12, 20, 21, 11, 13, 14]
+        #expect(ranked.ordered.map(\.id) == order.map { match($0).id })
+    }
+
     /// Once the second stage has judged the results, those no model judged to answer the
     /// query stand under a heading; before it there is none. With none judged close the list
     /// starts with the heading; with all judged close there is none. VoiceOver reads it as a
