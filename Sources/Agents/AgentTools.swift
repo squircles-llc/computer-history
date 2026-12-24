@@ -81,15 +81,20 @@ nonisolated struct AgentTools: Sendable {
         self.finishPictures = finishPictures
     }
 
-    /// The most characters of one text an answer holds; the rest is cut and the cut is said.
-    /// It is less when an answer holds several long texts (`answerLimit`).
+    /// The most characters of one text an answer holds; the rest is cut and the cut is said
+    /// (`LongTexts`). It is less when an answer holds several long texts (`answerLimit`).
     static let textBudget = 20_000
     /// How long an answer is at most, in bytes of JSON. Agents do not show their model a longer
     /// one whole: Claude Code puts one of more than 50,000 characters in a file and shows its
     /// first 2,000. In bytes, a text whose letters take more of the model's room has fewer of them.
     static let answerLimit = 40_000
-    /// How much of a moment's answer what happened around it takes at most, its events, and the states near it.
-    private static let aroundLimit = 10_000, eventsLimit = 8_000, nearStatesLimit = 4_000
+    /// How much of an answer its list takes at most: the rest is for what stands around it.
+    private static let listLimit = answerLimit - 1_000
+    /// How much of a moment's answer what happened around it takes at most, its events, what was
+    /// said, and the states near it. What was there at the moment itself is not counted.
+    private static let aroundLimit = 10_000, eventsLimit = 8_000, speechLimit = 8_000, nearStatesLimit = 4_000
+    /// How much of an answer one search result takes at most, without its passage.
+    private static let resultLimit = 4_000
     /// The most characters of a passage in a list of search results.
     static let excerptLength = 400
 
@@ -119,6 +124,10 @@ nonisolated struct AgentTools: Sendable {
 
     private static let before: JSONValue = [
         "type": "string", "description": "Only those last seen no later than this time, in ISO 8601: a list that was cut says from where to go on.",
+    ]
+
+    private static let skip: JSONValue = [
+        "type": "integer", "minimum": 0, "description": "How many to leave out from the start, as a list that was cut says; 0 when not given.",
     ]
 
     private static let readOnly: JSONValue = [
@@ -231,7 +240,7 @@ nonisolated struct AgentTools: Sendable {
                 "properties": [
                     "link": linkOrTime,
                     "around": ["type": "integer", "minimum": 1, "maximum": 900, "description": "How many seconds before and after the moment to tell of; 30 when not given."],
-                    "textFrom": ["type": "integer", "minimum": 0, "description": "Where in a long text to begin, in characters, as an answer that was cut says; 0 when not given."],
+                    "textFrom": ["type": "integer", "minimum": 0, "description": "Where in the long texts to begin, in characters, or in the long lists of a record, in items, as an answer that was cut says; 0 when not given. What ends before it is given from its start."],
                 ],
                 "required": ["link"],
                 "additionalProperties": false,
@@ -265,7 +274,7 @@ nonisolated struct AgentTools: Sendable {
             "name": "apps",
             "title": "Apps",
             "description": "The apps recorded in front, most recently used first, with the link and the last moment of each.",
-            "inputSchema": ["type": "object", "properties": ["before": before], "additionalProperties": false],
+            "inputSchema": ["type": "object", "properties": ["before": before, "skip": skip], "additionalProperties": false],
             "outputSchema": AgentAnswerForm.apps,
             "annotations": readOnly,
         ],
@@ -282,7 +291,7 @@ nonisolated struct AgentTools: Sendable {
                 "type": "object",
                 "properties": [
                     "name": ["type": "string", "description": "Only people one of whose names or handles holds this."],
-                    "before": before,
+                    "before": before, "skip": skip,
                 ],
                 "additionalProperties": false,
             ],
@@ -313,7 +322,7 @@ nonisolated struct AgentTools: Sendable {
         every time is ISO 8601. \
         Answers name moments, spans, passages and apps with links such as \(scheme)://moment/2026-01-31T09:30:00.000Z. \
         A link stays valid: keep it, give it to moment or moment_image later, or give it to the user, who can open it to see that moment. \
-        An answer that would be too long is cut and says how to ask for the rest (cut, truncated, eventsCut, statesCut). \
+        An answer that would be too long is cut and says how to ask for the rest (cut, truncated, eventsCut, speechCut, statesCut). \
         Apps the user excluded from recording are left out of every answer. \
         Records of the user's other devices that macOS reported carry the device and its identifier (see devices). \
         A device whose identifierScope is account has the same identifier in the answers of every Mac of the account; \
@@ -418,15 +427,23 @@ nonisolated struct AgentTools: Sendable {
         ]
     }
 
-    /// How many of the items, from the first, take no more than `room` bytes together. One is
-    /// always given, however long, so that an agent that reads on gets further.
-    private static func count(of items: [JSONValue], fitting room: Int) -> Int {
+    /// The items of a list, from the first, that take no more than `room` bytes together. The
+    /// texts of a long one are shortened, so that it takes no more than its share, a quarter,
+    /// and leaves room for others. One is always given, so that an agent that reads on gets further.
+    /// - Parameter share: The part of the room that one item takes at most.
+    private static func fitting(_ items: some Sequence<(item: JSONValue, rest: LongTexts.Rest)>, in room: Int, share: Int = 4) -> [JSONValue] {
+        fitting(items.lazy.map { item, rest in LongTexts.shortened(item, toFit: room / share, rest: rest) }, in: room)
+    }
+
+    private static func fitting(_ items: some Sequence<JSONValue>, in room: Int) -> [JSONValue] {
         var length = 0
-        for (index, item) in items.enumerated() {
+        var given: [JSONValue] = []
+        for item in items {
             length += item.encoded().count + 1
-            if length > room { return max(1, index) }
+            guard length <= room || given.isEmpty else { break }
+            given.append(item)
         }
-        return items.count
+        return given
     }
 
     // MARK: search
@@ -457,7 +474,7 @@ nonisolated struct AgentTools: Sendable {
         var answer: [String: JSONValue] = ["results": []]
         if chosen.text != query.text {
             answer["correction"] = [
-                "typed": .string(query.text), "added": .string(chosen.text),
+                "typed": Self.cut(query.text, to: 1_000), "added": Self.cut(chosen.text, to: 1_000),
                 "reason": "One or more words were not found as typed, so the first results are for the added words.",
             ]
         }
@@ -484,6 +501,7 @@ nonisolated struct AgentTools: Sendable {
         let results = kept.map { passed -> JSONValue in
             let result = passed.item
             var item: [String: JSONValue] = ["time": .string(Self.format(result.date))]
+            var passage: JSONValue?
             // An interaction of another device has no moment here.
             if result.frame != nil || result.interaction == nil { item["moment"] = link(.moment(of: result.date)) }
             if let frame = result.frame {
@@ -507,7 +525,13 @@ nonisolated struct AgentTools: Sendable {
             }
             if let passageID = result.passageID, let hash = hashes[passageID], let text = texts[passageID] {
                 let terms = added.contains(result.id) ? addedTerms : typedTerms
-                item["passage"] = ["link": link(.passage(hash)), "text": Self.excerpt(text, holding: terms)]
+                var part: [String: JSONValue] = ["link": link(.passage(hash)), "text": Self.excerpt(text, holding: terms)]
+                if text.count > Self.excerptLength {
+                    let excerpt = part["text"]?.string ?? ""
+                    let given = excerpt.count - (excerpt.hasPrefix("…") ? 1 : 0) - (excerpt.hasSuffix("…") ? 1 : 0)
+                    part["cut"] = .string("About \(given) of the text's \(text.count) characters. For all of it, give this link to moment.")
+                }
+                passage = .object(part)
             }
             if case .speech = result.id {
                 item["foundBy"] = "speech"
@@ -516,11 +540,17 @@ nonisolated struct AgentTools: Sendable {
                 item["foundBy"] = "picture"
             }
             if ranked != nil { item["judgedClose"] = .bool(result.isJudgedClose) }
+            // The window is that of the picture, which can be earlier than the result.
+            let source = result.frame.flatMap { result.interaction == nil ? $0 : nil }.map { LibraryLink.moment(of: $0.date).url(scheme: scheme).absoluteString } ?? Self.format(result.date)
+            let place = "For all of it, give \(source) to moment."
+            item = LongTexts.shortened(.object(item), toFit: Self.resultLimit, rest: .elsewhere(place)).object ?? item
+            item["passage"] = passage
             return .object(item)
         }
         let correctionSize = answer["correction"]?.encoded().count ?? 0
-        let count = Self.count(of: results, fitting: Self.answerLimit - correctionSize)
-        answer["results"] = .array(Array(results.prefix(count)))
+        let given = Self.fitting(results, in: Self.listLimit - correctionSize)
+        let count = given.count
+        answer["results"] = .array(given)
         if count < results.count {
             answer["cut"] = .string("\(results.count - count) more results did not fit in this answer. Those given are the best; to see others, ask for a part of the period, or for fewer apps or sites.")
         }
@@ -553,7 +583,7 @@ nonisolated struct AgentTools: Sendable {
         var found: [SearchPerson] = []
         for name in names {
             let matches = people.filter { $0.handles.contains { $0.handle.identifier.caseInsensitiveCompare(name) == .orderedSame } }
-            guard !matches.isEmpty else { throw Refusal("No message or call with \(name) was recorded. The people tool lists those that were.") }
+            guard !matches.isEmpty else { throw Refusal("No message or call with \(name.prefix(200)) was recorded. The people tool lists those that were.") }
             for person in matches.map({ SearchPerson(handles: Set($0.personHandles), name: $0.card?.name) }) where !found.contains(person) {
                 found.append(person)
             }
@@ -591,7 +621,7 @@ nonisolated struct AgentTools: Sendable {
         }
         return try await timeline(
             of: period, include: Set(arguments["include"]?.array?.compactMap(\.string) ?? ["windows", "notRecorded"]),
-            limit: Self.integer(arguments["limit"], default: Self.timelineLimit, in: 1...2000), room: Self.answerLimit
+            limit: Self.integer(arguments["limit"], default: Self.timelineLimit, in: 1...2000), room: Self.listLimit
         )
     }
 
@@ -602,7 +632,7 @@ nonisolated struct AgentTools: Sendable {
         let devices = try await deviceRecords()
         // The period is read a part at a time, with the library free between two parts, and no
         // further than the limit.
-        var items: [(date: Date, item: JSONValue)] = []
+        var items: [(date: Date, item: JSONValue, rest: LongTexts.Rest)] = []
         var start: Date? = period.start
         // An event or a picture whose time is written as the start of the period is of it.
         let first = period.start.addingTimeInterval(-LibraryLink.writtenPrecision)
@@ -642,11 +672,13 @@ nonisolated struct AgentTools: Sendable {
                     try gate.pass(wanted.filter { $0.span.kind != SpanRecord.speechKind }, of: \.span, in: library), speech, sounds, gate.pass(events), pictures, next
                 )
             }
-            var found = spans.map { (date: $0.item.span.startDate, item: describe($0.part(\.span), window: $0.item.window, devices: devices)) }
-            found += speech.map { ($0.item.span.startDate, describe($0, devices: devices) { .string($0.passages.map(\.text).joined(separator: "\n")) }) }
-            found += sounds.map { ($0.item.startDate, Self.describe($0)) }
-            found += events.map { ($0.item.date, Self.describe($0, devices: devices)) }
-            found += pictures.map { ($0.item.frame.date, describe($0)) }
+            var found = spans.map { (date: $0.item.span.startDate, item: describe($0.part(\.span), window: $0.item.window, devices: devices), rest: LongTexts.Rest.link) }
+            // Its passages are one text here and stand apart in the answer of `moment`.
+            let speechRest = LongTexts.Rest.elsewhere("For all of it, give this link to moment and read speech.")
+            found += speech.map { ($0.item.span.startDate, describe($0, devices: devices) { .string($0.passages.map(\.text).joined(separator: "\n")) }, speechRest) }
+            found += sounds.map { ($0.item.startDate, Self.describe($0), .nowhere) }
+            found += events.map { ($0.item.date, Self.describe($0, devices: devices), .time) }
+            found += pictures.map { ($0.item.frame.date, describe($0), .picture) }
             items += found.sorted { $0.date < $1.date }
             start = next
             if start != nil { try await Library.pauseBetweenParts() }
@@ -654,8 +686,17 @@ nonisolated struct AgentTools: Sendable {
         var answer: [String: JSONValue] = [
             "from": .string(Self.format(period.start)), "to": .string(Self.format(period.end)),
         ]
-        let count = Self.count(of: items.prefix(limit).map(\.item), fitting: room)
-        answer["items"] = .array(items.prefix(count).map(\.item))
+        let asked = items.prefix(limit).map { (item: $0.item, rest: $0.rest) }
+        var share = 4
+        var given = Self.fitting(asked, in: room, share: share)
+        // Long ones that all began by the start of the period would come again at each asking:
+        // they are shortened further, until one that is later is reached.
+        while given.count < asked.count, items[given.count].date <= period.start, share < 256 {
+            share *= 4
+            given = Self.fitting(asked, in: room, share: share)
+        }
+        let count = given.count
+        answer["items"] = .array(given)
         if items.count > count {
             let next = Self.format(max(items[count].date, period.start))
             // More than fits is not given for a higher limit.
@@ -680,19 +721,7 @@ nonisolated struct AgentTools: Sendable {
         let gate = AgentGate()
         let devices = try await deviceRecords()
         var answer: [String: JSONValue] = [:]
-        // What the link names comes first, then the moment it goes to.
         let target = try await target(of: link, gate)
-        if let passed = target.span {
-            let span = passed.item
-            let window = span.kind == SpanRecord.windowKind ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
-            answer["span"] = describe(passed, window: window, devices: devices)
-        }
-        if let passage = target.passage {
-            var item: [String: JSONValue] = ["link": self.link(link), "text": Self.cut(passage.text, to: Self.textBudget)]
-            item["first"] = JSONValue(passage.firstDate.map(Self.format))
-            item["last"] = JSONValue(passage.lastDate.map(Self.format))
-            answer["passage"] = .object(item)
-        }
         let date = target.date
         let moment = try await library.read { library in try gate.moment(at: date, reach: reach, in: library) }
         // The screen keeps its own link. A still can predate the text that led here.
@@ -704,11 +733,27 @@ nonisolated struct AgentTools: Sendable {
             answer["time"] = .string(Self.format(date))
         }
         if moment.pictures.isEmpty { answer["screensNote"] = .string(Self.noPicture) }
-        answer["windows"] = .array(moment.windows.map {
+        answer["sounds"] = .array(moment.sounds.map(Self.describe))
+        answer["markers"] = .array(moment.markers.map { .string(Self.format($0)) })
+        // What the link names, then the moment it goes to. A long text in any of them is read
+        // on from where it was cut, as those of the screen are.
+        var whole: [String: [JSONValue]] = [:]
+        if let passed = target.span {
+            let span = passed.item
+            let window = span.kind == SpanRecord.windowKind ? try? JSONDecoder().decode(WindowValue.self, from: Data(span.value.utf8)) : nil
+            whole["span"] = [describe(passed, window: window, devices: devices)]
+        }
+        if let passage = target.passage {
+            var item: [String: JSONValue] = ["link": self.link(link), "text": .string(passage.text)]
+            item["first"] = JSONValue(passage.firstDate.map(Self.format))
+            item["last"] = JSONValue(passage.lastDate.map(Self.format))
+            whole["passage"] = [.object(item)]
+        }
+        whole["windows"] = moment.windows.map {
             var item = describe($0.part(\.span), window: $0.item.value, devices: devices).object ?? [:]
             if let name = moment.displays.name(of: $0.item.value) { item["display"] = .string(name) }
             return .object(item)
-        })
+        }
         // One near the moment is told of too: that it was over, or had not begun, is said.
         func distance(_ span: SpanRecord) -> TimeInterval {
             max(0, span.startDate.addingTimeInterval(-span.resolution).timeIntervalSince(date), span.endDate.map { date.timeIntervalSince($0.addingTimeInterval(span.resolution)) } ?? 0)
@@ -717,45 +762,127 @@ nonisolated struct AgentTools: Sendable {
         func isBeside(_ span: SpanRecord) -> Bool {
             distance(span) > 0 || span.resolution == 0 && span.endDate.map { $0 <= date } == true
         }
-        let states = moment.states.map { passed -> (span: SpanRecord, item: JSONValue) in
-            let state = describe(passed, window: nil, devices: devices)
-            guard isBeside(passed.item), var item = state.object else { return (passed.item, state) }
+        whole["states"] = moment.states.filter { !isBeside($0.item) }.map { describe($0, window: nil, devices: devices) }
+        let beside = moment.states.filter { isBeside($0.item) }.map { passed in
+            var item = describe(passed, window: nil, devices: devices).object ?? [:]
             item["held"] = false
-            return (passed.item, .object(item))
+            return Near(date: passed.item.startDate, distance: distance(passed.item), item: .object(item), rest: .link)
         }
-        let beside = states.filter { isBeside($0.span) }.sorted { distance($0.span) < distance($1.span) }
-        let near = Self.count(of: beside.map(\.item), fitting: Self.nearStatesLimit)
-        answer["states"] = .array(states.filter { !isBeside($0.span) }.map(\.item) + beside.prefix(near).sorted { $0.span.startDate < $1.span.startDate }.map(\.item))
-        if near < beside.count {
-            answer["statesCut"] = .string("\(beside.count - near) more states that held near the moment and not at it did not fit in this answer: ask timeline for them, with include states.")
+        let speech = moment.speech.map { passed -> Near in
+            // What the link names comes before what else was said then.
+            let span = passed.item.span
+            let away = span.uuid == target.span?.item.uuid ? -1 : distance(span)
+            let length = passed.item.text.passages.reduce(0) { $0 + $1.text.count }
+            return Near(date: span.startDate, distance: away, length: length) { part in
+                describe(passed, devices: devices) { Self.text(of: $0, in: part, readingOn: "give the link of this sentence to moment") }
+            }
         }
-        answer["speech"] = .array(moment.speech.map { describe($0, devices: devices, text: { Self.text(of: $0, in: 0..<Int.max) }) })
-        answer["sounds"] = .array(moment.sounds.map(Self.describe))
-        // The events nearest to the moment, when not all fit.
-        let nearest = moment.events.sorted { abs($0.item.date.timeIntervalSince(date)) < abs($1.item.date.timeIntervalSince(date)) }
-        let fitting = Self.count(of: nearest.map { Self.describe($0, devices: devices) }, fitting: Self.eventsLimit)
-        answer["events"] = .array(nearest.prefix(fitting).sorted { $0.item.date < $1.item.date }.map { Self.describe($0, devices: devices) })
-        if fitting < nearest.count {
-            answer["eventsCut"] = .string("\(nearest.count - fitting) more events, further from the moment, did not fit in this answer: ask timeline for them, with include events.")
+        let events = moment.events.map {
+            Near(date: $0.item.date, distance: abs($0.item.date.timeIntervalSince(date)), item: Self.describe($0, devices: devices), rest: .time)
         }
-        answer["markers"] = .array(moment.markers.map { .string(Self.format($0)) })
-        answer["around"] = try await timeline(
-            of: DateInterval(start: date.addingTimeInterval(-reach), end: date.addingTimeInterval(reach)),
-            include: ["windows", "notRecorded", "pictures"], limit: Self.timelineLimit, room: Self.aroundLimit
-        )
-        // The texts share the room that is left: the shorter ones are whole, the longer ones cut alike.
         let readings = moment.pictures.map { passed -> TextReading? in
             let size = CGSize(width: passed.item.pixelWidth, height: passed.item.pixelHeight)
             return passed.item.text.map { reading in FrameContent(reading)?.inReadingOrder(size: size).reading ?? reading }
         }
-        let room = Self.answerLimit - JSONValue.object(answer).encoded().count
-        var budget = Self.textBudget
-        while true {
-            let part = skipped..<(skipped + budget)
-            let texts = texts(of: moment, readings: readings, part: part)
-            if budget <= Self.leastTextBudget || JSONValue.object(texts).encoded().count <= room { return .object(answer.merging(texts) { $1 }) }
-            budget = max(Self.leastTextBudget, budget * 3 / 4)
+        // The texts share the room that is left: the shorter ones are whole, the longer ones cut
+        // alike. When little is left for them, less is told of what was near the moment.
+        for part in [1, 2, 4] {
+            let nearStates = Self.nearest(beside, in: Self.nearStatesLimit / part, isAt: { _ in false })
+            let nearSpeech = Self.nearest(speech, in: Self.speechLimit / part, readFrom: skipped)
+            let nearEvents = Self.nearest(events, in: Self.eventsLimit / part, readFrom: skipped)
+            answer["statesCut"] = nearStates.left == 0 ? nil : .string("\(nearStates.left) more states that held near the moment and not at it did not fit in this answer: ask timeline for them, with include states.")
+            answer["speechCut"] = nearSpeech.left == 0 ? nil : .string("\(nearSpeech.left) more sentences, further from the moment, did not fit in this answer: ask timeline for them, with include speech.")
+            answer["eventsCut"] = nearEvents.left == 0 ? nil : .string("\(nearEvents.left) more events, further from the moment, did not fit in this answer: ask timeline for them, with include events.")
+            answer["around"] = try await timeline(
+                of: DateInterval(start: date.addingTimeInterval(-reach), end: date.addingTimeInterval(reach)),
+                include: ["windows", "notRecorded", "pictures"], limit: Self.timelineLimit, room: Self.aroundLimit / part
+            )
+            let room = Self.answerLimit - JSONValue.object(answer).encoded().count
+            var budget = Self.textBudget
+            while true {
+                var texts = texts(of: moment, readings: readings, part: skipped..<(skipped + budget))
+                func shortened(_ name: String) -> [JSONValue] {
+                    (whole[name] ?? []).map { LongTexts.shortened($0, from: skipped, to: budget, rest: .link) }
+                }
+                texts["span"] = shortened("span").first
+                texts["passage"] = shortened("passage").first
+                texts["windows"] = .array(shortened("windows"))
+                texts["states"] = .array(shortened("states") + nearStates.items(from: skipped, to: budget))
+                texts["speech"] = .array(nearSpeech.items(from: skipped, to: budget))
+                texts["events"] = .array(nearEvents.items(from: skipped, to: budget))
+                if JSONValue.object(texts).encoded().count <= room { return .object(answer.merging(texts) { $1 }) }
+                // The last time round, however little is left of each text.
+                let least = part == 4 ? Self.leastTextBudget / 100 : Self.leastTextBudget
+                if budget <= least {
+                    if part == 4 { return .object(answer.merging(texts) { $1 }) }
+                    break
+                }
+                budget = max(least, budget * 3 / 4)
+            }
         }
+        return .object(answer)
+    }
+
+    /// A record of something at or near a moment.
+    private struct Near {
+        let date: Date
+        /// How far from the moment, in seconds: 0 at the moment.
+        let distance: TimeInterval
+        /// How long its longest text is.
+        let length: Int
+        /// The record with this part of its long texts.
+        let part: (Range<Int>) -> JSONValue
+
+        init(date: Date, distance: TimeInterval, length: Int, part: @escaping (Range<Int>) -> JSONValue) {
+            self.date = date
+            self.distance = distance
+            self.length = length
+            self.part = part
+        }
+
+        init(date: Date, distance: TimeInterval, item: JSONValue, rest: LongTexts.Rest) {
+            self.init(date: date, distance: distance, length: LongTexts.longest(in: item)) {
+                LongTexts.shortened(item, from: $0.lowerBound, to: $0.count, rest: rest)
+            }
+        }
+    }
+
+    /// The records nearest to a moment.
+    private struct Nearest {
+        /// Those at the moment, whose texts share the room of the answer, by their place in the order of time.
+        let whole: [(place: Int, record: Near)]
+        /// Those near it, each shortened to its share of the room of their list.
+        let near: [(place: Int, item: JSONValue)]
+        /// How many did not fit.
+        let left: Int
+
+        /// The records in order of time, with a part of each text of those at the moment.
+        func items(from start: Int, to limit: Int) -> [JSONValue] {
+            (whole.map { (place: $0.place, item: $0.record.part(start..<(start + limit))) } + near).sorted { $0.place < $1.place }.map(\.item)
+        }
+    }
+
+    /// The records nearest to a moment, as many as fit in `room`.
+    /// - Parameters:
+    ///   - start: Where in the long texts the answer begins.
+    ///   - isAt: Whether a record is at the moment itself. Such records are not counted in the
+    ///     room: a few of them, and when a text is read on every one that goes on there, since
+    ///     records of one time are not told apart by it.
+    private static func nearest(
+        _ records: [Near], in room: Int, readFrom start: Int = 0,
+        // The time an agent gives is one as an answer wrote it: up to a millisecond later (`format`).
+        isAt: (Near) -> Bool = { $0.distance <= 0.001 }
+    ) -> Nearest {
+        let placed = records.enumerated().sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }.enumerated()
+            .map { (place: $0.offset, record: $0.element.element) }
+        let sorted = placed.sorted { ($0.record.distance, $0.place) < ($1.record.distance, $1.place) }
+        let at = sorted.filter { isAt($0.record) }
+        let goingOn = start == 0 ? [] : at.filter { $0.record.length > start }
+        let whole = goingOn.isEmpty ? Array(at.prefix(4)) : goingOn
+        let places = Set(whole.map(\.place))
+        let others = sorted.filter { !places.contains($0.place) }
+        let given = fitting(others.lazy.map { LongTexts.fitted(to: room / 4, $0.record.part) }, in: room)
+        return Nearest(whole: whole, near: zip(others, given).map { ($0.place, $1) }, left: others.count - given.count)
     }
 
     /// The least of a text that is given, also when what is around it fills an answer.
@@ -805,6 +932,7 @@ nonisolated struct AgentTools: Sendable {
         }
         shown["window"] = JSONValue(frame.reference.windowTitle)
         shown["url"] = JSONValue(frame.reference.url)
+        shown = LongTexts.shortened(.object(shown), from: part.lowerBound, to: part.count, rest: .picture).object ?? shown
         // A frame that waits to be read again keeps the text it was read with before.
         switch frame.textState {
         case _ where frame.text != nil, .read:
@@ -871,10 +999,11 @@ nonisolated struct AgentTools: Sendable {
             "moment": self.link(.moment(of: frame.date)), "time": .string(Self.format(frame.date)),
             "app": .string(frame.appName), "window": JSONValue(frame.windowTitle), "displayID": JSONValue(frame.displayID.map(Double.init)),
         ]
+        let title = LongTexts.shortened(caption, toFit: Self.resultLimit, rest: .picture)
         return [
             "content": [
                 ["type": "image", "data": .string(png.base64EncodedString()), "mimeType": "image/png"],
-                ["type": "text", "text": .string(String(decoding: caption.encoded(), as: UTF8.self))],
+                ["type": "text", "text": .string(String(decoding: title.encoded(), as: UTF8.self))],
             ],
             "isError": false,
         ]
@@ -884,11 +1013,21 @@ nonisolated struct AgentTools: Sendable {
 
     /// A list with the latest first, as much of it as an answer holds. What is left out is read
     /// on from the time of its first item.
-    private static func list(_ name: String, _ items: [JSONValue]) -> JSONValue {
-        let count = count(of: items, fitting: answerLimit)
-        var answer: [String: JSONValue] = [name: .array(Array(items.prefix(count)))]
+    /// Many can have the same time, as the people of a group have that of its last message, so
+    /// the place among them is said too.
+    private static func list(_ name: String, _ items: [JSONValue], skipping arguments: [String: JSONValue], rest: LongTexts.Rest) -> JSONValue {
+        let skipped = integer(arguments["skip"], default: 0, in: 0...1_000_000)
+        let items = Array(items.dropFirst(skipped))
+        let given = fitting(items.map { (item: $0, rest: rest) }, in: listLimit)
+        let count = given.count
+        var answer: [String: JSONValue] = [name: .array(given)]
         if count < items.count {
-            let next = items[count]["last"]?.string.map { "ask again with before \($0)" } ?? "none of them has a time"
+            let next = items[count]["last"]?.string.map { last in
+                let same = given.count { $0["last"]?.string == last }
+                // Those skipped before were of this time too when all of these are.
+                let past = same == given.count ? skipped + same : same
+                return "ask again with before \(last)" + (past > 0 ? " and skip \(past)" : "")
+            } ?? "none of them has a time"
             answer["cut"] = .string("\(items.count - count) more did not fit in this answer: \(next).")
         }
         return .object(answer)
@@ -912,7 +1051,8 @@ nonisolated struct AgentTools: Sendable {
                 "last": JSONValue(last.map(Self.format)),
             ].filter { $0.value != .null }))
         }
-        return Self.list("apps", apps)
+        // An app's last moment has its name in its window.
+        return Self.list("apps", apps, skipping: arguments, rest: .link)
     }
 
     // MARK: people
@@ -937,14 +1077,15 @@ nonisolated struct AgentTools: Sendable {
             ]
             if let card = person.card { item["contact"] = ["identifier": .string(card.identifier), "name": JSONValue(card.name)] }
             return .object(item)
-        })
+        }, skipping: arguments, rest: .nowhere)
     }
 
     // MARK: devices
 
     private func devices() async throws -> JSONValue {
         let reported = Dictionary(uniqueKeysWithValues: try await library.reportedDevices().map { ($0.device.id, $0) })
-        return ["devices": .array(try await library.devices().map { device in
+        let devices = try await library.devices()
+        return ["devices": .array(devices.map { device in
             var item = Self.describe(device).object ?? [:]
             if let reported = reported[device.id] {
                 item["first"] = .string(Self.format(reported.interval.start))
@@ -952,7 +1093,7 @@ nonisolated struct AgentTools: Sendable {
                 item["reportedRecords"] = .number(Double(reported.recordCount))
                 item["apps"] = .array(reported.applications.map { .string($0) })
             }
-            return .object(item)
+            return LongTexts.shortened(.object(item), toFit: Self.listLimit / max(4, devices.count), rest: .nowhere)
         })]
     }
 
@@ -1093,22 +1234,30 @@ nonisolated struct AgentTools: Sendable {
     }
 
     /// A reading's passages, each with its part, cut to the budget all together.
-    /// - Parameter part: Which characters of the passages to give: an answer that was cut is
-    ///   read on from where it ended.
-    private static func text(of reading: TextReading?, in part: Range<Int>) -> JSONValue {
+    /// - Parameters:
+    ///   - part: Which characters of the passages to give: an answer that was cut is read on
+    ///     from where it ended.
+    ///   - way: How to ask for the rest.
+    private static func text(of reading: TextReading?, in part: Range<Int>, readingOn way: String = "ask again") -> JSONValue {
         guard let reading, !reading.passages.isEmpty else { return "No text was found." }
+        let count = reading.passages.reduce(0) { $0 + $1.text.count }
+        // A text that ends before the place asked for is given from its start.
+        let given = LongTexts.part(of: count, from: part.lowerBound, to: part.count)
         var passages: [JSONValue] = []
         var position = 0
-        let (skipped, end) = (part.lowerBound, part.upperBound)
         for passage in reading.passages {
             let start = position
             position += passage.text.count
-            guard position > skipped, start < end else { continue }
-            let rest = String(passage.text.dropFirst(max(0, skipped - start)))
-            passages.append(["part": .string(name(of: passage.part)), "text": cut(rest, to: end - max(start, skipped))])
+            guard position > given.lowerBound, start < given.upperBound else { continue }
+            let rest = String(passage.text.dropFirst(max(0, given.lowerBound - start)))
+            passages.append(["part": .string(name(of: passage.part)), "text": cut(rest, to: given.upperBound - max(start, given.lowerBound))])
         }
         var answer: [String: JSONValue] = ["passages": .array(passages)]
-        if position > end { answer["cut"] = .string("The text goes on: ask again with textFrom \(end). It has \(position) characters.") }
+        if given.upperBound < count {
+            answer["cut"] = .string("Characters \(given.lowerBound + 1) to \(given.upperBound) of \(count). The text goes on: \(way) with textFrom \(given.upperBound).")
+        } else if given.lowerBound > 0 {
+            answer["cut"] = .string("Characters \(given.lowerBound + 1) to \(count) of \(count): the end of the text.")
+        }
         return .object(answer)
     }
 
@@ -1169,7 +1318,7 @@ nonisolated struct AgentTools: Sendable {
         }
         if let url = URL(string: text), let link = LibraryLink(url: url, scheme: scheme) { return link }
         if let date = LibraryLink.date(from: text) { return .moment(date) }
-        throw Refusal("\(text) is neither a link of this library (\(scheme)://…) nor a time in ISO 8601.")
+        throw Refusal("\(text.prefix(200)) is neither a link of this library (\(scheme)://…) nor a time in ISO 8601.")
     }
 
     private static func date(_ key: String, in arguments: [String: JSONValue]) throws -> Date? {

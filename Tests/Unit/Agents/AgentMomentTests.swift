@@ -245,7 +245,7 @@ struct AgentMomentTests {
             let moment = try await ask(tools(library), "moment", ["link": .string(LibraryLink.format(date(5))), "textFrom": .number(from)])
             let text = try #require(moment["windowText"])
             seen += (text["passages"]?.array ?? []).compactMap { $0["text"]?.string }.joined().replacing("…", with: "")
-            next = text["cut"] == nil ? nil : from + Double(AgentTools.textBudget)
+            next = text["cut"]?.string?.contains("textFrom") == true ? from + Double(AgentTools.textBudget) : nil
         }
         #expect(lines.allSatisfy { seen.contains($0) })
     }
@@ -289,10 +289,7 @@ struct AgentMomentTests {
             #expect(events.contains { $0["time"]?.string == AgentTools.format(date(30)) } && events.count > 20)
             let text = try #require(moment["windowText"])
             seen += (text["passages"]?.array ?? []).compactMap { $0["text"]?.string }.joined().replacing("…", with: "")
-            from = try text["cut"]?.string.map { cut in
-                let next = try #require(cut.firstMatch(of: #/textFrom (\d+)/#)).1
-                return try #require(Double(next))
-            }
+            from = text["cut"]?.string?.firstMatch(of: #/textFrom (\d+)/#).flatMap { Double($0.1) }
             #expect(moment["screens"]?.array?.count == 1)
             count += 1
             try #require(count < 20)

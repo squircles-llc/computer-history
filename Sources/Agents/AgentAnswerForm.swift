@@ -36,7 +36,9 @@ nonisolated enum AgentAnswerForm {
         "text": text("The lines, in reading order."),
     ], required: ["part", "text"]), "The text, by part of the screen.")
 
-    private static let cutText = text("Given when the text goes on: with which textFrom to ask for the rest, and how long the text is.")
+    private static let cutText = text("Given when the text is not whole here: which of its characters are given, how long it is, and with which textFrom to ask for the rest.")
+
+    private static let shortened = text("Given when a text or a list of this record is not whole here: which one, which of its characters or items are given, and how to read on.")
 
     /// A span or an event. Which fields one has depends on its kind.
     private static let record = object([
@@ -66,6 +68,7 @@ nonisolated enum AgentAnswerForm {
         "reason": text("Why a sound is not transcribed."),
         "source": text("The part of macOS that reported a record of another device, or of this Mac's past."),
         "device": ["type": ["object", "null"], "description": "The device macOS reported it of, as in devices."],
+        "cut": shortened,
     ], required: ["kind"])
 
     private static let period = object([
@@ -89,7 +92,9 @@ nonisolated enum AgentAnswerForm {
             "displayID": ["type": ["number", "null"], "description": "The display of the picture."],
             "passage": object([
                 "link": text("Names this text wherever it was; give it to moment."), "text": text("The lines, in reading order."),
+                "cut": text("Given when this is a part of a longer text: how long that is, and how to get it."),
             ], required: ["link", "text"], "The text that led to the result, or the part of it that holds the words."),
+            "cut": shortened,
             "foundBy": text("speech when it was said; picture when it was found by what the picture shows. Otherwise by its text."),
             "playbackBundleID": text("The app that played the words that were said."),
             "judgedClose": flag("Whether a model judged the result to answer the query."),
@@ -112,14 +117,14 @@ nonisolated enum AgentAnswerForm {
         "time": text("The moment's time. Each picture and text has its own time, which can be earlier."),
         "span": ["type": "object", "description": "What the link names, when it names a span."],
         "passage": object([
-            "link": text("Names this text."), "text": text("The lines, in reading order."), "first": text("When it was first there."), "last": text("When it was last there."),
+            "link": text("Names this text."), "text": text("The lines, in reading order."), "first": text("When it was first there."), "last": text("When it was last there."), "cut": shortened,
         ], "What the link names, when it names a passage."),
         "screens": list(object([
             "moment": text("The link of this picture."), "time": text("When this picture was taken: what it shows was on screen from then."),
             "displayID": number("The display; give it to moment_image."), "display": text("The display's name."),
             "frame": rectangle("Where the display is: x, y, width, height in points."),
             "app": text("The app of the window in front on it."), "bundleID": text("Its bundle identifier."),
-            "window": text("The title of that window."), "url": text("The address of the page in it."),
+            "window": text("The title of that window."), "url": text("The address of the page in it."), "cut": shortened,
             "text": ["description": "The text read in the picture, or a sentence that says why there is none.", "anyOf": [
                 ["type": "string"],
                 object([
@@ -140,6 +145,7 @@ nonisolated enum AgentAnswerForm {
         "states": list(["type": "object"], "The states that held: kind, start, end, within, value. One with held false was near the moment and did not hold at it."),
         "statesCut": text("Given when states near the moment did not fit in the answer: how many, and how to get them."),
         "speech": list(["type": "object"], "What was said around the moment: start, end and text."),
+        "speechCut": text("Given when sentences did not fit in the answer: how many, and how to get them."),
         "sounds": list(["type": "object"], "The sounds recorded around the moment: track, start, end, and transcribed. When that is false, words can be missing from speech."),
         "events": list(["type": "object"], "Clicks, keys, typed text, copies and more around the moment: kind, time and value."),
         "eventsCut": text("Given when events did not fit in the answer: how many, and how to get them."),
@@ -150,7 +156,7 @@ nonisolated enum AgentAnswerForm {
     static let apps = object([
         "apps": list(object([
             "app": text("The app's name."), "bundleID": text("Its bundle identifier."), "link": text("Goes to its last moment; give it to moment."),
-            "last": text("When it was last in front."),
+            "last": text("When it was last in front."), "cut": shortened,
         ], required: ["app", "bundleID", "link"]), "The apps, the last used first."),
         "cut": text("Given when not all fit in the answer: how many are left, and how to get them."),
     ], required: ["apps"])
@@ -164,6 +170,7 @@ nonisolated enum AgentAnswerForm {
                 "last": text("The time of its last interaction."),
             ], required: ["handle", "last"]), "Every handle of the person."),
             "contact": object(["identifier": text("The card's identifier."), "name": optionalText("The card's name.")], "The person's contact card."),
+            "cut": shortened,
         ], required: ["last", "handles"]), "The people, the last in touch first."),
         "cut": text("Given when not all fit in the answer: how many are left, and how to get them."),
     ], required: ["people"])
@@ -175,7 +182,7 @@ nonisolated enum AgentAnswerForm {
             "aliases": list(["type": "object"], "The identifiers Apple's sync gave the device: syncIdentifier, systemBuild, lastSync."),
             "platform": text("What system it runs."), "systemBuild": text("The build of that system."), "model": text("The device's model."), "name": text("The name the user gave it."),
             "first": text("The time of the first record held."), "last": text("The time of the last one."),
-            "reportedRecords": number("How many records are held."), "apps": list(["type": "string"], "The apps used most in them."),
+            "reportedRecords": number("How many records are held."), "apps": list(["type": "string"], "The apps used most in them."), "cut": shortened,
         ]), "This Mac and the user's other devices."),
     ], required: ["devices"])
 }
