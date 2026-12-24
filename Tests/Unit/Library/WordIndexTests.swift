@@ -45,10 +45,12 @@ struct WordIndexTests {
     }
 
     /// Records one frame whose recognized text is `lines`, `minutes` after the start.
-    private func record(_ id: Int64, in library: Library, minutes: Double, lines: [String], width: CGFloat? = nil, chunk: Int64 = 1, app: String = "a") async throws {
+    private func record(
+        _ id: Int64, in library: Library, minutes: Double, lines: [String], width: CGFloat? = nil, chunk: Int64 = 1, app: String = "a", title: String? = nil
+    ) async throws {
         let date = start.addingTimeInterval(minutes * 60)
         try await library.insert(frontWindow(
-            id: id, bundleID: app, appName: app, windowTitle: nil, url: nil, displayID: 1, startDate: date, endDate: date
+            id: id, bundleID: app, appName: app, windowTitle: title, url: nil, displayID: 1, startDate: date, endDate: date
         ))
         try await library.insert(FrameRecord(id: id, date: date, chunkID: chunk, chunkIndex: Int(id), windowSpanID: id))
         let content = FrameContent(lines: lines.enumerated().map { index, text in
@@ -175,7 +177,7 @@ struct WordIndexTests {
             defer { word_index_close(index) }
             for identifier in 1...count {
                 let text = Array("harbor harbor\(identifier)".utf8)
-                try #require(word_index_add(index, identifier, text, text.count) == 0)
+                try #require(word_index_add(index, identifier, text, text.count, [], 0) == 0)
             }
             #expect(word_index_commit(index) == 0)
             let removed = (1...count).filter { !$0.isMultiple(of: 10_000) }
@@ -207,7 +209,7 @@ struct WordIndexTests {
             #expect(word_index_mark(index) == -1)
             for identifier in UInt64(1)...3 {
                 let text = Array("harbor\(identifier)".utf8)
-                try #require(word_index_add(index, identifier, text, text.count) == 0)
+                try #require(word_index_add(index, identifier, text, text.count, [], 0) == 0)
                 word_index_set_mark(index, Int64(identifier) * 10)
                 #expect(word_index_commit(index) == 0)
             }
@@ -242,7 +244,7 @@ struct WordIndexTests {
             for segment in UInt64(0)..<8 {
                 for number in 0..<(segment == 0 ? 1 : UInt64(6_000)) {
                     let text = Array((0..<20).map { "w\(segment)x\(number)y\($0)" }.joined(separator: " ").utf8)
-                    try #require(word_index_add(index, segment * 10_000 + number, text, text.count) == 0)
+                    try #require(word_index_add(index, segment * 10_000 + number, text, text.count, [], 0) == 0)
                 }
                 #expect(word_index_commit(index) == 0)
             }
@@ -368,7 +370,7 @@ struct WordIndexTests {
             let index = try #require(word_index_open(path, &opening))
             defer { word_index_close(index) }
             let words = Array("zyzzyva".utf8)
-            #expect(word_index_add(index, 1, words, words.count) == 0 && word_index_commit(index) == 0)
+            #expect(word_index_add(index, 1, words, words.count, [], 0) == 0 && word_index_commit(index) == 0)
         }
         #expect(try await identifiers(in: location) == [1, 1, 2])
         let library = try Library(location: location)
@@ -543,7 +545,7 @@ struct WordIndexTests {
             let index = try #require(word_index_open(path, &opening))
             defer { word_index_close(index) }
             let words = Array("quokka".utf8)
-            #expect(word_index_add(index, identifier, words, words.count) == 0 && word_index_commit(index) == 0)
+            #expect(word_index_add(index, identifier, words, words.count, [], 0) == 0 && word_index_commit(index) == 0)
         }
         let making = try making(of: location)
         let library = try Library(location: location)
@@ -1021,6 +1023,42 @@ struct WordIndexTests {
         // Once a moment holds the word as typed, only it is found.
         try await record(3, in: library, minutes: 20, lines: ["lighthose cafe"])
         #expect(try await found("lighthose", in: library) == [3])
+    }
+
+    /// A word in an excluded app's name still counts where a permitted passage
+    /// or another app's name holds it.
+    @Test(.timeLimit(.minutes(1))) func aSharedDocumentKeepsItsPermittedWords() async throws {
+        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "SharedDocument"))
+        try await record(1, in: library, minutes: 0, lines: ["secret"], app: "Vault", title: "Budget")
+        try await record(2, in: library, minutes: 10, lines: ["rent"], app: "Editor", title: "Budget")
+        #expect(try await library.search(SearchQuery(text: "vault"), hiding: ["vault"]).isEmpty)
+        try await record(3, in: library, minutes: 20, lines: ["vault key"], app: "Editor", title: "Budget")
+        #expect(try await library.search(SearchQuery(text: "vault"), hiding: ["vault"]).compactMap(\.frame?.id) == [3])
+        try await record(4, in: library, minutes: 30, lines: ["savings"], app: "Vault Keeper", title: "Budget")
+        #expect(try await library.search(SearchQuery(text: "vault rent"), hiding: ["vault"]).compactMap(\.frame?.id) == [2])
+    }
+
+    /// The last excluded window can go while another app still shows the document.
+    @Test(.timeLimit(.minutes(1))) func aDeletedWindowLeavesNoNameForAnAgent() async throws {
+        let directory = TemporaryFolder.current.appending(path: "DeletedWindow")
+        let library = try await makeLibrary(in: directory)
+        try await record(1, in: library, minutes: 0, lines: ["rent"], app: "Editor", title: "Budget")
+        try await library.insert(frontWindow(
+            id: 2, bundleID: "Vault", appName: "Vault", windowTitle: "Budget", url: nil, displayID: 1,
+            startDate: start + 10, endDate: start + 20
+        ))
+        #expect(try await found("vault", in: library).contains(1))
+        try await library.deleteRecordings(ofApps: ["vault"]).requireComplete()
+        try await library.close()
+        let reopened = try Library(location: LibraryLocation(directory: directory))
+        #expect(try await reopened.search(SearchQuery(text: "vault"), hiding: ["vault"]).isEmpty)
+        #expect(try await reopened.search(SearchQuery(text: "rent"), hiding: ["vault"]).first?.frame?.id == 1)
+        // Another app can have the same name.
+        try await reopened.insert(frontWindow(
+            id: 3, bundleID: "other", appName: "Vault", windowTitle: "Budget", url: nil, displayID: 1,
+            startDate: start + 30, endDate: start + 40
+        ))
+        #expect(try await reopened.search(SearchQuery(text: "vault"), hiding: ["vault"]).contains { $0.frame?.id == 1 })
     }
 
     @Test(.timeLimit(.minutes(1))) func theIndexFollowsNewTextDeletionsAndItsOwnLoss() async throws {

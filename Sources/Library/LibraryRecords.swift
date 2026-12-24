@@ -412,6 +412,8 @@ nonisolated struct EntryText: Sendable, Equatable {
     var passage: String?
     /// The names of the apps whose windows showed the document, as each app was named then.
     var applications: [String] = []
+    /// Which apps gave the index those names. A window can go before its entry does.
+    var applicationIDs: Set<String> = []
 
     /// What the index of words holds: the names of the apps, the title, the address and the
     /// file, each on a line of its own, then the passage. A search names a moment by its app

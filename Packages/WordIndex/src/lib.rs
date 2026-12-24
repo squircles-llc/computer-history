@@ -1,8 +1,9 @@
 //! An index of the words of the entries that search ranks, over Tantivy, behind a C interface.
 //!
-//! An entry is an identifier and a text. The index answers which entries best match
-//! a query's words by BM25. It stores no text: it can always be made again from the
-//! entries, so a folder that cannot be read is removed and built anew by the caller.
+//! An entry has an identifier, its text and the identifiers of the apps that supplied
+//! names in that text. The index answers which entries best match a query's words
+//! by BM25. It stores no copy of the text. The caller can rebuild an unreadable
+//! index from the entries.
 //!
 //! Two fields hold an entry's words. `text` holds each word. `prefix` holds the prefixes
 //! of every word up to `LONGEST_PREFIX` characters, so that the last word of a query, still
@@ -27,7 +28,7 @@ use std::time::{Duration, SystemTime};
 use tantivy::collector::sort_key::{NaturalComparator, SortBySimilarityScore};
 use tantivy::collector::{DocSetCollector, FilterCollector, SegmentSortKeyComputer, SortKeyComputer, TopDocs};
 use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
-use tantivy::directory::{CompositeFile, Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, WatchCallback, WatchHandle, WritePtr};
+use tantivy::directory::{CompositeFile, Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, RamDirectory, WatchCallback, WatchHandle, WritePtr};
 use tantivy::fastfield::Column;
 use tantivy::index::{SegmentComponent, SegmentId};
 use tantivy::merge_policy::{LogMergePolicy, MergePolicy, NoMergePolicy};
@@ -36,8 +37,8 @@ use tantivy::schema::{Field, IndexRecordOption, Schema, TextFieldIndexing, TextO
 use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, TextAnalyzer, Token, TokenFilter, TokenStream, Tokenizer};
 use tantivy::termdict::TermDictionary;
 use tantivy::{
-    doc, DocAddress, DocId, DocSet, FutureResult, Index, IndexReader, IndexWriter, ReloadPolicy, Score, Searcher, SegmentMeta, SegmentReader, TantivyError,
-    Term, TERMINATED,
+    doc, DocId, DocSet, FutureResult, Index, IndexReader, IndexWriter, ReloadPolicy, Score, Searcher, SegmentMeta, SegmentReader, TantivyDocument,
+    TantivyError, Term, TERMINATED,
 };
 
 mod tables;
@@ -46,7 +47,7 @@ mod tables;
 /// terms. A folder written with another number is not opened. What the documents are is
 /// part of the design because nothing else in a folder tells it: a folder that holds other
 /// texts under their own identifiers would be read as entries.
-const DESIGN: &str = "6";
+const DESIGN: &str = "9";
 const DESIGN_FILE: &str = "design";
 /// Longest word, in characters. A longer run of letters and digits is cut into pieces of
 /// this length, as Lucene's standard tokenizer does.
@@ -200,6 +201,7 @@ pub struct WordIndex {
     identifier: Field,
     text: Field,
     prefix: Field,
+    application: Field,
     /// Whether a file that the index does not name could not be removed as it was opened.
     holds_unnamed_files: bool,
     /// The generations of the marks that were in the folder as it was opened.
@@ -580,6 +582,7 @@ impl WordIndex {
         };
         let text = schema.add_text_field("text", counted("words"));
         let prefix = schema.add_text_field("prefix", counted("wordPrefixes"));
+        let application = schema.add_bytes_field("application", INDEXED);
         let hold = Arc::new(MergeHold::default());
         let mut index = Index::open_or_create(Files { files: MmapDirectory::open(directory)?, hold: hold.clone() }, schema.build())?;
         index.tokenizers().register("words", word_analyzer());
@@ -608,10 +611,15 @@ impl WordIndex {
             identifier,
             text,
             prefix,
+            application,
             holds_unnamed_files,
             generations,
             mark: Mutex::new(mark),
         })
+    }
+
+    fn document(&self, identifier: u64, text: &str) -> TantivyDocument {
+        doc!(self.identifier => identifier, self.text => text, self.prefix => text)
     }
 
     fn writer(&self) -> std::sync::MutexGuard<'_, IndexWriter> {
@@ -699,15 +707,6 @@ impl WordIndex {
         }
     }
 
-    fn identifiers_of(&self, searcher: &Searcher, addresses: impl Iterator<Item = DocAddress>) -> tantivy::Result<Vec<u64>> {
-        let columns = searcher
-            .segment_readers()
-            .iter()
-            .map(|segment| segment.fast_fields().u64("identifier"))
-            .collect::<tantivy::Result<Vec<_>>>()?;
-        Ok(addresses.filter_map(|address| columns[address.segment_ord as usize].first(address.doc_id)).collect())
-    }
-
     fn identifiers(&self) -> tantivy::Result<Vec<u64>> {
         let searcher = self.reader.searcher();
         let mut found = Vec::with_capacity(searcher.num_docs() as usize);
@@ -717,6 +716,78 @@ impl WordIndex {
             for document in 0..segment.max_doc() {
                 if alive.map_or(true, |alive| alive.is_alive(document)) {
                     found.extend(column.first(document));
+                }
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// The entry and the number of bytes its text takes in a read.
+#[repr(C)]
+pub struct WordIndexEntry {
+    identifier: u64,
+    length: usize,
+}
+
+/// One set of segments searched with the same word counts as the other.
+struct Part {
+    searcher: Searcher,
+    /// An entry replaced for this read must not count or take a place in the cut.
+    skip: Arc<Vec<u64>>,
+}
+
+/// A document an excluded app showed can carry its name in the index. Search
+/// those entries in memory with their permitted names. Count and rank the two
+/// parts together before deciding whether to fall back to a partial match.
+pub struct WordIndexRead {
+    disk: Part,
+    shared: Option<Part>,
+    identifier: Field,
+    text: Field,
+    prefix: Field,
+}
+
+impl WordIndexRead {
+    fn new(index: &WordIndex) -> Self {
+        Self {
+            disk: Part { searcher: index.reader.searcher(), skip: Arc::default() },
+            shared: None, identifier: index.identifier, text: index.text, prefix: index.prefix,
+        }
+    }
+
+    fn replace(&mut self, index: &WordIndex, entries: &[WordIndexEntry], mut texts: &[u8]) -> tantivy::Result<()> {
+        let Some(last) = entries.iter().map(|entry| entry.identifier).max() else { return Ok(()) };
+        let mut replaced = vec![0; (last / 64) as usize + 1];
+        let mut writer = Index::builder().schema(index.index.schema()).tokenizers(index.index.tokenizers().clone())
+            .single_segment_index_writer(RamDirectory::create(), WRITER_MEMORY)?;
+        for entry in entries {
+            let (text, rest) = texts.split_at(entry.length);
+            texts = rest;
+            replaced[(entry.identifier / 64) as usize] |= 1 << (entry.identifier % 64);
+            writer.add_document(index.document(entry.identifier, &String::from_utf8_lossy(text)))?;
+        }
+        let reader: IndexReader = writer.finalize()?.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
+        self.disk.skip = Arc::new(replaced);
+        self.shared = Some(Part { searcher: reader.searcher(), skip: Arc::default() });
+        Ok(())
+    }
+
+    fn parts(&self) -> impl Iterator<Item = &Part> {
+        std::iter::once(&self.disk).chain(&self.shared)
+    }
+
+    fn segments(&self) -> impl Iterator<Item = (&SegmentReader, &Arc<Vec<u64>>)> {
+        self.parts().flat_map(|part| part.searcher.segment_readers().iter().map(move |segment| (segment, &part.skip)))
+    }
+
+    fn matching(&self, query: &dyn Query) -> tantivy::Result<Vec<u64>> {
+        let mut found = Vec::new();
+        for Part { searcher, skip } in self.parts() {
+            let columns = searcher.segment_readers().iter().map(|s| s.fast_fields().u64("identifier")).collect::<tantivy::Result<Vec<_>>>()?;
+            for address in searcher.search(query, &DocSetCollector)? {
+                if let Some(id) = columns[address.segment_ord as usize].first(address.doc_id) {
+                    if !holds(skip, id) { found.push(id) }
                 }
             }
         }
@@ -764,10 +835,12 @@ impl WordIndex {
         if words.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        let searcher = self.reader.searcher();
+        // A check of entries found by meaning asks for all matches among them
+        // without giving weights. Count only those entries when replacing names.
+        let weights = if self.shared.is_some() { weights.or_else(|| among.clone()) } else { weights };
         let statistics = match weights {
             Some(weights) => {
-                let statistics = StatisticsAmong::new(&searcher, weights, [self.text, self.prefix])?;
+                let statistics = StatisticsAmong::new(self, weights)?;
                 if statistics.entries == 0 {
                     return Ok(Vec::new());
                 }
@@ -775,14 +848,14 @@ impl WordIndex {
             }
             None => None,
         };
-        let statistics = statistics.as_ref().map(|statistics| statistics as &dyn Bm25StatisticsProvider);
-        let found = self.ranked(&searcher, &words, Occur::Must, limit, among.clone(), statistics, recency, false)?;
+        let statistics = statistics.as_ref().map(|statistics| statistics as &dyn Bm25StatisticsProvider).unwrap_or(&self.disk.searcher);
+        let found = self.ranked(&words, Occur::Must, limit, among.clone(), statistics, recency, false)?;
         if !found.is_empty() {
             return Ok(found);
         }
         // With one word, every and any are the same entries.
         if words.every.len() > 1 {
-            let found = self.ranked(&searcher, &words, Occur::Should, limit, among.clone(), statistics, recency, false)?;
+            let found = self.ranked(&words, Occur::Should, limit, among.clone(), statistics, recency, false)?;
             if !found.is_empty() {
                 return Ok(found);
             }
@@ -791,7 +864,7 @@ impl WordIndex {
         if !words.every.iter().any(|(word, _)| is_forgiven(word)) {
             return Ok(Vec::new());
         }
-        self.ranked(&searcher, &words, Occur::Must, limit, among, statistics, recency, true)
+        self.ranked(&words, Occur::Must, limit, among, statistics, recency, true)
     }
 
     /// A word, or with `forgiving` and a word `is_forgiven` takes, the word or any held word
@@ -813,8 +886,8 @@ impl WordIndex {
     /// best first by BM25, then by `recency`, then the higher identifier. The other forms of the words
     /// count in the score of an entry that holds them, and are asked of none.
     fn ranked(
-        &self, searcher: &Searcher, words: &QueryWords, occur: Occur, limit: usize, among: Option<Arc<Vec<u64>>>,
-        statistics: Option<&dyn Bm25StatisticsProvider>, recency: Numbers, forgiving: bool,
+        &self, words: &QueryWords, occur: Occur, limit: usize, among: Option<Arc<Vec<u64>>>,
+        statistics: &dyn Bm25StatisticsProvider, recency: Numbers, forgiving: bool,
     ) -> tantivy::Result<Vec<u64>> {
         let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
         for (word, typed) in &words.every {
@@ -823,18 +896,24 @@ impl WordIndex {
         for (word, typed) in &words.other {
             clauses.push((Occur::Should, self.term_query(word, *typed)));
         }
-        let order = (SortBySimilarityScore, SortByRecency { recency });
-        let best = TopDocs::with_limit(limit).order_by(order);
         let query = BooleanQuery::new(clauses);
-        let statistics = statistics.unwrap_or(searcher);
-        let found = match among {
-            None => searcher.search_with_statistics_provider(&query, &best, statistics)?,
-            Some(among) => {
-                let allowed = move |identifier: u64| holds(&among, identifier);
+        let mut found = Vec::new();
+        for Part { searcher, skip } in self.parts() {
+            let best = TopDocs::with_limit(limit).order_by((SortBySimilarityScore, SortByRecency { recency }));
+            let matches = if among.is_none() && skip.is_empty() {
+                searcher.search_with_statistics_provider(&query, &best, statistics)?
+            } else {
+                let (among, skip) = (among.clone(), skip.clone());
+                let allowed = move |id: u64| among.as_ref().is_none_or(|bits| holds(bits, id)) && !holds(&skip, id);
                 searcher.search_with_statistics_provider(&query, &FilterCollector::new("identifier".to_string(), allowed, best), statistics)?
-            }
-        };
-        Ok(found.into_iter().map(|((_, (_, _, identifier)), _)| identifier).collect())
+            };
+            found.extend(matches.into_iter().map(|(key, _)| key));
+        }
+        if self.shared.is_some() {
+            found.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+            found.truncate(limit);
+        }
+        Ok(found.into_iter().map(|(_, (_, _, identifier))| identifier).collect())
     }
 
     fn holding(&self, word: &str, prefix: bool, among: &[u64]) -> tantivy::Result<Vec<u64>> {
@@ -842,7 +921,6 @@ impl WordIndex {
         if words.is_empty() || among.is_empty() {
             return Ok(Vec::new());
         }
-        let searcher = self.reader.searcher();
         // As a search: a word one letter away holds only when no entry asked holds the words.
         for forgiving in [false, true] {
             if forgiving && !words.every.iter().any(|(word, _)| is_forgiven(word)) {
@@ -852,9 +930,9 @@ impl WordIndex {
                 words.every.iter().map(|(term, typed)| (Occur::Must, self.word_query(term, *typed, forgiving))).collect();
             let asked = among.iter().map(|identifier| Term::from_field_u64(self.identifier, *identifier));
             clauses.push((Occur::Must, Box::new(TermSetQuery::new(asked))));
-            let found = searcher.search(&BooleanQuery::new(clauses), &DocSetCollector)?;
+            let found = self.matching(&BooleanQuery::new(clauses))?;
             if !found.is_empty() {
-                return self.identifiers_of(&searcher, found.into_iter());
+                return Ok(found);
             }
         }
         Ok(Vec::new())
@@ -874,29 +952,30 @@ fn holds(among: &[u64], identifier: u64) -> bool {
 /// a term is kept, so that the fallback to any word does not read its entries again.
 struct StatisticsAmong {
     among: Arc<Vec<u64>>,
-    segments: Vec<(SegmentReader, Column<u64>)>,
+    segments: Vec<(SegmentReader, Column<u64>, Arc<Vec<u64>>)>,
     entries: u64,
     words: Vec<(Field, u64)>,
     counts: Mutex<HashMap<Term, u64>>,
 }
 
 impl StatisticsAmong {
-    fn new(searcher: &Searcher, among: Arc<Vec<u64>>, fields: [Field; 2]) -> tantivy::Result<StatisticsAmong> {
+    fn new(read: &WordIndexRead, among: Arc<Vec<u64>>) -> tantivy::Result<StatisticsAmong> {
+        let fields = [read.text, read.prefix];
         let mut statistics = StatisticsAmong {
             among, segments: Vec::new(), entries: 0, words: fields.iter().map(|field| (*field, 0)).collect(), counts: Mutex::new(HashMap::new()),
         };
-        for segment in searcher.segment_readers() {
+        for (segment, skip) in read.segments() {
             let identifiers = segment.fast_fields().u64("identifier")?;
             let lengths = fields.iter().map(|field| segment.get_fieldnorms_reader(*field)).collect::<tantivy::Result<Vec<_>>>()?;
             for entry in 0..segment.max_doc() {
-                if !segment.is_deleted(entry) && identifiers.first(entry).is_some_and(|identifier| holds(&statistics.among, identifier)) {
+                if !segment.is_deleted(entry) && identifiers.first(entry).is_some_and(|id| holds(&statistics.among, id) && !holds(skip, id)) {
                     statistics.entries += 1;
                     for (words, length) in statistics.words.iter_mut().zip(&lengths) {
                         words.1 += u64::from(length.fieldnorm(entry));
                     }
                 }
             }
-            statistics.segments.push((segment.clone(), identifiers));
+            statistics.segments.push((segment.clone(), identifiers, skip.clone()));
         }
         Ok(statistics)
     }
@@ -916,11 +995,11 @@ impl Bm25StatisticsProvider for StatisticsAmong {
             return Ok(*count);
         }
         let mut count = 0;
-        for (segment, identifiers) in &self.segments {
+        for (segment, identifiers, skip) in &self.segments {
             let Some(mut postings) = segment.inverted_index(term.field())?.read_postings(term, IndexRecordOption::Basic)? else { continue };
             let mut entry = postings.doc();
             while entry != TERMINATED {
-                if !segment.is_deleted(entry) && identifiers.first(entry).is_some_and(|identifier| holds(&self.among, identifier)) {
+                if !segment.is_deleted(entry) && identifiers.first(entry).is_some_and(|id| holds(&self.among, id) && !holds(skip, id)) {
                     count += 1;
                 }
                 entry = postings.advance();
@@ -1203,6 +1282,10 @@ unsafe fn text<'a>(bytes: *const u8, length: usize) -> std::borrow::Cow<'a, str>
     String::from_utf8_lossy(std::slice::from_raw_parts(bytes, length))
 }
 
+fn applications(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes.split(|&byte| byte == 0).filter(|app| !app.is_empty())
+}
+
 /// Copies identifiers out and returns their number, or only the number when they do not fit.
 unsafe fn give(found: &[u64], identifiers: *mut u64, capacity: usize) -> i64 {
     if found.len() <= capacity {
@@ -1238,13 +1321,19 @@ pub unsafe extern "C" fn word_index_close(index: *mut WordIndex) {
 }
 
 /// # Safety
-/// `index` is open; `text` points to `length` bytes.
+/// `index` is open, `bytes` points to `length` bytes and `apps` to `app_length` bytes.
 #[no_mangle]
-pub unsafe extern "C" fn word_index_add(index: *mut WordIndex, identifier: u64, bytes: *const u8, length: usize) -> i32 {
+pub unsafe extern "C" fn word_index_add(
+    index: *mut WordIndex, identifier: u64, bytes: *const u8, length: usize, apps: *const u8, app_length: usize,
+) -> i32 {
     let index = &*index;
-    let entry = text(bytes, length).into_owned();
+    let entry = text(bytes, length);
     guarded(-1, || {
-        index.writer().add_document(doc!(index.identifier => identifier, index.text => entry.clone(), index.prefix => entry))?;
+        let mut document = index.document(identifier, &entry);
+        for app in applications(std::slice::from_raw_parts(apps, app_length)) {
+            document.add_bytes(index.application, app);
+        }
+        index.writer().add_document(document)?;
         Ok(0)
     })
 }
@@ -1373,13 +1462,75 @@ pub unsafe extern "C" fn word_index_identifiers(index: *mut WordIndex, identifie
     guarded(-1, || Ok(give(&index.identifiers()?, identifiers, capacity)))
 }
 
+/// An app's last window can go while the entry and its indexed words stay.
+/// Ask the index itself which entries got a name from any of these apps.
+/// # Safety
+/// `index` is open, `apps` points to `length` bytes and both sets have `count` words.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_shared(
+    index: *mut WordIndex, apps: *const u8, length: usize, among: *const u64, shared: *mut u64, count: usize,
+) -> i64 {
+    let index = &*index;
+    guarded(-1, || {
+        let among = std::slice::from_raw_parts(among, count);
+        let shared = std::slice::from_raw_parts_mut(shared, count);
+        shared.fill(0);
+        let searcher = index.reader.searcher();
+        let terms: Vec<_> = applications(std::slice::from_raw_parts(apps, length)).map(|app| Term::from_field_bytes(index.application, app)).collect();
+        for segment in searcher.segment_readers() {
+            let names = segment.inverted_index(index.application)?;
+            let ids = segment.fast_fields().u64("identifier")?;
+            for term in &terms {
+                let Some(mut postings) = names.read_postings(term, IndexRecordOption::Basic)? else { continue };
+                while postings.doc() != TERMINATED {
+                    let doc = postings.doc();
+                    if !segment.is_deleted(doc) {
+                        if let Some(id) = ids.first(doc).filter(|&id| holds(among, id)) {
+                            shared[(id / 64) as usize] |= 1 << (id % 64);
+                        }
+                    }
+                    postings.advance();
+                }
+            }
+        }
+        Ok(searcher.generation().generation_id() as i64)
+    })
+}
+
+/// # Safety
+/// `index` is open.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_generation(index: *mut WordIndex) -> i64 {
+    guarded(-1, || Ok((&*index).reader.searcher().generation().generation_id() as i64))
+}
+
+/// # Safety
+/// `index` is open, `entries` points to `count` entries and `texts` to `length` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_read(
+    index: *mut WordIndex, entries: *const WordIndexEntry, count: usize, texts: *const u8, length: usize,
+) -> *mut WordIndexRead {
+    guarded(std::ptr::null_mut(), || {
+        let mut read = WordIndexRead::new(&*index);
+        read.replace(&*index, std::slice::from_raw_parts(entries, count), std::slice::from_raw_parts(texts, length))?;
+        Ok(Box::into_raw(Box::new(read)))
+    })
+}
+
+/// # Safety
+/// `read` was returned by `word_index_read` and is no longer in use.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_end_read(read: *mut WordIndexRead) {
+    guarded((), || { drop(Box::from_raw(read)); Ok(()) })
+}
+
 /// # Safety
 /// `index` is open; `words` points to `length` bytes; `among` is null or points to
 /// `among_count` words, and `weights` to `weights_count`; `recency` is null or points to `recency_count` numbers;
 /// `identifiers` has room for `capacity` identifiers.
 #[no_mangle]
 pub unsafe extern "C" fn word_index_search(
-    index: *mut WordIndex, words: *const u8, length: usize, prefix: bool, among: *const u64, among_count: usize,
+    index: *mut WordIndexRead, words: *const u8, length: usize, prefix: bool, among: *const u64, among_count: usize,
     weights: *const u64, weights_count: usize, recency: *const u64, recency_count: usize, identifiers: *mut u64, capacity: usize,
 ) -> i64 {
     let index = &*index;
@@ -1396,7 +1547,7 @@ pub unsafe extern "C" fn word_index_search(
 /// `index` is open; `word` points to `length` bytes; `among` and `found` point to `count` identifiers.
 #[no_mangle]
 pub unsafe extern "C" fn word_index_holding(
-    index: *mut WordIndex, word: *const u8, length: usize, prefix: bool, among: *const u64, count: usize, found: *mut u64,
+    index: *mut WordIndexRead, word: *const u8, length: usize, prefix: bool, among: *const u64, count: usize, found: *mut u64,
 ) -> i64 {
     let index = &*index;
     let word = text(word, length);

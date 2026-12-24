@@ -6152,7 +6152,8 @@ actor Library {
             }
             return EntryText(
                 id: entry.id, title: parts[0], address: parts[1], document: parts[2], passage: parts[3],
-                applications: entry.description.flatMap { applications[$0] } ?? []
+                applications: entry.description.flatMap { applications[$0]?.names } ?? [],
+                applicationIDs: entry.description.flatMap { applications[$0]?.identifiers } ?? []
             )
         }
     }
@@ -6181,6 +6182,7 @@ actor Library {
                         SELECT 1 FROM span AS before WHERE json_extract(before.value, '$.reading') = json_extract(window.value, '$.reading')
                             AND before.kind = 'window' AND before.id < window.id
                             AND json_extract(before.value, '$.applicationName') IS json_extract(window.value, '$.applicationName')
+                            AND json_extract(before.value, '$.bundleID') IS json_extract(window.value, '$.bundleID')
                     )
             )
             SELECT entry.id FROM shown JOIN entry ON entry.descriptionID = shown.description ORDER BY entry.id
@@ -6189,24 +6191,32 @@ actor Library {
         ) { $0.integer(0) }
     }
 
-    /// The names of the apps whose windows had each description, each name once, in order.
-    /// The name is the one the window's span kept, so an app that was renamed is found by
-    /// the name it had then.
-    private func applicationNames(ofDescriptions descriptions: Set<Int64>) throws -> [Int64: [String]] {
+    /// Each recorded name once, in order, and the identifiers of all apps that gave
+    /// the description a name. Two apps can have the same name, and an app that was
+    /// renamed is found by the name its window kept.
+    private func applicationNames(ofDescriptions descriptions: Set<Int64>) throws -> [Int64: (names: [String], identifiers: Set<String>)] {
         guard !descriptions.isEmpty else { return [:] }
-        var names: [Int64: [String]] = [:]
+        var applications: [Int64: (names: [String], identifiers: Set<String>)] = [:]
         _ = try database.query(
             """
-            SELECT json_extract(window.value, '$.reading'), json_extract(window.value, '$.applicationName')
+            SELECT json_extract(window.value, '$.reading'), json_extract(window.value, '$.applicationName'), json_extract(window.value, '$.bundleID')
             FROM json_each(?) AS asked JOIN span AS window ON json_extract(window.value, '$.reading') = asked.value
             WHERE window.kind = 'window'
-            GROUP BY 1, 2 ORDER BY 1, 2
+            GROUP BY 1, 2, 3 ORDER BY 1, 2
             """,
             [Self.jsonArray(Array(descriptions))]
         ) { row in
-            if let name = ApplicationAppearance.displayName(row.optionalText(1)) { names[row.integer(0), default: []].append(name) }
+            guard let name = ApplicationAppearance.displayName(row.optionalText(1)) else { return }
+            let description = row.integer(0)
+            // Keep each name once, in SQLite's order. Either app can keep it.
+            if applications[description]?.names.last?.utf8.elementsEqual(name.utf8) != true {
+                applications[description, default: ([], [])].names.append(name)
+            }
+            if let identifier = ExcludedApps.reportedIdentifier(row.optionalText(2)) {
+                applications[description, default: ([], [])].identifiers.insert(identifier)
+            }
         }
-        return names
+        return applications
     }
 
     /// The passage that is one part of an entry's description, in SQL.

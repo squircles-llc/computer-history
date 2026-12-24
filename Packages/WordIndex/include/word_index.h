@@ -51,8 +51,10 @@ WordIndex *_Nullable word_index_open(const char *_Nonnull directory, WordIndexOp
 // it would go on to write in the folder.
 void word_index_close(WordIndex *_Nonnull index);
 
-// Queues an entry to be added. The text is UTF-8.
-int32_t word_index_add(WordIndex *_Nonnull index, uint64_t identifier, const uint8_t *_Nonnull text, size_t length);
+// Queues an entry to be added. The text is UTF-8. The bundle identifiers of the
+// apps that gave it their names are in UTF-8, separated by zero bytes.
+int32_t word_index_add(WordIndex *_Nonnull index, uint64_t identifier, const uint8_t *_Nonnull text, size_t length,
+    const uint8_t *_Nonnull apps, size_t app_length);
 // Queues entries to be removed.
 int32_t word_index_remove(WordIndex *_Nonnull index, const uint64_t *_Nonnull identifiers, size_t count);
 // Makes what was queued durable and visible to searches, with the mark last set.
@@ -94,6 +96,24 @@ int64_t word_index_count(WordIndex *_Nonnull index);
 // commit. Returns how many there are; when that is more than `capacity`, none is written.
 int64_t word_index_identifiers(WordIndex *_Nonnull index, uint64_t *_Nonnull identifiers, size_t capacity);
 
+// Of the entries in `among`, which took a name from one of `apps` (as above).
+// Both sets are bits, as in word_index_search. Returns the generation read.
+int64_t word_index_shared(WordIndex *_Nonnull index, const uint8_t *_Nonnull apps, size_t length,
+    const uint64_t *_Nonnull among, uint64_t *_Nonnull shared, size_t count);
+int64_t word_index_generation(WordIndex *_Nonnull index);
+
+// A read can replace entries for its duration. The texts follow one another in
+// UTF-8, in the order of the entries. End the read before closing the index.
+typedef struct WordIndexRead WordIndexRead;
+typedef struct {
+    uint64_t identifier;
+    size_t length;
+} WordIndexEntry;
+
+WordIndexRead *_Nullable word_index_read(
+    WordIndex *_Nonnull index, const WordIndexEntry *_Nonnull entries, size_t count, const uint8_t *_Nonnull texts, size_t length);
+void word_index_end_read(WordIndexRead *_Nonnull read);
+
 // Writes the entries that hold every one of the words, best first by BM25 and, among
 // equal scores, the higher identifier first, at most `capacity`; when no entry holds
 // every word, the entries that hold any of them, in the same order. `words` is UTF-8
@@ -103,16 +123,18 @@ int64_t word_index_identifiers(WordIndex *_Nonnull index, uint64_t *_Nonnull ide
 // word: it is `among_count` words of 64 bits, and identifier `i` is bit `i % 64` of word
 // `i / 64`. When `weights` is not null, a set of the same form of `weights_count` words, a
 // word is weighed by the entries of that set alone, their lengths as the index stores them
-// (exact up to 40 tokens in a field), and no other entry changes a score. When `recency` is not null, entries of equal scores come by the two numbers it
+// (exact up to 40 tokens in a field), and no other entry changes a score. For a read with
+// replacements and no `weights`, `among` supplies the entries for those counts.
+// When `recency` is not null, entries of equal scores come by the two numbers it
 // holds at twice their identifier and after, the higher first, before they come by the identifier.
 int64_t word_index_search(
-    WordIndex *_Nonnull index, const uint8_t *_Nonnull words, size_t length, bool prefix,
+    WordIndexRead *_Nonnull index, const uint8_t *_Nonnull words, size_t length, bool prefix,
     const uint64_t *_Nullable among, size_t among_count, const uint64_t *_Nullable weights, size_t weights_count,
     const uint64_t *_Nullable recency, size_t recency_count, uint64_t *_Nonnull identifiers, size_t capacity);
 // Writes which of the entries `among` hold a word (every token of it), in no order.
 // `found` has room for `count` identifiers.
 int64_t word_index_holding(
-    WordIndex *_Nonnull index, const uint8_t *_Nonnull word, size_t length, bool prefix,
+    WordIndexRead *_Nonnull index, const uint8_t *_Nonnull word, size_t length, bool prefix,
     const uint64_t *_Nonnull among, size_t count, uint64_t *_Nonnull found);
 
 // Writes the numbers of the lines of a text (from 0, lines end at a line feed) that hold

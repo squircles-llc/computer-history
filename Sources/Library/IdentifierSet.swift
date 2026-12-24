@@ -10,6 +10,8 @@ nonisolated struct IdentifierSet: Sendable {
 
     init() {}
 
+    init(words: [UInt64]) { self.words = words }
+
     init(_ identifiers: some Sequence<Int64>) {
         for identifier in identifiers { insert(identifier) }
     }

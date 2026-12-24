@@ -4,7 +4,7 @@ import OSLog
 
 /// The words of the library's entries, indexed so that the entries that best match a
 /// query's words are found without reading every entry that holds one of them. The words
-/// of an entry are those of its document's title, address and file and of its passage
+/// of an entry are those of its apps' names, its document's title, address and file and its passage
 /// (`EntryText.words`).
 ///
 /// The index is a folder beside the database, written by a search engine library
@@ -235,7 +235,7 @@ actor WordIndex {
         let words = Array(terms.joined(separator: " ").utf8)
         guard among?.isEmpty != true else { return [] }
         let allowed = among?.words, weighing = weights?.words
-        return try await read(engine) { index in
+        return try await read(engine, among: weights ?? among, in: library) { index in
             let recent = recency?.values ?? []
             var found = [UInt64](repeating: 0, count: limit)
             let count = Self.withOptionalWords(allowed) { allowed, allowedCount in
@@ -260,7 +260,7 @@ actor WordIndex {
         let engine = try await engineToAnswer(from: library)
         let word = Array(term.utf8)
         let among = entryIDs.map(UInt64.init)
-        return try await read(engine) { index in
+        return try await read(engine, among: IdentifierSet(entryIDs), in: library) { index in
             var found = [UInt64](repeating: 0, count: among.count)
             let count = word_index_holding(index, word, word.count, asPrefix, among, among.count, &found)
             guard count >= 0 else { throw Failure() }
@@ -515,14 +515,20 @@ actor WordIndex {
         engine.windowMark = newest
     }
 
+    /// The index compares bytes. The comparisons in `ExcludedApps` also accept
+    /// canonically equivalent spellings.
+    private nonisolated static func applications(_ identifiers: Set<String>) -> [UInt8] {
+        Array(identifiers.map(\.precomposedStringWithCanonicalMapping).joined(separator: "\0").utf8)
+    }
+
     /// Adds entries and returns the identifier of the last, or `nil` when there are none.
     private func add(_ entries: [EntryText], to engine: Engine, countingFrom added: inout Int) async throws -> Int64? {
         guard let last = entries.last?.id else { return nil }
-        let texts = entries.map { (id: UInt64($0.id), text: Array($0.words.utf8)) }
+        let texts = entries.map { (id: UInt64($0.id), text: Array($0.words.utf8), apps: Self.applications($0.applicationIDs)) }
         let first = added
         try await change(engine) { index in
             for (offset, entry) in texts.enumerated() {
-                guard word_index_add(index, entry.id, entry.text, entry.text.count) == 0 else { throw Failure() }
+                guard word_index_add(index, entry.id, entry.text, entry.text.count, entry.apps, entry.apps.count) == 0 else { throw Failure() }
                 if (first + offset + 1).isMultiple(of: Self.commitInterval) {
                     guard word_index_commit(index) == 0 else { throw Failure() }
                 }
@@ -595,11 +601,57 @@ actor WordIndex {
         guard engine === self.engine else { throw GivenUp() }
     }
 
-    /// Runs a use of an index that changes nothing. When it fails and the files are damaged,
-    /// the index is given up and the next use makes it again.
-    private func read<T: Sendable>(_ engine: Engine, _ use: @escaping @Sendable (OpaquePointer) throws -> T) async throws -> T {
+    /// The index keeps every app's name. Read shared entries again under the
+    /// agent's permissions, also when checking a single frame or a marker.
+    private func sharedEntries(
+        _ engine: Engine, apps: [UInt8], among: [UInt64], in library: Library
+    ) async throws -> (generation: Int64, entries: [EntryText]) {
+        let (generation, ids) = try await engine.use { index in
+            var bits = [UInt64](repeating: 0, count: among.count)
+            let generation = word_index_shared(index, apps, apps.count, among, &bits, among.count)
+            guard generation >= 0 else { throw Failure() }
+            return (generation, IdentifierSet(words: bits).identifiers)
+        }
+        var entries: [EntryText] = []
+        for start in stride(from: 0, to: ids.count, by: Self.batchSize) {
+            try Task.checkCancellation()
+            entries += try await library.entryTexts(identifiers: Array(ids[start..<min(start + Self.batchSize, ids.count)]))
+        }
+        guard entries.count == ids.count else { throw Library.PermittedTextChanged() }
+        return (generation, entries)
+    }
+
+    /// A commit while the library is read can add another app's name. In that
+    /// case start again, before giving anything to the caller.
+    private func read<T: Sendable>(
+        _ engine: Engine, among entries: @autoclosure () -> IdentifierSet?, in library: Library,
+        _ use: @escaping @Sendable (OpaquePointer) throws -> T
+    ) async throws -> T {
         do {
-            return try await engine.use(use)
+            let apps = Self.applications(Library.hiddenApps?.identifiers ?? [])
+            for _ in 0..<5 {
+                let shared: (generation: Int64, entries: [EntryText])?
+                if apps.isEmpty {
+                    shared = nil
+                } else {
+                    guard let among = entries()?.words else { throw Library.PermittedTextChanged() }
+                    shared = try await sharedEntries(engine, apps: apps, among: among, in: library)
+                }
+                let answer: T? = try await engine.use { index in
+                    if let shared, word_index_generation(index) != shared.generation { return nil }
+                    var texts: [UInt8] = []
+                    let replacements = (shared?.entries ?? []).map { entry in
+                        let start = texts.count
+                        texts.append(contentsOf: entry.words.utf8)
+                        return WordIndexEntry(identifier: UInt64(entry.id), length: texts.count - start)
+                    }
+                    guard let read = word_index_read(index, replacements, replacements.count, texts, texts.count) else { throw Failure() }
+                    defer { word_index_end_read(read) }
+                    return .some(try use(read))
+                }
+                if let answer { return answer }
+            }
+            throw Library.PermittedTextChanged()
         } catch {
             if await isDamaged(engine, after: error) { giveUp(engine, removingFolder: true) }
             throw error
