@@ -4477,19 +4477,19 @@
         }
       }
     },
-    "%@ does not allow external agents. Select %@ in %@ Settings, General." : {
+    "%@ does not allow external agents. Turn on %@ in %@ Settings, General." : {
       "comment" : "Shown by an AI agent when it cannot use the app: the setting that allows agents is off. The second placeholder is the setting's title, quoted; the first and third are the app’s name. The placeholder for the app’s name is the name as translated for the Finder; where your language gives the name another form in this sentence, write that form instead of the placeholder. Settings and General are the names of the window and its pane.",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "لا يسمح %1$@ بالوكلاء الخارجيين. يرجى تحديد %2$@ في إعدادات %3$@، عام."
+            "value" : "لا يسمح %1$@ بالوكلاء الخارجيين. يرجى تشغيل %2$@ في إعدادات %3$@، عام."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "L’app %1$@ no permet agents externs. Selecciona %2$@ a la configuració de l’app %3$@, a General."
+            "value" : "L’app %1$@ no permet agents externs. Activa %2$@ a la configuració de l’app %3$@, a General."
           }
         },
         "cs" : {
@@ -4501,85 +4501,85 @@
         "da" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ tillader ikke eksterne agenter. Vælg %2$@ i Indstillinger til %3$@, Generelt."
+            "value" : "%1$@ tillader ikke eksterne agenter. Slå %2$@ til i Indstillinger til %3$@, Generelt."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ erlaubt keine externen Agenten. Wähle %2$@ in den %3$@-Einstellungen unter „Allgemein“."
+            "value" : "%1$@ erlaubt keine externen Agenten. Schalte %2$@ in den %3$@-Einstellungen unter „Allgemein“ ein."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Το %1$@ δεν επιτρέπει εξωτερικούς πράκτορες. Επιλέξτε %2$@ στις Ρυθμίσεις του Ιστορικού υπολογιστή, στην ενότητα «Γενικά»."
+            "value" : "Το %1$@ δεν επιτρέπει εξωτερικούς πράκτορες. Ενεργοποιήστε %2$@ στις Ρυθμίσεις του Ιστορικού υπολογιστή, στην ενότητα «Γενικά»."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "%1$@ does not allow external agents. Select %2$@ in %3$@ Settings, General."
+            "value" : "%1$@ does not allow external agents. Turn on %2$@ in %3$@ Settings, General."
           }
         },
         "en-AU" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ does not allow external agents. Select %2$@ in %3$@ Settings, General."
+            "value" : "%1$@ does not allow external agents. Turn on %2$@ in %3$@ Settings, General."
           }
         },
         "en-CA" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ does not allow external agents. Select %2$@ in %3$@ Settings, General."
+            "value" : "%1$@ does not allow external agents. Turn on %2$@ in %3$@ Settings, General."
           }
         },
         "en-GB" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ does not allow external agents. Select %2$@ in %3$@ Settings, General."
+            "value" : "%1$@ does not allow external agents. Turn on %2$@ in %3$@ Settings, General."
           }
         },
         "en-IN" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ does not allow external agents. Select %2$@ in %3$@ Settings, General."
+            "value" : "%1$@ does not allow external agents. Turn on %2$@ in %3$@ Settings, General."
           }
         },
         "en-PH" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ does not allow external agents. Select %2$@ in %3$@ Settings, General."
+            "value" : "%1$@ does not allow external agents. Turn on %2$@ in %3$@ Settings, General."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ no permite agentes externos. Selecciona %2$@ en la sección General de los ajustes de %3$@."
+            "value" : "%1$@ no permite agentes externos. Activa %2$@ en la sección General de los ajustes de %3$@."
           }
         },
         "es-419" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ no permite agentes externos. Selecciona %2$@ en la configuración de %3$@, en General."
+            "value" : "%1$@ no permite agentes externos. Activa %2$@ en la configuración de %3$@, en General."
           }
         },
         "es-US" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ no permite agentes externos. Selecciona %2$@ en la sección General de la configuración de %3$@."
+            "value" : "%1$@ no permite agentes externos. Activa %2$@ en la sección General de la configuración de %3$@."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Tietokoneen historia ei salli ulkoisia agentteja. Valitse %2$@ kohdassa Tietokoneen historian asetukset > Yleiset."
+            "value" : "Tietokoneen historia ei salli ulkoisia agentteja. Laita %2$@ päälle kohdassa Tietokoneen historian asetukset > Yleiset."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ n’autorise pas les agents externes. Sélectionnez %2$@ dans les réglages d’Historique de l’ordinateur, section Général."
+            "value" : "%1$@ n’autorise pas les agents externes. Activez %2$@ dans les réglages d’Historique de l’ordinateur, section Général."
           }
         },
         "fr-CA" : {
@@ -4591,97 +4591,97 @@
         "he" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "״%1$@״ לא מתירה שימוש לסוכנים חיצוניים. יש לבחור %2$@ בהגדרות של ״%3$@״, בחלונית ״כללי״."
+            "value" : "״%1$@״ לא מתירה שימוש לסוכנים חיצוניים. יש להפעיל את %2$@ בהגדרות של ״%3$@״, בחלונית ״כללי״."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ में बाहरी एजेंट की अनुमति नहीं है। %3$@ सेटिंग में सामान्य के अंतर्गत %2$@ चुनें।"
+            "value" : "%1$@ में बाहरी एजेंट की अनुमति नहीं है। %3$@ सेटिंग में सामान्य के अंतर्गत %2$@ चालू करें।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ ne dozvoljava vanjske agente. Odaberite %2$@ u postavkama Povijesti računala, u odjeljku Općenito."
+            "value" : "%1$@ ne dozvoljava vanjske agente. Uključite %2$@ u postavkama Povijesti računala, u odjeljku Općenito."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "A %1$@ app nem engedélyezi a külső ügynököket. Válassza a(z) %2$@ lehetőséget a %3$@ app beállításainak Általános paneljén."
+            "value" : "A %1$@ app nem engedélyezi a külső ügynököket. Kapcsolja be a(z) %2$@ lehetőséget a %3$@ app beállításainak Általános paneljén."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ tidak mengizinkan agen eksternal. Pilih %2$@ di Pengaturan %3$@, Umum."
+            "value" : "%1$@ tidak mengizinkan agen eksternal. Nyalakan %2$@ di Pengaturan %3$@, Umum."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ non consente agenti esterni. Seleziona %2$@ in Impostazioni di %3$@, Generali."
+            "value" : "%1$@ non consente agenti esterni. Attiva %2$@ in Impostazioni di %3$@, Generali."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "“%1$@”では外部エージェントが許可されていません。“%3$@”の設定＞“一般”で%2$@を選択してください。"
+            "value" : "“%1$@”では外部エージェントが許可されていません。“%3$@”の設定＞“一般”で%2$@をオンにしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@에서 외부 에이전트를 허용하지 않습니다. %3$@ 설정의 ‘일반’에서 %2$@ 옵션을 선택하십시오."
+            "value" : "%1$@에서 외부 에이전트를 허용하지 않습니다. %3$@ 설정의 ‘일반’에서 %2$@ 옵션을 켜십시오."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ tidak membenarkan ejen luaran. Pilih %2$@ dalam Seting %3$@, Umum."
+            "value" : "%1$@ tidak membenarkan ejen luaran. Aktifkan %2$@ dalam Seting %3$@, Umum."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ tillater ikke eksterne agenter. Velg %2$@ under Generelt i innstillingene for %3$@."
+            "value" : "%1$@ tillater ikke eksterne agenter. Slå på %2$@ under Generelt i innstillingene for %3$@."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ staat geen externe agents toe. Selecteer %2$@ bij 'Algemeen' in de instellingen van %3$@."
+            "value" : "%1$@ staat geen externe agents toe. Schakel %2$@ in bij 'Algemeen' in de instellingen van %3$@."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "Aplikacja %1$@ nie zezwala na dostęp zewnętrznym agentom. Zaznacz %2$@ w ustawieniach aplikacji %3$@, w sekcji Ogólne."
+            "value" : "Aplikacja %1$@ nie zezwala na dostęp zewnętrznym agentom. Włącz %2$@ w ustawieniach aplikacji %3$@, w sekcji Ogólne."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "O %1$@ não permite agentes externos. Selecione %2$@ nos Ajustes do %3$@, em Geral."
+            "value" : "O %1$@ não permite agentes externos. Ative %2$@ nos Ajustes do %3$@, em Geral."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "O %1$@ não permite agentes externos. Selecione %2$@ em Definições do %3$@, Geral."
+            "value" : "O %1$@ não permite agentes externos. Ative %2$@ em Definições do %3$@, Geral."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ nu permite agenți externi. Selectați %2$@ în Configurări %3$@, General."
+            "value" : "%1$@ nu permite agenți externi. Activați %2$@ în Configurări %3$@, General."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ не разрешает доступ внешним агентам. Выберите %2$@ в настройках Истории компьютера, раздел «Основные»."
+            "value" : "%1$@ не разрешает доступ внешним агентам. Включите %2$@ в настройках Истории компьютера, раздел «Основные»."
           }
         },
         "sk" : {
@@ -4693,25 +4693,25 @@
         "sl" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ ne dovoljuje zunanjih agentov. V nastavitvah aplikacije %3$@ v razdelku Splošno izberite %2$@."
+            "value" : "%1$@ ne dovoljuje zunanjih agentov. V nastavitvah aplikacije %3$@ v razdelku Splošno vklopite %2$@."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ tillåter inte externa agenter. Markera %2$@ under Allmänt i inställningarna för %3$@."
+            "value" : "%1$@ tillåter inte externa agenter. Aktivera %2$@ under Allmänt i inställningarna för %3$@."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ ไม่อนุญาตเอเจนต์ภายนอก ให้เลือก %2$@ ในการตั้งค่า %3$@ ส่วนทั่วไป"
+            "value" : "%1$@ ไม่อนุญาตเอเจนต์ภายนอก ให้เปิด %2$@ ในการตั้งค่า %3$@ ส่วนทั่วไป"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ harici ajanlara izin vermiyor. %3$@ ayarlarının Genel bölümünde %2$@ seçeneğini seçin."
+            "value" : "%1$@ harici ajanlara izin vermiyor. %3$@ ayarlarının Genel bölümünde %2$@ seçeneğini açın."
           }
         },
         "uk" : {
@@ -4723,25 +4723,25 @@
         "vi" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "%1$@ không cho phép tác nhân bên ngoài. Hãy chọn %2$@ trong %3$@ > Cài đặt > Cài đặt chung."
+            "value" : "%1$@ không cho phép tác nhân bên ngoài. Hãy bật %2$@ trong %3$@ > Cài đặt > Cài đặt chung."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "“%1$@”不允许外部智能体。请在“%3$@”设置的“通用”中选择%2$@。"
+            "value" : "“%1$@”不允许外部智能体。请在“%3$@”设置的“通用”中打开%2$@。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "「%1$@」不允許外部代理程式。請在「%3$@」設定的「一般」中選取%2$@。"
+            "value" : "「%1$@」不允許外部代理程式。請在「%3$@」設定的「一般」中開啟%2$@。"
           }
         },
         "zh-HK" : {
           "stringUnit" : {
             "state" : "machine_translated",
-            "value" : "「%1$@」不允許外部代理程式。請在「%3$@」設定的「一般」中選取%2$@。"
+            "value" : "「%1$@」不允許外部代理程式。請在「%3$@」設定的「一般」中開啟%2$@。"
           }
         }
       }
