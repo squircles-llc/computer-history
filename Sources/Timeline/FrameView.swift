@@ -54,7 +54,7 @@ final class FrameView: NSView, ImageAnalysisOverlayViewDelegate {
     private(set) var image: CGImage?
     /// The live picture of the display at "Now", in the place of a recorded image. Its text
     /// is not read, and Copy Image and Save Image never take it.
-    private var liveImage: ScreenImage?
+    private(set) var liveImage: ScreenImage?
     /// What the view draws: the recorded image, or the live picture.
     private var shownImage: CGImage? { image ?? liveImage?.image }
     /// Whether the live picture is held as large as the view, where the desktop it shows

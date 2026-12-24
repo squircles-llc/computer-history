@@ -660,6 +660,29 @@ import Testing
         #expect(covers.allSatisfy { $0.alphaValue == 0 })
     }
 
+    /// At "Now" in Cinema Mode the overlay shows the desktop of the display it opens on, live.
+    @Test(.timeLimit(.minutes(1))) func atNowInCinemaModeTheDisplayItOpensOnIsShownLive() async throws {
+        var system = SystemSources.test()
+        system.screen.displays = { _ in
+            [CaptureDisplay(
+                id: 1, scale: 1, menuBarHeight: 0,
+                takeImage: { try ScreenImage(TestImages.screenImage(width: 1920, height: 1080)) },
+                takeLiveImage: { try ScreenImage(TestImages.screenImage(width: 1920, height: 1080)) }
+            )]
+        }
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 5)], system: system)
+        defer { overlay.close() }
+        overlay.preferences.isCinemaModeEnabled = true
+        await overlay.services.capture.restart(after: .zero).value
+        try #require(overlay.services.capture.state == .capturing)
+        await overlay.controller.prepare(on: 1, opening: .present)
+        #expect(overlay.frameView.liveImage != nil)
+        overlay.controller.didOpen(isVisible: false)
+        #expect(overlay.frameView.liveImage != nil)
+        #expect(overlay.frameView.alphaValue == 1)
+        await overlay.services.capture.endCapture()
+    }
+
     @Test(.timeLimit(.minutes(1))) func nowFollowsTheClockAndTheNewRecordingCanBeReachedByScrolling() async throws {
         var system = SystemSources.test()
         system.screen.displays = { _ in

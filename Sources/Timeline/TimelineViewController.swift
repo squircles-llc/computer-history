@@ -591,6 +591,8 @@ final class TimelineViewController: NSViewController {
     ///   - opening: Where the overlay opens.
     ///   - takeScrolls: Transfers the opening swipe to the strip once it has its extent.
     func prepare(on displayID: CGDirectDisplayID?, opening: Opening, takeScrolls: () -> [NSEvent] = { [] }) async {
+        // The live picture at "Now" is of this display.
+        self.displayID = displayID
         searchPanel.shownDisplayID = displayID
         // The live picture the overlay closed with is of a moment past.
         stopLive(keepingPicture: false)
