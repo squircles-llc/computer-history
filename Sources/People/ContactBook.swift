@@ -204,13 +204,19 @@ nonisolated final class ContactLookup: Sendable {
         return all
     }
 
+    /// Logs only the kind of the failure: its description may name what was looked up.
+    private func logFailure(_ error: any Error) {
+        let failure = error as NSError
+        logger.error("Could not read the contacts: \(failure.domain, privacy: .public) \(failure.code, privacy: .public)")
+    }
+
     private func read(_ predicate: NSPredicate, into report: inout Report) -> [CNContact] {
         report.fetches += 1
         do {
             return try store.unifiedContacts(matching: predicate, keysToFetch: Self.keys)
         } catch {
             report.failures += 1
-            logger.error("Could not read the contacts: \(String(describing: error), privacy: .public)")
+            logFailure(error)
             return []
         }
     }
@@ -249,7 +255,7 @@ nonisolated final class ContactLookup: Sendable {
             }
         } catch {
             report.failures += 1
-            logger.error("Could not read the contacts: \(String(describing: error), privacy: .public)")
+            logFailure(error)
         }
         return found
     }
