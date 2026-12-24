@@ -4025,6 +4025,26 @@ actor Library {
         }
     }
 
+    /// Choose the words once, before starting any search or making its vectors.
+    /// Filters limit results, but only the agent's exclusions limit the vocabulary.
+    func queryForSearch(
+        _ query: SearchQuery, spelling: SearchSpelling, asTyped: Bool, withPictures: Bool
+    ) async throws -> SearchQuery {
+        guard !asTyped else { return query }
+        let terms = query.terms
+        guard !terms.isEmpty else { return query }
+        let allowed = Self.hiddenApps == nil ? nil : try await scopeOfPermittedText(withPictures: withPictures)?.entries
+        guard allowed?.isEmpty != true else { return query }
+        if try await wordIndex.withDictionary(among: allowed, in: self, { try $0(terms) }) { return query }
+        try Task.checkCancellation()
+        let changes = try await spelling.changes(in: query)
+        try Task.checkCancellation()
+        guard !changes.isEmpty else { return query }
+        return try await wordIndex.withDictionary(among: allowed, in: self) { held in
+            try SearchSpelling.firstCorrection(of: query, changes: changes, held: held)
+        }
+    }
+
     /// Finds moments by the words of their text, by app, or among the markers.
     ///
     /// Text is found by the words of an entry (a passage with its app and document
@@ -4101,6 +4121,7 @@ actor Library {
         var votes: [Double] = []
         var uncertain: [SearchMoment] = []
         var named: [InteractionRecord] = []
+        var wordRule = WordIndexRule.automatic
         if query.isLimitedToMarked {
             moments = try await momentsAtMarkers(holding: terms, windows: query.windows, periods: periods, limit: limit)
         } else if terms.isEmpty, !query.handles.isEmpty {
@@ -4142,6 +4163,7 @@ actor Library {
                 rankedBy: terms, limit: Self.orderLength, seedLimit: Self.crossPassageSeedLimit,
                 among: scope?.entries, weights: weights, recency: scope?.lastShown?.entries, in: self
             )
+            wordRule = wordSearch.rule
             // Resolve the word matches while the query is being embedded.
             let crossMatches = try await crossPassageReadings(
                 for: terms, requiredTermCount: wordSearch.requiredTermCount, seeds: wordSearch.rarestTermSeeds,
@@ -4151,7 +4173,7 @@ actor Library {
             let resolveLimit = related == nil && crossMatches.isEmpty ? limit : textLimit
             var cache = SearchCache()
             let wordMoments = try await rankedMoments(
-                showing: wordSearch.entries.map { ($0.id, Double($0.score), Double($0.coverage)) },
+                showing: wordSearch.rankedEntries,
                 in: scope, windows: query.windows, periods: periods, limit: resolveLimit,
                 cache: &cache
             )
@@ -4179,25 +4201,16 @@ actor Library {
                 words: wordMoments, crossPassage: crossMoments, meaning: meaningMoments,
                 meaningScores: meaningScores, matchedAllWords: wordSearch.matchedAll
             ).prefix(textLimit))
-            // Whether a meaning-only entry holds the words is asked of the word index directly,
-            // not read from the word order's cut-off alone, by the rule the word order took:
-            // every word when any entry in the scope held every word, else any of them.
+            // The cut can leave out an entry that matches by words too. Promoting
+            // matches one edit short still admits every ordinary partial match.
             let meaningOnly = Set(fusedText.filter { !$0.isLexical }.compactMap(\.moment.entryID))
-            var alsoByWords: Set<Int64> = []
-            if !meaningOnly.isEmpty {
-                if wordSearch.matchedAll, let first = wordSearch.entries.first {
-                    // Include an entry known to match so the check cannot fall back to a
-                    // spelling one letter away when the search matched the words as typed.
-                    alsoByWords = try await wordIndex.entries(
-                        holding: terms.joined(separator: " "), asPrefix: true, among: Array(meaningOnly) + [first.id], in: self
-                    )
-                } else {
-                    alsoByWords = Set(try await wordIndex.entries(rankedBy: terms, limit: meaningOnly.count, among: IdentifierSet(meaningOnly), in: self))
-                }
-            }
+            let alsoByWords = try await wordIndex.entries(
+                holding: terms.joined(separator: " "), asPrefix: true, among: Array(meaningOnly),
+                rule: wordRule == .oneEdit ? .any : wordRule, in: self
+            )
             let found = fusedText.map { item in
                 var moment = item.moment
-                moment.isFoundByMeaningAlone = !item.isLexical && !(moment.entryID.map(alsoByWords.contains) ?? false)
+                moment.isFoundByMeaningAlone = !item.isLexical && moment.entryID.flatMap { alsoByWords[$0] } == nil
                 return (moment: moment, votes: item.votes)
             }
             // A picture is shown where it was last seen inside the scope.
@@ -4209,7 +4222,7 @@ actor Library {
                 }
             }
             let isSure = { (moment: SearchMoment) in (moment.picture?.probability ?? 0) >= Self.surePictureProbability }
-            let placed = try await screensShowing(terms, instead: found.map(\.moment), periods: periods)
+            let placed = try await screensShowing(terms, rule: wordRule, instead: found.map(\.moment), periods: periods)
             let fused = Self.fusing(text: zip(placed, found).map { (moment: $0, votes: $1.votes) }, pictures: shown.filter(isSure))
             moments = fused.map(\.moment)
             votes = fused.map(\.votes)
@@ -4221,7 +4234,9 @@ actor Library {
         // when the frame shows every word: a result that came in by meaning, or by some
         // of the words, would be marked at whichever common word it shares with the query.
         // A moment found by a name alone is marked at the name.
-        var texts = terms.isEmpty ? [:] : try await recognizedText(ofFrames: (moments + mentions.map(\.moment)).compactMap(\.frame?.id), holdingEvery: terms)
+        var texts = terms.isEmpty ? [:] : try await recognizedText(
+            ofFrames: (moments + mentions.map(\.moment)).compactMap(\.frame?.id), holdingEvery: terms, rule: wordRule
+        )
         var nameWords: [Int64: [String]] = [:]
         if terms.isEmpty {
             for (name, found) in Dictionary(grouping: mentions, by: \.name) {
@@ -4237,11 +4252,11 @@ actor Library {
         var seen = Set<SearchResult.ID>()
         let result = { (moment: SearchMoment) -> SearchResult in
             let frameID = moment.frame?.id
-            let lines = frameID.flatMap { marked[$0] }.flatMap(FrameContent.init)?.lines ?? []
+            let match = frameID.flatMap { marked[$0] }
+            let lines = match.flatMap { FrameContent($0.reading) }?.lines ?? []
             let words = frameID.flatMap { markedTerms[$0] } ?? terms
-            var result = SearchResult(
-                moment: moment, matches: WordIndex.lines(holdingAnyOf: words, among: lines.map(\.text)).map { lines[$0].box }
-            )
+            let numbers = WordIndex.lines(holdingAnyOf: words, among: lines.map(\.text), rule: wordRule, edit: match?.edit ?? 0)
+            var result = SearchResult(moment: moment, matches: numbers.map { lines[$0].box })
             result.reasons = Self.reasons(for: moment, marksLines: !result.matches.isEmpty)
             return result
         }
@@ -4349,7 +4364,7 @@ actor Library {
             )
             for word in words where !entries.isEmpty {
                 let holding = try await wordIndex.entries(holding: word, asPrefix: false, among: entries, in: self)
-                entries = entries.filter(holding.contains)
+                entries = entries.filter { holding[$0] != nil }
             }
             orders.append(entries)
             for entry in entries where nameOfEntry[entry] == nil { nameOfEntry[entry] = name }
@@ -5751,9 +5766,9 @@ actor Library {
         return values
     }
 
-    /// The frames whose recognized text holds every word, each word as `recognizedText(ofFrames:holdingEvery:)` takes it.
-    private func frames(_ frameIDs: [Int64], holdingEvery terms: [String]) async throws -> Set<Int64> {
-        guard !frameIDs.isEmpty else { return [] }
+    /// The frames that hold every word, each with the word to mark by an edit or zero.
+    private func frames(_ frameIDs: [Int64], holdingEvery terms: [String], rule: WordIndexRule) async throws -> [Int64: Int] {
+        guard !frameIDs.isEmpty else { return [:] }
         let uses = try database.query(
             """
             SELECT frame.id, use.entryID FROM json_each(?1) AS asked JOIN frame ON frame.id = asked.value
@@ -5766,28 +5781,46 @@ actor Library {
             """,
             [Self.jsonArray(frameIDs), TextReading.Source.recognition.rawValue]
         ) { ($0.integer(0), $0.integer(1)) }
+        // Ordinary words can be spread over the picture. Check them without starting
+        // a fallback on each word separately, which could forgive several mistakes.
+        let ordinary: WordIndexRule = rule == .oneEdit || rule == .any ? .every : rule
         var holding = Set(uses.map(\.0))
         for (word, term) in terms.enumerated() where !holding.isEmpty {
             let entries = try await wordIndex.entries(
-                holding: term, asPrefix: word == terms.count - 1, among: Array(Set(uses.filter { holding.contains($0.0) }.map(\.1))), in: self
+                holding: term, asPrefix: word == terms.count - 1, among: Array(Set(uses.filter { holding.contains($0.0) }.map(\.1))),
+                rule: ordinary, in: self
             )
-            holding = Set(uses.filter { entries.contains($0.1) }.map(\.0))
+            holding.formIntersection(uses.lazy.filter { entries[$0.1] != nil }.map(\.0))
         }
-        return holding
+        var matches = Dictionary(uniqueKeysWithValues: holding.map { ($0, 0) })
+        if rule == .oneEdit {
+            // The edit and its supporting words must be in the same entry. Ask
+            // about the whole query at once, including all the parts of a name.
+            let remaining = uses.filter { !holding.contains($0.0) }
+            let edits = try await wordIndex.entries(
+                holding: terms.joined(separator: " "), asPrefix: true, among: Array(Set(remaining.map(\.1))), rule: .oneEdit, in: self
+            )
+            for (frame, entry) in remaining {
+                if let edit = edits[entry] { matches[frame] = min(matches[frame] ?? edit, edit) }
+            }
+        }
+        return matches
     }
 
     /// A moment found in a window's own text, which no picture holds, is shown at a picture
     /// of the same visit to the window whose recognized text holds every word, where one
     /// does: the latest of them. The text said what the page held, and the picture that
     /// shows the words is the screen of the page that was being read.
-    private func screensShowing(_ terms: [String], instead moments: [SearchMoment], periods: [DateInterval]?) async throws -> [SearchMoment] {
+    private func screensShowing(
+        _ terms: [String], rule: WordIndexRule, instead moments: [SearchMoment], periods: [DateInterval]?
+    ) async throws -> [SearchMoment] {
         let held = moments.enumerated().compactMap { index, moment -> (Int, Int64)? in
             guard let frame = moment.frame, moment.source != .recognition, moment.source != .transcription, !moment.isFoundByPicture else { return nil }
             return (index, frame.id)
         }
         guard !terms.isEmpty, !held.isEmpty else { return moments }
-        let showing = try await frames(held.map(\.1), holdingEvery: terms)
-        let away = held.filter { !showing.contains($0.1) }
+        let showing = try await frames(held.map(\.1), holdingEvery: terms, rule: rule)
+        let away = held.filter { showing[$0.1] == nil }
         guard !away.isEmpty else { return moments }
         // The pictures of each visit, latest first, inside the search's times.
         let during = SearchStretches.packed(periods)
@@ -5803,9 +5836,9 @@ actor Library {
             """,
             [Self.jsonArray(away.map(\.1)), during]
         ) { (seen: $0.integer(0), frame: $0.integer(1)) }
-        let holding = try await frames(Array(Set(pictures.map(\.frame))), holdingEvery: terms)
+        let holding = try await frames(Array(Set(pictures.map(\.frame))), holdingEvery: terms, rule: rule)
         var better: [Int64: Int64] = [:]
-        for picture in pictures where better[picture.seen] == nil && holding.contains(picture.frame) {
+        for picture in pictures where better[picture.seen] == nil && holding[picture.frame] != nil {
             better[picture.seen] = picture.frame
         }
         guard !better.isEmpty else { return moments }
@@ -5825,8 +5858,10 @@ actor Library {
     /// The text recognized in each of the frames whose text holds every word, by frame. A
     /// frame's text is the entries its reading shows, so a word of the description of the
     /// frame's window counts as held, in any part of the description.
-    private func recognizedText(ofFrames frameIDs: [Int64], holdingEvery terms: [String]) async throws -> [Int64: TextReading] {
-        let holding = try await frames(frameIDs, holdingEvery: terms)
+    private func recognizedText(
+        ofFrames frameIDs: [Int64], holdingEvery terms: [String], rule: WordIndexRule = .automatic
+    ) async throws -> [Int64: (reading: TextReading, edit: Int)] {
+        let holding = try await frames(frameIDs, holdingEvery: terms, rule: rule)
         guard !holding.isEmpty else { return [:] }
         // The frames' readings and the passages of each, then the layouts and the text of
         // all of them in one read of the blocks: frames near in time hold the same passages.
@@ -5837,7 +5872,7 @@ actor Library {
             JOIN readingPassage AS use ON use.readingID = frame.readingID
             ORDER BY frame.id, use.position
             """,
-            [Self.jsonArray(Array(holding))]
+            [Self.jsonArray(Array(holding.keys))]
         ) { (frame: $0.integer(0), reading: $0.integer(1), part: TextReading.Part(rawValue: $0.integer(2)) ?? .elsewhere, passage: $0.integer(3)) }
         let layouts = try blocks.values(of: .readingLayout, rows: Set(shown.map(\.reading))) { Data($0) }
         let texts = try passageTexts(Set(shown.map(\.passage)))
@@ -5846,7 +5881,9 @@ actor Library {
             guard let text = texts[use.passage] else { throw ValueBlocks.MissingValue(table: BlockedColumn.passageText.recent, row: use.passage) }
             readings[use.frame, default: (layouts[use.reading] ?? Data(), [])].passages.append(TextReading.Passage(part: use.part, text: text))
         }
-        return readings.mapValues { TextReading(source: .recognition, passages: $0.passages, layout: $0.layout) }
+        return Dictionary(uniqueKeysWithValues: readings.map { frame, value in
+            (frame, (TextReading(source: .recognition, passages: value.passages, layout: value.layout), holding[frame] ?? 0))
+        })
     }
 
     /// The text of some passages, by passage.
@@ -6472,7 +6509,7 @@ actor Library {
             let entries = try await wordIndex.entries(
                 holding: term, asPrefix: word == terms.count - 1, among: Array(Set(uses.map(\.1))), in: self
             )
-            let readings = Set(uses.filter { entries.contains($0.1) }.map(\.0))
+            let readings = Set(uses.filter { entries[$0.1] != nil }.map(\.0))
             for (index, marker) in markers.enumerated() where !readings.isDisjoint(with: marker.readings) { held[index, default: []].insert(word) }
         }
         return distinct { held[$0]?.count == terms.count }

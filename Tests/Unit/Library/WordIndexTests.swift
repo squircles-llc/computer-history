@@ -1006,23 +1006,32 @@ struct WordIndexTests {
         #expect(try await found("final report", in: library) == [6])
     }
 
-    /// A word misread or mistyped by one letter is found when nothing holds the words as
-    /// typed, and marked where it stands; numbers are never taken for others.
-    @Test(.timeLimit(.minutes(1))) func aWordOneLetterAwayIsFoundWhenNothingElseIs() async throws {
-        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "Forgiving"))
-        try await record(1, in: library, minutes: 0, lines: ["the lighthouse keeper", "tea at four"])
-        try await record(2, in: library, minutes: 10, lines: ["invoice 2025"])
-
-        #expect(try await found("lighthose", in: library) == [1])
-        #expect(try await found("lighthose kepeer", in: library) == [1])
-        #expect(try await found("lightho", in: library) == [1])
-        #expect(try await library.search(SearchQuery(text: "lighthose")).first?.matches.count == 1)
-        #expect(try await found("2026", in: library).isEmpty)
-        #expect(try await found("tae", in: library) == [1])
-
-        // Once a moment holds the word as typed, only it is found.
-        try await record(3, in: library, minutes: 20, lines: ["lighthose cafe"])
-        #expect(try await found("lighthose", in: library) == [3])
+    /// The words need not occur together. A long prefix must match beyond
+    /// the five characters stored for scoring, and only in the last position.
+    @Test(.timeLimit(.minutes(1))) func heldWordsKeepTheirSpellingWithoutAskingTheChecker() async throws {
+        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "HeldWords"))
+        try await record(1, in: library, minutes: 0, lines: ["Café raw-output"], app: "editor")
+        try await record(2, in: library, minutes: 10, lines: ["Lighthouse keeper"], app: "notes")
+        let silent = SearchSpelling { word in
+            Issue.record("Asked about a word when all are held: \(word)")
+            return nil
+        }
+        for text in ["CAFE raw_output", "café light", "cafe lighthou", "LIGHTHOUSE"] {
+            let typed = SearchQuery(text: text, bundleIDs: ["editor"])
+            let query = try await library.queryForSearch(typed, spelling: silent, asTyped: false, withPictures: false)
+            #expect(query == typed)
+        }
+        let spelling = SearchSpelling { word in
+            switch word {
+            case "lighthou": .init(correction: "lighthouse")
+            case "lightxyz": .init(correction: "lightning", guesses: ["lightship", "lighthou", "keeper"])
+            default: nil
+            }
+        }
+        for (text, expected) in [("lighthou keeper", "lighthouse keeper"), ("cafe lightxyz", "cafe lighthou"), ("lightxyz missing", "lightxyz missing")] {
+            let query = try await library.queryForSearch(SearchQuery(text: text), spelling: spelling, asTyped: false, withPictures: false)
+            #expect(query.text == expected)
+        }
     }
 
     /// A word in an excluded app's name still counts where a permitted passage
@@ -1059,6 +1068,180 @@ struct WordIndexTests {
             startDate: start + 30, endDate: start + 40
         ))
         #expect(try await reopened.search(SearchQuery(text: "vault"), hiding: ["vault"]).contains { $0.frame?.id == 1 })
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aCorrectionUsesTheFirstSpellingHeldAndSearchesItsWords() async throws {
+        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "Correction"))
+        try await record(1, in: library, minutes: 0, lines: ["Café", "lighthouse keeper"])
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: start.addingTimeInterval(600)))
+        try await library.sealChunk(id: 2, frameCount: 3, byteCount: 0)
+        try await record(2, in: library, minutes: 10, lines: ["Lightship"], chunk: 2)
+        let spelling = SearchSpelling { word in
+            switch word {
+            case "caffee": .init(correction: "cafe")
+            case "liite": .init(correction: "lighthouse", guesses: ["lightship"])
+            case "lyght": .init(correction: "light", guesses: ["lighthouse"])
+            default: nil
+            }
+        }
+        let typed = SearchQuery(text: "caffee liite")
+        let corrected = try await library.queryForSearch(typed, spelling: spelling, asTyped: false, withPictures: false)
+        #expect(corrected.text == "cafe lighthouse")
+        let results = try await library.search(corrected)
+        #expect(results.compactMap(\.frame?.id) == [1])
+        #expect(results.first?.matches.count == 2)
+        let original = try await library.queryForSearch(typed, spelling: spelling, asTyped: true, withPictures: false)
+        #expect(original == typed)
+        #expect(try await library.search(original).isEmpty)
+        // Skipping correction leaves the index's own one-letter match in place.
+        let oneEdit = try await library.queryForSearch(
+            SearchQuery(text: "lighthose keeper"), spelling: SearchSpelling { _ in
+                Issue.record("Checking spelling during a search as typed")
+                return nil
+            }, asTyped: true, withPictures: false
+        )
+        let edited = try await library.search(oneEdit)
+        #expect(edited.first?.frame?.id == 1)
+        #expect(edited.first?.matches.count == 1)
+        let prefix = try await library.queryForSearch(SearchQuery(text: "lyght keeper"), spelling: spelling, asTyped: false, withPictures: false)
+        #expect(prefix.text == "lighthouse keeper")
+
+        // The old segment can still have the term in its dictionary after a deletion.
+        try await library.purge(before: start.addingTimeInterval(60)).requireComplete()
+        let after = try await library.queryForSearch(SearchQuery(text: "liite"), spelling: spelling, asTyped: false, withPictures: false)
+        #expect(after.text == "lightship")
+    }
+
+    /// A word misread or mistyped by one letter is found when nothing holds the words as
+    /// typed, and marked where it stands; numbers are never taken for others.
+    @Test(.timeLimit(.minutes(1))) func aWordOneLetterAwayIsFoundWhenNothingElseIs() async throws {
+        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "Forgiving"))
+        try await record(1, in: library, minutes: 0, lines: ["the lighthouse keeper", "tea at four"])
+        try await record(2, in: library, minutes: 10, lines: ["invoice 2025"])
+
+        #expect(try await found("lighthose", in: library) == [1])
+        #expect(try await found("lighthose kepeer", in: library) == [1])
+        #expect(try await found("lightho", in: library) == [1])
+        #expect(try await library.search(SearchQuery(text: "lighthose")).first?.matches.count == 1)
+        #expect(try await found("2026", in: library).isEmpty)
+        #expect(try await found("tae", in: library) == [1])
+
+        // Once a moment holds the word as typed, only it is found.
+        try await record(3, in: library, minutes: 20, lines: ["lighthose cafe"])
+        #expect(try await found("lighthose", in: library) == [3])
+    }
+
+    /// Either word can be missing, even when another result holds that word exactly.
+    /// Only lines for the missing word and the ordinary words are marked.
+    @Test(.timeLimit(.minutes(1))) func oneEditedWordLeadsPartialMatchesWithinTheScope() async throws {
+        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "OneEdit"))
+        try await record(1, in: library, minutes: 0, lines: ["harbour", "keeper", "keener"])
+        try await record(2, in: library, minutes: 10, lines: ["harbor", "keper"])
+        try await record(3, in: library, minutes: 20, lines: ["keeper keeper keeper"])
+        try await record(4, in: library, minutes: 30, lines: ["harbour keper"])
+        let query = SearchQuery(text: "harbor keeper")
+        let partial = try await library.search(query)
+        #expect(Set(partial.prefix(2).compactMap(\.frame?.id)) == [1, 2])
+        #expect(partial.last?.frame?.id == 3)
+        #expect(partial.map { $0.matches.count } == [2, 2, 0])
+        #expect(WordIndex.lines(holdingAnyOf: query.terms, among: ["harbour", "keeper", "keener"]) == [0, 1])
+
+        // An ordinary prefix completes the whole query. The app filter removes
+        // that match and brings the partial order back.
+        try await record(5, in: library, minutes: 40, lines: ["harbor", "keepers", "harbour"], app: "b")
+        let complete = try await library.search(query)
+        #expect(complete.compactMap(\.frame?.id) == [5])
+        #expect(complete.first?.matches.count == 2)
+        let scoped = try await library.search(SearchQuery(text: query.text, bundleIDs: ["a"]))
+        #expect(Set(scoped.prefix(2).compactMap(\.frame?.id)) == [1, 2])
+        #expect(scoped.last?.frame?.id == 3)
+        #expect(scoped.map { $0.matches.count } == [2, 2, 0])
+
+        // A separate order can still find the edited entry by meaning.
+        let entry = try #require(partial.first?.entryID)
+        let merged = try await library.search(query, related: { @concurrent _, _ in [RelatedEntry(entryID: entry, score: 1)] })
+        let related = try #require(merged.first { $0.entryID == entry })
+        #expect(related.reasons == [.similarWording])
+        #expect(related.matches.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anEditMustSupplyTheOnlyMissingWord() async throws {
+        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "MissingWord"))
+        try await record(1, in: library, minutes: 0, lines: ["voyage", "harbur", "keepers"])
+        try await record(2, in: library, minutes: 10, lines: ["voyage harbor", "harbour"])
+        try await record(3, in: library, minutes: 20, lines: ["voyage", "harbour", "keper"])
+        let results = try await library.search(SearchQuery(text: "voyage harbor keep"))
+        #expect(results.first?.frame?.id == 1)
+        #expect(results.map { $0.matches.count } == [3, 0, 0])
+    }
+
+    /// The common word alone scores much higher in the short passage. Scoring
+    /// the moments must preserve the promotion the index made before the cut.
+    @Test(.timeLimit(.minutes(1))) func anEditLeadsEvenAStrongPartialMatch() async throws {
+        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "EditScores"))
+        try await record(1, in: library, minutes: 0, lines: ["lighthouse keeper " + String(repeating: "sea ", count: 100)])
+        try await record(2, in: library, minutes: 10, lines: [String(repeating: "keeper ", count: 8)])
+        for id in 3...Int64(12) {
+            try await record(id, in: library, minutes: Double(id) * 10, lines: ["lighthouse \(id)"], width: 0.2)
+        }
+        #expect(try await found("keeper", in: library).first == 2)
+        #expect(try await found("lighthose keeper", in: library) == [1, 2])
+    }
+
+    /// The title supplies the ordinary word. A spelling close to it in the
+    /// picture must not be marked along with the edit of the other word.
+    @Test(.timeLimit(.minutes(1))) func aWordInTheTitleSupportsAnEditOnScreen() async throws {
+        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "Title"))
+        try await record(1, in: library, minutes: 0, lines: ["harbour", "keper"], title: "Harbor")
+        let result = try #require(try await library.search(SearchQuery(text: "harbor keeper")).first)
+        #expect(result.matches.count == 1)
+        let box = try #require(result.matches.first)
+        #expect(abs(box.minY - 0.15) < 0.001)
+    }
+
+    /// The frames share their last passage. A match there cannot bring back a
+    /// frame that lacked the first word when deciding which lines to mark.
+    @Test(.timeLimit(.minutes(1))) func aSharedPassageCannotSupplyAnEarlierMissingWord() async throws {
+        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "SharedPassage"))
+        let first = "voyage harbor " + String(repeating: "x", count: TextPassages.maximumLength)
+        try await record(1, in: library, minutes: 0, lines: [first, "harbor"])
+        try await record(2, in: library, minutes: 10, lines: ["harbor"])
+        let ordinary = try await library.search(SearchQuery(text: "harbor"))
+        let shared = try #require(ordinary.first { $0.frame?.id == 2 }?.entryID)
+        let results = try await library.search(SearchQuery(text: "voyage harbor"), related: { @concurrent _, _ in
+            [RelatedEntry(entryID: shared, score: 1)]
+        })
+        let second = try #require(results.first { $0.frame?.id == 2 })
+        #expect(second.matches.isEmpty)
+    }
+
+    /// An edited prefix, a swap, a digit on either side or a short word cannot
+    /// turn an ordinary partial match into a complete one.
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        ("planet", "planxtarium"), ("planet", "plnaet"), ("planet", "pla7et"), ("٢٠٢٦", "2025"), ("at", "it"), ("東京", "東海"),
+    ])
+    func aPartialMatchAllowsOnlyAWholeWordEdit(asked: String, held: String) async throws {
+        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "Partial"))
+        try await record(1, in: library, minutes: 0, lines: ["delta", held])
+        let result = try #require(try await library.search(SearchQuery(text: "delta \(asked)")).first)
+        #expect(result.matches.isEmpty)
+    }
+
+    /// A long passage can be absent from the first hundred matches of the one
+    /// ordinary word. The edit is checked against the index before that cut.
+    @Test(.timeLimit(.minutes(1))) func anEditCanReachPastTheCutOnPartialMatches() async throws {
+        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "PartialCut"))
+        try await record(1, in: library, minutes: 0, lines: ["the lighthouse keeper by the sea"])
+        for id in 2...Int64(101) {
+            try await record(id, in: library, minutes: Double(id) * 10, lines: ["keeper \(id)"], width: 0.2)
+        }
+        let ordinary = try await found("keeper", in: library)
+        #expect(!ordinary.contains(1))
+        let results = try await library.search(SearchQuery(text: "lighthose keeper"))
+        #expect(results.count == 100)
+        #expect(results.first?.frame?.id == 1)
+        #expect(results.first?.matches.count == 1)
+        #expect(results.dropFirst().allSatisfy { $0.matches.isEmpty })
     }
 
     @Test(.timeLimit(.minutes(1))) func theIndexFollowsNewTextDeletionsAndItsOwnLoss() async throws {
@@ -1240,6 +1423,7 @@ struct WordIndexTests {
         #expect(axResults.first?.crossPassageEntryIDs.count == 2)
         #expect(axResults.first { $0.frame?.id == 5 }?.crossPassageEntryIDs.isEmpty == true)
     }
+
 
     private func isFinished(_ task: Task<Void, any Error>) async -> Bool {
         await withTaskGroup(of: Bool.self) { group in

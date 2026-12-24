@@ -32,7 +32,9 @@ use tantivy::directory::{CompositeFile, Directory, DirectoryLock, FileHandle, Lo
 use tantivy::fastfield::Column;
 use tantivy::index::{SegmentComponent, SegmentId};
 use tantivy::merge_policy::{LogMergePolicy, MergePolicy, NoMergePolicy};
-use tantivy::query::{BooleanQuery, Bm25StatisticsProvider, BoostQuery, ConstScoreQuery, FuzzyTermQuery, Occur, Query, RegexQuery, TermQuery, TermSetQuery};
+use tantivy::query::{
+    BooleanQuery, Bm25StatisticsProvider, BoostQuery, ConstScoreQuery, DisjunctionMaxQuery, FuzzyTermQuery, Occur, Query, RegexQuery, TermQuery, TermSetQuery,
+};
 use tantivy::schema::{Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, FAST, INDEXED};
 use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, RawTokenizer, TextAnalyzer, Token, TokenFilter, TokenStream, Tokenizer};
 use tantivy::termdict::TermDictionary;
@@ -570,6 +572,28 @@ fn prefix_analyzer() -> TextAnalyzer {
     TextAnalyzer::builder(Words).filter(LowerCaser).filter(AsciiFoldingFilter).filter(Prefixes).build()
 }
 
+/// The rule chosen over the whole scope. A smaller set, such as the frames shown, must
+/// not start a different fallback just because a word is absent from that set.
+#[repr(i32)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Rule {
+    #[default]
+    Every = 0,
+    Any = 1,
+    OneEdit = 2,
+    Forgiving = 3,
+    /// A lookup on its own, with no ranked search to decide the rule.
+    Automatic = 4,
+}
+
+/// A matching entry and the one-based position in `QueryWords.every` of the word
+/// that needed an edit, or zero. That word need not be on the same line as the others.
+#[repr(C)]
+pub struct Hit {
+    identifier: u64,
+    edit: usize,
+}
+
 /// The words of a query, each with whether it is still being typed: when the last word
 /// is, so is every word that reaches the end of the text (the whole of a name and its
 /// last part, for example), and the others are written in full.
@@ -628,7 +652,8 @@ fn query_words(text: &str, prefix: bool) -> QueryWords {
 struct SearchOutcome {
     entries: Vec<(u64, Score)>,
     coverages: Vec<f32>,
-    matched_all: bool,
+    rule: Rule,
+    promoted: usize,
     required_term_count: usize,
     seeds: Vec<u64>,
 }
@@ -823,7 +848,7 @@ struct Part {
 
 /// A document an excluded app showed can carry its name in the index. Search
 /// those entries in memory with their permitted names. Count and rank the two
-/// parts together before deciding whether to fall back to a partial match.
+/// parts together so even the choice of a spelling sees the same words.
 pub struct WordIndexRead {
     disk: Part,
     shared: Option<Part>,
@@ -888,6 +913,59 @@ impl WordIndexRead {
         }
     }
 
+    /// A dictionary hit suffices unless deletions or an agent's permissions can
+    /// hide every posting. Longer prefixes need the full spelling, not just the
+    /// first characters used for scoring.
+    fn contains(&self, word: &str, prefix: bool, among: Option<&[u64]>) -> tantivy::Result<bool> {
+        let words = query_words(word, prefix);
+        'word: for (word, typed) in &words.every {
+            let long = *typed && word.chars().nth(LONGEST_PREFIX).is_some();
+            let field = if *typed && !long { self.prefix } else { self.text };
+            for (segment, skip) in self.segments() {
+                let index = segment.inverted_index(field)?;
+                let mut identifiers = None;
+                let mut present = |info: &tantivy::postings::TermInfo| -> tantivy::Result<bool> {
+                    if among.is_none() && skip.is_empty() && info.doc_freq > segment.num_deleted_docs() {
+                        return Ok(true);
+                    }
+                    // All the spellings of a long prefix share this segment's column.
+                    if (among.is_some() || !skip.is_empty()) && identifiers.is_none() {
+                        identifiers = Some(segment.fast_fields().u64("identifier")?);
+                    }
+                    let mut postings = index.read_postings_from_terminfo(info, IndexRecordOption::Basic)?;
+                    while postings.doc() != TERMINATED {
+                        let doc = postings.doc();
+                        if !segment.is_deleted(doc) {
+                            if let Some(ids) = &identifiers {
+                                if ids.first(doc).is_some_and(|id| among.is_none_or(|bits| holds(bits, id)) && !holds(skip, id)) {
+                                    return Ok(true);
+                                }
+                            } else {
+                                return Ok(true);
+                            }
+                        }
+                        postings.advance();
+                    }
+                    Ok(false)
+                };
+                if long {
+                    let mut stream = index.terms().range().ge(word.as_bytes()).into_stream()?;
+                    while stream.advance() && stream.key().starts_with(word.as_bytes()) {
+                        if present(stream.value())? {
+                            continue 'word;
+                        }
+                    }
+                } else if let Some(info) = index.terms().get(word.as_bytes())? {
+                    if present(&info)? {
+                        continue 'word;
+                    }
+                }
+            }
+            return Ok(false);
+        }
+        Ok(!words.is_empty())
+    }
+
     /// One term for a word of the text, or for a word that is still being typed. A word
     /// being typed requires the prefix (kept to words beginning with all of it when longer
     /// than `LONGEST_PREFIX`) and adds an optional exact-word BM25 clause on `self.text`
@@ -926,8 +1004,9 @@ impl WordIndexRead {
         ]))
     }
 
-    /// The entries that hold every one of the words, best first; when none does, the
-    /// entries that hold any of them (a conjunctive query with a disjunctive fallback).
+    /// Rank complete matches first. If there are none, promote entries one
+    /// edit short within partial matches. Only an empty disjunction allows
+    /// the wider spelling rule.
     /// Among equal scores the entry with the higher numbers in `recency` comes first, which
     /// holds two for each identifier (`SortByRecency`), and then the newer entry (the higher identifier). The
     /// collector orders by all of them, so that the entries kept at the limit are the same
@@ -948,8 +1027,7 @@ impl WordIndexRead {
         if words.is_empty() || limit == 0 {
             return Ok(outcome);
         }
-        // A check of entries found by meaning asks for all matches among them
-        // without giving weights. Count only those entries when replacing names.
+        // With names replaced, only permitted entries can give a word its weight.
         let weights = if self.shared.is_some() { weights.or_else(|| among.clone()) } else { weights };
         let statistics = match weights {
             Some(weights) => {
@@ -971,24 +1049,42 @@ impl WordIndexRead {
                 None => possible = statistics.is_some(),
             }
         }
+        let rank = |mut clauses: Vec<(Occur, Box<dyn Query>)>| {
+            // The larger forms count in the score but are never required.
+            for (word, typed) in &words.other {
+                clauses.push((Occur::Should, self.term_query(word, *typed)));
+            }
+            self.best(&BooleanQuery::new(clauses), limit, among.clone(), stats, recency)
+        };
         if possible {
-            outcome.entries = self.ranked(&words, Occur::Must, limit, among.clone(), stats, recency, false)?;
+            outcome.entries = rank(self.clauses(&words, Rule::Every))?;
+            if !outcome.entries.is_empty() {
+                return Ok(outcome);
+            }
         }
         // With one word, every and any are the same entries.
-        if outcome.entries.is_empty() && words.every.len() > 1 {
-            outcome.entries = self.ranked(&words, Occur::Should, limit, among.clone(), stats, recency, false)?;
-            if !outcome.entries.is_empty() {
+        if words.every.len() > 1 {
+            let partial = rank(self.clauses(&words, Rule::Any))?;
+            if !partial.is_empty() {
+                // An ordinary word as common as "the" can put an edited match
+                // beyond the cut. Rank the edits over the whole scope as well.
+                if let Some(query) = self.one_edit_query(&words)? {
+                    outcome.entries = rank(vec![(Occur::Must, Box::new(query))])?;
+                }
+                outcome.promoted = outcome.entries.len();
+                outcome.rule = if outcome.promoted == 0 { Rule::Any } else { Rule::OneEdit };
+                let promoted: HashSet<_> = outcome.entries.iter().map(|&(id, _)| id).collect();
+                outcome.entries.extend(partial.into_iter().filter(|(id, _)| !promoted.contains(id)).take(limit - outcome.promoted));
                 if seed_limit.is_some() {
                     outcome.coverages = self.coverages(&words, &outcome.entries, stats, statistics.is_some())?;
                 }
                 return Ok(outcome);
             }
         }
-        // Nothing holds any of the words: a word misread or mistyped by one letter is found.
-        if outcome.entries.is_empty() && words.every.iter().any(|(word, _)| is_forgiven(word)) {
-            outcome.entries = self.ranked(&words, Occur::Must, limit, among, stats, recency, true)?;
+        if words.every.iter().any(|(word, _)| is_forgiven(word)) {
+            outcome.rule = Rule::Forgiving;
+            outcome.entries = rank(self.clauses(&words, Rule::Forgiving))?;
         }
-        outcome.matched_all = !outcome.entries.is_empty();
         Ok(outcome)
     }
 
@@ -1107,6 +1203,12 @@ impl WordIndexRead {
         Ok(term_count)
     }
 
+    /// Every required word, any of them, or every word with the empty search's allowance.
+    fn clauses(&self, words: &QueryWords, rule: Rule) -> Vec<(Occur, Box<dyn Query>)> {
+        let occur = if rule == Rule::Any { Occur::Should } else { Occur::Must };
+        words.every.iter().map(|(word, typed)| (occur, self.word_query(word, *typed, rule == Rule::Forgiving))).collect()
+    }
+
     /// A word, or with `forgiving` and a word `is_forgiven` takes, the word or any held word
     /// one letter from it: one letter added, left out, changed, or two side by side swapped
     /// (Damerau–Levenshtein distance 1, as Lucene's `FuzzyQuery` and Tantivy's
@@ -1120,23 +1222,6 @@ impl WordIndexRead {
         let near: Box<dyn Query> =
             if is_prefix { Box::new(FuzzyTermQuery::new_prefix(term, 1, true)) } else { Box::new(FuzzyTermQuery::new(term, 1, true)) };
         Box::new(BooleanQuery::new(vec![(Occur::Should, exact), (Occur::Should, near)]))
-    }
-
-    /// The entries that hold the words, every one (`Occur::Must`) or any (`Occur::Should`),
-    /// best first by BM25, then by `recency`, then the higher identifier. The other forms of the words
-    /// count in the score of an entry that holds them, and are asked of none.
-    fn ranked(
-        &self, words: &QueryWords, occur: Occur, limit: usize, among: Option<Arc<Vec<u64>>>,
-        statistics: &dyn Bm25StatisticsProvider, recency: Numbers, forgiving: bool,
-    ) -> tantivy::Result<Vec<(u64, Score)>> {
-        let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
-        for (word, typed) in &words.every {
-            clauses.push((occur, self.word_query(word, *typed, forgiving)));
-        }
-        for (word, typed) in &words.other {
-            clauses.push((Occur::Should, self.term_query(word, *typed)));
-        }
-        self.best(&BooleanQuery::new(clauses), limit, among, statistics, recency)
     }
 
     /// The full query and its rarest word use the same statistics, scope and tie breaks.
@@ -1163,26 +1248,118 @@ impl WordIndexRead {
         Ok(found.into_iter().map(|(score, (_, _, identifier))| (identifier, score)).collect())
     }
 
-    fn holding(&self, word: &str, prefix: bool, among: &[u64]) -> tantivy::Result<Vec<u64>> {
+    /// Require at least n − 1 ordinary words and an edit of a word that is absent.
+    /// Excluding its ordinary spelling matters: a variant of a word already present
+    /// cannot supply a different, missing word. This takes a linear number of clauses.
+    fn one_edit_query(&self, words: &QueryWords) -> tantivy::Result<Option<BooleanQuery>> {
+        if words.every.len() < 2 {
+            return Ok(None);
+        }
+        // A word absent from the entire dictionary must be the one edited. A typed
+        // word can still have a longer match, so only rule out finished words here.
+        let mut absent = None;
+        for (word, typed) in &words.every {
+            if !*typed && self.shared.is_none() && self.disk.searcher.doc_freq(&Term::from_field_text(self.text, word))? == 0 {
+                if absent.is_some() || !is_forgiven(word) {
+                    return Ok(None);
+                }
+                absent = Some(word);
+            }
+        }
+        let mut edits: Vec<Box<dyn Query>> = Vec::new();
+        for (word, typed) in &words.every {
+            if !is_forgiven(word) || absent.is_some_and(|missing| missing != word) {
+                continue;
+            }
+            if let Some(near) = self.edited_word(word)? {
+                edits.push(Box::new(BooleanQuery::new(vec![
+                    (Occur::Must, near), (Occur::MustNot, self.term_query(word, *typed)),
+                ])));
+            }
+        }
+        if edits.is_empty() {
+            return Ok(None);
+        }
+        let mut clauses = self.clauses(words, Rule::Any);
+        clauses.push((Occur::Must, Box::new(BooleanQuery::union(edits))));
+        Ok(Some(BooleanQuery::with_minimum_required_clauses(clauses, words.every.len() - 1)))
+    }
+
+    /// Levenshtein distance one on whole terms, even for the last word. Walk the
+    /// dictionaries with Tantivy's automaton so numeric terms can be left out and
+    /// the best BM25 score of the spellings counts once, as in a dis_max query.
+    fn edited_word(&self, word: &str) -> tantivy::Result<Option<Box<dyn Query>>> {
+        let automaton = FuzzyTermQuery::new(Term::from_field_text(self.text, word), 1, false).automaton()?;
+        let mut terms = BTreeSet::new();
+        for (segment, _) in self.segments() {
+            let index = segment.inverted_index(self.text)?;
+            let mut stream = index.terms().search(&automaton).into_stream()?;
+            while stream.advance() {
+                let held = std::str::from_utf8(stream.key()).map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e))?;
+                if is_alternate(held, word) {
+                    terms.insert(Term::from_field_text(self.text, held));
+                }
+            }
+        }
+        if terms.is_empty() {
+            return Ok(None);
+        }
+        let queries = terms.into_iter().map(|term| Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs)) as Box<dyn Query>).collect();
+        Ok(Some(Box::new(DisjunctionMaxQuery::new(queries))))
+    }
+
+    /// Look up the entries without a cut or a score. Only an independent lookup
+    /// chooses its own fallback. A ranked search has already made that decision.
+    fn holding(&self, word: &str, prefix: bool, among: &[u64], rule: Rule) -> tantivy::Result<Vec<Hit>> {
         let words = query_words(word, prefix);
         if words.is_empty() || among.is_empty() {
             return Ok(Vec::new());
         }
-        // As a search: a word one letter away holds only when no entry asked holds the words.
-        for forgiving in [false, true] {
-            if forgiving && !words.every.iter().any(|(word, _)| is_forgiven(word)) {
-                break;
+        let matching = |query: BooleanQuery, ids: &[u64]| -> tantivy::Result<Vec<u64>> {
+            let asked = ids.iter().map(|id| Term::from_field_u64(self.identifier, *id));
+            let query = BooleanQuery::intersection(vec![Box::new(query), Box::new(TermSetQuery::new(asked))]);
+            self.matching(&query)
+        };
+        let ordinary = |rule| {
+            let mut clauses = self.clauses(&words, rule);
+            if rule == Rule::Any {
+                for (term, typed) in &words.other {
+                    clauses.push((Occur::Should, self.term_query(term, *typed)));
+                }
             }
-            let mut clauses: Vec<(Occur, Box<dyn Query>)> =
-                words.every.iter().map(|(term, typed)| (Occur::Must, self.word_query(term, *typed, forgiving))).collect();
-            let asked = among.iter().map(|identifier| Term::from_field_u64(self.identifier, *identifier));
-            clauses.push((Occur::Must, Box::new(TermSetQuery::new(asked))));
-            let found = self.matching(&BooleanQuery::new(clauses))?;
-            if !found.is_empty() {
-                return Ok(found);
+            matching(BooleanQuery::new(clauses), among)
+        };
+        if rule != Rule::OneEdit {
+            let found = ordinary(rule)?;
+            let hits = |ids: Vec<u64>| ids.into_iter().map(|identifier| Hit { identifier, edit: 0 }).collect::<Vec<_>>();
+            if rule != Rule::Automatic || !found.is_empty() || !words.every.iter().any(|(term, _)| is_forgiven(term)) {
+                return Ok(hits(found));
+            }
+            if words.every.len() == 1 || ordinary(Rule::Any)?.is_empty() {
+                return Ok(hits(ordinary(Rule::Forgiving)?));
             }
         }
-        Ok(Vec::new())
+
+        let Some(query) = self.one_edit_query(&words)? else { return Ok(Vec::new()) };
+        let found = matching(query, among)?;
+        if found.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Only these entries need the missing word identified. It may be the
+        // title that supplied the other words, outside the lines to be marked.
+        let mut hits = Vec::with_capacity(found.len());
+        for (i, (term, typed)) in words.every.iter().enumerate() {
+            if !is_forgiven(term) {
+                continue;
+            }
+            let exact = BooleanQuery::intersection(vec![self.term_query(term, *typed)]);
+            let held: HashSet<_> = matching(exact, &found)?.into_iter().collect();
+            hits.extend(found.iter().filter(|id| !held.contains(*id)).map(|&identifier| Hit { identifier, edit: i + 1 }));
+            if hits.len() == found.len() {
+                break;
+            }
+        }
+        Ok(hits)
     }
 }
 
@@ -1456,50 +1633,82 @@ fn files_hold(directory: &Path, term: &str) -> tantivy::Result<bool> {
     Ok(false)
 }
 
-/// Which lines of a text hold any of a query's words, by the same rules as the index.
-fn lines_holding(words: &str, prefix: bool, text: &str) -> Vec<u32> {
+/// Which lines hold the words. Only the missing word may mark a line by an edit.
+/// A frame gets that word from its entry, including words outside the picture.
+/// An excerpt on its own has only the text here to decide by.
+fn lines_holding(words: &str, prefix: bool, text: &str, rule: Rule, edit: usize) -> Vec<u32> {
     let words = query_words(words, prefix);
     let mut analyzer = word_analyzer();
+    let ordinary = |held: &str, (word, typed): &(String, bool)| if *typed { held.starts_with(word.as_str()) } else { held == word.as_str() };
+    let mut edited = None;
+    let mut forgiving = matches!(rule, Rule::Automatic | Rule::Forgiving);
+    if rule == Rule::OneEdit && edit > 0 {
+        edited = words.every.iter().nth(edit - 1);
+    }
+    if rule == Rule::Automatic && words.every.len() > 1 {
+        let mut missing: Vec<_> = words.every.iter().collect();
+        let mut stream = analyzer.token_stream(text);
+        while let Some(token) = stream.next() {
+            missing.retain(|word| !ordinary(&token.text, word));
+            if missing.is_empty() {
+                break;
+            }
+        }
+        forgiving = missing.len() == words.every.len();
+        if missing.len() == 1 && is_forgiven(&missing[0].0) {
+            edited = Some(missing[0]);
+        }
+    }
     let mut found = Vec::new();
     let mut near = Vec::new();
     for (number, line) in text.split('\n').enumerate() {
         let mut stream = analyzer.token_stream(line);
         let mut is_near = false;
         while let Some(token) = stream.next() {
-            if words.all().any(|(word, typed)| if *typed { token.text.starts_with(word.as_str()) } else { token.text == *word }) {
+            if words.all().any(|word| ordinary(&token.text, word))
+                || edited.is_some_and(|(word, _)| is_alternate(&token.text, word) && is_one_letter_from(&token.text, word, false, false))
+            {
                 found.push(number as u32);
                 break;
             }
-            is_near = is_near || words.every.iter().any(|(word, typed)| is_forgiven(word) && is_one_letter_from(&token.text, word, *typed));
+            if forgiving && found.is_empty() && !is_near {
+                is_near = words.every.iter().any(|(word, typed)| is_forgiven(word) && is_one_letter_from(&token.text, word, *typed, true));
+            }
         }
         if is_near && found.last() != Some(&(number as u32)) {
             near.push(number as u32);
         }
     }
-    // As a search: lines with a word one letter away are marked only when no line holds a word.
+    // The wider rule, including swaps and edited prefixes, is for an empty search only.
     if found.is_empty() { near } else { found }
 }
 
-/// Whether a word is found one letter away when nothing holds it: a word of three letters or
+/// Whether a word may differ by a letter: a word of three letters or
 /// more, with no digit, which a number or a code would not be, and not of Chinese, Japanese
 /// or Korean, whose one character changed is another word.
 fn is_forgiven(word: &str) -> bool {
     word.chars().count() >= 3 && !word.chars().any(|c| c.is_numeric() || is_east_asian(c))
 }
 
+/// A candidate for the missing word must itself be free of numbers. Its length
+/// can be two when the query has three letters and one was left out.
+fn is_alternate(held: &str, word: &str) -> bool {
+    held != word && !held.chars().any(char::is_numeric)
+}
+
 /// Whether `held` is one letter from `word` as `word_query` counts it, or with `typed`,
 /// begins with something one letter from it.
-fn is_one_letter_from(held: &str, word: &str, typed: bool) -> bool {
+fn is_one_letter_from(held: &str, word: &str, typed: bool, swaps: bool) -> bool {
     let held: Vec<char> = held.chars().collect();
     let word: Vec<char> = word.chars().collect();
     if typed {
         let lengths = word.len().saturating_sub(1)..=word.len() + 1;
-        return lengths.into_iter().any(|length| length <= held.len() && distance_at_most_one(&held[..length], &word));
+        return lengths.into_iter().any(|length| length <= held.len() && distance_at_most_one(&held[..length], &word, swaps));
     }
-    distance_at_most_one(&held, &word)
+    distance_at_most_one(&held, &word, swaps)
 }
 
-fn distance_at_most_one(a: &[char], b: &[char]) -> bool {
+fn distance_at_most_one(a: &[char], b: &[char], swaps: bool) -> bool {
     if a == b {
         return true;
     }
@@ -1511,7 +1720,7 @@ fn distance_at_most_one(a: &[char], b: &[char]) -> bool {
     if short.len() == long.len() {
         // One changed, or two side by side swapped.
         a[start + 1..] == b[start + 1..]
-            || (start + 1 < a.len() && a[start] == b[start + 1] && a[start + 1] == b[start] && a[start + 2..] == b[start + 2..])
+            || (swaps && start + 1 < a.len() && a[start] == b[start + 1] && a[start + 1] == b[start] && a[start + 2..] == b[start + 2..])
     } else {
         short[start..] == long[start + 1..]
     }
@@ -1772,6 +1981,19 @@ pub unsafe extern "C" fn word_index_end_read(read: *mut WordIndexRead) {
 }
 
 /// # Safety
+/// `index` is open, `word` points to `length` bytes, and `among` is null or points
+/// to `among_count` words for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_contains(
+    index: *mut WordIndexRead, word: *const u8, length: usize, prefix: bool, among: *const u64, among_count: usize,
+) -> i32 {
+    let index = &*index;
+    let word = text(word, length);
+    let among = (!among.is_null()).then(|| std::slice::from_raw_parts(among, among_count));
+    guarded(-1, || Ok(i32::from(index.contains(&word, prefix, among)?)))
+}
+
+/// # Safety
 /// `index` is open; `words` points to `length` bytes; `among` is null or points to
 /// `among_count` words, and `weights` to `weights_count`; `recency` is null or points to `recency_count` numbers;
 /// `identifiers` has room for `capacity` identifiers.
@@ -1798,7 +2020,7 @@ pub unsafe extern "C" fn word_index_search(
 /// `index` is open; `words` points to `length` bytes; `among` is null or points to
 /// `among_count` words, and `weights` to `weights_count`; `recency` is null or points to
 /// `recency_count` numbers; `identifiers`, `scores` and `coverages` each have room for
-/// `capacity` items; `matched_all` and `required_term_count` point to writable locations;
+/// `capacity` items; `rule`, `promoted` and `required_term_count` point to writable locations;
 /// when `seeds` is not null, it has room for `seed_capacity` items and `seed_count` points
 /// to a writable location.
 #[no_mangle]
@@ -1806,7 +2028,7 @@ pub unsafe extern "C" fn word_index_search_scored(
     index: *mut WordIndexRead, words: *const u8, length: usize, prefix: bool, among: *const u64, among_count: usize,
     weights: *const u64, weights_count: usize, recency: *const u64, recency_count: usize,
     identifiers: *mut u64, scores: *mut f32, coverages: *mut f32,
-    matched_all: *mut bool, required_term_count: *mut i64, capacity: usize,
+    rule: *mut Rule, promoted: *mut usize, required_term_count: *mut i64, capacity: usize,
     seeds: *mut u64, seed_capacity: usize, seed_count: *mut i64,
 ) -> i64 {
     let index = &*index;
@@ -1815,14 +2037,16 @@ pub unsafe extern "C" fn word_index_search_scored(
     let weights = (!weights.is_null()).then(|| Arc::new(std::slice::from_raw_parts(weights, weights_count).to_vec()));
     let recency = if recency.is_null() { Numbers::NONE } else { Numbers { start: recency, count: recency_count } };
     let effective_seed_capacity = if seeds.is_null() || seed_count.is_null() { 0 } else { seed_capacity };
-    *matched_all = false;
+    *rule = Rule::Every;
+    *promoted = 0;
     *required_term_count = 0;
     if !seed_count.is_null() {
         *seed_count = 0;
     }
     guarded(-1, || {
         let outcome = index.search(&words, prefix, capacity, among, weights, recency, Some(effective_seed_capacity))?;
-        *matched_all = outcome.matched_all;
+        *rule = outcome.rule;
+        *promoted = outcome.promoted;
         *required_term_count = outcome.required_term_count as i64;
         if !outcome.seeds.is_empty() {
             *seed_count = give(&outcome.seeds, seeds, effective_seed_capacity);
@@ -1858,27 +2082,34 @@ pub unsafe extern "C" fn word_index_term_scores(
 }
 
 /// # Safety
-/// `index` is open; `word` points to `length` bytes; `among` and `found` point to `count` identifiers.
+/// `index` is open; `word` points to `length` bytes; `among` and `found` have room for `count` identifiers and hits respectively.
 #[no_mangle]
 pub unsafe extern "C" fn word_index_holding(
-    index: *mut WordIndexRead, word: *const u8, length: usize, prefix: bool, among: *const u64, count: usize, found: *mut u64,
+    index: *mut WordIndexRead, word: *const u8, length: usize, prefix: bool, among: *const u64, count: usize, rule: Rule, found: *mut Hit,
 ) -> i64 {
     let index = &*index;
     let word = text(word, length);
     let among = std::slice::from_raw_parts(among, count);
-    guarded(-1, || Ok(give(&index.holding(&word, prefix, among)?, found, count)))
+    guarded(-1, || {
+        let hits = index.holding(&word, prefix, among, rule)?;
+        if hits.len() > count {
+            return Ok(-1);
+        }
+        std::ptr::copy_nonoverlapping(hits.as_ptr(), found, hits.len());
+        Ok(hits.len() as i64)
+    })
 }
 
 /// # Safety
 /// `words` points to `words_length` bytes and `text` to `text_length` bytes; `lines` has room for `capacity` numbers.
 #[no_mangle]
 pub unsafe extern "C" fn word_index_lines(
-    words: *const u8, words_length: usize, prefix: bool, bytes: *const u8, text_length: usize, lines: *mut u32, capacity: usize,
+    words: *const u8, words_length: usize, prefix: bool, bytes: *const u8, text_length: usize, rule: Rule, edit: usize, lines: *mut u32, capacity: usize,
 ) -> i64 {
     let words = text(words, words_length);
     let lines_text = text(bytes, text_length);
     guarded(-1, || {
-        let found = lines_holding(&words, prefix, &lines_text);
+        let found = lines_holding(&words, prefix, &lines_text, rule, edit);
         if found.len() <= capacity {
             std::ptr::copy_nonoverlapping(found.as_ptr(), lines, found.len());
         }

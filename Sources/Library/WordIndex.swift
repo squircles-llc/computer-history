@@ -118,12 +118,31 @@ actor WordIndex {
     /// The outcome of a scored search in the word index.
     nonisolated struct SearchOutcome: Sendable, Equatable {
         let entries: [ScoredEntry]
+        let rule: WordIndexRule
+        /// The leading entries that match by one edit.
+        let promotedCount: Int
         /// Whether every returned entry holds every required word of the query.
-        let matchedAll: Bool
+        var matchedAll: Bool { !entries.isEmpty && (rule == .every || rule == .forgiving) }
         /// How many required words the query parsed into.
         let requiredTermCount: Int
         /// Top entries matching the rarest required word when `requiredTermCount >= 2`.
         let rarestTermSeeds: [Int64]
+
+        /// The two groups have independent BM25 scores. Keep their order when
+        /// readings are scored together, preserving score ratios within each.
+        var rankedEntries: [(id: Int64, score: Double, coverage: Double)] {
+            var scale = 1.0
+            if promotedCount > 0, promotedCount < entries.count {
+                let firstPartial = entries[promotedCount].score
+                let lastEdit = entries[promotedCount - 1].score
+                if firstPartial >= lastEdit, firstPartial > 0 {
+                    scale = Double(lastEdit.nextDown) / Double(firstPartial)
+                }
+            }
+            return entries.enumerated().map { index, entry in
+                (entry.id, Double(entry.score) * (index < promotedCount ? 1 : scale), Double(entry.coverage))
+            }
+        }
     }
 
     /// How many entries are read from the library at a time.
@@ -233,12 +252,40 @@ actor WordIndex {
         return entryID
     }
 
-    /// The entries that hold every one of the words, best first by BM25: a rare word counts
-    /// for more than a common one, a word counts for more the more often an entry holds it,
-    /// and a short entry for more than a long one; among equal scores the newer entry
-    /// comes first. When no entry holds every word, the entries that hold any of them, in
-    /// the same order (a conjunctive query with a disjunctive fallback). The last word
-    /// stands for every word that begins with it, so results appear while it is typed.
+    /// Check a set of candidate spellings in one turn of the engine. A word
+    /// shared by several candidates needs only one lookup for each use.
+    func withDictionary<T: Sendable>(
+        among entries: IdentifierSet?, in library: Library,
+        _ body: @escaping @Sendable (_ holds: ([String]) throws -> Bool) throws -> T
+    ) async throws -> T {
+        let engine = try await engineToAnswer(from: library)
+        let allowed = entries?.words
+        return try await read(engine, among: entries, in: library) { index in
+            var finished: [String: Bool] = [:]
+            var prefixes: [String: Bool] = [:]
+            return try body { terms in
+                for (position, term) in terms.enumerated() {
+                    let prefix = position == terms.count - 1
+                    if let held = prefix ? prefixes[term] : finished[term] {
+                        if !held { return false }
+                        continue
+                    }
+                    let word = Array(term.utf8)
+                    let answer = Self.withOptionalWords(allowed) { bits, count in
+                        word_index_contains(index, word, word.count, prefix, bits, count)
+                    }
+                    guard answer >= 0 else { throw Failure() }
+                    if prefix { prefixes[term] = answer != 0 } else { finished[term] = answer != 0 }
+                    if answer == 0 { return false }
+                }
+                return !terms.isEmpty
+            }
+        }
+    }
+
+    /// When no entry holds every word, matches one edit short lead the partial
+    /// matches. Each group comes by BM25 and then by recency. The last word stands
+    /// for every word that begins with it, so results appear while it is typed.
     /// - Parameters:
     ///   - among: When given, only these entries are ranked, and the entries that
     ///     hold any word are given only when none of these holds every word.
@@ -267,7 +314,7 @@ actor WordIndex {
     }
 
     /// Like `entries(rankedBy:...)`, also returning each entry's BM25 score, matched-IDF
-    /// coverage, whether every required word matched, the required word count, and (when
+    /// coverage, the matching rule, the required word count, and (when
     /// `seedLimit > 0` and there are at least two required words) the top entries matching the
     /// rarest required word.
     func entriesScored(
@@ -275,7 +322,7 @@ actor WordIndex {
         among: IdentifierSet? = nil, weights: IdentifierSet? = nil, recency: Recency? = nil, in library: Library
     ) async throws -> SearchOutcome {
         guard limit > 0, among?.isEmpty != true else {
-            return SearchOutcome(entries: [], matchedAll: false, requiredTermCount: 0, rarestTermSeeds: [])
+            return SearchOutcome(entries: [], rule: .every, promotedCount: 0, requiredTermCount: 0, rarestTermSeeds: [])
         }
         let engine = try await engineToAnswer(from: library)
         let words = Array(terms.joined(separator: " ").utf8)
@@ -286,7 +333,8 @@ actor WordIndex {
             var scores = [Float](repeating: 0, count: limit)
             var coverages = [Float](repeating: 0, count: limit)
             var seeds = [UInt64](repeating: 0, count: max(0, seedLimit))
-            var matchedAll = false
+            var rule = WordIndexRule.every
+            var promotedCount = 0
             var requiredTermCount: Int64 = 0
             var seedCount: Int64 = 0
             let count: Int64 = Self.withOptionalWords(allowed) { allowed, allowedCount in
@@ -294,7 +342,7 @@ actor WordIndex {
                     seeds.withUnsafeMutableBufferPointer { buffer in
                         word_index_search_scored(
                             index, words, words.count, true, allowed, allowedCount, weighing, weighingCount, recent, recent.count,
-                            &found, &scores, &coverages, &matchedAll, &requiredTermCount, limit,
+                            &found, &scores, &coverages, &rule, &promotedCount, &requiredTermCount, limit,
                             buffer.baseAddress, buffer.count, &seedCount
                         )
                     }
@@ -306,7 +354,7 @@ actor WordIndex {
             }
             let rarestSeeds = try seeds.prefix(Int(seedCount)).map(Self.entryID)
             return SearchOutcome(
-                entries: entries, matchedAll: matchedAll, requiredTermCount: Int(requiredTermCount), rarestTermSeeds: rarestSeeds
+                entries: entries, rule: rule, promotedCount: promotedCount, requiredTermCount: Int(requiredTermCount), rarestTermSeeds: rarestSeeds
             )
         }
     }
@@ -338,26 +386,30 @@ actor WordIndex {
         return words.withUnsafeBufferPointer { body($0.baseAddress, $0.count) }
     }
 
-    /// Which of the entries hold a word.
-    func entries(holding term: String, asPrefix: Bool, among entryIDs: [Int64], in library: Library) async throws -> Set<Int64> {
-        guard !entryIDs.isEmpty else { return [] }
+    /// Each matching entry and the word to mark by an edit, or zero for an ordinary
+    /// match. The word number is the engine's, since a single name can give many words.
+    func entries(
+        holding term: String, asPrefix: Bool, among entryIDs: [Int64], rule: WordIndexRule = .automatic, in library: Library
+    ) async throws -> [Int64: Int] {
+        guard !entryIDs.isEmpty else { return [:] }
         let engine = try await engineToAnswer(from: library)
         let word = Array(term.utf8)
         let among = entryIDs.map(UInt64.init)
         return try await read(engine, among: IdentifierSet(entryIDs), in: library) { index in
-            var found = [UInt64](repeating: 0, count: among.count)
-            let count = word_index_holding(index, word, word.count, asPrefix, among, among.count, &found)
+            var found = [WordIndexHit](repeating: WordIndexHit(), count: among.count)
+            let count = word_index_holding(index, word, word.count, asPrefix, among, among.count, rule, &found)
             guard count >= 0 else { throw Failure() }
-            return Set(try found.prefix(Int(count)).map(Self.entryID))
+            return try Dictionary(found.prefix(Int(count)).map { (try Self.entryID($0.identifier), $0.edit) }, uniquingKeysWith: min)
         }
     }
 
     /// Which of the lines hold any of the words, by the rules of a search: as numbers into `lines`.
-    nonisolated static func lines(holdingAnyOf terms: [String], among lines: [String]) -> [Int] {
+    nonisolated static func lines(holdingAnyOf terms: [String], among lines: [String], rule: WordIndexRule = .automatic, edit: Int = 0) -> [Int] {
+        guard !terms.isEmpty, !lines.isEmpty else { return [] }
         let words = Array(terms.joined(separator: " ").utf8)
         let text = Array(lines.joined(separator: "\n").utf8)
         var found = [UInt32](repeating: 0, count: lines.count)
-        let count = word_index_lines(words, words.count, true, text, text.count, &found, found.count)
+        let count = word_index_lines(words, words.count, true, text, text.count, rule, edit, &found, found.count)
         return count > 0 ? found.prefix(Int(count)).map(Int.init) : []
     }
 
@@ -686,7 +738,7 @@ actor WordIndex {
     }
 
     /// The index keeps every app's name. Read shared entries again under the
-    /// agent's permissions, also when checking a single frame or a marker.
+    /// agent's permissions, also when checking a spelling or a single frame.
     private func sharedEntries(
         _ engine: Engine, apps: [UInt8], among: [UInt64], in library: Library
     ) async throws -> (generation: Int64, entries: [EntryText]) {

@@ -250,9 +250,11 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     /// The query's words as typed, between spaces, for the word index, which splits and
     /// folds them by its own rules: the case of a word and the characters that join a name
     /// tell where its parts begin.
-    var terms: [String] {
-        text.split(whereSeparator: \.isWhitespace).filter { $0.contains { $0.isLetter || $0.isNumber } }.map(String.init)
+    var words: [Substring] {
+        text.split(whereSeparator: \.isWhitespace).filter { $0.contains { $0.isLetter || $0.isNumber } }
     }
+
+    var terms: [String] { words.map(String.init) }
 }
 
 /// A person a search is about: their handles, which are what the system's records know them

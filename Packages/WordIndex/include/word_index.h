@@ -114,10 +114,35 @@ WordIndexRead *_Nullable word_index_read(
     WordIndex *_Nonnull index, const WordIndexEntry *_Nonnull entries, size_t count, const uint8_t *_Nonnull texts, size_t length);
 void word_index_end_read(WordIndexRead *_Nonnull read);
 
-// Writes the entries that hold every one of the words, best first by BM25 and, among
-// equal scores, the higher identifier first, at most `capacity`; when no entry holds
-// every word, the entries that hold any of them, in the same order. `words` is UTF-8
-// text; the words are what its tokens are. With `prefix`, the last word stands for every
+// Whether each required part of a UTF-8 word occurs in a live entry. With
+// `prefix`, the final part may begin a longer word. No scoring or spelling
+// alternatives. `among` is the optional bit set described below. Returns 1 or 0,
+// or -1 on error.
+int32_t word_index_contains(
+    WordIndexRead *_Nonnull index, const uint8_t *_Nonnull word, size_t length, bool prefix,
+    const uint64_t *_Nullable among, size_t among_count);
+
+// The rule chosen within the scope of a search, also used to check the frames it shows.
+typedef enum __attribute__((enum_extensibility(closed))) : int32_t {
+    WordIndexRuleEvery = 0,
+    WordIndexRuleAny = 1,
+    WordIndexRuleOneEdit = 2,
+    WordIndexRuleForgiving = 3,
+    // A separate lookup without a ranked search.
+    WordIndexRuleAutomatic = 4,
+} WordIndexRule;
+
+typedef struct {
+    uint64_t identifier;
+    // The word that needed an edit, or zero. Pass it back to word_index_lines.
+    size_t edit;
+} WordIndexHit;
+
+// Writes at most `capacity` entries. Every ordinary word first.
+// If none holds them all, entries one edit short first, then the other partial
+// matches. If no ordinary word matches, allow one mistake in each eligible word.
+// Each group comes by BM25, then the higher identifier first. `words` is UTF-8
+// text, split into tokens. With `prefix`, the last word stands for every
 // word that begins with it. When `among` is not null, only the entries it holds are
 // ranked, and the entries that hold any word are given when none of these holds every
 // word: it is `among_count` words of 64 bits, and identifier `i` is bit `i % 64` of word
@@ -132,8 +157,8 @@ int64_t word_index_search(
     const uint64_t *_Nullable among, size_t among_count, const uint64_t *_Nullable weights, size_t weights_count,
     const uint64_t *_Nullable recency, size_t recency_count, uint64_t *_Nonnull identifiers, size_t capacity);
 // Like `word_index_search`, also writing each entry's BM25 score in `scores`, its
-// matched-IDF coverage in `coverages` (1 when every required word matched), whether every
-// required word matched in `matched_all`, how many required words the query parsed into in
+// matched-IDF coverage in `coverages` (1 when every required word matched), the chosen rule,
+// how many entries lead by one edit in `promoted`, how many required words the query parsed into in
 // `required_term_count`, and, when `seeds` is not null and there are at least two required
 // words, up to `seed_capacity` entries matching the rarest required word (with their count
 // in `seed_count`).
@@ -142,7 +167,7 @@ int64_t word_index_search_scored(
     const uint64_t *_Nullable among, size_t among_count, const uint64_t *_Nullable weights, size_t weights_count,
     const uint64_t *_Nullable recency, size_t recency_count,
     uint64_t *_Nonnull identifiers, float *_Nonnull scores, float *_Nonnull coverages,
-    bool *_Nonnull matched_all, int64_t *_Nonnull required_term_count, size_t capacity,
+    WordIndexRule *_Nonnull rule, size_t *_Nonnull promoted, int64_t *_Nonnull required_term_count, size_t capacity,
     uint64_t *_Nullable seeds, size_t seed_capacity, int64_t *_Nullable seed_count);
 // Scores each entry in `among` against every required word of `words`, writing row-major
 // BM25 scores into `term_scores` (`among_count * term_count`) and optional-form scores
@@ -152,17 +177,19 @@ int64_t word_index_term_scores(
     WordIndexRead *_Nonnull index, const uint8_t *_Nonnull words, size_t length, bool prefix,
     const uint64_t *_Nonnull among, size_t among_count, const uint64_t *_Nullable weights, size_t weights_count,
     float *_Nonnull term_scores, size_t term_capacity, float *_Nonnull other_scores);
-// Writes which of the entries `among` hold a word (every token of it), in no order.
-// `found` has room for `count` identifiers.
+// Writes which entries match the requested rule, in no order. OneEdit selects only
+// the promoted matches. Automatic takes the search's first applicable rule over
+// these entries and gives only entries that account for every word.
+// `found` has room for `count` hits.
 int64_t word_index_holding(
     WordIndexRead *_Nonnull index, const uint8_t *_Nonnull word, size_t length, bool prefix,
-    const uint64_t *_Nonnull among, size_t count, uint64_t *_Nonnull found);
+    const uint64_t *_Nonnull among, size_t count, WordIndexRule rule, WordIndexHit *_Nonnull found);
 
 // Writes the numbers of the lines of a text (from 0, lines end at a line feed) that hold
 // any of the words, by the same rules as a search. Returns how many there are; when that
 // is more than `capacity`, none is written.
 int64_t word_index_lines(
     const uint8_t *_Nonnull words, size_t words_length, bool prefix,
-    const uint8_t *_Nonnull text, size_t text_length, uint32_t *_Nonnull lines, size_t capacity);
+    const uint8_t *_Nonnull text, size_t text_length, WordIndexRule rule, size_t edit, uint32_t *_Nonnull lines, size_t capacity);
 
 #endif
