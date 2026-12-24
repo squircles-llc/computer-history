@@ -304,13 +304,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var handlesShortcuts = false
 
     /// Has the words and the meaning of text recorded since the last pass indexed, at
-    /// background priority, as all indexing of what is recorded.
+    /// background priority, and at utility priority when it takes too long.
     private func indexRecordedText(atLaunch: Bool = false) {
         Task(priority: .background) { [library = services.library] in
             await library.recoverReplacedText(atLaunch: atLaunch)
             try? await library.indexWords()
-        }
-        Task(priority: .background) { [index = services.semanticIndex] in await index.indexRecent() }
+        }.raiseWhenLate(on: ContinuousClock())
+        Task(priority: .background) { [index = services.semanticIndex] in await index.indexRecent() }.raiseWhenLate(on: ContinuousClock())
     }
 
     /// About is a pane of Settings, with the acknowledgments in it.

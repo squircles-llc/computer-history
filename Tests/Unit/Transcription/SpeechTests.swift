@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Synchronization
 import Testing
 import os
 @testable import App
@@ -309,6 +310,96 @@ import os
         #expect(spans.map(\.startDate).min() == start)
         let heard = spans.reduce(0) { $0 + ($1.endDate ?? $1.startDate).timeIntervalSince($1.startDate) }
         #expect(abs(heard - Double(seconds)) < 1)
+        try await library.close()
+    }
+
+    /// Sound the recorder wrote is transcribed at background priority. When it still waits after
+    /// `Lateness.patience`, the next notice raises the reading in work.
+    @Test(.timeLimit(.minutes(1))) func recordedSoundThatWaitsTooLongIsReadAtUtilityPriority() async throws {
+        let (library, location) = try makeLibrary()
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        try await library.recordTestSound(.system, at: start, samples: (0..<(2 * SoundTrack.sampleRate)).map { Float(sin(Double($0) * 0.3)) * 0.5 })
+        let id = try #require(try await library.soundsAwaitingText(limit: 1).first?.id)
+        let clock = TestClock()
+        let (starts, started) = AsyncStream.makeStream(of: TaskPriority.self)
+        let raised = Mutex<TaskPriority?>(nil)
+        let indexer = SpeechIndexer(library: library, clock: clock) { _ in
+            // The models load until the reading that needs them is raised.
+            started.yield(Task.currentPriority)
+            while Task.currentPriority == .background { try await Task.sleep(for: .milliseconds(1)) }
+            raised.withLock { $0 = Task.currentPriority }
+            return SpeechIndexer.Engines(
+                transcriber: ScriptedTranscriber { _ in Transcript(text: "Something was said.", words: []) },
+                echoCanceller: EchoCancellationTests.MarkingCanceller()
+            )
+        }
+        indexer.setModel((location.directory, testSpeechProvenance))
+        indexer.readRecordedSound(id)
+        for await priority in starts { #expect(priority == .background); break }
+        let wait = Task { try await clock.sleep(for: Lateness.patience) }
+        await clock.advance(by: Lateness.patience)
+        try await wait.value
+        indexer.readRecordedSound(id)
+        while raised.withLock({ $0 }) == nil { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(raised.withLock { $0 } == .utility)
+        await indexer.drain()
+        #expect(try await library.soundsAwaitingText(limit: 10).isEmpty)
+        try await library.close()
+    }
+
+    /// Each track waits for itself: one that is read does not hide that another's window has
+    /// failed for `Lateness.patience`.
+    @Test(.timeLimit(.minutes(1))) func aSoundThatIsReadDoesNotHideOneThatFails() async throws {
+        /// Fails on loud sound: at once, or when held, once the reading is raised.
+        final class FailingTranscriber: Transcriber, Sendable {
+            struct Failure: Error {}
+            let isHeld = Mutex(false)
+            let failures = Mutex<[TaskPriority]>([])
+            let successes = Mutex(0)
+            func transcribe(_ samples: [Float], temperature: Float) async throws -> Transcript {
+                guard samples.contains(where: { $0 > 0.4 }) else {
+                    successes.withLock { $0 += 1 }
+                    return Transcript(text: "Something was said.", words: [])
+                }
+                while isHeld.withLock({ $0 }), Task.currentPriority == .background { try await Task.sleep(for: .milliseconds(1)) }
+                failures.withLock { $0.append(Task.currentPriority) }
+                throw Failure()
+            }
+        }
+        let (library, location) = try makeLibrary()
+        try await library.prepareSpeech(for: testSpeechProvenance)
+        // Two sounds still being recorded, long enough to hold a window.
+        var ids: [Int64] = [], writers: [SoundFileWriter] = []
+        for (track, level) in [(SoundTrack.system, Float(0.5)), (.application("com.example.player"), 0.2)] {
+            let sound = try await library.beginSound(track, at: start)
+            let writer = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+            for second in 0..<90 {
+                try await writer.append((0..<SoundTrack.sampleRate).map { Float(sin(Double(second * SoundTrack.sampleRate + $0) * 0.3)) * level })
+            }
+            ids.append(sound.id)
+            writers.append(writer)
+        }
+        let clock = TestClock()
+        let transcriber = FailingTranscriber()
+        let indexer = SpeechIndexer(library: library, clock: clock) { _ in
+            SpeechIndexer.Engines(transcriber: transcriber, echoCanceller: EchoCancellationTests.MarkingCanceller())
+        }
+        indexer.setModel((location.directory, testSpeechProvenance))
+        indexer.readRecordedSound(ids[0])
+        await indexer.drain()
+        let failed = transcriber.failures.withLock { $0.count }
+        #expect(failed > 0)
+        indexer.readRecordedSound(ids[1])
+        await indexer.drain()
+        #expect(transcriber.successes.withLock { $0 } > 0)
+
+        await clock.advance(by: Lateness.patience)
+        transcriber.isHeld.withLock { $0 = true }
+        indexer.readRecordedSound(ids[0])
+        while transcriber.failures.withLock({ $0.count }) == failed { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(transcriber.failures.withLock { $0.last } == .utility)
+        await indexer.drain()
+        for writer in writers { _ = try await writer.finish() }
         try await library.close()
     }
 

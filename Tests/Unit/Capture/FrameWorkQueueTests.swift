@@ -331,9 +331,8 @@ struct FrameWorkQueueTests {
         _ = await started.next()
         queue.beginWaitingFrames(since: chunk)
         _ = await started.next()
-        let wait = Task { try await clock.sleep(for: FrameWorkQueue<String>.patience) }
-        await clock.advance(by: FrameWorkQueue<String>.patience)
-        try await wait.value
+        // The queue sleeps until then itself.
+        await clock.advance(by: Lateness.patience)
         queue.enqueue("captured")
         for await _ in ends { break }
         #expect(done.withLock { $0 } == [
@@ -359,9 +358,8 @@ struct FrameWorkQueueTests {
         queue.beginWaitingFrames(since: chunk)
         _ = await next.next()
         await queue.drain()
-        let wait = Task { try await clock.sleep(for: FrameWorkQueue<String>.patience) }
-        await clock.advance(by: FrameWorkQueue<String>.patience)
-        try await wait.value
+        // The queue sleeps until then itself.
+        await clock.advance(by: Lateness.patience)
         queue.beginWaitingFrames(since: chunk + 300)
         _ = await next.next()
         #expect(tries.withLock { $0 } == ["background", "utility"])

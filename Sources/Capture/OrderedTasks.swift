@@ -24,14 +24,15 @@ nonisolated final class OrderedTasks: Sendable {
         self.priority = priority
     }
 
-    /// Has `work` done after every piece given before it. Callable from any thread; never
+    /// Has `work` done after every piece given before it, at `priority` when that is given: the
+    /// pieces before it are then raised to it. Callable from any thread; never
     /// blocks. Await the task's value to wait for the piece, which lends it the priority of
     /// the waiting task.
     @discardableResult
-    func add<Value: Sendable>(_ work: @escaping @Sendable () async -> Value) -> Task<Value, Never> {
+    func add<Value: Sendable>(priority: TaskPriority? = nil, _ work: @escaping @Sendable () async -> Value) -> Task<Value, Never> {
         last.withLock { last in
             let previous = last
-            let task = Task(priority: priority) {
+            let task = Task(priority: priority ?? self.priority) {
                 await previous?()
                 return await work()
             }

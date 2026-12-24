@@ -51,4 +51,21 @@ struct OrderedTasksTests {
         var iterator = later.makeAsyncIterator()
         #expect(await iterator.next() == .background)
     }
+
+    /// A task that takes too long is raised, and with it the work it waits for.
+    @Test(.timeLimit(.minutes(1))) func aLateTaskRaisesTheWorkItWaitsFor() async throws {
+        let clock = TestClock()
+        let raised = Mutex<TaskPriority?>(nil)
+        let (starts, start) = AsyncStream.makeStream(of: Void.self)
+        let work = Task(priority: .background) {
+            start.yield()
+            while Task.currentPriority == .background { try? await Task.sleep(for: .milliseconds(1)) }
+            raised.withLock { $0 = Task.currentPriority }
+        }
+        for await _ in starts { break }
+        Task(priority: .background) { await work.value }.raiseWhenLate(on: clock)
+        await clock.advance(by: Lateness.patience)
+        while raised.withLock({ $0 }) == nil { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(raised.withLock { $0 } == .utility)
+    }
 }

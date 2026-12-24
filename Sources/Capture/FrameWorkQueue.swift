@@ -39,8 +39,7 @@ nonisolated struct FrameRetry: Sendable {
 /// The rule has two exceptions. The first is for a queue that is late. Other background work,
 /// such as Spotlight's when a disk is indexed, can fill the efficiency cores for hours, and
 /// work at background priority then all but stops. So when the frames of a sealed chunk still
-/// wait after `patience`, frames are done at utility priority, where the system also offers the
-/// performance cores but still serves the user's work first, until those frames are done.
+/// wait after `Lateness.patience`, frames are done at utility priority until those are done.
 ///
 /// The second is the raise, for the time someone looks for what was recorded
 /// in the last minutes (`raise(since:)`): until `lower()`, the frames captured since a given
@@ -175,12 +174,9 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
 
     /// How many of the frames that wait in the library are looked up at a time.
     private static var batchSize: Int { 60 }
-    /// How long the frames of a sealed chunk may wait before the queue is late. With the five
-    /// minutes a chunk is open at most, a frame older than the raise of a search reaches back
-    /// (`RecentIndexing.reach`) is then done, or being done at utility priority.
-    static var patience: Duration { .seconds(300) }
 
     private let elapsed: @Sendable () -> Duration
+    private let sleep: @Sendable (Duration) async throws -> Void
     private let maximumCapturedCount: Int
     private let state = Mutex(State())
 
@@ -188,6 +184,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         self.maximumCapturedCount = maximumCapturedCount
         let start = clock.now
         elapsed = { start.duration(to: clock.now) }
+        sleep = { try await clock.sleep(for: $0) }
     }
 
     /// Tell an isolated failure from a service that cannot run on any frame. Try the next
@@ -278,7 +275,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
 
     /// Has the frames captured since `date` that wait in the library done, after those asked
     /// for this way before and ahead of all others that wait, and returns at once: at background
-    /// priority, and at utility priority once they have waited for `patience`. Those that fail
+    /// priority, and at utility priority once they have waited for `Lateness.patience`. Those that fail
     /// go on waiting.
     func beginWaitingFrames(since date: Date) {
         state.withLock { state in
@@ -295,12 +292,17 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
             raiseWorkIfLate(state)
             beginNext(&state)
         }
+        // Also when no frame comes any more that would find the queue late.
+        Task(priority: .utility) { [weak self, sleep] in
+            try? await sleep(Lateness.patience)
+            self?.state.withLock { self?.raiseWorkIfLate($0) }
+        }
     }
 
     /// Whether the frames of a sealed chunk have waited too long.
     private func isLate(_ state: borrowing State) -> Bool {
         let now = elapsed()
-        return state.requests.contains { request in request.begunAt.map { now - $0 >= Self.patience } ?? false }
+        return state.requests.contains { request in request.begunAt.map { now - $0 >= Lateness.patience } ?? false }
     }
 
     /// Raises the piece in work when the queue is late: it was perhaps begun before.

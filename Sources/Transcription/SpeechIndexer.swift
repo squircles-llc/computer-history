@@ -83,6 +83,36 @@ actor SpeechIndexer {
         case stopped
     }
 
+    /// What the recorder said it wrote.
+    private struct Notices {
+        /// The sounds it wrote more of since they were last read. A sound written twice
+        /// meanwhile is read once, so a reading slower than the recorder's notices does not
+        /// fall behind them.
+        var written: Set<Int64> = []
+        /// Since when each sound waits: from its first notice until a reading of it does not
+        /// fail. Each track is a sound of its own, and one that is read says nothing of another.
+        private(set) var waitingSince: [Int64: Duration] = [:]
+
+        mutating func add(_ id: Int64, at now: Duration) {
+            written.insert(id)
+            waitingSince[id] = waitingSince[id] ?? now
+        }
+
+        /// Notes that the sound was read, or is no longer read here. What was written of it
+        /// meanwhile waits from now on.
+        mutating func settle(_ id: Int64, at now: Duration) {
+            waitingSince[id] = written.contains(id) ? now : nil
+        }
+
+        mutating func settleAll(at now: Duration) {
+            for id in waitingSince.keys { settle(id, at: now) }
+        }
+
+        func isLate(at now: Duration) -> Bool {
+            waitingSince.values.contains { now - $0 >= Lateness.patience }
+        }
+    }
+
     private enum Command: Sendable {
         case setModel((directory: URL, provenance: Provenance)?)
         case readRecordedSounds
@@ -118,10 +148,7 @@ actor SpeechIndexer {
     private let clock: any Clock<Duration>
     /// The work, one piece at a time in the order it was asked for (`OrderedTasks`).
     private let work = OrderedTasks(priority: .background)
-    /// The sounds the recorder wrote more of since they were last read. A sound written twice
-    /// meanwhile is read once, so a reading slower than the recorder's notices does not fall
-    /// behind them.
-    private let written = Mutex<Set<Int64>>([])
+    private let notices = Mutex(Notices())
     /// The raises that wait for their sounds to be read: the reading of the sounds that wait
     /// gives way to them. A raise whose waiter is cancelled leaves, and its reading stops.
     private let raises = Mutex<Set<UUID>>([])
@@ -136,7 +163,7 @@ actor SpeechIndexer {
     /// the next pause is.
     private var loadFailure: (error: any Error, until: Duration)?
     private var loadRetry = FrameRetry()
-    private let elapsed: () -> Duration
+    private let elapsed: @Sendable () -> Duration
     /// The readings of sounds not finished, kept between the times more of them is on disk or a
     /// window is tried again, with where each track was transcribed to before.
     private var readings: [Int64: Reading] = [:]
@@ -153,6 +180,7 @@ actor SpeechIndexer {
             if path == nil {
                 recorded.remove(id)
                 waitingForPlayback.remove(id)
+                settle(id)
             }
             if readings[id]?.path != path { readings[id] = nil }
         }
@@ -190,11 +218,15 @@ actor SpeechIndexer {
     /// Transcribes the windows that the file on disk settles of a sound the recorder has just
     /// written more of.
     nonisolated func readRecordedSound(_ id: Int64) {
-        let isNew = written.withLock { written in
-            defer { written.insert(id) }
-            return written.isEmpty
+        let now = elapsed()
+        let (isNew, isLate) = notices.withLock { notices in
+            let isNew = notices.written.isEmpty
+            notices.add(id, at: now)
+            return (isNew, notices.isLate(at: now))
         }
         if isNew { send(.readRecordedSounds) }
+        // The empty piece waits for the reading, which raises it.
+        if isLate { work.add(priority: .utility) {} }
     }
 
     /// Transcribes the windows of the sounds that wait that their files on disk settle, oldest
@@ -265,12 +297,16 @@ actor SpeechIndexer {
 
     /// Reads the sounds the recorder wrote more of, as far as their files on disk go.
     private func readRecordedSounds() async {
-        let written = written.withLock { written in
-            defer { written = [] }
-            return written
+        let written = notices.withLock { notices in
+            defer { notices.written = [] }
+            return notices.written
         }
         recorded.formUnion(written)
-        guard let installed else { return }
+        guard let installed else {
+            // Nothing can be late without a model.
+            settleAll()
+            return
+        }
         defer { if engines != nil { scheduleLettingGo() } }
         // What was played first, so that the microphones' windows over the same time find it transcribed.
         var sounds: [(id: Int64, sound: SoundRecord?)] = []
@@ -282,21 +318,41 @@ actor SpeechIndexer {
                 recorded.remove(id)
                 waitingForPlayback.remove(id)
                 readings[id] = nil
+                settle(id)
                 continue
             }
             let outcome = await read(sound, provenance: installed.provenance, shouldDefer: { false })
             // Once its recording has ended, a sound with a window still to try waits with the others.
-            if sound.endDate != nil { recorded.remove(id) }
+            if sound.endDate != nil {
+                recorded.remove(id)
+                settle(id)
+            }
+            switch outcome {
+            case .done, .waiting: settle(id)
+            case .failed, .notLoaded, .deferred: break
             // Speech that the library no longer keeps (its models changed meanwhile) is not stored.
-            if case .notKept = outcome { return }
+            case .notKept:
+                settleAll()
+                return
+            }
         }
+    }
+
+    private func settle(_ id: Int64) {
+        let now = elapsed()
+        notices.withLock { $0.settle(id, at: now) }
+    }
+
+    private func settleAll() {
+        let now = elapsed()
+        notices.withLock { $0.settleAll(at: now) }
     }
 
     /// Reads the sounds that wait, oldest first, but for those the recorder is writing.
     private func readSoundsThatWait(shouldDefer: @escaping @Sendable () -> Bool) async -> WaitingOutcome {
         guard let installed else { return .finished }
         defer { if engines != nil { scheduleLettingGo() } }
-        let shouldStop = { shouldDefer() || !self.written.withLock { $0.isEmpty } || self.isRaised }
+        let shouldStop = { shouldDefer() || !self.notices.withLock { $0.written.isEmpty } || self.isRaised }
         var after: (isMicrophone: Bool, id: Int64) = (false, 0)
         var waiting: Set<Int64> = []
         var failed = false
@@ -304,6 +360,8 @@ actor SpeechIndexer {
             for sound in sounds {
                 waiting.insert(sound.id)
                 if sound.endDate == nil, recorded.contains(sound.id) { continue }
+                // An ended sound waits here, in its own time.
+                if sound.endDate != nil { settle(sound.id) }
                 switch await read(sound, provenance: installed.provenance, shouldDefer: shouldStop) {
                 case .done, .waiting:
                     continue
@@ -338,7 +396,8 @@ actor SpeechIndexer {
         while isWanted(), let sounds = try? await library.soundsAwaitingText(since: date, after: after, limit: Self.batchSize), let last = sounds.last {
             for sound in sounds {
                 switch await read(sound, provenance: installed.provenance, shouldDefer: { !isWanted() }) {
-                case .done, .failed, .waiting: continue
+                case .done, .waiting: settle(sound.id)
+                case .failed: continue
                 // Speech that the library no longer keeps (its models changed meanwhile) is not
                 // stored; what is not read now is read with the sounds that wait.
                 case .notKept, .deferred, .notLoaded: return
