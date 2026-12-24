@@ -15,7 +15,7 @@ import Synchronization
 nonisolated final class Pending<Answer: Sendable>: Sendable {
     private enum State {
         case asked((@Sendable (Asked<Answer>) -> Void)?)
-        case given(Asked<Answer>)
+        case given(Asked<Answer>, wasLate: Bool)
     }
 
     private let state = Mutex(State.asked(nil))
@@ -46,8 +46,9 @@ nonisolated final class Pending<Answer: Sendable>: Sendable {
     private func end(with value: Asked<Answer>, isArrival: Bool) {
         let ended = state.withLock { state -> (taker: (@Sendable (Asked<Answer>) -> Void)?, value: Asked<Answer>)? in
             guard case .asked(let taker) = state else { return nil }
-            let value = isArrival && isLate?() == true ? .unanswered : value
-            state = .given(value)
+            let wasLate = isLate?() == true
+            let value = isArrival && wasLate ? .unanswered : value
+            state = .given(value, wasLate: wasLate)
             return (taker, value)
         }
         if let ended { ended.taker?(ended.value) }
@@ -61,11 +62,20 @@ nonisolated final class Pending<Answer: Sendable>: Sendable {
         }
     }
 
+    /// Whether the wait ended after the time an answer had: that, and not what was
+    /// answered, is then why there is no answer.
+    var wasLate: Bool {
+        state.withLock { state in
+            if case .given(_, wasLate: true) = state { return true }
+            return false
+        }
+    }
+
     var value: Asked<Answer> {
         get async {
             await withCheckedContinuation { waiter in
                 let given = state.withLock { state -> Asked<Answer>? in
-                    if case .given(let value) = state { return value }
+                    if case .given(let value, _) = state { return value }
                     state = .asked { waiter.resume(returning: $0) }
                     return nil
                 }

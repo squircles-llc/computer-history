@@ -46,6 +46,23 @@ import Testing
         late(.answered(1))
         #expect(await inTime.value == .answered(1))
         #expect(await tooLate.value == .unanswered)
+        #expect(!inTime.wasLate && tooLate.wasLate)
+    }
+
+    /// Why there is no answer can be told: the time was over, or what came in time says
+    /// that nothing is known. A wait given up before its time was not late.
+    @Test func noAnswerTellsWhetherItsTimeWasOver() {
+        let isLate = Mutex(false)
+        let (unknown, silent, dropped) = (Arrival<Int>(), Arrival<Int>(), Arrival<Int>())
+        let toldNothing = unknown.pending { isLate.withLock { $0 } }
+        let neverCame = silent.pending { isLate.withLock { $0 } }
+        let givenUp = dropped.pending { isLate.withLock { $0 } }
+        #expect(!neverCame.wasLate)
+        unknown(.unanswered)
+        givenUp.giveUp()
+        isLate.withLock { $0 = true }
+        neverCame.giveUp()
+        #expect(!toldNothing.wasLate && !givenUp.wasLate && neverCame.wasLate)
     }
 
     /// Whoever waits for the answer is released at once by the first of the two: by the

@@ -168,8 +168,9 @@ actor InputEventRecorder {
 
     /// Why a typed key is not kept.
     private enum Loss {
-        /// Nothing told who had the keyboard.
-        case unanswered
+        /// Nothing told who had the keyboard: no answer came within `answerLimit`, or one
+        /// came that says it is not known.
+        case unanswered(wasLate: Bool)
         /// The system's secure input was on.
         case secureInput
         /// A password field or an excluded app had the keyboard.
@@ -178,7 +179,7 @@ actor InputEventRecorder {
 
     /// How much typing was not kept, for the log: numbers only, no text and no app.
     private struct Counts {
-        var keys = 0, unanswered = 0, secureInput = 0, hidden = 0, tooLong = 0, divided = 0
+        var keys = 0, unanswered = 0, late = 0, secureInput = 0, hidden = 0, tooLong = 0, divided = 0
         var runs = 0, spoiledRuns = 0
     }
 
@@ -352,11 +353,6 @@ actor InputEventRecorder {
         }
     }
 
-    /// Events were left out here: the release of the button held may be among them, so
-    /// the press ends. With a typed key among them, the run of typing is not whole: it is
-    /// called for the first typed key left out, and again with the last one before the
-    /// first event taken after them, so that the pause that ends the run is counted from
-    /// the last typed key left out. Other events left out take nothing from the typing.
     /// The end of the time an answer may take, counted from now on `clock`.
     /// - Returns: `isOver` tells whether that time has passed; `wait` returns when it has,
     ///   `false` when the wait was given up.
@@ -365,6 +361,11 @@ actor InputEventRecorder {
         return ({ clock.now >= end }, { (try? await clock.sleep(until: end, tolerance: nil)) != nil })
     }
 
+    /// Events were left out here: the release of the button held may be among them, so
+    /// the press ends. With a typed key among them, the run of typing is not whole: it is
+    /// called for the first typed key left out, and again with the last one before the
+    /// first event taken after them, so that the pause that ends the run is counted from
+    /// the last typed key left out. Other events left out take nothing from the typing.
     private func leaveOut(typed: (date: Date, number: UInt64)?) {
         press = nil
         guard let typed else { return }
@@ -512,7 +513,9 @@ actor InputEventRecorder {
         beginTypedKey(at: date, number: number)
         counts.keys += 1
         switch loss {
-        case .unanswered: counts.unanswered += 1
+        case .unanswered(let wasLate):
+            counts.unanswered += 1
+            if wasLate { counts.late += 1 }
         case .secureInput: counts.secureInput += 1
         case .hidden: counts.hidden += 1
         }
@@ -606,7 +609,7 @@ actor InputEventRecorder {
         }
         let counted = counts
         counts = Counts()
-        Self.logger.notice("Typed keys handled in the last hour: \(counted.keys, privacy: .public). Not kept: \(counted.unanswered, privacy: .public) without an answer about who had the keyboard, \(counted.secureInput, privacy: .public) with secure input on, \(counted.hidden, privacy: .public) in a password field or an excluded app. Runs of typing: \(counted.runs, privacy: .public), not stored: \(counted.spoiledRuns, privacy: .public), of them \(counted.tooLong, privacy: .public) for more than \(self.maximumRunLength, privacy: .public) keys and \(counted.divided, privacy: .public) for a secret typed across two apps. Events left out because too many waited: \(leftOut, privacy: .public).")
+        Self.logger.notice("Typed keys handled in the last hour: \(counted.keys, privacy: .public). Not kept: \(counted.unanswered, privacy: .public) without an answer about who had the keyboard (of them \(counted.late, privacy: .public) with none within \(Self.answerLimit, privacy: .public), the others because it could not be told), \(counted.secureInput, privacy: .public) with secure input on, \(counted.hidden, privacy: .public) in a password field or an excluded app. Runs of typing: \(counted.runs, privacy: .public), not stored: \(counted.spoiledRuns, privacy: .public), of them \(counted.tooLong, privacy: .public) for more than \(self.maximumRunLength, privacy: .public) keys and \(counted.divided, privacy: .public) for a secret typed across two apps. Events left out because too many waited: \(leftOut, privacy: .public).")
     }
 
     /// Whose a key is, from the answer to which element had the keyboard when it was received.
@@ -690,7 +693,7 @@ actor InputEventRecorder {
         // password field, and a key without an answer, which may be either, are not kept,
         // and nothing of the run they are in.
         guard case .app(let bundleID) = owner else {
-            if case .unknown = owner { return lose(.unanswered, at: date, number: number) }
+            if case .unknown = owner { return lose(.unanswered(wasLate: keyboard?.wasLate == true), at: date, number: number) }
             return lose(.hidden, at: date, number: number)
         }
         beginTypedKey(at: date, number: number)
