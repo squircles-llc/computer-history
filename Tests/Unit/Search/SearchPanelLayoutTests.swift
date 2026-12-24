@@ -1029,14 +1029,14 @@ import Testing
         #expect(SearchPanelView.closeCount(in: [weaker]) == 0)
     }
 
-    /// A correct word the library lacks can be what the user meant: the typed results
-    /// follow the first page of corrected ones, and a moment both found shows once.
+    /// A correct word the library lacks can be what the user meant: the first five typed
+    /// results follow the first page of corrected ones, and a moment both found shows once.
     @Test func theTypedResultsFollowTheFirstTenCorrectedOnes() {
         func match(_ id: Int64) -> SearchResult { SearchResult(moment: SearchMoment(place: .span(id, bundleID: nil), date: .now), matches: []) }
         let corrected = (1...14).map { match(Int64($0)) }
-        let typed = [match(3), match(12), match(20), match(21)]
+        let typed = [match(3), match(12), match(20), match(21), match(22), match(23), match(24), match(25)]
         let ranked = SearchResults(first: (SearchQuery(text: "pity"), corrected), second: (SearchQuery(text: "pitaya"), typed))
-        let order: [Int64] = Array(1...10) + [12, 20, 21, 11, 13, 14]
+        let order: [Int64] = Array(1...10) + [12, 20, 21, 22, 23, 11, 13, 14, 24, 25]
         #expect(ranked.ordered.map(\.id) == order.map { match($0).id })
     }
 

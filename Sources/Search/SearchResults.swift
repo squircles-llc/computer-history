@@ -6,17 +6,22 @@ nonisolated struct SearchResults: Sendable {
     let first: Matches
     let second: Matches?
 
-    /// The first ten results for the corrected words, then those for the typed words, then
-    /// the rest. A word the library lacks can be spelled right; its results stay in view.
+    /// The first ten results for the corrected words, then the first five of those for the
+    /// typed words, then the rest of each. A word the library lacks can be spelled right; its
+    /// best results stay in view, and a misspelling keeps the corrected results below them.
     var ordered: [SearchResult] {
         guard let second else { return first.results }
         let leading = Array(first.results.prefix(Self.correctedFirst))
-        let typed = Library.following(leading, with: second.results)
-        return leading + typed + Library.following(leading + typed, with: Array(first.results.dropFirst(Self.correctedFirst)))
+        let typed = Array(Library.following(leading, with: second.results).prefix(Self.typedNext))
+        let shown = leading + typed
+        let corrected = Library.following(shown, with: first.results)
+        return shown + corrected + Library.following(shown + corrected, with: second.results)
     }
 
     /// The length of the first page the search was measured on.
     static let correctedFirst = 10
+    /// Measured against ten and against taking turns: five gave back most of the depth.
+    static let typedNext = 5
 
     /// Both searches inherit the caller's exclusions and stop with the caller.
     static func find(
