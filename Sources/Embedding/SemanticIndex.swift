@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import Synchronization
 
 /// Finds recorded text by meaning: keeps a vector for every entry (a passage of recorded
 /// text in the document it was read in, or a document's description by itself) and
@@ -23,7 +24,12 @@ import OSLog
 /// `indexWaiting`, when the system has the work that waits done (`WaitingWork`), and it stops
 /// when the system asks.
 actor SemanticIndex {
-    private static let batchSize = 32
+    /// How many entries get their vectors, and are stored, at once. The work that waits takes
+    /// more at a time, about half a minute's: a batch loads each of the model's functions it
+    /// needs once, and one load costs as much energy as the vectors of about 400 entries. When
+    /// the work is asked to stop, what a batch has finished is stored.
+    private static let recentBatchSize = 32
+    private static let waitingBatchSize = 2048
     static let identifierPageSize = 100_000
 
     private let library: Library
@@ -31,9 +37,21 @@ actor SemanticIndex {
     /// vectors cost the least energy. The GPU is not offered: Core ML never chose it for
     /// this model, and with it offered the first load of a function can crash inside Core
     /// ML (`Lessons.md`, "Tests and tools").
+    ///
+    /// Given a batch of entries, it leaves out those it had not finished when it was asked to
+    /// stop or failed. A batch that goes first is made before one that does not.
+    private typealias EmbedBatch = @Sendable ([EntryText], _ goesFirst: Bool, _ shouldStop: @escaping @Sendable () -> Bool) async -> EmbeddedBatch
+    private var entryEmbedder: EmbedBatch?
+    /// Makes the vectors of one entry, from its text and its title.
     typealias Embed = @Sendable (String, String?) async throws -> [[Float]]
-    private var entryEmbedder: Embed?
     private var generation = 0
+    /// Set when the generation ends, so that a batch in work stops at its next text.
+    private var retirement = Retirement()
+    private final nonisolated class Retirement: Sendable {
+        private let flag = Atomic(false)
+        var hasCome: Bool { flag.load(ordering: .relaxed) }
+        func come() { flag.store(true, ordering: .relaxed) }
+    }
     /// Makes the vector of a search's query, on the processor. On the Neural Engine a query
     /// waited for whatever other work held it, this app's indexing or other processes'
     /// models: 0.1 to 0.85 s a query on a busy Mac, against about 65 ms on the processor at
@@ -64,7 +82,20 @@ actor SemanticIndex {
     init(library: Library, store: sending VectorStore? = nil, embed: Embed? = nil) {
         self.library = library
         self.store = store
-        entryEmbedder = embed
+        guard let embed else { return }
+        entryEmbedder = { entries, _, shouldStop in
+            var batch = EmbeddedBatch(vectors: [:])
+            for (index, entry) in entries.enumerated() {
+                if Task.isCancelled || shouldStop() { break }
+                do {
+                    batch.vectors[index] = try await embed(entry.content, entry.title)
+                } catch {
+                    batch.failure = error
+                    break
+                }
+            }
+            return batch
+        }
     }
 
     /// Starts using an installed model, or stops when `installed` is `nil`. The vectors are
@@ -86,7 +117,7 @@ actor SemanticIndex {
             for other in others where other.lastPathComponent != folder.lastPathComponent { try? FileManager.default.removeItem(at: other) }
             store = try VectorStore(directory: folder, format: .signedBytes, dimension: EmbeddingModel.dimension)
             let embedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .cpuAndNeuralEngine)
-            entryEmbedder = { try await embedder.embed(passage: $0, title: $1) }
+            entryEmbedder = { await embedder.embed(passages: $0, goesFirst: $1, shouldStop: $2) }
             queryEmbedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .cpuOnly)
         } catch {
             logger.error("Could not open the vectors: \(String(describing: error))")
@@ -118,6 +149,8 @@ actor SemanticIndex {
 
     private func forget() {
         generation += 1
+        retirement.come()
+        retirement = Retirement()
         waiting = []
         recent = []
         compared = nil
@@ -204,7 +237,7 @@ actor SemanticIndex {
 
     /// Makes a vector for each entry that waits for one, newest first, until none is left
     /// or `shouldDefer` says to stop. Returns whether none is left.
-    func indexWaiting(shouldDefer: @Sendable () -> Bool) async -> Bool {
+    func indexWaiting(shouldDefer: @escaping @Sendable () -> Bool) async -> Bool {
         // Without a model nothing waits for it.
         guard let entryEmbedder, let store else { return true }
         guard !isIndexingWaiting else { return false }
@@ -228,39 +261,41 @@ actor SemanticIndex {
     }
 
     private func makeVectors(
-        for list: List, with embed: Embed, in store: VectorStore, generation: Int,
-        shouldStop: @Sendable () -> Bool
+        for list: List, with embed: EmbedBatch, in store: VectorStore, generation: Int,
+        shouldStop: @escaping @Sendable () -> Bool
     ) async throws {
         // One pass at a time for each list. A comparison never moves an entry
         // from one list to the other. A new generation retires both passes.
         guard let boundary = compared?.lastIdentifier else { return }
+        let retirement = retirement
         while self.generation == generation, !Task.isCancelled, !shouldStop() {
             guard let marks = compared else { break }
             let batch = Array((list == .recent ? recent : waiting).reversed().lazy
-                .drop(while: { $0 > boundary }).prefix(Self.batchSize))
+                .drop(while: { $0 > boundary }).prefix(list == .recent ? Self.recentBatchSize : Self.waitingBatchSize))
             guard !batch.isEmpty else { break }
             // An entry deleted since it was listed is not among those returned.
             let entries = try await library.entryTexts(identifiers: batch).sorted { $0.id > $1.id }
             guard self.generation == generation else { throw CancellationError() }
             var rows: [(identifier: Int64, vector: Data)] = []
             var done = Set(batch)
+            let result = await embed(entries, list == .recent) { shouldStop() || retirement.hasCome }
+            let vectors = result.vectors
+            try Task.checkCancellation()
+            guard self.generation == generation else { throw CancellationError() }
+            for (index, entry) in entries.enumerated() {
+                guard let made = vectors[index] else {
+                    done.remove(entry.id)
+                    continue
+                }
+                for vector in made { rows.append((entry.id, VectorStore.quantized(vector))) }
+            }
             // A comparison may retire a member of this batch during an
             // await. Only a request to yield should end the pass early.
-            var interrupted = false
-            for entry in entries {
-                if Task.isCancelled || shouldStop() {
-                    interrupted = true
-                    done.subtract(entries.lazy.filter { $0.id <= entry.id }.map(\.id))
-                    break
-                }
-                let vectors = try await embed(entry.content, entry.title)
-                try Task.checkCancellation()
-                guard self.generation == generation else { throw CancellationError() }
-                for vector in vectors {
-                    rows.append((entry.id, VectorStore.quantized(vector)))
-                }
+            let interrupted = vectors.count < entries.count
+            guard !done.isEmpty else {
+                if let failure = result.failure { throw failure }
+                break
             }
-            guard !done.isEmpty else { break }
             let live = try await library.survivingEntries(done, since: marks.removalCount)
             try Task.checkCancellation()
             guard self.generation == generation else { throw CancellationError() }
@@ -279,6 +314,8 @@ actor SemanticIndex {
             } else {
                 Self.retire(done, from: &waiting)
             }
+            // What was finished before a failure is stored; the rest waits.
+            if let failure = result.failure { throw failure }
             if interrupted { break }
         }
     }
@@ -299,7 +336,7 @@ actor SemanticIndex {
         guard !identifiers.isEmpty, !list.isEmpty else { return }
         if list.count >= identifiers.count, list.suffix(identifiers.count).allSatisfy(identifiers.contains) {
             list.removeLast(identifiers.count)
-        } else if identifiers.count <= Self.batchSize {
+        } else if identifiers.count <= Self.recentBatchSize {
             for id in identifiers {
                 if let i = position(of: id, in: list) { list.remove(at: i) }
             }

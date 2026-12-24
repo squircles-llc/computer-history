@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreML
 import CryptoKit
 import Foundation
+import Synchronization
 import Testing
 @testable import App
 
@@ -263,6 +264,36 @@ struct SemanticSearchTests {
         // Its title, longer than the model is given, is cut, and every window has room for text.
         let windows = try await embedder.embed(passage: long, title: String(repeating: "A very long title of a window. ", count: 40))
         #expect(windows.count > 1)
+        // Texts given together, run in the order of their lengths, get the vectors each gets alone.
+        let together = [
+            EntryText(id: 1, passage: filler), EntryText(id: 2, title: "Flights", passage: "Seat 14C"), EntryText(id: 3, passage: long),
+            EntryText(id: 4, title: "Lisbon", passage: String(repeating: "The departure board lists every flight. ", count: 12)),
+        ]
+        let batch = await embedder.embed(passages: together) { false }.vectors
+        #expect(batch.count == together.count)
+        for (offset, entry) in together.enumerated() {
+            #expect(batch[offset] == (try await embedder.embed(passage: entry.content, title: entry.title)))
+        }
+        #expect(await embedder.embed(passages: together) { true }.vectors.isEmpty)
+        // A batch that comes while a large one is made ends before that one goes on: each
+        // loads a function it needs once, and the large one those again that it had left.
+        let many = (0..<400).map { EntryText(id: Int64($0), passage: String(repeating: "word \($0) ", count: [4, 60, 120, 400][$0 % 4])) }
+        let loads = await embedder.loadCount
+        let asked = Mutex(0)
+        let (starts, start) = AsyncStream.makeStream(of: Void.self)
+        let large = Task {
+            await embedder.embed(passages: many) {
+                // One question for each text while they are cut into tokens, then one for each row.
+                if asked.withLock({ $0 += 1; return $0 }) == many.count + 20 { start.yield() }
+                return false
+            }
+        }
+        for await _ in starts { break }
+        let before = asked.withLock { $0 }
+        #expect(await embedder.embed(passages: together, goesFirst: true) { false }.vectors.count == together.count)
+        #expect(asked.withLock { $0 } - before < 20)
+        #expect(await large.value.vectors.count == many.count)
+        #expect(await embedder.loadCount - loads <= 3 * EmbeddingModel.standard.inputLengths.count)
         let store = try VectorStore(directory: folder.appending(path: "long"), format: .signedBytes, dimension: EmbeddingModel.dimension)
         try store.append(windows.map { (Int64(9), VectorStore.quantized($0)) } + [(Int64(10), VectorStore.quantized(try await embedder.embed(passage: filler, title: nil)[0]))])
         let plane = store.nearest(to: try await queryEmbedder.embed(query: "when does my plane leave Lisbon"), limit: 2)

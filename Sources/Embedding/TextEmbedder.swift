@@ -2,18 +2,34 @@ import CoreML
 import Foundation
 import OSLog
 
+/// What became of texts given to the embedding model together.
+nonisolated struct EmbeddedBatch: Sendable {
+    /// The vectors of each text that was finished, by its place among those given.
+    var vectors: [Int: [[Float]]]
+    /// What ended the work before the others were finished, unless it was asked to stop.
+    var failure: (any Error)?
+}
+
 /// Runs the embedding model: text in, a unit vector out.
 ///
 /// The model's file holds one function for each length of input (`EmbeddingModel.inputLengths`),
-/// and the functions share the model's weights. A text is run by the function with the
-/// shortest input that holds it. The tokenizer and the functions take a few hundred megabytes
-/// while loaded, so each is loaded on first use, or ahead of it by `prepareForQueries()`, and
-/// all are released after a minute without any use.
+/// and the functions share the model's weights in the file, but not in memory: each one loaded
+/// holds the weights again (measured on the Neural Engine: about 0.2 GB for one, 0.7 GB for
+/// all four). So one function is loaded at a time, on first use or ahead of it by
+/// `prepareForQueries()`, and a text of another length replaces it, which takes about as long
+/// as running tens of texts. Many texts are therefore given together
+/// (`embed(passages:shouldStop:)`) and run in the order of their lengths. The tokenizer and the
+/// function are released after a minute without any use.
+///
+/// A text is run by the function with the shortest input that holds it.
 ///
 /// Each embedder runs one prediction at a time, on the compute units it was made with. Work
 /// that must not wait behind other work has an embedder of its own: a search's query does not
 /// queue behind the entries being indexed.
 actor TextEmbedder {
+    private let turns = BatchTurns()
+    /// How many times a function was loaded, for a test to say what a batch costs.
+    private(set) var loadCount = 0
     /// One of the model's functions, loaded: it reads inputs of one length.
     private struct Function {
         let model: MLModel
@@ -38,8 +54,8 @@ actor TextEmbedder {
     private let inputLengths: [Int]
     private let computeUnits: MLComputeUnits
     private var tokenizer: TextTokenizer?
-    /// The functions in use, by the length of their input.
-    private var functions: [Int: Function] = [:]
+    /// The function in use and the length of its input.
+    private var loaded: (length: Int, function: Function)?
     private var useCount = 0
     private let logger = Logger(subsystem: "Embedding", category: "TextEmbedder")
 
@@ -76,12 +92,58 @@ actor TextEmbedder {
     /// `rows(prefix:text:whole:capacity:)`.
     /// - Parameter title: The title of the document the text was read in; `nil` for none.
     func embed(passage text: String, title: String?) throws -> [[Float]] {
+        try rows(passage: text, title: title).map { try vector(of: $0) }
+    }
+
+    /// The vectors of many texts to be found, as `embed(passage:title:)` gives each, by the
+    /// text's place in `passages`. All the rows of tokens are run in the order of the function
+    /// they need, from the one loaded, so each function is loaded once at most.
+    ///
+    /// A batch that `goesFirst` is made before the others, which stop at their next row until it
+    /// has ended (`BatchTurns`). `shouldStop`, a cancelled task or a failure ends the work, and the
+    /// texts whose every row was run by then are in the result.
+    func embed(passages: [EntryText], goesFirst: Bool = false, shouldStop: @Sendable () -> Bool) async -> EmbeddedBatch {
+        let batch = turns.begin(goesFirst: goesFirst)
+        defer { turns.end(batch) }
+        var work: [(passage: Int, row: Int, tokens: [Int32], length: Int)] = []
+        var vectors: [[[Float]?]] = []
+        var failure: (any Error)?
+        do {
+            for (index, passage) in passages.enumerated() {
+                await Task.yield()
+                await turns.turn(of: batch)
+                if Task.isCancelled || shouldStop() { return EmbeddedBatch(vectors: [:]) }
+                let rows = try rows(passage: passage.content, title: passage.title)
+                vectors.append(Array(repeating: nil, count: rows.count))
+                for (row, tokens) in rows.enumerated() { work.append((index, row, tokens, try inputLength(for: tokens))) }
+            }
+            let first = loaded?.length
+            work.sort { ($0.length == first ? 0 : $0.length, $0.passage, $0.row) < ($1.length == first ? 0 : $1.length, $1.passage, $1.row) }
+            for item in work {
+                await Task.yield()
+                await turns.turn(of: batch)
+                if Task.isCancelled || shouldStop() { break }
+                _ = try use()
+                vectors[item.passage][item.row] = try vector(of: item.tokens)
+            }
+        } catch {
+            failure = error
+        }
+        var complete: [Int: [[Float]]] = [:]
+        for (index, rows) in vectors.enumerated() {
+            let made = rows.compactMap(\.self)
+            if made.count == rows.count { complete[index] = made }
+        }
+        return EmbeddedBatch(vectors: complete, failure: failure)
+    }
+
+    /// The rows of tokens the model reads for a text under its title.
+    private func rows(passage text: String, title: String?) throws -> [[Int32]] {
         let tokenizer = try use()
         let prefixText = EmbeddingModel.passagePrefix(title: title.map { Self.cut($0, toTokens: EmbeddingModel.titleTokenLimit, by: tokenizer) })
-        let rows = Self.rows(
+        return Self.rows(
             prefix: tokenizer.encode(prefixText), text: tokenizer.encode(text), whole: tokenizer.encode(prefixText + text), capacity: capacity
         )
-        return try rows.map { try vector(of: $0) }
     }
 
     /// The rows of tokens the model reads for a text under a prefix: one when the model
@@ -138,7 +200,7 @@ actor TextEmbedder {
     /// it the tokens fill.
     private func vector(of content: [Int32]) throws -> [Float] {
         let tokens = [TextTokenizer.beginningToken] + content + [TextTokenizer.endToken]
-        guard let length = inputLengths.first(where: { $0 >= tokens.count }) else { throw CocoaError(.featureUnsupported) }
+        let length = try inputLength(for: content)
         let function = try function(forLength: length)
         let shape = [1, NSNumber(value: length)]
         let identifiers = try MLMultiArray(shape: shape, dataType: .int32)
@@ -165,14 +227,23 @@ actor TextEmbedder {
         return vector
     }
 
-    /// The model's function for inputs of `length` tokens, loaded when it is not. This holds
+    /// The shortest input that holds the tokens and the two that mark their beginning and end.
+    private func inputLength(for content: [Int32]) throws -> Int {
+        guard let length = inputLengths.first(where: { $0 >= content.count + 2 }) else { throw CocoaError(.featureUnsupported) }
+        return length
+    }
+
+    /// The model's function for inputs of `length` tokens, loaded when it is not, in place of
+    /// the one that is: that one is let go of first, so that two are never held. This holds
     /// the actor for as long as it takes (some seconds the first time a function is used on
     /// this Mac), so that a second caller waits for the same load instead of starting another.
     private func function(forLength length: Int) throws -> Function {
-        if let function = functions[length] { return function }
+        if let loaded, loaded.length == length { return loaded.function }
+        loaded = nil
         let configuration = MLModelConfiguration()
         configuration.computeUnits = computeUnits
         configuration.functionName = EmbeddingModel.functionName(forLength: length)
+        loadCount += 1
         let model = try MLModel(contentsOf: EmbeddingModel.compiledModelURL(in: directory), configuration: configuration)
         let inputs = model.modelDescription.inputDescriptionsByName
         guard inputs["input_ids"]?.multiArrayConstraint?.shape.last?.intValue == length,
@@ -186,7 +257,7 @@ actor TextEmbedder {
             fillers[name] = filler
         }
         let function = Function(model: model, outputName: outputName, fillers: fillers)
-        functions[length] = function
+        loaded = (length, function)
         logger.info("Loaded the embedding model for \(length) tokens")
         return function
     }
@@ -196,7 +267,7 @@ actor TextEmbedder {
         Task {
             try? await Task.sleep(for: Self.idleInterval)
             if useCount == count {
-                functions = [:]
+                loaded = nil
                 tokenizer = nil
             }
         }

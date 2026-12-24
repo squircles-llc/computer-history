@@ -93,6 +93,70 @@ struct SemanticIndexTests {
         try await library.close()
     }
 
+    /// A deletion ends the batch in work at its next entry: its result would be dropped.
+    @Test func aDeletionEndsTheBatchInWork() async throws {
+        let library = try await makeLibrary()
+        for id in 1...20 { try await record(Int64(id), in: library, text: "entry \(id)") }
+        let gate = TestSuspension()
+        defer { gate.release() }
+        let count = Mutex(0)
+        let index = SemanticIndex(library: library, store: try store(library)) { _, _ in
+            count.withLock { $0 += 1 }
+            await gate.suspendOnce()
+            return [[Float](repeating: 0.125, count: 64)]
+        }
+        await index.indexRecent()
+        let waiting = Task { await index.indexWaiting(shouldDefer: { false }) }
+        try await gate.waitForArrival(during: waiting)
+        try await index.reset()
+        gate.release()
+        #expect(!(await waiting.value))
+        #expect(count.withLock { $0 } == 1)
+        #expect(await index.indexWaiting(shouldDefer: { false }))
+        try await check(index, done: 20, total: 20)
+        try await library.close()
+    }
+
+    /// The entries finished before a failure are stored, and only the others are made again.
+    @Test func aFailureKeepsTheEntriesFinishedBeforeIt() async throws {
+        struct Failure: Error {}
+        let library = try await makeLibrary()
+        for id in 1...5 { try await record(Int64(id), in: library, text: "entry \(id)") }
+        let calls = Mutex<[String]>([])
+        let index = SemanticIndex(library: library, store: try store(library)) { text, _ in
+            let count = calls.withLock { $0.append(text); return $0.count }
+            if count == 3 { throw Failure() }
+            return [[Float](repeating: 0.125, count: 64)]
+        }
+        await index.indexRecent()
+        #expect(!(await index.indexWaiting(shouldDefer: { false })))
+        try await check(index, done: 2, total: 5)
+        #expect(await index.indexWaiting(shouldDefer: { false }))
+        try await check(index, done: 5, total: 5)
+        #expect(calls.withLock { $0 } == ["entry 5", "entry 4", "entry 3", "entry 3", "entry 2", "entry 1"])
+        try await library.close()
+    }
+
+    /// New text goes before the entries that wait, whichever batch began first.
+    @Test(arguments: [false, true]) func newTextGoesBeforeWaitingEntries(waitingBeginsFirst: Bool) async {
+        let turns = BatchTurns()
+        let early = turns.begin(goesFirst: !waitingBeginsFirst)
+        let late = turns.begin(goesFirst: waitingBeginsFirst)
+        let (waiting, new) = waitingBeginsFirst ? (early, late) : (late, early)
+        await turns.turn(of: new)
+        let order = Mutex<[String]>([])
+        let resumed = Task {
+            await turns.turn(of: waiting)
+            order.withLock { $0.append("waiting") }
+        }
+        for _ in 0..<100 { await Task.yield() }
+        order.withLock { $0.append("new") }
+        turns.end(new)
+        await resumed.value
+        #expect(order.withLock { $0 } == ["new", "waiting"])
+        turns.end(waiting)
+    }
+
     @Test func deletingAnEntryDuringEmbeddingDropsItsResult() async throws {
         let library = try await makeLibrary()
         try await record(1, in: library, text: "first")
