@@ -45,7 +45,10 @@ nonisolated struct SearchResults: Sendable {
         return try await Self(first: corrected, second: original)
     }
 
-    /// A moment is judged against the words that found it.
+    /// A moment is judged against the words that found it. For a corrected search only the
+    /// corrected words' results are judged: the model judges one pair at a time, so judging
+    /// the typed words' too doubled the wait, and judging their first five or eight found no
+    /// more right moments than the first stage's order. The typed results keep that order.
     func reranked(by reranker: Reranker?, in library: Library) async throws -> Self? {
         guard let reranker, first.query.canBeReranked else { return nil }
 
@@ -60,9 +63,7 @@ nonisolated struct SearchResults: Sendable {
             return Self(first: ranked, second: nil)
         }
         guard !first.results.isEmpty || !second.results.isEmpty else { return nil }
-        async let corrected = rank(first)
-        async let original = rank(second)
-        guard let leading = try await corrected, let trailing = try await original else { return nil }
-        return Self(first: leading, second: trailing)
+        guard let leading = try await rank(first) else { return nil }
+        return Self(first: leading, second: second)
     }
 }
