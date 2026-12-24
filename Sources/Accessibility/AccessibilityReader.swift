@@ -240,10 +240,10 @@ nonisolated final class AccessibilityReader: Sendable {
             return "Who has the keyboard is not known: the app of the element could not be read, \(time)."
         case .focus, .excluded:
             return isSlow ? "The answer about who has the keyboard came \(time)." : nil
-        case .focusUnknown(failed: .element):
-            return "Who has the keyboard is not known: the request for the element failed, \(time)."
-        case .focusUnknown(failed: .subrole):
-            return "Who has the keyboard is not known: the request whether it is a password field failed, \(time)."
+        case .focusUnknown(failed: .element, let error):
+            return "Who has the keyboard is not known: the request for the element failed with error \(error), \(time)."
+        case .focusUnknown(failed: .subrole, let error):
+            return "Who has the keyboard is not known: the request whether it is a password field failed with error \(error), \(time)."
         default:
             return "Who has the keyboard is not known: the accessibility process was not asked or gave no answer, \(time)."
         }

@@ -22,7 +22,7 @@ struct AccessibilityAPI: AccessibilityElements {
             guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return .none }
             return .value(value as! AXUIElement)
         case .noValue, .attributeUnsupported: return .none
-        default: return .unknown
+        case let error: return .unknown(error: error.rawValue)
         }
     }
 
@@ -40,7 +40,7 @@ struct AccessibilityAPI: AccessibilityElements {
         switch Self.noted(AXUIElementCopyAttributeValue(element, attribute as CFString, &value)) {
         case .success: return (value as? String).map { .value($0) } ?? .none
         case .noValue, .attributeUnsupported: return .none
-        default: return .unknown
+        case let error: return .unknown(error: error.rawValue)
         }
     }
 

@@ -101,8 +101,10 @@ import Testing
         #expect(AccessibilityReader.note(onKeyboard: .focus(nil), after: 0.05) == nil)
         #expect(AccessibilityReader.note(onKeyboard: found, after: 0.3) == "The answer about who has the keyboard came after 300 ms.")
         let nameless = AccessibilityAnswer.focus(AccessibilityFocus(process: 10, application: .unknown))
-        let notes = [nameless, .focusUnknown(failed: .element), .focusUnknown(failed: .subrole), nil].map { AccessibilityReader.note(onKeyboard: $0, after: 0) }
+        let notes = [nameless, .focusUnknown(failed: .element, error: -25204), .focusUnknown(failed: .subrole, error: -25204), nil].map { AccessibilityReader.note(onKeyboard: $0, after: 0) }
         #expect(notes.allSatisfy { $0?.hasPrefix("Who has the keyboard is not known: ") == true } && Set(notes).count == 4)
+        // Two errors of one request are told apart.
+        #expect(notes[1]?.contains("error -25204") == true)
     }
 
     @Test func questionsAreAnsweredByTheProcess() async {
@@ -633,7 +635,7 @@ import Testing
         let content = WindowContent(lines: ["a"], elementCount: 1, isTruncated: true)
         let outcomes: [AccessibilityOutcome] = [
             .refused, .busy, .tooLong, .answer(.permitted), .answer(.elementUnknown), .answer(.element(Self.element)),
-            .answer(.focus(AccessibilityFocus(process: 3, subrole: AccessibilityFocus.secureTextFieldSubrole, isSelectionCut: true))), .answer(.focusUnknown(failed: .element)), .answer(.focusUnknown(failed: .subrole)), .answer(.focusedWindow(nil)), .answer(.focusedWindow(AccessibilityWindow(id: 7, title: "a", document: "/tmp/a.txt"))), .answer(.windowContent(content, tree: .unanswered)),
+            .answer(.focus(AccessibilityFocus(process: 3, subrole: AccessibilityFocus.secureTextFieldSubrole, isSelectionCut: true))), .answer(.focusUnknown(failed: .element, error: -25204)), .answer(.focusUnknown(failed: .subrole, error: -25204)), .answer(.focusedWindow(nil)), .answer(.focusedWindow(AccessibilityWindow(id: 7, title: "a", document: "/tmp/a.txt"))), .answer(.windowContent(content, tree: .unanswered)),
             .answer(.windowDocument(url: nil, document: "/tmp/a.txt")), .answer(.notifications(nil)),
         ]
         for outcome in outcomes {

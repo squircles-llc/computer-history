@@ -29,7 +29,7 @@ struct AccessibilityInspectorTests {
         let lookups = Counter()
 
         func element(at point: CGPoint) -> Element? { atPoint }
-        func focusedElement() -> AccessibilityRead<Element> { failsFocus ? .unknown : focused.map { .value($0) } ?? .none }
+        func focusedElement() -> AccessibilityRead<Element> { failsFocus ? .unknown(error: -25204) : focused.map { .value($0) } ?? .none }
         func process(of element: Element) -> pid_t? { element.process }
         func application(of process: pid_t) -> AccessibilityApplication {
             lookups.count.add(1, ordering: .relaxed)
@@ -38,7 +38,7 @@ struct AccessibilityInspectorTests {
         }
         func read(_ attribute: String, of element: Element) -> AccessibilityRead<String> {
             reads.count.add(1, ordering: .relaxed)
-            if element.failing.contains(attribute) { return .unknown }
+            if element.failing.contains(attribute) { return .unknown(error: -25200) }
             return element.texts[attribute].map { .value($0) } ?? .none
         }
         func window(of element: Element) -> Element? { element.window.map { Element(process: element.process, texts: [kAXTitleAttribute: $0]) } }
@@ -164,10 +164,10 @@ struct AccessibilityInspectorTests {
     @Test func aFailedRequestIsNotAnAnswerOfNoPasswordField() {
         var failing = inspector()
         failing.elements.failsFocus = true
-        #expect(failing.focus(readsSelection: false) == .focusUnknown(failed: .element))
+        #expect(failing.focus(readsSelection: false) == .focusUnknown(failed: .element, error: -25204))
         let field = Element(process: 10, texts: [kAXRoleAttribute: "AXTextField", kAXSelectedTextAttribute: "hunter2"], failing: [kAXSubroleAttribute])
-        #expect(inspector(focused: field).focus(readsSelection: false) == .focusUnknown(failed: .subrole))
-        #expect(inspector(focused: field).focus(readsSelection: true) == .focusUnknown(failed: .subrole))
+        #expect(inspector(focused: field).focus(readsSelection: false) == .focusUnknown(failed: .subrole, error: -25200))
+        #expect(inspector(focused: field).focus(readsSelection: true) == .focusUnknown(failed: .subrole, error: -25200))
         // An element that says it has no subrole is no password field.
         #expect(inspector(focused: Element(process: 10)).focus(readsSelection: false) == .focus(AccessibilityFocus(process: 10)))
     }

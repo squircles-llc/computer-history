@@ -6,7 +6,8 @@ enum AccessibilityRead<Value> {
     /// The element answered that it has none.
     case none
     /// The request failed: the app did not answer, or the system did not let it through.
-    case unknown
+    /// - Parameter error: The number of the system's error, for the log.
+    case unknown(error: Int32)
 
     var value: Value? {
         if case .value(let value) = self { value } else { nil }

@@ -14,8 +14,10 @@ nonisolated enum AccessibilityAnswer: Codable, Sendable, Equatable {
     case focus(AccessibilityFocus?)
     /// Which element has the keyboard, or whether it is a password field, is not known: a
     /// request about it failed. That is not an answer that no password field has it.
-    /// - Parameter failed: The request that failed, for the log.
-    case focusUnknown(failed: FocusRequest)
+    /// - Parameters:
+    ///   - failed: The request that failed, for the log.
+    ///   - error: The number of the system's error, for the log.
+    case focusUnknown(failed: FocusRequest, error: Int32)
     case focusedWindow(AccessibilityWindow?)
     /// - Parameter tree: What the process did with the request to build its tree, when it was asked.
     case windowContent(WindowContent?, tree: TreeRequest?)
