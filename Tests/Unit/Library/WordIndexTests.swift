@@ -1144,6 +1144,103 @@ struct WordIndexTests {
         #expect(try await found("gazebo", in: library) == [2_500])
     }
 
+    @Test(.timeLimit(.minutes(1))) func exactMatchOutranksPrefixOnlyMatchAndAccentedMatchOutranksFoldedCollision() async throws {
+        let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
+        let library = try await makeLibrary(in: directory)
+        try await record(1, in: library, minutes: 0, lines: ["foo notes"], width: 0.1)
+        try await record(2, in: library, minutes: 10, lines: ["footer notes"], width: 0.2)
+        try await record(3, in: library, minutes: 20, lines: ["savings notes"], width: 0.3)
+        try await record(4, in: library, minutes: 30, lines: ["savingsbank notes"], width: 0.4)
+        try await record(5, in: library, minutes: 40, lines: ["Thư mục"], width: 0.5)
+        try await record(6, in: library, minutes: 50, lines: ["Thu muc"], width: 0.6)
+
+        // Exact words rank above newer prefix-only expansions, both within and past the 5-character prefix length.
+        #expect(try await found("foo", in: library) == [1, 2])
+        #expect(try await found("savings", in: library) == [3, 4])
+        // An accented query prefers the exact accented form while still finding folded text;
+        // an unaccented query still finds both.
+        #expect(try await found("Thư", in: library) == [5, 6])
+        #expect(Set(try await found("Thu", in: library)) == [5, 6])
+
+        // On a disjunctive query, the last word (prefix-matched) keeps unit weight so a rarer
+        // earlier word still outranks a more common trailing word.
+        let disjunctive = try await makeLibrary(in: TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)"))
+        try await record(1, in: disjunctive, minutes: 0, lines: ["quokka alpha"], width: 0.1)
+        try await record(2, in: disjunctive, minutes: 10, lines: ["quokka beta"], width: 0.2)
+        try await record(3, in: disjunctive, minutes: 20, lines: ["common gamma"], width: 0.3)
+        try await record(4, in: disjunctive, minutes: 30, lines: ["common delta"], width: 0.4)
+        try await record(5, in: disjunctive, minutes: 40, lines: ["common epsilon"], width: 0.5)
+        let partial = try await found("quokka common", in: disjunctive)
+        #expect(Set(partial.prefix(2)) == [1, 2])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func multiWordSearchMatchesAcrossFrontWindowPassagesWithoutJoiningElsewhere() async throws {
+        let directory = TemporaryFolder.current.appending(path: "WordIndexTests-\(UUID().uuidString)")
+        let library = try await makeLibrary(in: directory)
+        for id in [Int64(1), 2, 3] {
+            let date = start.addingTimeInterval(Double(id) * 600)
+            try await library.insert(frontWindow(
+                id: id, bundleID: "app\(id)", appName: "App\(id)", windowTitle: "Window \(id)", url: nil, displayID: 1, startDate: date, endDate: date
+            ))
+            try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id))
+        }
+        try await library.setReading(TextReading(source: .recognition, passages: [
+            .init(part: .frontWindow, text: "albatross opening paragraph"),
+            .init(part: .frontWindow, text: "cormorant closing paragraph"),
+        ]), forFrame: 1)
+        try await library.setReading(TextReading(source: .recognition, passages: [
+            .init(part: .frontWindow, text: "albatross opening paragraph"),
+            .init(part: .elsewhere, text: "cormorant behind the front window"),
+        ]), forFrame: 2)
+        try await library.setReading(TextReading(source: .recognition, passages: [
+            .init(part: .frontWindow, text: "albatross alone"),
+        ]), forFrame: 3)
+
+        let results = try await library.search(SearchQuery(text: "albatross cormorant"))
+        #expect(results.first?.frame?.id == 1)
+        #expect(results.first?.crossPassageEntryIDs.count == 2)
+        #expect(results.first { $0.frame?.id == 2 }?.crossPassageEntryIDs.isEmpty == true)
+
+        // For long scrolled accessibility readings, terms must co-occur within a local viewport
+        // window of consecutive passages rather than across distant sections.
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        for (id, far) in [(Int64(4), false), (Int64(5), true)] {
+            let date = start.addingTimeInterval(Double(id) * 600)
+            let windowID = id * 10
+            try await library.insert(frontWindow(
+                id: windowID, bundleID: "ax\(id)", appName: "Ax\(id)", windowTitle: "Doc \(id)", url: nil,
+                displayID: 1, startDate: date, endDate: date.addingTimeInterval(50)
+            ))
+            let passages: [TextReading.Passage] = far
+                ? [
+                    .init(part: .frontWindow, text: "narwhal section zero"),
+                    .init(part: .frontWindow, text: "filler section one"),
+                    .init(part: .frontWindow, text: "filler section two"),
+                    .init(part: .frontWindow, text: "filler section three"),
+                    .init(part: .frontWindow, text: "filler section four"),
+                    .init(part: .frontWindow, text: "beluga section five"),
+                ]
+                : [
+                    .init(part: .frontWindow, text: "narwhal nearby zero"),
+                    .init(part: .frontWindow, text: "filler nearby one"),
+                    .init(part: .frontWindow, text: "beluga nearby two"),
+                ]
+            _ = try await library.insert(SpanRecord(
+                kind: WindowContentSource.kind, deviceID: device,
+                startDate: date.addingTimeInterval(0.5), endDate: date.addingTimeInterval(50),
+                resolution: 0, identifier: nil,
+                value: StateReading.encoded(WindowContentValue(bundleID: "ax\(id)", reading: nil, elementCount: passages.count, isTruncated: nil)),
+                source: "test"
+            ), text: TextReading(source: .accessibility, passages: passages))
+            try await library.insert(FrameRecord(id: id, date: date.addingTimeInterval(1), chunkID: 1, chunkIndex: Int(id), windowSpanID: windowID))
+            try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "unrelated visible")]), forFrame: id)
+        }
+        let axResults = try await library.search(SearchQuery(text: "narwhal beluga"))
+        #expect(axResults.first?.frame?.id == 4)
+        #expect(axResults.first?.crossPassageEntryIDs.count == 2)
+        #expect(axResults.first { $0.frame?.id == 5 }?.crossPassageEntryIDs.isEmpty == true)
+    }
+
     private func isFinished(_ task: Task<Void, any Error>) async -> Bool {
         await withTaskGroup(of: Bool.self) { group in
             group.addTask { _ = await task.result; return true }

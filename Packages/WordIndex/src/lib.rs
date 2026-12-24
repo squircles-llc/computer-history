@@ -32,9 +32,9 @@ use tantivy::directory::{CompositeFile, Directory, DirectoryLock, FileHandle, Lo
 use tantivy::fastfield::Column;
 use tantivy::index::{SegmentComponent, SegmentId};
 use tantivy::merge_policy::{LogMergePolicy, MergePolicy, NoMergePolicy};
-use tantivy::query::{BooleanQuery, Bm25StatisticsProvider, ConstScoreQuery, FuzzyTermQuery, Occur, Query, RegexQuery, TermQuery, TermSetQuery};
+use tantivy::query::{BooleanQuery, Bm25StatisticsProvider, BoostQuery, ConstScoreQuery, FuzzyTermQuery, Occur, Query, RegexQuery, TermQuery, TermSetQuery};
 use tantivy::schema::{Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, FAST, INDEXED};
-use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, TextAnalyzer, Token, TokenFilter, TokenStream, Tokenizer};
+use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, RawTokenizer, TextAnalyzer, Token, TokenFilter, TokenStream, Tokenizer};
 use tantivy::termdict::TermDictionary;
 use tantivy::{
     doc, DocId, DocSet, FutureResult, Index, IndexReader, IndexWriter, ReloadPolicy, Score, Searcher, SegmentMeta, SegmentReader, TantivyDocument,
@@ -47,7 +47,7 @@ mod tables;
 /// terms. A folder written with another number is not opened. What the documents are is
 /// part of the design because nothing else in a folder tells it: a folder that holds other
 /// texts under their own identifiers would be read as entries.
-const DESIGN: &str = "9";
+const DESIGN: &str = "10";
 const DESIGN_FILE: &str = "design";
 /// Longest word, in characters. A longer run of letters and digits is cut into pieces of
 /// this length, as Lucene's standard tokenizer does.
@@ -496,9 +496,74 @@ impl<T: TokenStream> TokenStream for PrefixesStream<T> {
     }
 }
 
-/// Text to words: split by `Words`, lower case, accents removed.
+/// Emits each token's ASCII-folded form and, when folding changes it, preserves the original
+/// accented form at the same position (Lucene's `ASCIIFoldingFilter` with
+/// `preserveOriginal = true`).
+#[derive(Clone)]
+struct PreserveFolded;
+
+#[derive(Clone)]
+struct PreserveFoldedTokenizer<T: Tokenizer>(T);
+
+struct PreserveFoldedStream<T> {
+    tail: T,
+    folder: Option<TextAnalyzer>,
+    original: Option<String>,
+}
+
+impl TokenFilter for PreserveFolded {
+    type Tokenizer<T: Tokenizer> = PreserveFoldedTokenizer<T>;
+
+    fn transform<T: Tokenizer>(self, tokenizer: T) -> PreserveFoldedTokenizer<T> {
+        PreserveFoldedTokenizer(tokenizer)
+    }
+}
+
+impl<T: Tokenizer> Tokenizer for PreserveFoldedTokenizer<T> {
+    type TokenStream<'a> = PreserveFoldedStream<T::TokenStream<'a>>;
+
+    fn token_stream<'a>(&'a mut self, text: &'a str) -> Self::TokenStream<'a> {
+        PreserveFoldedStream {
+            tail: self.0.token_stream(text),
+            folder: None,
+            original: None,
+        }
+    }
+}
+
+impl<T: TokenStream> TokenStream for PreserveFoldedStream<T> {
+    fn advance(&mut self) -> bool {
+        if let Some(original) = self.original.take() {
+            self.tail.token_mut().text = original;
+            return true;
+        }
+        if !self.tail.advance() {
+            return false;
+        }
+        let token = self.tail.token_mut();
+        if !token.text.is_ascii() {
+            let folder = self.folder.get_or_insert_with(|| TextAnalyzer::builder(RawTokenizer::default()).filter(AsciiFoldingFilter).build());
+            let folded = folder.token_stream(&token.text).next().filter(|word| word.text != token.text).map(|word| word.text.clone());
+            if let Some(folded) = folded {
+                self.original = Some(std::mem::replace(&mut token.text, folded));
+            }
+        }
+        true
+    }
+
+    fn token(&self) -> &Token {
+        self.tail.token()
+    }
+
+    fn token_mut(&mut self) -> &mut Token {
+        self.tail.token_mut()
+    }
+}
+
+/// Text to words: split by `Words`, lower case, accents folded while preserving the original
+/// accented form when folding changes the token.
 fn word_analyzer() -> TextAnalyzer {
-    TextAnalyzer::builder(Words).filter(LowerCaser).filter(AsciiFoldingFilter).build()
+    TextAnalyzer::builder(Words).filter(LowerCaser).filter(PreserveFolded).build()
 }
 
 fn prefix_analyzer() -> TextAnalyzer {
@@ -528,11 +593,19 @@ fn query_words(text: &str, prefix: bool) -> QueryWords {
     // The places of the words are in the text as `searchable` writes it.
     let end = searchable(text).len();
     let mut tokens: Vec<(usize, usize, String)> = Vec::new();
+    let mut other = BTreeSet::new();
+    let mut previous = None;
     while let Some(token) = stream.next() {
-        tokens.push((token.offset_from, token.offset_to, token.text.clone()));
+        // The second form at a position is the accented original. Only its exact
+        // spelling adds to the score. The folded form is the word a match must hold.
+        if previous == Some(token.position) {
+            other.insert((token.text.clone(), false));
+        } else {
+            tokens.push((token.offset_from, token.offset_to, token.text.clone()));
+        }
+        previous = Some(token.position);
     }
     let mut every = BTreeSet::new();
-    let mut other = BTreeSet::new();
     for (from, to, word) in &tokens {
         let has_parts = tokens.iter().any(|(start, end, _)| start >= from && end <= to && (start, end) != (from, to));
         let term = (word.clone(), prefix && *to == end);
@@ -547,6 +620,17 @@ fn query_words(text: &str, prefix: bool) -> QueryWords {
     every.retain(|(word, is_typed)| *is_typed || !typed.contains(word));
     other.retain(|(word, _)| !every.iter().any(|(held, _)| held == word));
     QueryWords { every, other }
+}
+
+/// Entries in BM25 order, with the evidence needed to rank a reading across passages.
+/// Only a partial match needs a coverage smaller than one.
+#[derive(Default)]
+struct SearchOutcome {
+    entries: Vec<(u64, Score)>,
+    coverages: Vec<f32>,
+    matched_all: bool,
+    required_term_count: usize,
+    seeds: Vec<u64>,
 }
 
 impl QueryWords {
@@ -794,16 +878,35 @@ impl WordIndexRead {
         Ok(found)
     }
 
+    /// The index term whose document frequency bounds or gives the statistics of `(word, is_prefix)`.
+    fn statistics_term(&self, word: &str, is_prefix: bool) -> Term {
+        if is_prefix {
+            let held = word.char_indices().nth(LONGEST_PREFIX).map(|(end, _)| &word[..end]);
+            Term::from_field_text(self.prefix, held.unwrap_or(word))
+        } else {
+            Term::from_field_text(self.text, word)
+        }
+    }
+
     /// One term for a word of the text, or for a word that is still being typed. A word
-    /// being typed that is longer than the prefixes held is its prefix of that length, kept
-    /// to the entries that hold a word beginning with the whole of it; the condition adds
-    /// nothing to the score.
+    /// being typed requires the prefix (kept to words beginning with all of it when longer
+    /// than `LONGEST_PREFIX`) and adds an optional exact-word BM25 clause on `self.text`
+    /// with equal `0.5 / 0.5` weights so exact matches outrank prefix-only expansions while
+    /// keeping the last word on the same unit BM25 scale as earlier words.
     fn term_query(&self, word: &str, is_prefix: bool) -> Box<dyn Query> {
-        let held = if is_prefix { word.char_indices().nth(LONGEST_PREFIX).map(|(end, _)| &word[..end]) } else { None };
-        let term = Term::from_field_text(if is_prefix { self.prefix } else { self.text }, held.unwrap_or(word));
-        let scored: Box<dyn Query> = Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs));
-        if held.is_none() {
-            return scored;
+        let term = self.statistics_term(word, is_prefix);
+        let needs_filter = is_prefix && term.value().as_str() != Some(word);
+        let raw: Box<dyn Query> = Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs));
+        if !is_prefix {
+            return raw;
+        }
+        let scored: Box<dyn Query> = Box::new(BoostQuery::new(raw, 0.5));
+        let exact: Box<dyn Query> = Box::new(BoostQuery::new(
+            Box::new(TermQuery::new(Term::from_field_text(self.text, word), IndexRecordOption::WithFreqs)),
+            0.5,
+        ));
+        if !needs_filter {
+            return Box::new(BooleanQuery::new(vec![(Occur::Must, scored), (Occur::Should, exact)]));
         }
         // Every character but a letter or digit by its code, so that none is read as syntax.
         let mut pattern: String = word
@@ -813,8 +916,14 @@ impl WordIndexRead {
         pattern.push_str(".*");
         // The automaton has a bound on its size, which a long word of characters of four
         // bytes can pass; the word is then its prefix alone.
-        let Ok(beginning) = RegexQuery::from_pattern(&pattern, self.text) else { return scored };
-        Box::new(BooleanQuery::new(vec![(Occur::Must, scored), (Occur::Must, Box::new(ConstScoreQuery::new(Box::new(beginning), 0.0)))]))
+        let Ok(beginning) = RegexQuery::from_pattern(&pattern, self.text) else {
+            return Box::new(BooleanQuery::new(vec![(Occur::Must, scored), (Occur::Should, exact)]));
+        };
+        Box::new(BooleanQuery::new(vec![
+            (Occur::Must, scored),
+            (Occur::Must, Box::new(ConstScoreQuery::new(Box::new(beginning), 0.0))),
+            (Occur::Should, exact),
+        ]))
     }
 
     /// The entries that hold every one of the words, best first; when none does, the
@@ -828,12 +937,16 @@ impl WordIndexRead {
     /// them holds every word; the test of a bit costs the same however many entries the
     /// set holds. With `weights`, a set of the same form, a word is weighed by the entries
     /// of that set alone (`StatisticsAmong`), and no entry outside it changes a score.
+    /// With a seed limit, also measure how much of the query each partial match
+    /// covers and return the best entries for the rarest required word.
     fn search(
-        &self, words: &str, prefix: bool, limit: usize, among: Option<Arc<Vec<u64>>>, weights: Option<Arc<Vec<u64>>>, recency: Numbers,
-    ) -> tantivy::Result<Vec<u64>> {
+        &self, words: &str, prefix: bool, limit: usize, among: Option<Arc<Vec<u64>>>, weights: Option<Arc<Vec<u64>>>,
+        recency: Numbers, seed_limit: Option<usize>,
+    ) -> tantivy::Result<SearchOutcome> {
         let words = query_words(words, prefix);
+        let mut outcome = SearchOutcome { required_term_count: words.every.len(), ..Default::default() };
         if words.is_empty() || limit == 0 {
-            return Ok(Vec::new());
+            return Ok(outcome);
         }
         // A check of entries found by meaning asks for all matches among them
         // without giving weights. Count only those entries when replacing names.
@@ -842,29 +955,156 @@ impl WordIndexRead {
             Some(weights) => {
                 let statistics = StatisticsAmong::new(self, weights)?;
                 if statistics.entries == 0 {
-                    return Ok(Vec::new());
+                    return Ok(outcome);
                 }
                 Some(statistics)
             }
             None => None,
         };
-        let statistics = statistics.as_ref().map(|statistics| statistics as &dyn Bm25StatisticsProvider).unwrap_or(&self.disk.searcher);
-        let found = self.ranked(&words, Occur::Must, limit, among.clone(), statistics, recency, false)?;
-        if !found.is_empty() {
-            return Ok(found);
+        let stats = statistics.as_ref().map(|statistics| statistics as &dyn Bm25StatisticsProvider).unwrap_or(&self.disk.searcher);
+        let mut possible = true;
+        if let Some(size) = seed_limit.filter(|&size| size > 0 && words.every.len() >= 2) {
+            match self.rarest_term_with(&words, size, among.clone(), stats, recency)? {
+                Some(seeds) => outcome.seeds = seeds,
+                // With custom weights, zero frequency says only that the term is absent
+                // from the entries used for statistics.
+                None => possible = statistics.is_some(),
+            }
+        }
+        if possible {
+            outcome.entries = self.ranked(&words, Occur::Must, limit, among.clone(), stats, recency, false)?;
         }
         // With one word, every and any are the same entries.
-        if words.every.len() > 1 {
-            let found = self.ranked(&words, Occur::Should, limit, among.clone(), statistics, recency, false)?;
-            if !found.is_empty() {
-                return Ok(found);
+        if outcome.entries.is_empty() && words.every.len() > 1 {
+            outcome.entries = self.ranked(&words, Occur::Should, limit, among.clone(), stats, recency, false)?;
+            if !outcome.entries.is_empty() {
+                if seed_limit.is_some() {
+                    outcome.coverages = self.coverages(&words, &outcome.entries, stats, statistics.is_some())?;
+                }
+                return Ok(outcome);
             }
         }
         // Nothing holds any of the words: a word misread or mistyped by one letter is found.
-        if !words.every.iter().any(|(word, _)| is_forgiven(word)) {
-            return Ok(Vec::new());
+        if outcome.entries.is_empty() && words.every.iter().any(|(word, _)| is_forgiven(word)) {
+            outcome.entries = self.ranked(&words, Occur::Must, limit, among, stats, recency, true)?;
         }
-        self.ranked(&words, Occur::Must, limit, among, statistics, recency, true)
+        outcome.matched_all = !outcome.entries.is_empty();
+        Ok(outcome)
+    }
+
+    /// The share of the required words' inverse document frequency each partial
+    /// match covers. Even a word absent from the index counts in the denominator.
+    fn coverages(
+        &self, words: &QueryWords, fallback: &[(u64, Score)],
+        stats: &dyn Bm25StatisticsProvider, weighted: bool,
+    ) -> tantivy::Result<Vec<f32>> {
+        let total_docs = stats.total_num_docs()? as f64;
+        let asked: Vec<Term> = fallback.iter().map(|(identifier, _)| Term::from_field_u64(self.identifier, *identifier)).collect();
+        let mut total_idf = 0.0_f64;
+        let mut matched_idf: HashMap<u64, f64> = HashMap::new();
+        for (word, typed) in &words.every {
+            let df = stats.doc_freq(&self.statistics_term(word, *typed))? as f64;
+            let idf = if total_docs > 0.0 { (((total_docs - df + 0.5) / (df + 0.5)).max(0.0) + 1.0).ln() } else { 1.0 };
+            total_idf += idf;
+            if df == 0.0 && !weighted {
+                continue;
+            }
+            let query = BooleanQuery::new(vec![
+                (Occur::Must, self.term_query(word, *typed)),
+                (Occur::Must, Box::new(TermSetQuery::new(asked.clone()))),
+            ]);
+            for identifier in self.matching(&query)? {
+                *matched_idf.entry(identifier).or_insert(0.0) += idf;
+            }
+        }
+        Ok(fallback.iter().map(|(identifier, _)| {
+            if total_idf > 0.0 {
+                (matched_idf.get(identifier).copied().unwrap_or(0.0) / total_idf).clamp(0.0, 1.0) as f32
+            } else {
+                1.0
+            }
+        }).collect())
+    }
+
+    /// For a multi-word query, returns the top `limit` entries matching the required term
+    /// with the lowest document frequency, ordered by BM25 and `recency`, or `None` when any
+    /// required term has zero document frequency.
+    fn rarest_term_with(
+        &self, words: &QueryWords, limit: usize, among: Option<Arc<Vec<u64>>>,
+        stats: &dyn Bm25StatisticsProvider, recency: Numbers,
+    ) -> tantivy::Result<Option<Vec<u64>>> {
+        let mut rarest: Option<(&str, bool, u64)> = None;
+        for (word, typed) in &words.every {
+            let df = stats.doc_freq(&self.statistics_term(word, *typed))?;
+            if df == 0 {
+                return Ok(None);
+            }
+            if rarest.is_none_or(|(_, _, best)| df < best) {
+                rarest = Some((word.as_str(), *typed, df));
+            }
+        }
+        let Some((word, typed, _)) = rarest else { return Ok(Some(Vec::new())) };
+        let query = BooleanQuery::new(vec![(Occur::Must, self.term_query(word, typed))]);
+        let found = self.best(&query, limit, among, stats, recency)?;
+        Ok(Some(found.into_iter().map(|(identifier, _)| identifier).collect()))
+    }
+
+    /// Computes per-required-term BM25 scores and optional-form (`other`) BM25 scores for
+    /// each entry in `among`, used to score multi-passage readings by MaxP-per-term.
+    fn term_scores(
+        &self, words: &str, prefix: bool, among: &[u64], weights: Option<Arc<Vec<u64>>>,
+        out_term_scores: &mut [f32], term_capacity: usize, out_other_scores: &mut [f32],
+    ) -> tantivy::Result<usize> {
+        let words = query_words(words, prefix);
+        let term_count = words.every.len();
+        if term_count == 0 || among.is_empty() {
+            return Ok(0);
+        }
+        if term_count > term_capacity {
+            return Ok(term_count);
+        }
+        out_term_scores[..among.len() * term_count].fill(0.0);
+        out_other_scores[..among.len()].fill(0.0);
+        let statistics = match weights {
+            Some(weights) => {
+                let statistics = StatisticsAmong::new(self, weights)?;
+                if statistics.entries == 0 {
+                    return Ok(term_count);
+                }
+                Some(statistics)
+            }
+            None => None,
+        };
+        let stats = statistics.as_ref().map(|statistics| statistics as &dyn Bm25StatisticsProvider).unwrap_or(&self.disk.searcher);
+        let index_by_id: HashMap<u64, usize> = among.iter().enumerate().map(|(index, &id)| (id, index)).collect();
+        let asked: Vec<Term> = among.iter().map(|identifier| Term::from_field_u64(self.identifier, *identifier)).collect();
+        for (term_index, (word, typed)) in words.every.iter().enumerate() {
+            let query = BooleanQuery::new(vec![
+                (Occur::Must, self.term_query(word, *typed)),
+                (Occur::Must, Box::new(ConstScoreQuery::new(Box::new(TermSetQuery::new(asked.clone())), 0.0))),
+            ]);
+            for (identifier, score) in self.best(&query, among.len(), None, stats, Numbers::NONE)? {
+                if let Some(&entry_index) = index_by_id.get(&identifier) {
+                    let slot = &mut out_term_scores[entry_index * term_count + term_index];
+                    if score > *slot {
+                        *slot = score;
+                    }
+                }
+            }
+        }
+        if !words.other.is_empty() {
+            let mut clauses: Vec<(Occur, Box<dyn Query>)> = words.other.iter().map(|(word, typed)| (Occur::Should, self.term_query(word, *typed))).collect();
+            clauses.push((Occur::Must, Box::new(ConstScoreQuery::new(Box::new(TermSetQuery::new(asked)), 0.0))));
+            let query = BooleanQuery::new(clauses);
+            for (identifier, score) in self.best(&query, among.len(), None, stats, Numbers::NONE)? {
+                if let Some(&entry_index) = index_by_id.get(&identifier) {
+                    if score > out_other_scores[entry_index] {
+                        out_other_scores[entry_index] = score;
+                    }
+                }
+            }
+        }
+        Ok(term_count)
     }
 
     /// A word, or with `forgiving` and a word `is_forgiven` takes, the word or any held word
@@ -888,7 +1128,7 @@ impl WordIndexRead {
     fn ranked(
         &self, words: &QueryWords, occur: Occur, limit: usize, among: Option<Arc<Vec<u64>>>,
         statistics: &dyn Bm25StatisticsProvider, recency: Numbers, forgiving: bool,
-    ) -> tantivy::Result<Vec<u64>> {
+    ) -> tantivy::Result<Vec<(u64, Score)>> {
         let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
         for (word, typed) in &words.every {
             clauses.push((occur, self.word_query(word, *typed, forgiving)));
@@ -896,16 +1136,23 @@ impl WordIndexRead {
         for (word, typed) in &words.other {
             clauses.push((Occur::Should, self.term_query(word, *typed)));
         }
-        let query = BooleanQuery::new(clauses);
+        self.best(&BooleanQuery::new(clauses), limit, among, statistics, recency)
+    }
+
+    /// The full query and its rarest word use the same statistics, scope and tie breaks.
+    fn best(
+        &self, query: &BooleanQuery, limit: usize, among: Option<Arc<Vec<u64>>>,
+        statistics: &dyn Bm25StatisticsProvider, recency: Numbers,
+    ) -> tantivy::Result<Vec<(u64, Score)>> {
         let mut found = Vec::new();
         for Part { searcher, skip } in self.parts() {
             let best = TopDocs::with_limit(limit).order_by((SortBySimilarityScore, SortByRecency { recency }));
             let matches = if among.is_none() && skip.is_empty() {
-                searcher.search_with_statistics_provider(&query, &best, statistics)?
+                searcher.search_with_statistics_provider(query, &best, statistics)?
             } else {
                 let (among, skip) = (among.clone(), skip.clone());
                 let allowed = move |id: u64| among.as_ref().is_none_or(|bits| holds(bits, id)) && !holds(&skip, id);
-                searcher.search_with_statistics_provider(&query, &FilterCollector::new("identifier".to_string(), allowed, best), statistics)?
+                searcher.search_with_statistics_provider(query, &FilterCollector::new("identifier".to_string(), allowed, best), statistics)?
             };
             found.extend(matches.into_iter().map(|(key, _)| key));
         }
@@ -913,7 +1160,7 @@ impl WordIndexRead {
             found.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
             found.truncate(limit);
         }
-        Ok(found.into_iter().map(|(_, (_, _, identifier))| identifier).collect())
+        Ok(found.into_iter().map(|(score, (_, _, identifier))| (identifier, score)).collect())
     }
 
     fn holding(&self, word: &str, prefix: bool, among: &[u64]) -> tantivy::Result<Vec<u64>> {
@@ -1540,7 +1787,74 @@ pub unsafe extern "C" fn word_index_search(
     let weights = (!weights.is_null()).then(|| Arc::new(std::slice::from_raw_parts(weights, weights_count).to_vec()));
     // Read in place: the search ends before this call returns.
     let recency = if recency.is_null() { Numbers::NONE } else { Numbers { start: recency, count: recency_count } };
-    guarded(-1, || Ok(give(&index.search(&words, prefix, capacity, among, weights, recency)?, identifiers, capacity)))
+    guarded(-1, || {
+        let outcome = index.search(&words, prefix, capacity, among, weights, recency, None)?;
+        let entries: Vec<u64> = outcome.entries.into_iter().map(|(identifier, _)| identifier).collect();
+        Ok(give(&entries, identifiers, capacity))
+    })
+}
+
+/// # Safety
+/// `index` is open; `words` points to `length` bytes; `among` is null or points to
+/// `among_count` words, and `weights` to `weights_count`; `recency` is null or points to
+/// `recency_count` numbers; `identifiers`, `scores` and `coverages` each have room for
+/// `capacity` items; `matched_all` and `required_term_count` point to writable locations;
+/// when `seeds` is not null, it has room for `seed_capacity` items and `seed_count` points
+/// to a writable location.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_search_scored(
+    index: *mut WordIndexRead, words: *const u8, length: usize, prefix: bool, among: *const u64, among_count: usize,
+    weights: *const u64, weights_count: usize, recency: *const u64, recency_count: usize,
+    identifiers: *mut u64, scores: *mut f32, coverages: *mut f32,
+    matched_all: *mut bool, required_term_count: *mut i64, capacity: usize,
+    seeds: *mut u64, seed_capacity: usize, seed_count: *mut i64,
+) -> i64 {
+    let index = &*index;
+    let words = text(words, length);
+    let among = (!among.is_null()).then(|| Arc::new(std::slice::from_raw_parts(among, among_count).to_vec()));
+    let weights = (!weights.is_null()).then(|| Arc::new(std::slice::from_raw_parts(weights, weights_count).to_vec()));
+    let recency = if recency.is_null() { Numbers::NONE } else { Numbers { start: recency, count: recency_count } };
+    let effective_seed_capacity = if seeds.is_null() || seed_count.is_null() { 0 } else { seed_capacity };
+    *matched_all = false;
+    *required_term_count = 0;
+    if !seed_count.is_null() {
+        *seed_count = 0;
+    }
+    guarded(-1, || {
+        let outcome = index.search(&words, prefix, capacity, among, weights, recency, Some(effective_seed_capacity))?;
+        *matched_all = outcome.matched_all;
+        *required_term_count = outcome.required_term_count as i64;
+        if !outcome.seeds.is_empty() {
+            *seed_count = give(&outcome.seeds, seeds, effective_seed_capacity);
+        }
+        for (slot, &(identifier, score)) in outcome.entries.iter().enumerate() {
+            *identifiers.add(slot) = identifier;
+            *scores.add(slot) = score;
+            *coverages.add(slot) = outcome.coverages.get(slot).copied().unwrap_or(1.0);
+        }
+        Ok(outcome.entries.len() as i64)
+    })
+}
+
+/// # Safety
+/// `index` is open; `words` points to `length` bytes; `among` points to `among_count`
+/// identifiers; `weights` is null or points to `weights_count` words; `term_scores` has
+/// room for `among_count * term_capacity` floats and `other_scores` for `among_count` floats.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_term_scores(
+    index: *mut WordIndexRead, words: *const u8, length: usize, prefix: bool, among: *const u64, among_count: usize,
+    weights: *const u64, weights_count: usize, term_scores: *mut f32, term_capacity: usize, other_scores: *mut f32,
+) -> i64 {
+    if among_count == 0 || term_capacity == 0 {
+        return 0;
+    }
+    let index = &*index;
+    let words = text(words, length);
+    let among = std::slice::from_raw_parts(among, among_count);
+    let weights = (!weights.is_null()).then(|| Arc::new(std::slice::from_raw_parts(weights, weights_count).to_vec()));
+    let out_terms = std::slice::from_raw_parts_mut(term_scores, among_count * term_capacity);
+    let out_other = std::slice::from_raw_parts_mut(other_scores, among_count);
+    guarded(-1, || Ok(index.term_scores(&words, prefix, among, weights, out_terms, term_capacity, out_other)? as i64))
 }
 
 /// # Safety

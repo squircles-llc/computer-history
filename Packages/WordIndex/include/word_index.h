@@ -131,6 +131,27 @@ int64_t word_index_search(
     WordIndexRead *_Nonnull index, const uint8_t *_Nonnull words, size_t length, bool prefix,
     const uint64_t *_Nullable among, size_t among_count, const uint64_t *_Nullable weights, size_t weights_count,
     const uint64_t *_Nullable recency, size_t recency_count, uint64_t *_Nonnull identifiers, size_t capacity);
+// Like `word_index_search`, also writing each entry's BM25 score in `scores`, its
+// matched-IDF coverage in `coverages` (1 when every required word matched), whether every
+// required word matched in `matched_all`, how many required words the query parsed into in
+// `required_term_count`, and, when `seeds` is not null and there are at least two required
+// words, up to `seed_capacity` entries matching the rarest required word (with their count
+// in `seed_count`).
+int64_t word_index_search_scored(
+    WordIndexRead *_Nonnull index, const uint8_t *_Nonnull words, size_t length, bool prefix,
+    const uint64_t *_Nullable among, size_t among_count, const uint64_t *_Nullable weights, size_t weights_count,
+    const uint64_t *_Nullable recency, size_t recency_count,
+    uint64_t *_Nonnull identifiers, float *_Nonnull scores, float *_Nonnull coverages,
+    bool *_Nonnull matched_all, int64_t *_Nonnull required_term_count, size_t capacity,
+    uint64_t *_Nullable seeds, size_t seed_capacity, int64_t *_Nullable seed_count);
+// Scores each entry in `among` against every required word of `words`, writing row-major
+// BM25 scores into `term_scores` (`among_count * term_count`) and optional-form scores
+// into `other_scores` (`among_count`). Returns the number of required words; writes
+// nothing when that exceeds `term_capacity`.
+int64_t word_index_term_scores(
+    WordIndexRead *_Nonnull index, const uint8_t *_Nonnull words, size_t length, bool prefix,
+    const uint64_t *_Nonnull among, size_t among_count, const uint64_t *_Nullable weights, size_t weights_count,
+    float *_Nonnull term_scores, size_t term_capacity, float *_Nonnull other_scores);
 // Writes which of the entries `among` hold a word (every token of it), in no order.
 // `found` has room for `count` identifiers.
 int64_t word_index_holding(

@@ -59,7 +59,31 @@ actor Reranker {
         let signpost = Self.signposter.beginInterval("Rerank")
         defer { Self.signposter.endInterval("Rerank", signpost) }
         let entries = RerankedOrder.judgedEntries(of: results)
-        let texts = Dictionary(uniqueKeysWithValues: try await library.entryTexts(identifiers: entries).map { ($0.id, $0.words) })
+        let entrySet = Set(entries)
+        var crossEntriesByEntry: [Int64: [Int64]] = [:]
+        for result in results.prefix(RerankedOrder.resultDepth) {
+            for moment in [result] + result.others {
+                if let entry = moment.entryID, entrySet.contains(entry), !moment.crossPassageEntryIDs.isEmpty, crossEntriesByEntry[entry] == nil {
+                    crossEntriesByEntry[entry] = moment.crossPassageEntryIDs
+                }
+            }
+        }
+        var neededEntries = Set(entries)
+        for extra in crossEntriesByEntry.values { neededEntries.formUnion(extra) }
+        let documents = try await library.entryTexts(identifiers: Array(neededEntries))
+        let entryMap = Dictionary(uniqueKeysWithValues: documents.map { ($0.id, $0) })
+        var texts: [Int64: String] = [:]
+        for entry in entries {
+            if let extra = crossEntriesByEntry[entry] {
+                let parts = extra.compactMap { entryMap[$0] }
+                if var first = parts.first {
+                    first.passage = parts.compactMap(\.passage).joined(separator: "\n")
+                    texts[entry] = first.words
+                }
+            } else if let text = entryMap[entry]?.words {
+                texts[entry] = text
+            }
+        }
         try Task.checkCancellation()
         do {
             try load()
@@ -67,11 +91,12 @@ actor Reranker {
             logger.error("Could not load the reranking model: \(error.localizedDescription)")
             return nil
         }
+        let overhead = tokenizer?.encode(RerankerModel.body(query: query, document: "")).count
         var probabilities: [Int64: Float] = [:]
         for entry in entries {
             guard let text = texts[entry] else { continue }
             try Task.checkCancellation()
-            probabilities[entry] = try probability(query: query, document: text)
+            probabilities[entry] = try probability(query: query, document: text, preferCompact: crossEntriesByEntry[entry] != nil, overhead: overhead)
         }
         return RerankedOrder.order(results, probabilities: probabilities)
     }
@@ -80,7 +105,11 @@ actor Reranker {
     /// the prompt cut at the model's longest input, and the model's log-odds of "yes"
     /// against "no" at its last token.
     func probability(query: String, document: String) throws -> Float {
-        let tokens = try tokens(query: query, document: document)
+        try probability(query: query, document: document, preferCompact: false, overhead: nil)
+    }
+
+    private func probability(query: String, document: String, preferCompact: Bool, overhead: Int?) throws -> Float {
+        let tokens = try tokens(query: query, document: document, preferCompact: preferCompact, overhead: overhead)
         guard let length = model.inputLengths.sorted().first(where: { $0 >= tokens.count }), let prompt else {
             throw CocoaError(.featureUnsupported)
         }
@@ -102,13 +131,38 @@ actor Reranker {
         return 1 / (1 + exp(-logOdds))
     }
 
-    /// The tokens of the prompt for one pair. The part between the prefix and the suffix is
-    /// cut from its end so that the whole fits the longest input, as the publisher cuts it.
+    /// The tokens of the prompt for one pair. Documents that fit the longest input are
+    /// encoded whole; longer documents use a query-biased excerpt (`RerankedOrder.focusedDocument`)
+    /// so query matches beyond the input limit are preserved, falling back to the start when
+    /// no query word appears literally.
     func tokens(query: String, document: String) throws -> [Int32] {
+        try tokens(query: query, document: document, preferCompact: false, overhead: nil)
+    }
+
+    private func tokens(query: String, document: String, preferCompact: Bool, overhead: Int?) throws -> [Int32] {
         try load(functions: false)
-        guard let tokenizer, let prompt, let longest = model.inputLengths.max() else { throw CocoaError(.featureUnsupported) }
-        let body = tokenizer.encode(RerankerModel.body(query: query, document: document))
-        return prompt.prefix + body.prefix(longest - prompt.prefix.count - prompt.suffix.count) + prompt.suffix
+        let sortedLengths = model.inputLengths.sorted()
+        guard let tokenizer, let prompt, let longest = sortedLengths.last else { throw CocoaError(.featureUnsupported) }
+        let promptCount = prompt.prefix.count + prompt.suffix.count
+        let maxBudget = longest - promptCount
+        let compactLength = sortedLengths.count >= 2 ? sortedLengths[sortedLengths.count - 2] : longest
+        let triggerBudget = preferCompact ? (compactLength - promptCount) : maxBudget
+        let bodyText = RerankerModel.body(query: query, document: document)
+        let full = tokenizer.encode(bodyText, limit: triggerBudget)
+        if full.count <= triggerBudget {
+            return prompt.prefix + full + prompt.suffix
+        }
+        let queryOverhead = overhead ?? tokenizer.encode(RerankerModel.body(query: query, document: "")).count
+        let docBudget = max(0, maxBudget - queryOverhead)
+        let contextDocBudget = max(0, compactLength - promptCount - queryOverhead - 4)
+        if let focused = RerankedOrder.focusedDocument(
+            document, for: query, budget: docBudget, contextBudget: contextDocBudget, measure: { tokenizer.encode($0).count }
+        ) {
+            let body = tokenizer.encode(RerankerModel.body(query: query, document: focused), limit: maxBudget)
+            return prompt.prefix + body.prefix(maxBudget) + prompt.suffix
+        }
+        let fallback = triggerBudget < maxBudget ? tokenizer.encode(bodyText, limit: maxBudget) : full
+        return prompt.prefix + fallback.prefix(maxBudget) + prompt.suffix
     }
 
     /// Loads the tokenizer and, unless asked not to, every function. Counts as a use.

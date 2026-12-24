@@ -159,6 +159,64 @@ struct SemanticSearchTests {
         #expect(any.first { $0.frame?.id == 1 }?.reasons.contains(.similarWording) == false)
     }
 
+    @Test(.timeLimit(.minutes(1))) func describedQueryWithStopwordOverlapSurfacesMeaningAbovePartialWordFallback() async throws {
+        let directory = TemporaryFolder.current.appending(path: "SemanticSearchTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.sealChunk(id: 1, frameCount: 100, byteCount: 0)
+        let screens: [(String, String, CGFloat)] = [
+            ("a", "the quarterly schedule", 0.1),
+            ("b", "the weekly status", 0.3),
+            ("c", "cetacean ocean migration", 0.5),
+        ]
+        for (offset, (app, text, width)) in screens.enumerated() {
+            let id = Int64(offset + 1)
+            let date = start.addingTimeInterval(Double(offset) * 3600)
+            try await library.insert(frontWindow(
+                id: id, bundleID: app, appName: app, windowTitle: "Window \(id)", url: nil, displayID: 1, startDate: date, endDate: date
+            ))
+            try await library.insert(FrameRecord(id: id, date: date, chunkID: 1, chunkIndex: Int(id), windowSpanID: id))
+            let content = FrameContent(lines: [
+                FrameContent.Line(text: text, box: CGRect(x: 0.1, y: 0.1, width: width, height: 0.02)),
+            ]).partitioned(byFrontWindow: CGRect(x: 0, y: 0, width: 1, height: 1))
+            try await library.setReading(content.reading, forFrame: id)
+        }
+        // Entry 6 is frame 3 ("cetacean ocean migration"); frames 1 and 2 match only the common word "the".
+        let found = try await library.search(SearchQuery(text: "the whales")) { _, _ in [RelatedEntry(entryID: 6, score: 0.85)] }
+        #expect(found.first?.frame?.id == 3)
+        #expect(found.first?.reasons.contains(.similarWording) == true)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func semanticRepresentativeKeepsHighestCosinePassageOverWeakerVisiblePassage() async throws {
+        let directory = TemporaryFolder.current.appending(path: "SemanticSearchTests-\(UUID().uuidString)")
+        let library = try Library(location: LibraryLocation(directory: directory))
+        let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        try await library.sealChunk(id: 1, frameCount: 10, byteCount: 0)
+        try await library.insert(frontWindow(
+            id: 1, bundleID: "a", appName: "Browser", windowTitle: "News", url: nil,
+            displayID: 1, startDate: start, endDate: start.addingTimeInterval(50)
+        ))
+        _ = try await library.insert(SpanRecord(
+            kind: WindowContentSource.kind, deviceID: device,
+            startDate: start.addingTimeInterval(0.5), endDate: start.addingTimeInterval(50),
+            resolution: 0, identifier: nil,
+            value: StateReading.encoded(WindowContentValue(bundleID: "a", reading: nil, elementCount: 1, isTruncated: nil)),
+            source: "test"
+        ), text: TextReading(windowLines: ["detailed bridge collapse report"]))
+        try await library.insert(FrameRecord(id: 1, date: start.addingTimeInterval(1), chunkID: 1, chunkIndex: 1, windowSpanID: 1))
+        try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "generic front banner")]), forFrame: 1)
+
+        let texts = try await library.entryTexts(after: 0, upTo: .max, limit: 10)
+        let axEntry = try #require(texts.first { $0.passage?.contains("bridge") == true }?.id)
+        let recEntry = try #require(texts.first { $0.passage?.contains("banner") == true }?.id)
+        let found = try await library.search(SearchQuery(text: "viaduct failure")) { _, _ in
+            [RelatedEntry(entryID: axEntry, score: 0.88), RelatedEntry(entryID: recEntry, score: 0.52)]
+        }
+        #expect(found.first?.frame?.id == 1)
+        #expect(found.first?.entryID == axEntry)
+    }
+
     /// Runs the real model when `TEST_RUNNER_EMBEDDING_MODEL_DIRECTORY` names the folder of
     /// an installed one; the model is too large to keep with the tests. Passages and queries
     /// are embedded on the units the app uses for each: passages on the Neural Engine, queries

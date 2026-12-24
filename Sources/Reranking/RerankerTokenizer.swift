@@ -86,23 +86,38 @@ nonisolated struct RerankerTokenizer: Sendable {
         return tokens + encodeText(String(rest))
     }
 
-    private func encodeText(_ text: String) -> [Int32] {
+    /// Encodes plain text, stopping once more than `limit` tokens have been produced so long
+    /// documents past an input budget need not be tokenized in full.
+    func encode(_ text: String, limit: Int) -> [Int32] {
+        encodeText(text, limit: limit)
+    }
+
+    private func encodeText(_ text: String, limit: Int? = nil) -> [Int32] {
         let text = text.precomposedStringWithCanonicalMapping as NSString
         var tokens: [Int32] = []
-        tokens.reserveCapacity(text.length)
+        tokens.reserveCapacity(limit.map { min(text.length, max(0, $0) + 16) } ?? text.length)
         // What lies between two matches is a piece too, as the file's split keeps it.
         var end = 0
         func add(_ range: NSRange) {
             guard range.length > 0 else { return }
             tokens += merges.apply(to: text.substring(with: range).utf8.map { byteTokens[Int($0)] })
         }
-        pattern.enumerateMatches(in: text as String, range: NSRange(location: 0, length: text.length)) { match, _, _ in
+        pattern.enumerateMatches(in: text as String, range: NSRange(location: 0, length: text.length)) { match, _, stop in
             guard let match else { return }
             add(NSRange(location: end, length: match.range.location - end))
+            if let limit, tokens.count > limit {
+                stop.pointee = true
+                return
+            }
             add(match.range)
             end = match.range.location + match.range.length
+            if let limit, tokens.count > limit {
+                stop.pointee = true
+            }
         }
-        add(NSRange(location: end, length: text.length - end))
+        if limit.map({ tokens.count <= $0 }) ?? true {
+            add(NSRange(location: end, length: text.length - end))
+        }
         return tokens
     }
 

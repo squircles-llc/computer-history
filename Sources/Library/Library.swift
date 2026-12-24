@@ -4027,13 +4027,11 @@ actor Library {
 
     /// Finds moments by the words of their text, by app, or among the markers.
     ///
-    /// Text is found entry by entry: a passage in the document it was read in, with the
-    /// words of the document's title, address and file beside its own, or a document's
-    /// description by itself. The entries are ranked by the query's words (`WordIndex`)
-    /// and, when the semantic index is at work, by meaning; the two orders are merged into
-    /// one, and each entry leads to the moments that showed it: frames that showed the
-    /// passage in that document, windows that held it there, and windows that the
-    /// description describes. A sentence opens at its first word inside the search.
+    /// Text is found by the words of an entry (a passage with its app and document
+    /// description, or the description alone), across passages of the front window,
+    /// and, when the semantic index is at work, by meaning. Each entry leads to the
+    /// moments that showed it. The scores are combined for each such moment before
+    /// pictures vote. A sentence opens at its first word inside the search.
     /// Other readings open at the last moment they were there. Pictures that the
     /// picture model takes to show what the query describes vote as a third order, each
     /// for the latest frame that shows it; pictures it is less sure of follow all of
@@ -4139,37 +4137,68 @@ actor Library {
             } onCancel: {
                 if isAgents { working.cancel() }
             }
-            let byWords = try await wordIndex.entries(
-                rankedBy: terms, limit: Self.orderLength, among: scope?.entries,
-                weights: try await weightsOfWords(in: scope, query: query, periods: periods, withPictures: pictures != nil),
-                recency: scope?.lastShown?.entries, in: self
+            let weights = try await weightsOfWords(in: scope, query: query, periods: periods, withPictures: pictures != nil)
+            let wordSearch = try await wordIndex.entriesScored(
+                rankedBy: terms, limit: Self.orderLength, seedLimit: Self.crossPassageSeedLimit,
+                among: scope?.entries, weights: weights, recency: scope?.lastShown?.entries, in: self
             )
-            let order = Self.order(of: [byWords, Self.byScore(try await byMeaning, lastShown: scope?.lastShown?.entries)])
-            let entryVotes = Dictionary(uniqueKeysWithValues: order.map { ($0.identifier, $0.votes) })
-            let readings = try await rankedMoments(
-                showing: order.map(\.identifier), in: scope, windows: query.windows, periods: periods, limit: limit
+            // Resolve the word matches while the query is being embedded.
+            let crossMatches = try await crossPassageReadings(
+                for: terms, requiredTermCount: wordSearch.requiredTermCount, seeds: wordSearch.rarestTermSeeds,
+                in: scope, weights: weights
             )
-            // Whether an entry holds the words is asked of the word index for every entry shown,
-            // not read from the word order's first entries alone, which a cut-off leaves out, and
-            // by the rule the word order took: every word when an entry in the scope holds every
-            // word (then its first entry does), else any of them.
-            let meaningOnly = Set(readings.map(\.entryID)).subtracting(byWords)
+            let textLimit = limit == 0 ? 0 : max(limit, Self.orderLength)
+            let resolveLimit = related == nil && crossMatches.isEmpty ? limit : textLimit
+            var cache = SearchCache()
+            let wordMoments = try await rankedMoments(
+                showing: wordSearch.entries.map { ($0.id, Double($0.score), Double($0.coverage)) },
+                in: scope, windows: query.windows, periods: periods, limit: resolveLimit,
+                cache: &cache
+            )
+            let crossMoments = try crossPassageMoments(
+                of: crossMatches, windows: query.windows, periods: periods,
+                cache: &cache
+            )
+            let relatedEntries = try await byMeaning
+            let meaningEntries = Self.byScore(relatedEntries, lastShown: scope?.lastShown?.entries)
+            let meaningScores = relatedEntries.map(\.score)
+            let semMin = meaningScores.min() ?? 0
+            let semMax = meaningScores.max() ?? 0
+            // When semantic scores fill `orderLength` with spread, damped tail readings at
+            // `place >= orderLength` fall strictly below `semFloor` and normalize to zero.
+            let stopAtZeroTail = meaningEntries.count >= Self.orderLength
+                && semMax > max(0, semMin)
+                && (meaningEntries.last?.score ?? .infinity) <= max(0, semMin)
+            let meaningMoments = try await rankedMoments(
+                showing: meaningEntries.map { ($0.entryID, Double($0.score), 1.0) },
+                in: scope, windows: query.windows, periods: periods, limit: resolveLimit,
+                stopAtZeroTail: stopAtZeroTail,
+                cache: &cache
+            )
+            let fusedText = Array(Self.fuseTextMoments(
+                words: wordMoments, crossPassage: crossMoments, meaning: meaningMoments,
+                meaningScores: meaningScores, matchedAllWords: wordSearch.matchedAll
+            ).prefix(textLimit))
+            // Whether a meaning-only entry holds the words is asked of the word index directly,
+            // not read from the word order's cut-off alone, by the rule the word order took:
+            // every word when any entry in the scope held every word, else any of them.
+            let meaningOnly = Set(fusedText.filter { !$0.isLexical }.compactMap(\.moment.entryID))
             var alsoByWords: Set<Int64> = []
             if !meaningOnly.isEmpty {
-                let holdingEvery = try await wordIndex.entries(
-                    holding: terms.joined(separator: " "), asPrefix: true, among: Array(meaningOnly) + byWords.prefix(1), in: self
-                )
-                if let first = byWords.first, holdingEvery.contains(first) {
-                    alsoByWords = holdingEvery.intersection(meaningOnly)
+                if wordSearch.matchedAll, let first = wordSearch.entries.first {
+                    // Include an entry known to match so the check cannot fall back to a
+                    // spelling one letter away when the search matched the words as typed.
+                    alsoByWords = try await wordIndex.entries(
+                        holding: terms.joined(separator: " "), asPrefix: true, among: Array(meaningOnly) + [first.id], in: self
+                    )
                 } else {
                     alsoByWords = Set(try await wordIndex.entries(rankedBy: terms, limit: meaningOnly.count, among: IdentifierSet(meaningOnly), in: self))
                 }
             }
-            let foundByWords = Set(byWords).union(alsoByWords)
-            let found = readings.map { reading in
-                var moment = reading.moment
-                moment.isFoundByMeaningAlone = !foundByWords.contains(reading.entryID)
-                return (moment: moment, votes: entryVotes[reading.entryID] ?? 0)
+            let found = fusedText.map { item in
+                var moment = item.moment
+                moment.isFoundByMeaningAlone = !item.isLexical && !(moment.entryID.map(alsoByWords.contains) ?? false)
+                return (moment: moment, votes: item.votes)
             }
             // A picture is shown where it was last seen inside the scope.
             let shown = try await byPicture.compactMap { match -> SearchMoment? in
@@ -4325,8 +4354,11 @@ actor Library {
             orders.append(entries)
             for entry in entries where nameOfEntry[entry] == nil { nameOfEntry[entry] = name }
         }
-        let order = Self.order(of: orders).map(\.identifier)
-        let readings = try await rankedMoments(showing: order, in: scope, windows: query.windows, periods: periods, limit: limit)
+        let order = Self.order(of: orders)
+        var cache = SearchCache()
+        let readings = try await rankedMoments(
+            showing: order.map { ($0.identifier, $0.votes, 1.0) }, in: scope, windows: query.windows, periods: periods, limit: limit, cache: &cache
+        )
         return readings.compactMap { reading in nameOfEntry[reading.entryID].map { (reading.moment, $0) } }
     }
 
@@ -4373,7 +4405,9 @@ actor Library {
             let others = candidate.others
             candidate.others = []
             let lead = candidate.isFoundByPicture || candidate.interaction != nil ? nil : results.indices.suffix(lookAlikeLookback).last { place in
-                results[place].showsSameWindow(shortlyBeside: candidate) || results[place].hasMatchOfSameSize(as: candidate)
+                results[place].showsSameWindow(shortlyBeside: candidate)
+                    || results[place].hasMatchOfSameSize(as: candidate)
+                    || results[place].others.contains { $0.showsSameWindow(shortlyBeside: candidate) }
             }
             if let lead {
                 results[lead].others += [candidate] + others
@@ -4385,10 +4419,9 @@ actor Library {
         return results
     }
 
-    /// Merges orders into one. Each order votes by position alone (reciprocal rank fusion),
-    /// because a word-match score and a similarity are not on one scale; what two orders
-    /// found rises above what a single order found. Among equal votes, what arrived first
-    /// comes first: an earlier order before a later one, and inside an order by position.
+    /// Merges the entries found for each name. Each order votes by position alone
+    /// (reciprocal rank fusion), so an entry found by several names can rise above one
+    /// found by a single name. Equal votes keep the order of arrival.
     /// - Returns: The identifiers, the most votes first, each with its votes.
     nonisolated static func order(of orders: [[Int64]]) -> [(identifier: Int64, votes: Double)] {
         var votes: [Int64: Double] = [:]
@@ -4405,9 +4438,457 @@ actor Library {
 
     /// The entries found by meaning, best first. Entries with the same text are equally close.
     /// - Parameter lastShown: When given, it says which of two such entries comes first.
-    nonisolated private static func byScore(_ related: [RelatedEntry], lastShown: Recency?) -> [Int64] {
-        guard let lastShown else { return related.map(\.entryID) }
-        return related.sorted { $0.score != $1.score ? $0.score > $1.score : lastShown[$0.entryID] > lastShown[$1.entryID] }.map(\.entryID)
+    nonisolated private static func byScore(_ related: [RelatedEntry], lastShown: Recency?) -> [RelatedEntry] {
+        guard let lastShown else { return related }
+        return related.sorted { $0.score != $1.score ? $0.score > $1.score : lastShown[$0.entryID] > lastShown[$1.entryID] }
+    }
+
+    /// A moment resolved from one retrieval channel with its effective channel score and coverage.
+    private nonisolated struct ScoredMoment: Sendable {
+        let entryID: Int64
+        let score: Double
+        let coverage: Double
+        var moment: SearchMoment
+    }
+
+    /// Words, matches across passages and meaning can all lead to the same reading.
+    /// Remember misses too, for the duration of this search in its scope.
+    private nonisolated struct SearchCache {
+        var checkedReadings: Set<Int64> = []
+        var moments: [Int64: SearchMoment] = [:]
+        var checkedEntries: Set<Int64> = []
+        var passages: [Int64: Int64] = [:]
+    }
+
+    private func resolveReadings(_ identifiers: [Int64], windows: WindowCondition, periods: [DateInterval]?, cache: inout SearchCache) throws {
+        let missing = identifiers.filter { cache.checkedReadings.insert($0).inserted }
+        guard !missing.isEmpty else { return }
+        cache.moments.merge(try moments(of: missing, windows: windows, periods: periods)) { _, new in new }
+    }
+
+    private func resolvePassages(_ entries: [Int64], cache: inout SearchCache) throws {
+        let missing = entries.filter { cache.checkedEntries.insert($0).inserted }
+        guard !missing.isEmpty else { return }
+        cache.passages.merge(try passages(ofEntries: missing)) { _, new in new }
+    }
+
+    /// A multi-passage reading whose front-window passages together hold every required query
+    /// word across multiple passages (no single passage holding them all), scored by
+    /// MaxP-per-term BM25 (Callan, 1994; Dai and Callan, 2019).
+    private nonisolated struct CrossPassageMatch: Sendable {
+        let readingID: Int64
+        let entryID: Int64
+        let entryIDs: [Int64]
+        let score: Float
+        let source: TextReading.Source
+    }
+
+    /// Finds multi-passage front-window readings that hold every required query word across
+    /// multiple passages (excluding readings where a single passage already holds every word),
+    /// seeded from the rarest query term and scored by MaxP-per-term BM25. For scrolled
+    /// `.accessibility` readings, terms must co-occur within a local viewport window of
+    /// `crossPassageWindowSpan + 1` consecutive passages.
+    private func crossPassageReadings(
+        for terms: [String], requiredTermCount: Int, seeds: [Int64], in scope: SearchScope?, weights: IdentifierSet?
+    ) async throws -> [CrossPassageMatch] {
+        guard requiredTermCount >= 2, !seeds.isEmpty else { return [] }
+        let candidates = try candidateMultiPassageReadings(from: seeds, in: scope)
+        guard !candidates.isEmpty else { return [] }
+        let uniqueEntries = Array(Set(candidates.flatMap { $0.passages.map(\.entryID) }))
+        let scored = try await wordIndex.termScores(for: terms, requiredTermCount: requiredTermCount, among: uniqueEntries, weights: weights, in: self)
+        guard scored.termCount >= 2 else { return [] }
+        let entryIndex = Dictionary(uniqueKeysWithValues: uniqueEntries.enumerated().map { ($1, $0) })
+        let lastShown = scope?.lastShown?.readings
+
+        func bestWindow(in slice: ArraySlice<(position: Int, entryID: Int64)>) -> (score: Float, entryID: Int64, entryIDs: [Int64])? {
+            var bestPerTerm = [Float](repeating: 0, count: scored.termCount)
+            var bestEntryForTerm = [(position: Int, entryID: Int64)](repeating: (0, 0), count: scored.termCount)
+            var bestOther: Float = 0
+            for passage in slice {
+                guard let slot = entryIndex[passage.entryID] else { continue }
+                let base = slot * scored.termCount
+                let other = scored.other[slot]
+                if other > bestOther { bestOther = other }
+                for term in 0..<scored.termCount {
+                    let score = scored.terms[base + term]
+                    if score > bestPerTerm[term] {
+                        bestPerTerm[term] = score
+                        bestEntryForTerm[term] = passage
+                    }
+                }
+            }
+            guard bestPerTerm.allSatisfy({ $0 > 0 }) else { return nil }
+            let totalScore = bestPerTerm.reduce(0, +) + bestOther
+            var seenEntries = Set<Int64>()
+            let orderedWinners = bestEntryForTerm.sorted { $0.position < $1.position }.compactMap { winner -> Int64? in
+                seenEntries.insert(winner.entryID).inserted ? winner.entryID : nil
+            }
+            guard orderedWinners.count >= 2 else { return nil }
+            var leadEntry = orderedWinners[0]
+            var leadSum: Float = -1
+            for entryID in orderedWinners {
+                guard let slot = entryIndex[entryID] else { continue }
+                let base = slot * scored.termCount
+                var sum = scored.other[slot]
+                for term in 0..<scored.termCount { sum += scored.terms[base + term] }
+                if sum > leadSum {
+                    leadSum = sum
+                    leadEntry = entryID
+                }
+            }
+            return (totalScore, leadEntry, orderedWinners)
+        }
+
+        var matches: [CrossPassageMatch] = []
+        for candidate in candidates {
+            var singlePassageHeldAll = false
+            for passage in candidate.passages {
+                guard let slot = entryIndex[passage.entryID] else { continue }
+                let base = slot * scored.termCount
+                if (0..<scored.termCount).allSatisfy({ scored.terms[base + $0] > 0 }) {
+                    singlePassageHeldAll = true
+                    break
+                }
+            }
+            guard !singlePassageHeldAll else { continue }
+            let chosen: (score: Float, entryID: Int64, entryIDs: [Int64])?
+            if candidate.source != .accessibility {
+                chosen = bestWindow(in: candidate.passages[...])
+            } else {
+                var best: (score: Float, entryID: Int64, entryIDs: [Int64])?
+                var end = 0
+                var previousEnd = -1
+                for start in candidate.passages.indices {
+                    let limitPosition = candidate.passages[start].position + Self.crossPassageWindowSpan
+                    while end < candidate.passages.count, candidate.passages[end].position <= limitPosition {
+                        end += 1
+                    }
+                    if end > previousEnd, end - start >= 2, let window = bestWindow(in: candidate.passages[start..<end]) {
+                        if best == nil || window.score > best!.score { best = window }
+                    }
+                    previousEnd = end
+                    if end == candidate.passages.count { break }
+                }
+                chosen = best
+            }
+            guard let chosen else { continue }
+            matches.append(CrossPassageMatch(
+                readingID: candidate.readingID, entryID: chosen.entryID, entryIDs: chosen.entryIDs,
+                score: chosen.score, source: candidate.source
+            ))
+        }
+        matches.sort { first, second in
+            if first.score != second.score { return first.score > second.score }
+            let firstVisible = first.source != .accessibility
+            let secondVisible = second.source != .accessibility
+            if firstVisible != secondVisible { return firstVisible }
+            if let lastShown, lastShown[first.readingID] != lastShown[second.readingID] {
+                return lastShown[first.readingID] > lastShown[second.readingID]
+            }
+            return first.readingID > second.readingID
+        }
+        return Array(matches.prefix(Self.orderLength))
+    }
+
+    /// Reads candidate multi-passage front-window readings containing any of `seeds`,
+    /// synchronously so `readingScope` is never held across a suspension point. For
+    /// `.accessibility` readings, fetches only passages within `crossPassageWindowSpan` of
+    /// the reading's seed positions so long scrolled documents stay bounded.
+    private func candidateMultiPassageReadings(
+        from seeds: [Int64], in scope: SearchScope?
+    ) throws -> [(readingID: Int64, source: TextReading.Source, passages: [(position: Int, entryID: Int64)])] {
+        guard !seeds.isEmpty else { return [] }
+        if let scope { readingScope.readings = scope.readings }
+        defer { if scope != nil { readingScope.readings = IdentifierSet() } }
+        let scopeFilter = scope == nil ? "" : "AND readingIsInScope(use.readingID)"
+        let candidates = try database.query(
+            """
+            SELECT use.readingID, reading.source, GROUP_CONCAT(DISTINCT use.position) FROM (
+                \(EntryUseIndex.eachPart {
+                    "SELECT hit.key AS seedRank, use.readingID AS readingID, use.position AS position FROM json_each(?1) AS hit JOIN \($0) AS use ON use.entryID = hit.value WHERE use.isBehind = 0 \(scopeFilter)"
+                })
+            ) AS use
+            JOIN reading ON reading.id = use.readingID
+            WHERE EXISTS (
+                SELECT 1 FROM readingPassage AS second
+                WHERE second.readingID = use.readingID AND second.position = 1 AND second.part = ?4 AND second.entryID IS NOT NULL
+            )
+            GROUP BY use.readingID
+            ORDER BY (reading.source = ?2), MIN(use.seedRank), use.readingID DESC
+            LIMIT ?3
+            """,
+            [Self.jsonArray(seeds), TextReading.Source.accessibility.rawValue, Self.crossPassageReadingLimit, TextReading.Part.frontWindow.rawValue]
+        ) { row -> (readingID: Int64, source: TextReading.Source, seedPositions: [Int]) in
+            let positions = row.optionalText(2)?.split(separator: ",").compactMap { Int($0) }.sorted() ?? []
+            return (row.integer(0), TextReading.Source(rawValue: row.text(1)) ?? .recognition, positions)
+        }
+        guard !candidates.isEmpty else { return [] }
+        var ranges: [String] = []
+        for candidate in candidates {
+            if candidate.source != .accessibility {
+                ranges.append("[\(candidate.readingID),0,\(Int64.max)]")
+                continue
+            }
+            var merged: [(lo: Int, hi: Int)] = []
+            for position in candidate.seedPositions {
+                let lo = max(0, position - Self.crossPassageWindowSpan)
+                let hi = position + Self.crossPassageWindowSpan
+                if let last = merged.last, lo <= last.hi + 1 {
+                    merged[merged.count - 1].hi = max(last.hi, hi)
+                } else {
+                    if merged.count >= Self.crossPassageMaxSeedWindows { break }
+                    merged.append((lo, hi))
+                }
+            }
+            for interval in merged {
+                ranges.append("[\(candidate.readingID),\(interval.lo),\(interval.hi)]")
+            }
+        }
+        guard !ranges.isEmpty else { return [] }
+        let rows = try database.query(
+            """
+            SELECT use.readingID, use.position, use.entryID FROM json_each(?1) AS asked
+            JOIN readingPassage AS use
+                ON use.readingID = json_extract(asked.value, '$[0]')
+                AND use.position BETWEEN json_extract(asked.value, '$[1]') AND json_extract(asked.value, '$[2]')
+            WHERE use.part = ?2 AND use.entryID IS NOT NULL
+            ORDER BY use.readingID, use.position
+            """,
+            ["[" + ranges.joined(separator: ",") + "]", TextReading.Part.frontWindow.rawValue]
+        ) { (readingID: $0.integer(0), position: Int($0.integer(1)), entryID: $0.integer(2)) }
+        var byReading: [Int64: [(position: Int, entryID: Int64)]] = [:]
+        for row in rows {
+            if scope?.entries.contains(row.entryID) == false { continue }
+            byReading[row.readingID, default: []].append((row.position, row.entryID))
+        }
+        return candidates.compactMap { candidate in
+            guard let passages = byReading[candidate.readingID], passages.count >= 2 else { return nil }
+            return (candidate.readingID, candidate.source, passages)
+        }
+    }
+
+    /// Only the passages that supplied the winning terms go to the reranker.
+    private func crossPassageMoments(
+        of matches: [CrossPassageMatch], windows: WindowCondition, periods: [DateInterval]?, cache: inout SearchCache
+    ) throws -> [ScoredMoment] {
+        try resolveReadings(matches.map(\.readingID), windows: windows, periods: periods, cache: &cache)
+        try resolvePassages(matches.map(\.entryID), cache: &cache)
+        return matches.compactMap { match in
+            guard var moment = cache.moments[match.readingID] else { return nil }
+            moment.entryID = match.entryID
+            moment.passageID = cache.passages[match.entryID]
+            moment.crossPassageEntryIDs = match.entryIDs
+            return ScoredMoment(entryID: match.entryID, score: Double(match.score), coverage: 1, moment: moment)
+        }
+    }
+
+    /// Combines lexical (single-passage and cross-passage, visible and all sources) and semantic
+    /// evidence at the moment level via equal-weight Convex Combination (`alpha = 0.5`) with
+    /// empirical Min-Max semantic normalization (Bruch, Gai and Ingber, ACM TOIS 2023), returning
+    /// moments in fused order with calibrated votes for picture fusion (`fusing(text:pictures:)`).
+    nonisolated private static func fuseTextMoments(
+        words: [ScoredMoment], crossPassage: [ScoredMoment], meaning: [ScoredMoment],
+        meaningScores: [Float], matchedAllWords: Bool
+    ) -> [(moment: SearchMoment, votes: Double, isLexical: Bool)] {
+        struct Evidence {
+            var lexMoment: SearchMoment?
+            var lexVisible = false
+            var lexChosenScore = -Double.infinity
+            var semMoment: SearchMoment?
+            var semVisible = false
+            var semChosenScore = -Double.infinity
+            var pAll: Double = 0
+            var pVis: Double = 0
+            var cAll: Double = 0
+            var cVis: Double = 0
+            var coverage: Double = 0
+            var sem: Double? = nil
+            let arrival: Int
+
+            var isLexical: Bool { lexMoment != nil }
+        }
+        let isVisible = { (moment: SearchMoment) in moment.source != .accessibility }
+        var byID: [SearchResult.ID: Evidence] = [:]
+        var order: [SearchResult.ID] = []
+        for item in words {
+            let id = item.moment.id
+            let vis = isVisible(item.moment)
+            if var existing = byID[id] {
+                existing.pAll = max(existing.pAll, item.score)
+                if vis { existing.pVis = max(existing.pVis, item.score) }
+                existing.coverage = max(existing.coverage, item.coverage)
+                if (!existing.lexVisible && vis) || (existing.lexVisible == vis && item.score > existing.lexChosenScore) {
+                    existing.lexMoment = item.moment
+                    existing.lexVisible = vis
+                    existing.lexChosenScore = item.score
+                }
+                byID[id] = existing
+            } else {
+                byID[id] = Evidence(
+                    lexMoment: item.moment, lexVisible: vis, lexChosenScore: item.score,
+                    pAll: item.score, pVis: vis ? item.score : 0, coverage: item.coverage, arrival: order.count
+                )
+                order.append(id)
+            }
+        }
+        for item in crossPassage {
+            let id = item.moment.id
+            let vis = isVisible(item.moment)
+            if var existing = byID[id] {
+                let hadCross = existing.cAll > 0
+                existing.cAll = max(existing.cAll, item.score)
+                if vis { existing.cVis = max(existing.cVis, item.score) }
+                existing.coverage = max(existing.coverage, 1.0)
+                let replacesLex: Bool
+                if existing.lexMoment == nil {
+                    replacesLex = true
+                } else if !matchedAllWords {
+                    replacesLex = !hadCross || (!existing.lexVisible && vis) || (existing.lexVisible == vis && item.score > existing.lexChosenScore)
+                } else {
+                    replacesLex = (!existing.lexVisible && vis) || (existing.lexVisible == vis && existing.pAll == 0 && item.score > existing.lexChosenScore)
+                }
+                if replacesLex {
+                    existing.lexMoment = item.moment
+                    existing.lexVisible = vis
+                    existing.lexChosenScore = item.score
+                }
+                byID[id] = existing
+            } else {
+                byID[id] = Evidence(
+                    lexMoment: item.moment, lexVisible: vis, lexChosenScore: item.score,
+                    cAll: item.score, cVis: vis ? item.score : 0, coverage: 1.0, arrival: order.count
+                )
+                order.append(id)
+            }
+        }
+        for item in meaning {
+            let id = item.moment.id
+            let vis = isVisible(item.moment)
+            if var existing = byID[id] {
+                existing.sem = max(existing.sem ?? -.infinity, item.score)
+                // Keep the highest-cosine semantic passage, breaking only exact ties in favor
+                // of visible text so an off-screen semantic match is never replaced by a weaker
+                // on-screen passage.
+                if existing.semMoment == nil || item.score > existing.semChosenScore
+                    || (item.score == existing.semChosenScore && !existing.semVisible && vis) {
+                    existing.semMoment = item.moment
+                    existing.semVisible = vis
+                    existing.semChosenScore = item.score
+                }
+                byID[id] = existing
+            } else {
+                byID[id] = Evidence(
+                    semMoment: item.moment, semVisible: vis, semChosenScore: item.score,
+                    sem: item.score, arrival: order.count
+                )
+                order.append(id)
+            }
+        }
+        guard !order.isEmpty else { return [] }
+
+        let hasCross = !crossPassage.isEmpty
+        var maxPAll = 0.0, maxRAll = 0.0, maxPVis = 0.0, maxRVis = 0.0
+        var maxWordCoverage = 0.0
+        for id in order {
+            let e = byID[id]!
+            maxPAll = max(maxPAll, e.pAll)
+            maxPVis = max(maxPVis, e.pVis)
+            // When single-passage matched every word, never let cross-passage inflate a moment
+            // that already matched inside one passage.
+            let rAll = matchedAllWords && e.pAll > 0 ? e.pAll : max(e.pAll, e.cAll)
+            let rVis = matchedAllWords && e.pVis > 0 ? e.pVis : max(e.pVis, e.cVis)
+            maxRAll = max(maxRAll, rAll)
+            maxRVis = max(maxRVis, rVis)
+            if e.pAll > 0 { maxWordCoverage = max(maxWordCoverage, e.coverage) }
+        }
+        var sAllMap: [SearchResult.ID: Double] = [:]
+        var sVisMap: [SearchResult.ID: Double] = [:]
+        var maxSAll = 0.0, maxSVis = 0.0
+        for id in order {
+            let e = byID[id]!
+            let rAll = matchedAllWords && e.pAll > 0 ? e.pAll : max(e.pAll, e.cAll)
+            let rVis = matchedAllWords && e.pVis > 0 ? e.pVis : max(e.pVis, e.cVis)
+            let sAll: Double = if maxRAll == 0 {
+                0
+            } else if matchedAllWords && maxPAll > 0 && hasCross {
+                0.5 * (e.pAll / maxPAll) + 0.5 * (rAll / maxRAll)
+            } else {
+                rAll / maxRAll
+            }
+            let sVis: Double = if maxRVis == 0 {
+                0
+            } else if matchedAllWords && maxPVis > 0 && hasCross {
+                0.5 * (e.pVis / maxPVis) + 0.5 * (rVis / maxRVis)
+            } else {
+                rVis / maxRVis
+            }
+            sAllMap[id] = sAll
+            sVisMap[id] = sVis
+            maxSAll = max(maxSAll, sAll)
+            maxSVis = max(maxSVis, sVis)
+        }
+
+        let hasMeaning = !meaningScores.isEmpty
+        let fullSemanticOrder = meaningScores.count >= Self.orderLength
+        let semFloor = fullSemanticOrder ? max(0.0, Double(meaningScores.min() ?? 0)) : 0.0
+        let semCeiling = fullSemanticOrder ? Double(meaningScores.max() ?? 1) : max(1.0, Double(meaningScores.max() ?? 1))
+        let semSpan = semCeiling - semFloor
+
+        var lexScore: [SearchResult.ID: Double] = [:]
+        var normSemMap: [SearchResult.ID: Double] = [:]
+        var combinedScore: [SearchResult.ID: Double] = [:]
+        for id in order {
+            let e = byID[id]!
+            let rawLex: Double
+            if maxSAll == 0 {
+                rawLex = 0
+            } else if maxSVis > 0 {
+                rawLex = 0.5 * ((sAllMap[id] ?? 0) / maxSAll) + 0.5 * ((sVisMap[id] ?? 0) / maxSVis)
+            } else {
+                rawLex = (sAllMap[id] ?? 0) / maxSAll
+            }
+            // In disjunctive fallback, scale partial-word matches uniformly by `maxWordCoverage`
+            // so stopword-only fallback yields to meaning without distorting BM25 order.
+            let lexScale = matchedAllWords || e.cAll > 0 ? 1.0 : maxWordCoverage
+            let normLex = rawLex * lexScale
+            let normSem = e.sem.map { semSpan > 0 ? max(0.0, ($0 - semFloor) / semSpan) : ($0 > 0 ? 1.0 : 0.0) } ?? 0.0
+            lexScore[id] = normLex
+            normSemMap[id] = normSem
+            combinedScore[id] = hasMeaning ? 0.5 * normLex + 0.5 * normSem : normLex
+        }
+
+        let sortedIDs = order.sorted { first, second in
+            let firstScore = combinedScore[first] ?? 0, secondScore = combinedScore[second] ?? 0
+            if firstScore != secondScore { return firstScore > secondScore }
+            let firstEvidence = byID[first]!, secondEvidence = byID[second]!
+            if firstEvidence.isLexical != secondEvidence.isLexical { return firstEvidence.isLexical }
+            return firstEvidence.arrival < secondEvidence.arrival
+        }
+        let lexRanked = order.filter { byID[$0]!.isLexical }.sorted { first, second in
+            let a = lexScore[first] ?? 0, b = lexScore[second] ?? 0
+            return a != b ? a > b : byID[first]!.arrival < byID[second]!.arrival
+        }
+        let semRanked = order.filter { byID[$0]!.sem != nil }.sorted { first, second in
+            let a = byID[first]!.sem ?? -.infinity, b = byID[second]!.sem ?? -.infinity
+            return a != b ? a > b : byID[first]!.arrival < byID[second]!.arrival
+        }
+        let lexRank = Dictionary(uniqueKeysWithValues: lexRanked.enumerated().map { ($1, $0) })
+        let semRank = Dictionary(uniqueKeysWithValues: semRanked.enumerated().map { ($1, $0) })
+        return sortedIDs.map { id in
+            let e = byID[id]!
+            let votes = (lexRank[id].map(Self.vote(at:)) ?? 0) + (semRank[id].map(Self.vote(at:)) ?? 0)
+            let chosen: SearchMoment
+            if let lex = e.lexMoment {
+                if !matchedAllWords, e.cAll == 0, let sem = e.semMoment, (normSemMap[id] ?? 0) > (lexScore[id] ?? 0) {
+                    chosen = sem
+                } else {
+                    chosen = lex
+                }
+            } else {
+                chosen = e.semMoment!
+            }
+            return (moment: chosen, votes: votes, isLexical: e.isLexical)
+        }
     }
 
     /// The vote of one order for what stands at `position` in it, counted from zero.
@@ -4417,17 +4898,17 @@ actor Library {
 
     /// Puts the moments found by text and the moments of pictures in one order.
     ///
-    /// The pictures vote by position like the orders of entries do, and as one order: a
+    /// The pictures vote by position as one order, like words and meaning each do. A
     /// moment has one vote from them, at the place of the best picture it shows, however
     /// many of the pictures it shows. Overlapping regions of one screen are stored as
     /// several pictures, and a vote for each would count the same evidence again and
     /// lift the moment above what two orders of text agree on. A moment found by text
-    /// has the votes of the entry that led to it, and never more than the moment before
+    /// has its votes from words and meaning, and never more than the moment before
     /// it, so that text alone keeps the order it came in. A moment that both found has the
     /// votes of both and keeps the picture; the picture led to it when its vote is the
     /// larger. A sentence and the picture shown with it are distinct moments.
     /// - Parameters:
-    ///   - text: The moments found by text, best first, each with the votes of its entry.
+    ///   - text: The moments found by text, best first, each with its votes from the text orders.
     ///   - pictures: The moments of the pictures, best first. A moment may come more than once.
     /// - Returns: The moments, best first, each with its votes.
     nonisolated static func fusing(text: [(moment: SearchMoment, votes: Double)], pictures: [SearchMoment]) -> [(moment: SearchMoment, votes: Double)] {
@@ -4477,9 +4958,11 @@ actor Library {
     ///   was first stored last.
     /// - Returns: The first viewable moments in reading order, each with its best entry.
     private func rankedMoments(
-        showing entryIDs: [Int64], in scope: SearchScope?, windows: WindowCondition, periods: [DateInterval]?, limit: Int
-    ) async throws -> [(entryID: Int64, moment: SearchMoment)] {
-        guard !entryIDs.isEmpty, limit > 0 else { return [] }
+        showing entries: [(id: Int64, score: Double, coverage: Double)], in scope: SearchScope?,
+        windows: WindowCondition, periods: [DateInterval]?, limit: Int, stopAtZeroTail: Bool = false, cache: inout SearchCache
+    ) async throws -> [ScoredMoment] {
+        guard !entries.isEmpty, limit > 0 else { return [] }
+        let entryIDs = entries.map(\.id)
         // Every reading of every entry, by the entry's place, then in front before behind, then the latest.
         let uses = scope?.lastShown != nil ? try await usesInParts(of: entryIDs) : try database.query(
             """
@@ -4496,29 +4979,42 @@ actor Library {
         // Readings in an unfinished movie can fill a page before any can be viewed.
         // Keep the same order and resolve each reading once. Grow small pages after
         // misses so a long run of unavailable readings takes few round trips.
-        var remaining = ranked[...]
+        var remaining = stopAtZeroTail ? ranked.prefix { $0.value.place < entries.count } : ranked[...]
         var pageSize = limit
-        var found: [(entryID: Int64, moment: SearchMoment)] = []
+        var found: [ScoredMoment] = []
         // Two readings of one frame are one moment once the orders are merged, and take one place.
         var counted: Set<SearchResult.ID> = []
         while !remaining.isEmpty, counted.count < limit {
             try Task.checkCancellation()
             let page = remaining.prefix(pageSize)
-            let shown = try moments(of: page.map(\.key), windows: windows, periods: periods)
+            try resolveReadings(page.map(\.key), windows: windows, periods: periods, cache: &cache)
             for reading in page {
-                guard let moment = shown[reading.key] else { continue }
-                found.append((entryIDs[reading.value.entry], moment))
+                guard let moment = cache.moments[reading.key] else { continue }
+                let entryIndex = reading.value.entry
+                let place = reading.value.place
+                let base = entries[entryIndex]
+                let effectiveScore: Double
+                if place == entryIndex {
+                    effectiveScore = base.score
+                } else if place < entries.count {
+                    effectiveScore = min(base.score, entries[place].score)
+                } else {
+                    let tail = min(base.score, entries[entries.count - 1].score)
+                    let factor = Double(Self.fusionOffset) / Double(Self.fusionOffset + place - entries.count + 1)
+                    effectiveScore = tail >= 0 ? tail * factor : tail / factor
+                }
+                found.append(ScoredMoment(entryID: base.id, score: effectiveScore, coverage: base.coverage, moment: moment))
                 counted.insert(moment.id)
                 if counted.count == limit { break }
             }
             remaining = remaining.dropFirst(page.count)
             if pageSize < Self.orderLength { pageSize = min(pageSize * 2, Self.orderLength) }
         }
-        let passages = try passages(ofEntries: Array(Set(found.map(\.entryID))))
+        try resolvePassages(found.map(\.entryID), cache: &cache)
         for index in found.indices {
             let entry = found[index].entryID
             found[index].moment.entryID = entry
-            found[index].moment.passageID = passages[entry]
+            found[index].moment.passageID = cache.passages[entry]
         }
         return found
     }
@@ -6020,6 +6516,15 @@ actor Library {
 
     /// How many of the latest accepted search results a new one is compared with.
     private static let lookAlikeLookback = 20
+    /// How many entries of the rarest query word seed cross-passage reading conjunction.
+    private static let crossPassageSeedLimit = 200
+    /// How many candidate multi-passage readings are scored per multi-word search.
+    private static let crossPassageReadingLimit = 256
+    /// Maximum passage-position span (`maxPos - minPos`, i.e. 3 consecutive passages, about one
+    /// visible screenful) across which terms may join in a scrolled `.accessibility` reading.
+    private static let crossPassageWindowSpan = 2
+    /// Maximum disjoint seed windows inspected per `.accessibility` reading.
+    private static let crossPassageMaxSeedWindows = 4
 
     func statistics() throws -> LibraryStatistics {
         let earliest = try database.query(

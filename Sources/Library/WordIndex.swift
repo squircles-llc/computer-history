@@ -108,6 +108,24 @@ actor WordIndex {
         var totalCount: Int
     }
 
+    /// A lexical match returned by the word index, with its BM25 score and matched-IDF coverage.
+    nonisolated struct ScoredEntry: Sendable, Equatable {
+        let id: Int64
+        let score: Float
+        let coverage: Float
+    }
+
+    /// The outcome of a scored search in the word index.
+    nonisolated struct SearchOutcome: Sendable, Equatable {
+        let entries: [ScoredEntry]
+        /// Whether every returned entry holds every required word of the query.
+        let matchedAll: Bool
+        /// How many required words the query parsed into.
+        let requiredTermCount: Int
+        /// Top entries matching the rarest required word when `requiredTermCount >= 2`.
+        let rarestTermSeeds: [Int64]
+    }
+
     /// How many entries are read from the library at a time.
     private static let batchSize = 1_000
     /// How many entries are added between commits while many are added, so that an
@@ -245,6 +263,72 @@ actor WordIndex {
             }
             guard count >= 0 else { throw Failure() }
             return try found.prefix(Int(count)).map(Self.entryID)
+        }
+    }
+
+    /// Like `entries(rankedBy:...)`, also returning each entry's BM25 score, matched-IDF
+    /// coverage, whether every required word matched, the required word count, and (when
+    /// `seedLimit > 0` and there are at least two required words) the top entries matching the
+    /// rarest required word.
+    func entriesScored(
+        rankedBy terms: [String], limit: Int, seedLimit: Int = 0,
+        among: IdentifierSet? = nil, weights: IdentifierSet? = nil, recency: Recency? = nil, in library: Library
+    ) async throws -> SearchOutcome {
+        guard limit > 0, among?.isEmpty != true else {
+            return SearchOutcome(entries: [], matchedAll: false, requiredTermCount: 0, rarestTermSeeds: [])
+        }
+        let engine = try await engineToAnswer(from: library)
+        let words = Array(terms.joined(separator: " ").utf8)
+        let allowed = among?.words, weighing = weights?.words
+        return try await read(engine, among: weights ?? among, in: library) { index in
+            let recent = recency?.values ?? []
+            var found = [UInt64](repeating: 0, count: limit)
+            var scores = [Float](repeating: 0, count: limit)
+            var coverages = [Float](repeating: 0, count: limit)
+            var seeds = [UInt64](repeating: 0, count: max(0, seedLimit))
+            var matchedAll = false
+            var requiredTermCount: Int64 = 0
+            var seedCount: Int64 = 0
+            let count: Int64 = Self.withOptionalWords(allowed) { allowed, allowedCount in
+                Self.withOptionalWords(weighing) { weighing, weighingCount in
+                    seeds.withUnsafeMutableBufferPointer { buffer in
+                        word_index_search_scored(
+                            index, words, words.count, true, allowed, allowedCount, weighing, weighingCount, recent, recent.count,
+                            &found, &scores, &coverages, &matchedAll, &requiredTermCount, limit,
+                            buffer.baseAddress, buffer.count, &seedCount
+                        )
+                    }
+                }
+            }
+            guard count >= 0, seedCount >= 0 else { throw Failure() }
+            let entries = try (0..<Int(count)).map { slot in
+                ScoredEntry(id: try Self.entryID(found[slot]), score: scores[slot], coverage: coverages[slot])
+            }
+            let rarestSeeds = try seeds.prefix(Int(seedCount)).map(Self.entryID)
+            return SearchOutcome(
+                entries: entries, matchedAll: matchedAll, requiredTermCount: Int(requiredTermCount), rarestTermSeeds: rarestSeeds
+            )
+        }
+    }
+
+    /// Computes row-major per-required-term BM25 scores (`entryIDs.count * termCount`) and
+    /// optional-form scores (`entryIDs.count`) for the entries `entryIDs`.
+    func termScores(
+        for terms: [String], requiredTermCount: Int, among entryIDs: [Int64], weights: IdentifierSet? = nil, in library: Library
+    ) async throws -> (terms: [Float], other: [Float], termCount: Int) {
+        guard !entryIDs.isEmpty, requiredTermCount > 0 else { return ([], [], 0) }
+        let engine = try await engineToAnswer(from: library)
+        let words = Array(terms.joined(separator: " ").utf8)
+        let among = entryIDs.map(UInt64.init)
+        let weighing = weights?.words
+        return try await read(engine, among: weights ?? IdentifierSet(entryIDs), in: library) { index in
+            var termScores = [Float](repeating: 0, count: among.count * requiredTermCount)
+            var otherScores = [Float](repeating: 0, count: among.count)
+            let count = Self.withOptionalWords(weighing) { weighing, weighingCount in
+                word_index_term_scores(index, words, words.count, true, among, among.count, weighing, weighingCount, &termScores, requiredTermCount, &otherScores)
+            }
+            guard count >= 0, Int(count) <= requiredTermCount else { throw Failure() }
+            return (termScores, otherScores, Int(count))
         }
     }
 

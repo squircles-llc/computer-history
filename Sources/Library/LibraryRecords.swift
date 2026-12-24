@@ -539,13 +539,17 @@ nonisolated struct SearchResult: Sendable, Identifiable {
     /// The passage of the entry that led to the result, when text did and the entry has
     /// one: a window found by its description alone has none.
     var passageID: Int64?
+    /// The entries whose passages together held every query word across multiple front-window
+    /// passages when no single passage held them all, in passage order, so the reranker can
+    /// inspect only those matching passages.
+    var crossPassageEntryIDs: [Int64] = []
     /// The app that played a matched sentence, when known. The frame can show another app.
     var playbackBundleID: String?
     /// The ranking model's probability that the text of the entry that led to the result
     /// answers the query, when the model judged it.
     var answerProbability: Float?
-    /// The results that would look the same as this one and stand behind it: other moments
-    /// of the same visit, best first. Search shows one result for them all.
+    /// Other moments that would look the same as this one, best first.
+    /// Search shows one result for them all.
     var others: [SearchResult] = []
     /// The name that led a search about a person to the result, when no interaction and no
     /// stretch about one did.
@@ -592,6 +596,7 @@ nonisolated struct SearchResult: Sendable, Identifiable {
         isFoundByPicture = moment.isFoundByPicture
         entryID = moment.entryID
         passageID = moment.passageID
+        crossPassageEntryIDs = moment.crossPassageEntryIDs
         playbackBundleID = moment.playbackBundleID
     }
 
@@ -669,6 +674,9 @@ nonisolated struct SearchMoment: Sendable {
     var entryID: Int64?
     /// The passage of the entry that led here, when text did and the entry has one.
     var passageID: Int64?
+    /// The entries whose passages together held every query word across multiple front-window
+    /// passages when no single passage held them all, in passage order.
+    var crossPassageEntryIDs: [Int64] = []
     /// Where the text that led here was read, when text did.
     var source: TextReading.Source?
     /// Whether the text led here by its meaning alone, none of the query's words.

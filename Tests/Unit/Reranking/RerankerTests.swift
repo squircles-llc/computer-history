@@ -22,13 +22,13 @@ struct RerankerTests {
         return result
     }
 
-    @Test func theFirstVisitsAreJudgedBeforeTheirOtherMoments() {
+    @Test func theFirstResultsAreJudgedBeforeTheirOtherMoments() {
         let results = [
             result(1, title: "A", entry: 10, others: [result(2, title: "A", entry: 11), result(3, title: "A", entry: 12)]),
             result(100, title: "B", entry: 20, others: [result(101, title: "B", entry: 10)]),
             result(200, title: "C", entry: nil),
         ]
-        // Each visit's own entry first, then each visit's next moment; an entry is judged once.
+        // Two moments can share an entry. The model need only judge it once.
         #expect(RerankedOrder.judgedEntries(of: results, depth: 3, budget: 10) == [10, 20, 11, 12])
         #expect(RerankedOrder.judgedEntries(of: results, depth: 3, budget: 2) == [10, 20])
         #expect(RerankedOrder.judgedEntries(of: results, depth: 1, budget: 10) == [10, 11, 12])
@@ -49,8 +49,7 @@ struct RerankerTests {
     }
 
     @Test func theModelsJudgmentDecidesTheOrderAndTheMomentShown() {
-        // The first stage showed visit A at the moment of entry 10; the moment of entry 11
-        // answers the query better, and stands for the visit now.
+        // Entry 11 answers the query better than the first match in window A.
         let results = [
             result(1, title: "A", entry: 10, others: [result(2, title: "A", entry: 11)]),
             result(100, title: "B", entry: 20),
@@ -61,7 +60,7 @@ struct RerankerTests {
         #expect(ordered[1].others.map(\.frame?.id) == [1])
     }
 
-    @Test func visitsOfPicturesKeepTheirPlaces() {
+    @Test func pictureResultsKeepTheirPlaces() {
         var led = result(300, title: "D", entry: nil, picture: 0.8)
         led.isFoundByPicture = true
         let results = [
@@ -85,8 +84,7 @@ struct RerankerTests {
     }
 
     @Test func theResultsJudgedCloseComeFirst() {
-        // Visit A keeps its place for the picture among its moments, but the moment it shows
-        // was judged not to answer; B and C were judged by their text, D by its picture alone.
+        // A keeps its place for the picture behind it. Only the moment shown counts as a close match.
         var led = result(300, title: "D", entry: nil, picture: 0.7)
         led.isFoundByPicture = true
         let results = [
@@ -104,6 +102,51 @@ struct RerankerTests {
         #expect(even.isJudgedClose)
     }
 
+    @Test func focusedDocumentPreservesMatchesBeyondBudgetAndFallsBackWhenNoWordMatches() throws {
+        var lines = ["Safari", "Example Page"]
+        lines += (0..<20).map { "filler line number \($0) with ordinary background text" }
+        lines.append("target term alpha appears here")
+        lines += (0..<6).map { "more middle filler text line \($0)" }
+        lines.append("second term beta appears deep down")
+        let document = lines.joined(separator: "\n")
+        let words: (String) -> Int = { $0.split(whereSeparator: \.isWhitespace).count }
+
+        let focused = try #require(RerankedOrder.focusedDocument(document, for: "alpha beta", budget: 25, measure: words))
+        #expect(focused.contains("Safari"))
+        #expect(focused.contains("alpha"))
+        #expect(focused.contains("beta"))
+        let alphaRange = try #require(focused.range(of: "alpha"))
+        let betaRange = try #require(focused.range(of: "beta"))
+        #expect(alphaRange.lowerBound < betaRange.lowerBound)
+        // A smaller contextBudget caps surrounding filler expansion while keeping seeds and header.
+        let compact = try #require(RerankedOrder.focusedDocument(document, for: "alpha beta", budget: 100, contextBudget: 20, measure: words))
+        #expect(compact.contains("Safari") && compact.contains("alpha") && compact.contains("beta"))
+        #expect(words(compact) < words(document))
+        // A described query with no literal word overlap returns nil so the caller keeps the start.
+        #expect(RerankedOrder.focusedDocument(document, for: "unrelated synonym", budget: 25, measure: words) == nil)
+    }
+
+    @Test func onlyCloseMatchesFollowTheModelsOrderAlone() {
+        let results = (1...5 as ClosedRange<Int64>).map { id in
+            result(id * 100, title: "W\(id)", entry: id * 10)
+        }
+        // A small difference between two weak scores need not overturn a strong word match.
+        let weak = RerankedOrder.order(results, probabilities: [10: 0.20, 20: 0.10, 30: 0.05, 40: 0.02, 50: 0.25])
+        #expect(weak.first?.frame?.id == 100)
+        let close = RerankedOrder.order(results, probabilities: [10: 0.65, 20: 0.10, 30: 0.05, 40: 0.02, 50: 0.95])
+        #expect(close.prefix(2).compactMap(\.frame?.id) == [500, 100])
+    }
+
+    @Test func ofTwoCloseLookAlikesTheVisibleMomentLeads() {
+        var hidden = result(1, title: "Page", entry: 10)
+        hidden.reasons = [.hiddenWindowText]
+        let visible = result(2, title: "Page", entry: 11)
+        hidden.others = [visible]
+        let chosen = RerankedOrder.order([hidden], probabilities: [10: 0.85, 11: 0.70])
+        #expect(chosen.first?.frame?.id == 2)
+        #expect(chosen.first?.others.map(\.frame?.id) == [1])
+    }
+
     /// Reads the real tokenizer when `TEST_RUNNER_RERANKER_MODEL_DIRECTORY` names the folder
     /// of an installed model.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["RERANKER_MODEL_DIRECTORY"] != nil))
@@ -114,6 +157,7 @@ struct RerankerTests {
         // The publisher's tokenizer gives these, with its special tokens read as text.
         let expected: [Int32] = [2132, 594, 220, 18, 13, 16, 19, 297, 62410, 1959, 60596, 109, 46553, 16161, 36993, 101791, 8997, 220, 51950, 82639, 318, 6213, 91, 29]
         #expect(tokenizer.encode(text) == expected)
+        #expect(Array(tokenizer.encode(text, limit: 5).prefix(5)) == Array(expected.prefix(5)))
         // The prompt's own special tokens are honoured where the app asks for them.
         #expect(tokenizer.encode("<|im_end|>", specialTokens: true) == [151645])
     }
