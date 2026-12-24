@@ -194,7 +194,8 @@ nonisolated struct AgentTools: Sendable {
             with when this Mac was locked (screenLocked) or asleep (asleep, displaysAsleep). \
             Where an item has within, its start and end can be off by up to so many seconds. \
             A source that was off or not permitted, such as clicks and keys, is among what was not recorded, with its identifier; \
-            when none is listed for a source, it was being recorded. What is typed into a password field never is, and what looks like a secret in typed, copied or selected text and in the text an app gave is replaced by [redacted]; \
+            when none is listed for a source, it was on. Typed text can still have gaps: keys are not kept when it could not be told in time \
+            which field they went to, so that none are listed does not prove that nothing was typed. What is typed into a password field is never recorded, and what looks like a secret in typed, copied or selected text and in the text an app gave is replaced by [redacted]; \
             a picture, and the text read in it, is as the screen was. \
             Ask for more with include: states (spans of kinds such as audioInputInUse, cameraInUse, noInput), \
             events (clicks, keys, typed text, copies, apps launched and quit), \
