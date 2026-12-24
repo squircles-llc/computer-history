@@ -4,9 +4,10 @@ import OSLog
 /// Recognizes the text of captured frames in the background and stores it in the library.
 ///
 /// Recognition is the most expensive step of capture, so it runs at background priority, one
-/// frame at a time, the newest first (`FrameWorkQueue`). When frames arrive faster than they
-/// can be read, the older ones are let go and stay without text for the time being: the
-/// library keeps them as not read, and they are read later from their chunks. A frame whose
+/// frame at a time, the newest first, and at utility priority only while it is late
+/// (`FrameWorkQueue`). When frames arrive faster than they can be read, the older ones are let
+/// go and stay without text for the time being: the library keeps them as not read, and they
+/// are read from their chunk once it is sealed. A frame whose
 /// reading failed or took too long is unfinished, and is read again after those. Frames read
 /// later are read a chunk at a time (`ChunkFrames`), the chunk of the newest first.
 actor TextIndexer {
@@ -86,6 +87,12 @@ actor TextIndexer {
         frontWindow: CGRect? = nil
     ) {
         queue.enqueue(Job(frameID: frameID, displayID: displayID, pixelBuffer: pixelBuffer, frontWindow: frontWindow))
+    }
+
+    /// Has the frames captured since `date` that were let go read, now that a chunk that holds
+    /// them is sealed. Returns at once.
+    nonisolated func chunkWasSealed(startingAt date: Date) {
+        queue.beginWaitingFrames(since: date)
     }
 
     /// Reads the stored frames whose text is still to be read, by chunk, newest first, between newly

@@ -30,6 +30,7 @@ actor CapturePipeline {
     /// Absent while the picture models are not installed.
     private var pictureIndexer: PictureIndexer?
     private let storeFrame: ChunkWriter.Store
+    private let chunkWasSealed: @Sendable (Date) -> Void
     private let frontWindow: @Sendable (Date, CGDirectDisplayID) -> Task<FrontWindow.Observation, Never>
     private let work: OrderedTasks
     /// A sample counts as unreadable as soon as it is submitted, including a late sample
@@ -64,10 +65,13 @@ actor CapturePipeline {
 
     /// - Parameters:
     ///   - storeFrame: Stores an encoded frame in its movie; a test gives one that fails.
+    ///   - chunkWasSealed: Told the date a chunk starts at once it is sealed: the text indexer
+    ///     then reads the frames of it that it let go.
     ///   - frontWindow: Reports the window in front on a display at the time a sample was taken.
     init(
         library: Library, indexer: TextIndexer, seeds: IdentifierSeeds, clock: some Clock<Duration>,
         work: OrderedTasks = OrderedTasks(priority: .utility), storeFrame: @escaping ChunkWriter.Store = { try await $0.append($1) },
+        chunkWasSealed: @escaping @Sendable (Date) -> Void = { _ in },
         frontWindow: @escaping @Sendable (Date, CGDirectDisplayID) -> Task<FrontWindow.Observation, Never>
     ) {
         let start = clock.now
@@ -77,6 +81,7 @@ actor CapturePipeline {
         self.indexer = indexer
         self.work = work
         self.storeFrame = storeFrame
+        self.chunkWasSealed = chunkWasSealed
         self.frontWindow = frontWindow
         nextChunkID = seeds.chunk + 1
         nextFrameID = seeds.frame + 1
@@ -276,8 +281,10 @@ actor CapturePipeline {
             frames.lost(error)
             await library.finish(open.record, holding: nil)
         }
-        // The pictures of a sealed chunk are looked at in one pass. A chunk that could not be
-        // sealed yet is looked at with the frames that wait, once it is.
+        // The frames of a sealed chunk that were let go are read from it, and its pictures are
+        // looked at in one pass. A chunk that could not be sealed yet is done with the frames
+        // that wait, once it is.
+        chunkWasSealed(open.record.startDate)
         pictureIndexer?.chunkWasSealed(startingAt: open.record.startDate)
         frames.tellIfChanged()
     }

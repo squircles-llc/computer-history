@@ -41,9 +41,12 @@ import Testing
         let provenance = "preparing"
         let start: AsyncStream<Void>.Continuation
         let compilation: Task<Void, Never>
+        /// Whether a frame is expected to be read once the reader is ready.
+        let reads: Bool
         private(set) var preparations = 0
 
-        init(start: AsyncStream<Void>.Continuation, compilation: Task<Void, Never>) {
+        init(start: AsyncStream<Void>.Continuation, compilation: Task<Void, Never>, reads: Bool = false) {
+            self.reads = reads
             self.start = start
             self.compilation = compilation
         }
@@ -55,6 +58,7 @@ import Testing
         }
 
         func read(_ pixelBuffer: CVReadOnlyPixelBuffer, after earlier: FrameText?, noise: UInt8, limit: TimeLimit.Bound, checkpoint: Checkpoint?) throws -> FrameText {
+            if reads { return FrameText(content: FrameContent(lines: [.init(text: "Page", box: CGRect(x: 0, y: 0, width: 1, height: 1))]), record: nil) }
             Issue.record("The frame should still be waiting for preparation")
             throw Offline()
         }
@@ -298,6 +302,33 @@ import Testing
         #expect(try library.unsealedChunks().isEmpty)
         #expect(try await library.textProgress() == (read: 1, total: 1))
         await controller.shutDown()
+        try await library.close()
+    }
+
+    /// Frames let go while the reader was busy are read from their chunk once it is sealed,
+    /// without the system's scheduler.
+    @Test(.timeLimit(.minutes(1))) func framesLetGoAreReadOnceTheirChunkIsSealed() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+        let (starts, started) = AsyncStream.makeStream(of: Void.self)
+        let (releases, release) = AsyncStream.makeStream(of: Void.self)
+        let reader = PreparingReader(start: started, compilation: Task { for await _ in releases { break } }, reads: true)
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: reader)
+        let pipeline = CapturePipeline(
+            library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock(),
+            chunkWasSealed: { indexer.chunkWasSealed(startingAt: $0) }
+        ) { _, _ in Task { .observed(nil) } }
+        let image = TestImages.pixelBuffer(lines: ["Page"], width: 640, height: 360)
+        // The first is in work until the reader is ready; of the others only three are held.
+        for index in 0..<6 {
+            pipeline.submit(CaptureSample(pixelBuffer: image, displayID: 1, date: start.addingTimeInterval(Double(index) * 2)))
+            if index == 0 { for await _ in starts { break } }
+            await pipeline.sealChunks(except: [1])
+        }
+        await pipeline.seal()
+        #expect(try await library.textProgress() == (read: 0, total: 6))
+        release.finish()
+        while try await library.textProgress().read < 6 { try await Task.sleep(for: .milliseconds(1)) }
+        await indexer.drain()
         try await library.close()
     }
 

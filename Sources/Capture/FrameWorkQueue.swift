@@ -32,7 +32,17 @@ nonisolated struct FrameRetry: Sendable {
 /// for the rest of the request. Repeated model failures defer scheduled work and release
 /// queued images until another capture or request after a delay. A search can try at once.
 ///
-/// The rule has one exception, the raise, for the time someone looks for what was recorded
+/// The frames of a chunk that still wait when it is sealed are done next, without being asked
+/// for by the system's scheduler (`beginWaitingFrames(since:)`), before those that wait from
+/// earlier times.
+///
+/// The rule has two exceptions. The first is for a queue that is late. Other background work,
+/// such as Spotlight's when a disk is indexed, can fill the efficiency cores for hours, and
+/// work at background priority then all but stops. So when the frames of a sealed chunk still
+/// wait after `patience`, frames are done at utility priority, where the system also offers the
+/// performance cores but still serves the user's work first, until those frames are done.
+///
+/// The second is the raise, for the time someone looks for what was recorded
 /// in the last minutes (`raise(since:)`): until `lower()`, the frames captured since a given
 /// time are done at user-initiated priority, those that wait in the library too, without
 /// being asked for. The frame in work is raised with them. The raise is for the user's own
@@ -112,6 +122,8 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         let shouldDefer: @Sendable () -> Bool
         /// Waits to hear how the request ended; `nil` when nobody does.
         let continuation: CheckedContinuation<Bool, Never>?
+        /// When the frames of a sealed chunk began to wait for it; `nil` for a request of all that wait.
+        var begunAt: Duration?
         var batch: Batch
     }
 
@@ -129,7 +141,11 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         var waiting: WaitingWork?
         /// The frames just captured, the newest last.
         var jobs: [Job] = []
+        /// Those for the frames of sealed chunks come first.
         var requests: [Request] = []
+        /// What requests for the frames of sealed chunks left when they failed or were given up:
+        /// from when on frames may wait, and since when. The next such request takes it over.
+        var left: (since: Date, begunAt: Duration)?
         var raise: Raise?
         /// The one piece of work begun and not ended.
         var inWork: Task<Void, Never>?
@@ -145,6 +161,12 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
             raise?.batch.saved = nil
         }
 
+        /// Keeps what a request for the frames of a sealed chunk leaves for the next one.
+        mutating func leave(_ request: Request) {
+            guard let since = request.batch.since, let begunAt = request.begunAt else { return }
+            left = (min(since, left?.since ?? since), min(begunAt, left?.begunAt ?? begunAt))
+        }
+
         mutating func makeIdentifier() -> Int {
             identifierCount += 1
             return identifierCount
@@ -153,6 +175,10 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
 
     /// How many of the frames that wait in the library are looked up at a time.
     private static var batchSize: Int { 60 }
+    /// How long the frames of a sealed chunk may wait before the queue is late. With the five
+    /// minutes a chunk is open at most, a frame older than the raise of a search reaches back
+    /// (`RecentIndexing.reach`) is then done, or being done at utility priority.
+    static var patience: Duration { .seconds(300) }
 
     private let elapsed: @Sendable () -> Duration
     private let maximumCapturedCount: Int
@@ -215,6 +241,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
             // capture then waits behind a scheduled frame, raise the frame
             // in its way just as when the search began.
             if state.raise != nil, !state.isCapturedInWork { state.inWork?.escalatePriority(to: .userInitiated) }
+            raiseWorkIfLate(state)
             state.jobs.append(job)
             if state.jobs.count > maximumCapturedCount { state.jobs.removeFirst() }
             beginNext(&state)
@@ -249,13 +276,36 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         }
     }
 
-    /// Has the frames captured since `date` that wait in the library done at background
-    /// priority, after what was asked for before, and returns at once. Those that fail go on waiting.
+    /// Has the frames captured since `date` that wait in the library done, after those asked
+    /// for this way before and ahead of all others that wait, and returns at once: at background
+    /// priority, and at utility priority once they have waited for `patience`. Those that fail
+    /// go on waiting.
     func beginWaitingFrames(since date: Date) {
         state.withLock { state in
-            state.requests.append(Request(identifier: state.makeIdentifier(), priority: .background, shouldDefer: { false }, continuation: nil, batch: Batch(since: date)))
+            let now = elapsed()
+            let left = state.left
+            state.left = nil
+            let index = state.requests.firstIndex { $0.batch.since == nil } ?? state.requests.endIndex
+            state.requests.insert(Request(
+                identifier: state.makeIdentifier(), priority: .background, shouldDefer: { false }, continuation: nil,
+                begunAt: left?.begunAt ?? now, batch: Batch(since: min(date, left?.since ?? date))
+            ), at: index)
+            // A request that is no longer the first keeps no frame for when its turn comes.
+            if state.requests.indices.contains(index + 1) { state.requests[index + 1].batch.saved = nil }
+            raiseWorkIfLate(state)
             beginNext(&state)
         }
+    }
+
+    /// Whether the frames of a sealed chunk have waited too long.
+    private func isLate(_ state: borrowing State) -> Bool {
+        let now = elapsed()
+        return state.requests.contains { request in request.begunAt.map { now - $0 >= Self.patience } ?? false }
+    }
+
+    /// Raises the piece in work when the queue is late: it was perhaps begun before.
+    private func raiseWorkIfLate(_ state: borrowing State) {
+        if isLate(state) { state.inWork?.escalatePriority(to: .utility) }
     }
 
     /// Raises the frames captured since `date`, until `lower()`. Returns `true` once none of
@@ -291,6 +341,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
     func giveUp() {
         let (requests, raised) = state.withLock { state in
             defer {
+                for request in state.requests { state.leave(request) }
                 state.requests = []
                 state.raise?.continuation = nil
                 state.raise?.batch.saved = nil
@@ -331,7 +382,8 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         state.isCapturedInWork = !state.jobs.isEmpty
         // Who asked for the frames that wait waits behind every piece until none is left, so
         // each piece is done at least at the highest priority among them.
-        let asked = state.requests.map(\.priority).max() ?? .background
+        // When the queue is late, that is at least utility priority.
+        let asked = max(state.requests.map(\.priority).max() ?? .background, isLate(state) ? .utility : .background)
         if let job = state.jobs.popLast() {
             state.inWork = Task(priority: state.raise == nil ? asked : .userInitiated) { [self] in
                 await captured(job)
@@ -353,7 +405,7 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
                     outcome = await waiting(Self.batchSize, request.batch) { [self] in
                         // A batch gives way to a frame just captured and to the raised frames.
                         self.state.withLock { state in
-                            !state.jobs.isEmpty || state.raise?.continuation != nil || !state.requests.contains { $0.identifier == request.identifier }
+                            !state.jobs.isEmpty || state.raise?.continuation != nil || state.requests.first?.identifier != request.identifier
                         } || request.shouldDefer()
                     }
                     if outcome.continues, request.shouldDefer() { outcome = .failed }
@@ -382,10 +434,11 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
                 state.raise?.continuation = nil
                 return (asker, done)
             case .request(let identifier):
-                // A raise may have arrived while this request was running.
-                if case .interrupted = result, state.raise?.continuation != nil { return nil }
-                guard let index = state.requests.firstIndex(where: { $0.identifier == identifier }),
-                      let done = state.requests[index].batch.result(after: result) else { return nil }
+                guard let index = state.requests.firstIndex(where: { $0.identifier == identifier }) else { return nil }
+                // A raise or a sealed chunk may have come before this request while it was running.
+                if case .interrupted = result, state.raise?.continuation != nil || index > 0 { return nil }
+                if case .failed = result { state.leave(state.requests[index]) }
+                guard let done = state.requests[index].batch.result(after: result) else { return nil }
                 return (state.requests.remove(at: index).continuation, done)
             }
         }

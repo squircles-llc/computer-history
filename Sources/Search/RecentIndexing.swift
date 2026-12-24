@@ -2,9 +2,9 @@ import Foundation
 
 /// Has what was recorded in the last minutes indexed soon, for as long as search is open.
 ///
-/// All indexing of what is recorded runs at background priority, which the system serves only
-/// when nothing else wants the processor. On a busy Mac the newest frames and sounds therefore
-/// wait, and a search would not find what was on screen or said a minute ago. While search is
+/// What is recorded is indexed at background priority, which the system serves only when
+/// nothing else wants the processor, and frames at utility priority once they are late
+/// (`FrameWorkQueue`). On a busy Mac the newest frames and sounds therefore wait, and a search would not find what was on screen or said a minute ago. While search is
 /// open, the frames captured within `reach` are raised to user-initiated priority
 /// (`FrameWorkQueue`), those that wait in the library too, and so are the sounds recorded
 /// within it (`SpeechIndexer.raise(since:)`); once both are done the words and the vectors of

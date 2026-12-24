@@ -100,7 +100,10 @@ final class CaptureController {
         self.library = library
         self.clock = clock
         indexer = TextIndexer(library: library, clock: clock, reader: textReader)
-        pipeline = CapturePipeline(library: library, indexer: indexer, seeds: seeds, clock: clock, frontWindow: frontWindow)
+        pipeline = CapturePipeline(
+            library: library, indexer: indexer, seeds: seeds, clock: clock,
+            chunkWasSealed: { [indexer] in indexer.chunkWasSealed(startingAt: $0) }, frontWindow: frontWindow
+        )
         pipeline.observeStorage { [weak self] in
             Task { @MainActor in self?.storageDidChange() }
         }
@@ -139,6 +142,15 @@ final class CaptureController {
         }
         observers.append((center, token))
     }
+
+    /// Has the frames of the last day that an earlier run of the app left read, as those of a
+    /// chunk sealed just now: they should not wait for as long as the Mac is busy.
+    func readFramesLeftBefore() {
+        indexer.chunkWasSealed(startingAt: Self.leftBefore)
+    }
+
+    /// Since when the frames an earlier run left are done before the others that wait.
+    private static var leftBefore: Date { .now.addingTimeInterval(-86_400) }
 
     /// Has the text of the frames that wait in the library read, until none waits or
     /// `shouldDefer` says to stop. Returns whether none waits.
@@ -189,6 +201,7 @@ final class CaptureController {
         // A raise in force holds for the new indexer too.
         if let raisedSince, let pictureIndexer { Task { await pictureIndexer.raise(since: raisedSince) } }
         await pipeline.setPictureIndexer(pictureIndexer)
+        pictureIndexer?.chunkWasSealed(startingAt: Self.leftBefore)
         previous?.giveUpWaitingFrames()
         await previous?.drain()
     }

@@ -294,6 +294,79 @@ struct FrameWorkQueueTests {
         await queue.drain()
     }
 
+    /// The frames of a sealed chunk are done before the others that wait, at background
+    /// priority; once they have waited too long, they and the frames just captured are done at
+    /// utility priority, and the others at background priority again after them.
+    @Test(.timeLimit(.minutes(1))) func framesOfASealedChunkThatWaitTooLongAreDoneAtUtilityPriority() async throws {
+        let clock = TestClock()
+        let chunk = Date(timeIntervalSinceReferenceDate: 1000)
+        let (starts, start) = AsyncStream.makeStream(of: Void.self)
+        let (ends, end) = AsyncStream.makeStream(of: Void.self)
+        let done = Mutex<[String]>([])
+        let counts = Mutex((sealed: 2, other: 2))
+        let queue = FrameWorkQueue<String>(maximumCapturedCount: 3, clock: clock)
+        queue.start(captured: { name in
+            done.withLock { $0.append("\(name) at \(Self.name(of: Task.currentPriority))") }
+        }, waiting: { _, batch, shouldStop in
+            let isSealed = batch.since == chunk
+            let left = counts.withLock { counts -> Int in
+                if isSealed { counts.sealed -= 1 } else { counts.other -= 1 }
+                return isSealed ? counts.sealed : counts.other
+            }
+            guard left >= 0 else {
+                if !isSealed { end.yield() }
+                return .finished
+            }
+            // The first of the others is in work until the chunk is sealed, and the first of the
+            // chunk's until it is raised.
+            if left == 1 {
+                start.yield()
+                while isSealed ? Task.currentPriority == .background : !shouldStop() { try? await Task.sleep(for: .milliseconds(1)) }
+            }
+            done.withLock { $0.append("\(isSealed ? "sealed" : "other") at \(Self.name(of: Task.currentPriority))") }
+            return .continuing
+        })
+        Task(priority: .background) { await queue.doWaitingFrames(shouldDefer: { false }) }
+        var started = starts.makeAsyncIterator()
+        _ = await started.next()
+        queue.beginWaitingFrames(since: chunk)
+        _ = await started.next()
+        let wait = Task { try await clock.sleep(for: FrameWorkQueue<String>.patience) }
+        await clock.advance(by: FrameWorkQueue<String>.patience)
+        try await wait.value
+        queue.enqueue("captured")
+        for await _ in ends { break }
+        #expect(done.withLock { $0 } == [
+            "other at background", "sealed at utility", "captured at utility", "sealed at utility", "other at background",
+        ])
+    }
+
+    /// What a request for the frames of a sealed chunk leaves when it fails is taken over by
+    /// the next, with the time those frames have waited.
+    @Test(.timeLimit(.minutes(1))) func framesOfASealedChunkThatFailAreTriedWithTheNext() async throws {
+        let clock = TestClock()
+        let chunk = Date(timeIntervalSinceReferenceDate: 1000)
+        let tries = Mutex<[String]>([])
+        let (tried, didTry) = AsyncStream.makeStream(of: Void.self)
+        let queue = FrameWorkQueue<String>(maximumCapturedCount: 3, clock: clock)
+        queue.start(captured: { _ in }, waiting: { _, batch, _ in
+            #expect(batch.since == chunk)
+            let count = tries.withLock { $0.append(Self.name(of: Task.currentPriority)); return $0.count }
+            defer { didTry.yield() }
+            return count == 1 ? .failed : .finished
+        })
+        var next = tried.makeAsyncIterator()
+        queue.beginWaitingFrames(since: chunk)
+        _ = await next.next()
+        await queue.drain()
+        let wait = Task { try await clock.sleep(for: FrameWorkQueue<String>.patience) }
+        await clock.advance(by: FrameWorkQueue<String>.patience)
+        try await wait.value
+        queue.beginWaitingFrames(since: chunk + 300)
+        _ = await next.next()
+        #expect(tries.withLock { $0 } == ["background", "utility"])
+    }
+
     @Test(.timeLimit(.minutes(1))) func workStopsWhenTheSystemAsks() async {
         let work = Work(waitingCount: 150)
         let queue = FrameWorkQueue<String>(maximumCapturedCount: 3, clock: TestClock())

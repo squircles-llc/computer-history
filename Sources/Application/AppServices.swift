@@ -279,6 +279,7 @@ final class AppServices {
         let capture = capture
         let semanticIndex = semanticIndex
         let speechIndexer = speechIndexer
+        capture.readFramesLeftBefore()
         waitingWork = WaitingWork([
             { shouldDefer in await capture.readWaitingFrames(shouldDefer: shouldDefer) },
             { shouldDefer in await semanticIndex.indexWaiting(shouldDefer: shouldDefer) },
