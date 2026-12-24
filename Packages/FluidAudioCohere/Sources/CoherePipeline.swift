@@ -1,6 +1,7 @@
 // From FluidAudio (https://github.com/FluidInference/FluidAudio) at commit
 // 21da845be254c736aa7f02e68e0b5e129f8deb6f, under the Apache License 2.0: see LICENSE and
-// README.md in the folder above.
+// README.md in the folder above. The change of commit
+// 824225fe4c90b9713e8fee0652dbd38b29f1499f (log-softmax in place) was brought over on its own.
 // This file was changed for Computer History: the types are `nonisolated`; the decode
 // loop gives each token's log-probability and the probability of `<|nospeech|>`, and draws
 // tokens at a temperature with a seed (`transcribe(..., temperature:seed:)`,
@@ -1825,10 +1826,10 @@ public actor CoherePipeline {
 
         let noSpace = language?.writesWithoutSpaces ?? CohereWordAligner.isNoSpaceText(text, language: nil)
         let units = alignmentUnits(tokenIds: tokenIds, vocabulary: vocabulary, noSpace: noSpace)
-        let result = CohereWordAligner.alignWindow(
+        let result = CohereWordAligner.alignOwnedWindow(
             text: text,
             units: units.map(\.text),
-            wordTimestampLogits: ctcLogits,
+            wordTimestampLogits: consume ctcLogits,
             vocabSize: alignment.vocabSize,
             validMelFrames: melFrames,
             wordBoundaryLogits: boundaryLogits,
