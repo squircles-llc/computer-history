@@ -15,7 +15,10 @@ nonisolated enum TranscriptionModel {
     static let echoCancellerIdentifier = "dtln-aec-512"
 
     static let encoderName = "cohere_encoder_v3.mlmodelc"
-    static let decoderName = "cohere_decoder_cache_external_v4.mlmodelc"
+    /// The decoder in 8 bits, and the model that computes once for a window what every one of
+    /// the decoder's steps takes from the encoder (each layer's cross-attention keys and values).
+    static let decoderName = "cohere_decoder_cache_external_v5_int8.mlmodelc"
+    static let crossAttentionName = "cohere_cross_kv.mlmodelc"
     static let vocabularyName = "vocab.json"
     /// The heads that time the words, and the tokenizer that spells the text for them.
     static let alignmentHeadName = "cohere_alignment_head.mlmodelc"
@@ -25,7 +28,8 @@ nonisolated enum TranscriptionModel {
     static let echoBlockName = "EchoBlock.mlmodelc"
 
     private static let productNames = [
-        encoderName, decoderName, vocabularyName, alignmentHeadName, alignmentTokenizerName, echoMaskName, echoBlockName,
+        encoderName, decoderName, crossAttentionName, vocabularyName, alignmentHeadName, alignmentTokenizerName, echoMaskName,
+        echoBlockName,
     ]
 
     /// The models as files on disk.

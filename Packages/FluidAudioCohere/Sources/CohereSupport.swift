@@ -1,5 +1,5 @@
 // From FluidAudio (https://github.com/FluidInference/FluidAudio) at commit
-// 21da845be254c736aa7f02e68e0b5e129f8deb6f, under the Apache License 2.0: see LICENSE and
+// 7c22cc6131a618302283e6c13f92e7d66e432ddc, under the Apache License 2.0: see LICENSE and
 // README.md in the folder above.
 // This file was changed for Computer History: it holds only the parts of FluidAudio's
 // `ModelNames.swift` and `ASR/Parakeet/AsrTypes.swift` that the Cohere pipeline uses, each
@@ -48,6 +48,16 @@ nonisolated public enum ModelNames {
         public static let decoderCacheExternalV3 = "cohere_decoder_cache_external_v3"
         /// 2.0 repos only: the v3 decoder re-exported with `x * x` squares (#1242).
         public static let decoderCacheExternalV4 = "cohere_decoder_cache_external_v4"
+        /// 2.0 repos only: the v4 decoder step with the cross-attention K/V as
+        /// inputs (`cross_k_N` / `cross_v_N`) instead of projected from
+        /// `encoder_hidden_states` on every step (#1237).
+        public static let decoderCacheExternalV5 = "cohere_decoder_cache_external_v5"
+        /// 2.0 Nano `q8` only: the v5 decoder with per-channel INT8 weights in
+        /// every matrix (half the download; same interface and inputs, #1237).
+        public static let decoderCacheExternalV5Int8 = "cohere_decoder_cache_external_v5_int8"
+        /// 2.0 repos only: each decoder layer's cross-attention K/V for one
+        /// window's encoder states, computed once per window for the v5 decoder (#1237).
+        public static let crossKV = "cohere_cross_kv"
         /// 2.0 repos only: the FP32 word timestamp (CTC, 80 ms) and word
         /// boundary (10 ms) heads. See Documentation/ASR/Cohere.md, "Word timestamps".
         public static let alignmentHead = "cohere_alignment_head"
@@ -63,6 +73,9 @@ nonisolated public enum ModelNames {
         public static let decoderCacheExternalV2CompiledFile = decoderCacheExternalV2 + ".mlmodelc"
         public static let decoderCacheExternalV3CompiledFile = decoderCacheExternalV3 + ".mlmodelc"
         public static let decoderCacheExternalV4CompiledFile = decoderCacheExternalV4 + ".mlmodelc"
+        public static let decoderCacheExternalV5CompiledFile = decoderCacheExternalV5 + ".mlmodelc"
+        public static let decoderCacheExternalV5Int8CompiledFile = decoderCacheExternalV5Int8 + ".mlmodelc"
+        public static let crossKVCompiledFile = crossKV + ".mlmodelc"
         public static let alignmentHeadCompiledFile = alignmentHead + ".mlmodelc"
 
         /// Default required set — ships the 256-slot static v3 decoder.
@@ -73,17 +86,25 @@ nonisolated public enum ModelNames {
         ]
 
         /// Cohere Transcribe 2.0 and 2.0 Nano: the `x * x` encoder that also
-        /// returns the alignment states, the `x * x` decoder, and the word
-        /// timestamp heads with their tokenizer (#1237, #1242).
-        /// `CoherePipeline.loadModels` falls back to the earlier files when
-        /// these are absent.
+        /// returns the alignment states, the v5 decoder with its cross-attention
+        /// K/V model, and the word timestamp heads with their tokenizer
+        /// (#1237, #1242). `CoherePipeline.loadModels` falls back to the
+        /// earlier files when these are absent.
         public static let requiredModelsWithWordTimestamps: Set<String> = [
             encoderV3CompiledFile,
-            decoderCacheExternalV4CompiledFile,
+            decoderCacheExternalV5CompiledFile,
+            crossKVCompiledFile,
             vocab,
             alignmentHeadCompiledFile,
             alignmentTokenizer,
         ]
+
+        /// Cohere Transcribe 2.0 Nano `q8`: `requiredModelsWithWordTimestamps`
+        /// with the INT8 v5 decoder in place of the FP16 one (#1237).
+        public static let requiredModelsNanoWithWordTimestamps: Set<String> =
+            requiredModelsWithWordTimestamps
+            .subtracting([decoderCacheExternalV5CompiledFile])
+            .union([decoderCacheExternalV5Int8CompiledFile])
 
         /// 108-slot static v2 decoder set (pre-v3).
         public static let requiredModelsV2: Set<String> = [

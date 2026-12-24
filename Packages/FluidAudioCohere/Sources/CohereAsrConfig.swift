@@ -1,5 +1,5 @@
 // From FluidAudio (https://github.com/FluidInference/FluidAudio) at commit
-// 21da845be254c736aa7f02e68e0b5e129f8deb6f, under the Apache License 2.0: see LICENSE and
+// 7c22cc6131a618302283e6c13f92e7d66e432ddc, under the Apache License 2.0: see LICENSE and
 // README.md in the folder above.
 // This file was changed for Computer History: the type is `nonisolated`, and the
 // models' download source (`Model.repo`) is left out.
@@ -177,10 +177,15 @@ nonisolated public enum CohereAsrConfig {
 
         /// Decoder file `CoherePipeline.loadModels` opens when the caller
         /// names none: the 256-slot static decoder, which the 2.0 repos ship
-        /// as `cohere_decoder_cache_external_v4` (the `x * x` re-export of
-        /// #1242) and 03-2026 as `..._v3`.
+        /// as `cohere_decoder_cache_external_v5` (cross-attention K/V computed
+        /// once per window, #1237) and 03-2026 as `..._v3`. 2.0 Nano's `q8`
+        /// folder adds the INT8-weight `..._v5_int8` (#1237).
         public var defaultDecoderVariant: CoherePipeline.DecoderVariant {
-            self == .transcribeMarch2026 ? .v3 : .v4
+            switch self {
+            case .transcribeMarch2026: return .v3
+            case .transcribe2Nano: return .v5Int8
+            case .transcribe2: return .v5
+            }
         }
 
         /// Decoder layout the checkpoint's export declares through its

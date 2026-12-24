@@ -9,7 +9,7 @@ import Foundation
 /// installed files are exactly those published. New files are a new release, whose address and
 /// files are written here.
 nonisolated enum ModelRelease {
-    static let address = URL(string: "https://github.com/squircles-llc/computer-history/releases/download/models-2026-12-16/")!
+    static let address = URL(string: "https://github.com/squircles-llc/computer-history/releases/download/models-2026-12-24/")!
 
     /// EmbeddingGemma 2's text encoder and its tokenizer (`EmbeddingModel`).
     static let text = archive(
@@ -23,8 +23,8 @@ nonisolated enum ModelRelease {
     )
     /// Cohere Transcribe 2 Nano with its word time heads, and the echo canceller (`TranscriptionModel`).
     static let transcription = archive(
-        "cohere-transcribe-2-nano.aar", byteCount: 528_678_823, unpackedByteCount: 626_790_054,
-        sha256: "95a4cd892e1f363b8c6a7b0b63876b44b9b207eddc9c3bfa06bd1b64aa2f8035"
+        "cohere-transcribe-2-nano.aar", byteCount: 480_239_210, unpackedByteCount: 551_472_053,
+        sha256: "4488df19c258771adeea6a6209b759b383b41220e01a540f2314a7dcde088bd0"
     )
     /// Qwen3-Reranker 0.6B and its tokenizer (`RerankerModel`).
     static let ranking = archive(

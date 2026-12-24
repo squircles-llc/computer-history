@@ -132,8 +132,8 @@
           {
             "type": "library",
             "name": "FluidAudio",
-            "version": "21da845be254c736aa7f02e68e0b5e129f8deb6f",
-            "purl": "pkg:github/fluidinference/fluidaudio@21da845be254c736aa7f02e68e0b5e129f8deb6f",
+            "version": "7c22cc6131a618302283e6c13f92e7d66e432ddc",
+            "purl": "pkg:github/fluidinference/fluidaudio@7c22cc6131a618302283e6c13f92e7d66e432ddc",
             "externalReferences": [
               {
                 "type": "vcs",
@@ -144,6 +144,10 @@
               {
                 "name": "computer-history:watch:path",
                 "value": "Sources/FluidAudio/ASR/Cohere"
+              },
+              {
+                "name": "computer-history:watch:seen",
+                "value": "b267f0fa5678a6e33b9cbea711d342a00097e70e"
               }
             ],
             "publisher": "FluidInference"
@@ -228,6 +232,10 @@
               {
                 "name": "computer-history:watch:known",
                 "value": "google/embeddinggemma-300m-qat-q8_0-unquantized"
+              },
+              {
+                "name": "computer-history:watch:known",
+                "value": "google/embeddinggemma-biomed"
               }
             ]
           }
@@ -767,8 +775,8 @@
             "type": "machine-learning-model",
             "publisher": "FluidInference",
             "name": "cohere-transcribe-2.0-nano-coreml",
-            "version": "98f452ae43451bd13c66d9a9ef697f439c5e8a61",
-            "purl": "pkg:huggingface/FluidInference/cohere-transcribe-2.0-nano-coreml@98f452ae43451bd13c66d9a9ef697f439c5e8a61",
+            "version": "e7abe35295a4d6e7cea3d8c81655f7223f10b31f",
+            "purl": "pkg:huggingface/FluidInference/cohere-transcribe-2.0-nano-coreml@e7abe35295a4d6e7cea3d8c81655f7223f10b31f",
             "externalReferences": [
               {
                 "type": "vcs",

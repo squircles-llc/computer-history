@@ -1,7 +1,6 @@
 // From FluidAudio (https://github.com/FluidInference/FluidAudio) at commit
-// 21da845be254c736aa7f02e68e0b5e129f8deb6f, under the Apache License 2.0: see LICENSE and
-// README.md in the folder above. The change of commit
-// 824225fe4c90b9713e8fee0652dbd38b29f1499f (log-softmax in place) was brought over on its own.
+// 7c22cc6131a618302283e6c13f92e7d66e432ddc, under the Apache License 2.0: see LICENSE and
+// README.md in the folder above.
 // This file was changed for Computer History: the types are `nonisolated`.
 
 import Accelerate

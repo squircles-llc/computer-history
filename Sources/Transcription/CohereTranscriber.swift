@@ -19,6 +19,11 @@ nonisolated final class CohereTranscriber: Transcriber {
     /// Neural Engine, Core ML runs most of them on the processor in pieces, about 4 s a window.
     private static let alignmentComputeUnits: MLComputeUnits = .cpuOnly
 
+    /// The decoder in 8 bits, half the size of the 16-bit one. Both take the cross-attention
+    /// keys and values computed once a window, where the decoder before them computed them
+    /// again for every token.
+    static let decoderVariant: CoherePipeline.DecoderVariant = .v5Int8
+
     /// What the draws at a temperature above 0 start from: a fixed value, so that the same
     /// samples give the same text each time they are transcribed.
     private static let seed: UInt64 = 0
@@ -30,7 +35,7 @@ nonisolated final class CohereTranscriber: Transcriber {
     init(directory: URL) async throws {
         models = try await CoherePipeline.loadModels(
             encoderDir: directory, decoderDir: directory, vocabDir: directory, model: .transcribe2Nano,
-            decoderVariant: .v4, encoderComputeUnits: Self.computeUnits, decoderComputeUnits: Self.computeUnits,
+            decoderVariant: Self.decoderVariant, encoderComputeUnits: Self.computeUnits, decoderComputeUnits: Self.computeUnits,
             wordTimestamps: true, alignmentComputeUnits: Self.alignmentComputeUnits
         )
     }

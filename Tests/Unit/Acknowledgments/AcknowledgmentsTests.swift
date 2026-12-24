@@ -51,7 +51,7 @@ struct AcknowledgmentsTests {
         #expect(ident.offeredUnder == "(MIT OR Apache-2.0) AND Unicode-3.0")
         // Source files copied from another project, by the commit copied.
         let fluidAudio = try component("FluidAudio")
-        #expect(fluidAudio.kind == .source && fluidAudio.version == "21da845")
+        #expect(fluidAudio.kind == .source && fluidAudio.version == "7c22cc6")
         // A model, by the revision its files were made from, with its own copyright line.
         let echoCanceller = try component("DTLN-aec")
         #expect(echoCanceller.kind == .model && echoCanceller.version == "9d24e12")
