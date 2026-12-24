@@ -640,7 +640,7 @@ nonisolated struct SearchResult: Sendable, Identifiable {
             guard frame == nil, other.frame == nil else { return false }
             return date == other.date || (passageID != nil && passageID == other.passageID && bundleID == other.bundleID && abs(date.timeIntervalSince(other.date)) <= 300)
         }
-        return frame.bundleID == picture.bundleID && frame.windowTitle == picture.windowTitle
+        return frame.bundleID == picture.bundleID && frame.windowTitle == picture.windowTitle && frame.url == picture.url
             && abs(date.timeIntervalSince(other.date)) <= 300
     }
 }

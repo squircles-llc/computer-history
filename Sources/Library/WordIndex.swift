@@ -321,10 +321,10 @@ actor WordIndex {
         rankedBy terms: [String], limit: Int, seedLimit: Int = 0,
         among: IdentifierSet? = nil, weights: IdentifierSet? = nil, recency: Recency? = nil, in library: Library
     ) async throws -> SearchOutcome {
+        let engine = try await engineToAnswer(from: library)
         guard limit > 0, among?.isEmpty != true else {
             return SearchOutcome(entries: [], rule: .every, promotedCount: 0, requiredTermCount: 0, rarestTermSeeds: [])
         }
-        let engine = try await engineToAnswer(from: library)
         let words = Array(terms.joined(separator: " ").utf8)
         let allowed = among?.words, weighing = weights?.words
         return try await read(engine, among: weights ?? among, in: library) { index in
