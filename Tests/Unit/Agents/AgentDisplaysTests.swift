@@ -57,7 +57,7 @@ struct AgentDisplaysTests {
         let exclusions = AgentExclusions()
         exclusions.set(excluded)
         return AgentTools(
-            library: library, people: PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil,
+            library: library, spelling: .none, people: PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil,
             pictureSearch: nil, reranker: nil, imageProvider: FrameImageProvider(location: library.location, clock: TestClock()),
             exclusions: exclusions, scheme: "test-links"
         )

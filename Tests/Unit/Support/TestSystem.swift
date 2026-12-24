@@ -40,6 +40,7 @@ extension SystemSources {
             agentSocketPath: NSTemporaryDirectory() + "agents-\(UUID().uuidString.prefix(8))",
             biomeStore: BiomeStore(directory: nil),
             contacts: .empty,
+            spelling: .none,
             applications: .none,
             modelDownloads: .test(network: .none),
             clock: clock,

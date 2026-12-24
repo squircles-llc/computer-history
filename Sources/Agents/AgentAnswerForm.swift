@@ -77,6 +77,10 @@ nonisolated enum AgentAnswerForm {
     static let timeline = period
 
     static let search = object([
+        "correction": object([
+            "typed": text("The words as typed."), "added": text("The corrected words searched as well."),
+            "reason": text("Why the search added these words."),
+        ], required: ["typed", "added", "reason"], "Given when results for a corrected spelling come first."),
         "results": list(object([
             "time": text("When it was on screen, said or sent."),
             "moment": text("Link of that time: give it to moment."),
@@ -99,7 +103,7 @@ nonisolated enum AgentAnswerForm {
                 "people": list(["type": "object"], "The others in it: role, handle and name."),
                 "conversation": text("The conversation's identifier."), "group": text("The group's name."), "end": text("When a call ended."),
             ], "The message or call, as the system recorded it."),
-        ], required: ["time"]), "The results, the best first."),
+        ], required: ["time"]), "The best matches first within each search. A result found by both searches appears only once."),
         "cut": text("Given when results did not fit in the answer: how many, and how to see others."),
     ], required: ["results"])
 

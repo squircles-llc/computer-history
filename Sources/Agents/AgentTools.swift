@@ -53,6 +53,7 @@ nonisolated final class AgentExclusions: Sendable {
 /// apps, so that an answer is as if they had not been recorded.
 nonisolated struct AgentTools: Sendable {
     let library: Library
+    let spelling: SearchSpelling
     let people: PeopleDirectory
     let semanticIndex: SemanticIndex?
     let pictureSearch: PictureSearch?
@@ -64,11 +65,12 @@ nonisolated struct AgentTools: Sendable {
     let finishPictures: @Sendable (_ date: Date) async -> Void
 
     init(
-        library: Library, people: PeopleDirectory, semanticIndex: SemanticIndex?, pictureSearch: PictureSearch?, reranker: Reranker?,
+        library: Library, spelling: SearchSpelling, people: PeopleDirectory, semanticIndex: SemanticIndex?, pictureSearch: PictureSearch?, reranker: Reranker?,
         imageProvider: FrameImageProvider, exclusions: AgentExclusions, scheme: String = LibraryLink.scheme,
         finishPictures: @escaping @Sendable (_ date: Date) async -> Void = { _ in }
     ) {
         self.library = library
+        self.spelling = spelling
         self.people = people
         self.semanticIndex = semanticIndex
         self.pictureSearch = pictureSearch
@@ -130,9 +132,11 @@ nonisolated struct AgentTools: Sendable {
             "title": "Search",
             "description": """
             Searches what was on screen and what was said, by words and by meaning, as the app's own search does. \
+            If the library lacks a word, search may also try a corrected spelling. The answer then includes correction with typed, added and reason. Results for the added words come first, then any remaining results for the typed words. Each list keeps its own order. \
+            Set asTyped to true to search only the typed words. The usual prefix, one-letter and meaning matches still apply. \
             Each result is a moment, with the passage of text that led to it and a link to that passage. \
             Any line that was read in a picture can be misread: whoever gives its exact words says once that they were read from a picture. \
-            Give words, apps, sites, a period, people, or any of these together: a result is of one of the apps, one of the sites and the period. Results come best first. \
+            Give words, apps, sites, a period, people, or any of these together: a result is of one of the apps, one of the sites and the period. Each search gives its best results first. \
             On a spoken match (foundBy: speech), app and bundleID describe the screen. playbackBundleID names the app that played the words, when known. \
             An app filter matches only that playback source. A site filter leaves out speech because the recording identifies no tab. \
             With people, the results are about any of them. The messages and calls that list one of their handles, from any of the user's devices, are the system's records: \
@@ -144,12 +148,13 @@ nonisolated struct AgentTools: Sendable {
             nameIsShared says that the system gave the name with someone else's handle as well, so the name does not say which of them is meant. \
             An interaction has a moment and window only when this Mac recorded its moment. \
             While the app's ranking model is installed, each result has judgedClose: whether a model judged it to answer the query. \
-            Those judged so come first; there may be none.
+            Close matches come first within each search. There may be none.
             """,
             "inputSchema": [
                 "type": "object",
                 "properties": [
                     "query": ["type": "string", "description": "Words, or a description of what was seen."],
+                    "asTyped": ["type": "boolean", "description": "Search only the typed words without adding a spelling correction. Defaults to false."],
                     "apps": [
                         "type": "array", "items": ["type": "string"],
                         "description": "Apps to search in, by name or bundle identifier (see apps).",
@@ -165,7 +170,7 @@ nonisolated struct AgentTools: Sendable {
                     "from": time,
                     "to": time,
                     "markers": ["type": "boolean", "description": "Only the moments the user added markers at."],
-                    "limit": ["type": "integer", "minimum": 1, "maximum": 100, "description": "At most this many results; 20 when not given. Fewer are given when they do not fit in one answer, which then says so (cut)."],
+                    "limit": ["type": "integer", "minimum": 1, "maximum": 100, "description": "At most this many results across both searches, 20 by default. If fewer fit, the answer says so (cut)."],
                 ],
                 "additionalProperties": false,
             ],
@@ -443,25 +448,27 @@ nonisolated struct AgentTools: Sendable {
         query.period = try Self.period(arguments)
         // After the other arguments: an excluded app is refused and answered in every way as
         // one that was never recorded. A site that only it showed finds nothing, as one never visited.
-        if namesNothing { return ["results": []] }
-        guard !query.isEmpty else { throw Refusal("Give a query, apps, sites, a period (from, to), people or markers.") }
-        let limit = Self.integer(arguments["limit"], default: 20, in: 1...100)
-        let related: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [RelatedEntry])? = semanticIndex.map { index in
-            { @concurrent @Sendable limit, scope in try await index.related(to: text, limit: limit, among: { try await scope()?.entries }) }
-        }
+        guard namesNothing || !query.isEmpty else { throw Refusal("Give a query, apps, sites, a period (from, to), people or markers.") }
         // Without the picture models nothing is found, and the pictures of the scope are not read.
         let pictureSearch = await pictureSearch?.canSearch == true ? pictureSearch : nil
-        let pictures: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [PictureMatch])? = pictureSearch.map { search in
-            { @concurrent @Sendable limit, scope in try await search.matches(for: text, in: scope, limit: limit) }
+        let chosen = try await library.queryForSearch(
+            query, spelling: spelling, asTyped: arguments["asTyped"]?.bool ?? false, withPictures: pictureSearch != nil
+        )
+        var answer: [String: JSONValue] = ["results": []]
+        if chosen.text != query.text {
+            answer["correction"] = [
+                "typed": .string(query.text), "added": .string(chosen.text),
+                "reason": "One or more words were not found as typed, so results for the added words come first.",
+            ]
         }
-        let terms = query.terms
-        var found = try await library.search(query, limit: limit * 2, related: related, pictures: pictures)
-        var isJudged = false
-        if !query.terms.isEmpty, !query.isLimitedToMarked, let ranked = try await reranker?.rerank(found, query: text, in: library) {
-            found = ranked
-            isJudged = true
-        }
-        let candidates = found
+        if namesNothing { return .object(answer) }
+        let limit = Self.integer(arguments["limit"], default: 20, in: 1...100)
+        let found = try await SearchResults.find(
+            query, using: chosen, in: library, semanticIndex: semanticIndex, pictureSearch: pictureSearch, limit: limit * 2
+        )
+        let ranked = try await found.reranked(by: reranker, in: library)
+        let matches = ranked ?? found
+        let candidates = matches.ordered
         let (kept, own, hashes, texts) = try await library.read { library in
             let kept = try AgentGate().pass(candidates, limit: limit, in: library)
             let hashes = try library.passageHashes(identifiers: kept.compactMap(\.item.passageID))
@@ -470,6 +477,10 @@ nonisolated struct AgentTools: Sendable {
                 Dictionary(uniqueKeysWithValues: try library.passages(identifiers: Array(hashes.keys)).map { ($0.id, $0.text) })
             )
         }
+        // The gate may have left out a result, so its position cannot tell us which words found it.
+        let added = matches.second == nil ? [] : Set(matches.first.results.map(\.id))
+        let typedTerms = query.terms
+        let addedTerms = chosen.terms
         let results = kept.map { passed -> JSONValue in
             let result = passed.item
             var item: [String: JSONValue] = ["time": .string(Self.format(result.date))]
@@ -495,6 +506,7 @@ nonisolated struct AgentTools: Sendable {
                 ]
             }
             if let passageID = result.passageID, let hash = hashes[passageID], let text = texts[passageID] {
+                let terms = added.contains(result.id) ? addedTerms : typedTerms
                 item["passage"] = ["link": link(.passage(hash)), "text": Self.excerpt(text, holding: terms)]
             }
             if case .speech = result.id {
@@ -503,11 +515,12 @@ nonisolated struct AgentTools: Sendable {
             } else if result.pictureBox != nil {
                 item["foundBy"] = "picture"
             }
-            if isJudged { item["judgedClose"] = .bool(result.isJudgedClose) }
+            if ranked != nil { item["judgedClose"] = .bool(result.isJudgedClose) }
             return .object(item)
         }
-        let count = Self.count(of: results, fitting: Self.answerLimit)
-        var answer: [String: JSONValue] = ["results": .array(Array(results.prefix(count)))]
+        let correctionSize = answer["correction"]?.encoded().count ?? 0
+        let count = Self.count(of: results, fitting: Self.answerLimit - correctionSize)
+        answer["results"] = .array(Array(results.prefix(count)))
         if count < results.count {
             answer["cut"] = .string("\(results.count - count) more results did not fit in this answer. Those given are the best; to see others, ask for a part of the period, or for fewer apps or sites.")
         }

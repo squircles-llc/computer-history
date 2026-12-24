@@ -4,7 +4,10 @@ import VisionKit
 /// Every part of the Mac that the app's services read, listen to or ask: the permissions,
 /// the system's announcements, the screen, sound, what the activity log reads, the web
 /// sites asked for their icons, the socket for agents, the system's Biome store, the user's
-/// contacts, the user's languages, the apps on this Mac and the user's other devices and Apple's lookup of them, the disk and network that models are downloaded over, the reading of the text of the frames recorded, the system's reading of the text of a picture shown, the clock that the services wait on, and how the interface shows its changes. The app runs with
+/// contacts, languages and spell checker, the apps on this Mac and the user's other devices
+/// and Apple's lookup of them, the disk and network that models are downloaded over, the
+/// reading of the text of the frames recorded, the system's reading of the text of a picture
+/// shown, the clock that the services wait on, and how the interface shows its changes. The app runs with
 /// `real`. A test gives its own, so that nothing it makes reaches the Mac itself.
 struct SystemSources {
     var permissions: PermissionSystem
@@ -21,6 +24,8 @@ struct SystemSources {
     var biomeStore: BiomeStore
     /// The user's contacts, read when people are shown.
     var contacts: ContactBook
+    /// The system's suggestions for misspelled search words.
+    var spelling: SearchSpelling
     /// Where the names and icons of apps are looked up.
     var applications: AppCatalog.Sources
     /// What downloads of models read of the Mac.
@@ -46,7 +51,7 @@ struct SystemSources {
         return SystemSources(
             permissions: .real(reader: reader), announcements: .real, screen: .real(biomeStore: biomeStore, reader: reader), sound: .real,
             activity: { .real(reader: reader) }, siteIcons: { SiteIcons(library: $0, networkStates: NetworkState.monitored, fetch: SiteIcons.askSite(_:allowed:)) },
-            agentSocketPath: AgentServer.socketPath(), biomeStore: biomeStore, contacts: .real,
+            agentSocketPath: AgentServer.socketPath(), biomeStore: biomeStore, contacts: .real, spelling: .real,
             applications: .real, modelDownloads: .real, clock: ContinuousClock(), textReader: TextRecognizer(),
             readPictureText: FrameView.systemReader(), motion: .real, settings: .real,
             openSystemSettings: { NSWorkspace.shared.open($0) }

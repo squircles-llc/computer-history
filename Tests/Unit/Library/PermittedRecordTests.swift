@@ -22,7 +22,7 @@ import Testing
         let exclusions = AgentExclusions()
         exclusions.set(excluded)
         return AgentTools(
-            library: library, people: PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil,
+            library: library, spelling: .none, people: PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil,
             pictureSearch: nil, reranker: nil, imageProvider: FrameImageProvider(location: library.location, clock: TestClock()),
             exclusions: exclusions, scheme: "test-links"
         )
@@ -497,7 +497,7 @@ import Testing
         let exclusions = AgentExclusions()
         exclusions.set(excluded)
         let tools = AgentTools(
-            library: library, people: people, semanticIndex: nil, pictureSearch: nil, reranker: nil,
+            library: library, spelling: .none, people: people, semanticIndex: nil, pictureSearch: nil, reranker: nil,
             imageProvider: FrameImageProvider(location: library.location, clock: TestClock()), exclusions: exclusions, scheme: "test-links"
         )
         #expect(await tools.call("people", arguments: [:])["isError"] == false)

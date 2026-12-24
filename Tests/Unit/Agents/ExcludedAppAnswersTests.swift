@@ -17,11 +17,11 @@ struct ExcludedAppAnswersTests {
         return (library, try await library.deviceID(identifier: "test-device", model: "Test"))
     }
 
-    private func tools(_ library: Library, excluding excluded: Set<String>) -> AgentTools {
+    private func tools(_ library: Library, excluding excluded: Set<String>, spelling: SearchSpelling = .none) -> AgentTools {
         let exclusions = AgentExclusions()
         exclusions.set(excluded)
         return AgentTools(
-            library: library, people: PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil,
+            library: library, spelling: spelling, people: PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil,
             pictureSearch: nil, reranker: nil, imageProvider: FrameImageProvider(location: library.location, clock: TestClock()),
             exclusions: exclusions, scheme: "test-links"
         )
@@ -498,24 +498,28 @@ struct ExcludedAppAnswersTests {
     // MARK: As if never recorded
 
     /// The two windows share a description. Only one of them gave it the name Vault.
-    @Test(.timeLimit(.minutes(1))) func anExcludedAppsNameFindsNothing() async throws {
+    @Test(.timeLimit(.minutes(1))) func anExcludedAppsNameFindsNothingAndCorrectsNoSpelling() async throws {
         let (library, device) = try await makeLibrary()
         try await record([(1, 0, 30)], title: "Budget", in: library)
         try await library.setReading(TextReading(source: .recognition, passages: [.init(part: .frontWindow, text: "rent")]), forFrame: 1)
         try await library.addMarker(at: date(1))
         // A false match for both words would suppress the other match for rent.
         try await record([(2, 30, 40)], movie: 2, title: "Rent", in: library)
-        let closed = tools(library, excluding: [Self.vault])
+        let spelling = SearchSpelling { word in word == "vualt" ? .init(correction: "vault") : nil }
+        let closed = tools(library, excluding: [Self.vault], spelling: spelling)
         let before = try await closed.search(["query": "vault rent"])
         try await store(SpanRecord.windowKind, from: 40, to: 60, value: WindowValue(
             bundleID: Self.vault, applicationName: "Vault", title: "Budget", displayID: 1, isFront: true
         ), in: library, device: device)
-        for word in ["vault", "vau"] {
+        for word in ["vault", "vau", "vualt"] {
             #expect(try await closed.search(["query": .string(word)]) == ["results": []])
         }
+        #expect(try await closed.search(["query": "vualt", "apps": ["Unknown"]]) == ["results": []])
         #expect(try await closed.search(["query": "vault rent"]) == before)
         #expect(try await times("vault", in: closed, ["markers": true]) == [])
         #expect(try await times("editor rent", in: closed, ["markers": true]) == [AgentTools.format(date(1))])
+        let open = tools(library, excluding: [], spelling: spelling)
+        #expect(try await open.search(["query": "vualt"])["correction"]?["added"] == "vault")
         #expect(try await library.search(SearchQuery(text: "vault rent")).compactMap(\.frame?.id) == [1])
     }
 

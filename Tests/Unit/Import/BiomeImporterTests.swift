@@ -1479,7 +1479,7 @@ import Testing
         try setup.fixture.write([Fixture.notification(from: "com.example", identifier: "N1", at: at(1))], to: .notificationUsage, device: phone)
         _ = await setup.importer.read()
         let tools = AgentTools(
-            library: setup.library, people: PeopleDirectory(library: setup.library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil, pictureSearch: nil, reranker: nil,
+            library: setup.library, spelling: .none, people: PeopleDirectory(library: setup.library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil, pictureSearch: nil, reranker: nil,
             imageProvider: FrameImageProvider(location: setup.library.location, clock: TestClock()), exclusions: AgentExclusions()
         )
         let timeline = try await tools.timeline(["from": .string(AgentTools.format(at(-10))), "to": .string(AgentTools.format(at(10))), "include": ["states", "events"]])
@@ -1521,7 +1521,7 @@ import Testing
         _ = await setup.importer.read()
         let exclusions = AgentExclusions()
         let tools = AgentTools(
-            library: setup.library, people: PeopleDirectory(library: setup.library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil, pictureSearch: nil, reranker: nil,
+            library: setup.library, spelling: .none, people: PeopleDirectory(library: setup.library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil, pictureSearch: nil, reranker: nil,
             imageProvider: FrameImageProvider(location: setup.library.location, clock: TestClock()), exclusions: exclusions
         )
         func device(_ identifier: String) async throws -> JSONValue {
@@ -1576,7 +1576,7 @@ import Testing
             let exclusions = AgentExclusions()
             exclusions.set(excludingAtImport ? [] : ["com.example.hidden"])
             let tools = AgentTools(
-                library: setup.library, people: PeopleDirectory(library: setup.library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil,
+                library: setup.library, spelling: .none, people: PeopleDirectory(library: setup.library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil,
                 pictureSearch: nil, reranker: nil, imageProvider: FrameImageProvider(location: setup.library.location, clock: TestClock()), exclusions: exclusions
             )
             let devices = try #require(try await tools.devices()["devices"]?.array)

@@ -1,0 +1,56 @@
+/// Keep the two lists apart until each has its own order. Ranking can change
+/// which moment stands for a group of look-alikes, and so which moments repeat.
+nonisolated struct SearchResults: Sendable {
+    typealias Matches = (query: SearchQuery, results: [SearchResult])
+
+    let first: Matches
+    let second: Matches?
+
+    var ordered: [SearchResult] {
+        guard let second else { return first.results }
+        return first.results + Library.following(first.results, with: second.results)
+    }
+
+    /// Both searches inherit the caller's exclusions and stop with the caller.
+    static func find(
+        _ typed: SearchQuery, using chosen: SearchQuery, in library: Library,
+        semanticIndex: SemanticIndex?, pictureSearch: PictureSearch?, limit: Int = 300
+    ) async throws -> Self {
+        @Sendable func matches(_ query: SearchQuery) async throws -> Matches {
+            try Task.checkCancellation()
+            let related: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [RelatedEntry])? = semanticIndex.map { index in
+                { @concurrent @Sendable limit, scope in try await index.related(to: query.text, limit: limit, among: { try await scope()?.entries }) }
+            }
+            let pictures: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [PictureMatch])? = pictureSearch.map { search in
+                { @concurrent @Sendable limit, scope in try await search.matches(for: query.text, in: scope, limit: limit) }
+            }
+            return (query, try await library.search(query, limit: limit, related: related, pictures: pictures))
+        }
+
+        guard chosen.text != typed.text else { return try await Self(first: matches(typed), second: nil) }
+        async let corrected = matches(chosen)
+        async let original = matches(typed)
+        return try await Self(first: corrected, second: original)
+    }
+
+    /// A moment is judged against the words that found it.
+    func reranked(by reranker: Reranker?, in library: Library) async throws -> Self? {
+        guard let reranker, first.query.canBeReranked else { return nil }
+
+        @Sendable func rank(_ matches: Matches) async throws -> Matches? {
+            guard !matches.results.isEmpty else { return matches }
+            guard let results = try await reranker.rerank(matches.results, query: matches.query.text, in: library) else { return nil }
+            return (matches.query, results)
+        }
+
+        guard let second else {
+            guard !first.results.isEmpty, let ranked = try await rank(first) else { return nil }
+            return Self(first: ranked, second: nil)
+        }
+        guard !first.results.isEmpty || !second.results.isEmpty else { return nil }
+        async let corrected = rank(first)
+        async let original = rank(second)
+        guard let leading = try await corrected, let trailing = try await original else { return nil }
+        return Self(first: leading, second: trailing)
+    }
+}

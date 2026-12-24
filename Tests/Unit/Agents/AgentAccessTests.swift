@@ -34,11 +34,14 @@ struct AgentAccessTests {
         return date
     }
 
-    private func tools(_ library: Library, _ location: LibraryLocation, excluding excluded: Set<String> = []) -> AgentTools {
+    private func tools(
+        _ library: Library, _ location: LibraryLocation, excluding excluded: Set<String> = [], spelling: SearchSpelling = .none
+    ) -> AgentTools {
         let exclusions = AgentExclusions()
         exclusions.set(excluded)
         return AgentTools(
-            library: library, people: PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { false }), semanticIndex: nil, pictureSearch: nil, reranker: nil, imageProvider: FrameImageProvider(location: location, clock: TestClock()),
+            library: library, spelling: spelling, people: PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { false }),
+            semanticIndex: nil, pictureSearch: nil, reranker: nil, imageProvider: FrameImageProvider(location: location, clock: TestClock()),
             exclusions: exclusions, scheme: "test-links"
         )
     }
@@ -48,6 +51,70 @@ struct AgentAccessTests {
         #expect(try AnswerForm.faults(of: result) == [])
         let text = try #require(result["content"]?.array?.first?["text"]?.string)
         return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func searchExplainsCorrectionsAndCanKeepTheTypedWords() async throws {
+        let (library, location) = try await makeLibrary()
+        let passage = String(repeating: "coast ", count: 90) + "lighthouse"
+        try await record(1, in: library, minutes: 0, text: passage)
+        let spelling = SearchSpelling { word in
+            #expect(word == "lytehows")
+            return .init(correction: "lighthouse")
+        }
+        let agent = tools(library, location, spelling: spelling)
+        let answer = try answer(await agent.call("search", arguments: ["query": "lytehows"]))
+        #expect(answer["correction"] == [
+            "typed": "lytehows", "added": "lighthouse",
+            "reason": "One or more words were not found as typed, so results for the added words come first.",
+        ])
+        let result = try #require(answer["results"]?.array?.first)
+        #expect(result["passage"]?["text"]?.string?.contains("lighthouse") == true)
+        let original = try await agent.search(["query": "lytehows", "asTyped": true])
+        #expect(original["correction"] == nil)
+        #expect(original["results"]?.array == [])
+        let held = try await agent.search(["query": "lightho"])
+        #expect(held["correction"] == nil)
+        #expect(held["results"] == answer["results"])
+        let search = try #require(AgentTools.definitions.first { $0["name"] == "search" })
+        #expect(search["inputSchema"]?["properties"]?["asTyped"]?["type"] == "boolean")
+        #expect(search["description"]?.string?.contains("asTyped") == true)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func correctedResultsLeadTheRemainingTypedResultsWithinOneLimit() async throws {
+        let (library, location) = try await makeLibrary()
+        let shared = try await record(1, in: library, minutes: 0, text: "cat report")
+        try await record(2, in: library, minutes: 10, text: "cut report")
+        try await record(3, in: library, minutes: 20, text: "cost report")
+        try await record(4, in: library, minutes: 30, text: "annual report")
+        let spelling = SearchSpelling { word in word == "cot" ? .init(correction: "cat") : nil }
+        let agent = tools(library, location, spelling: spelling)
+        let typed = try await agent.search(["query": "cot report", "asTyped": true])
+        let original = try #require(typed["results"]?.array)
+        #expect(typed["correction"] == nil)
+        #expect(original.count == 4)
+        let corrected = try await agent.search(["query": "cat report"])
+        let first = try #require(corrected["results"]?.array)
+        #expect(first.compactMap { $0["time"]?.string } == [AgentTools.format(shared)])
+        let rest = original.filter { $0["time"]?.string != AgentTools.format(shared) }
+        #expect(rest.count == 3)
+        let both = try await agent.search(["query": "cot report"])
+        #expect(both["correction"]?["added"] == "cat report")
+        #expect(both["results"]?.array == first + rest)
+        let limited = try await agent.search(["query": "cot report", "limit": 3])
+        #expect(limited["results"]?.array == first + rest.prefix(2))
+    }
+
+    /// Neither the spelling that prevents a correction nor one that justifies
+    /// it can come from an app hidden from this agent.
+    @Test(.timeLimit(.minutes(1))) func spellingOnlyUsesWordsTheAgentCanRead() async throws {
+        let (library, location) = try await makeLibrary()
+        try await record(1, in: library, minutes: 0, text: "harbor")
+        try await record(2, in: library, minutes: 10, app: "private", text: "harrbr harbour")
+        let spelling = SearchSpelling { _ in .init(correction: "harbour", guesses: ["harbor"]) }
+        let agent = tools(library, location, excluding: ["private"], spelling: spelling)
+        let answer = try await agent.search(["query": "harrbr"])
+        #expect(answer["correction"]?["added"] == "harbor")
+        #expect(answer["results"]?.array?.first?["bundleID"] == "editor")
     }
 
     // MARK: Links

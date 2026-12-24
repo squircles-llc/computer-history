@@ -255,6 +255,9 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     }
 
     var terms: [String] { words.map(String.init) }
+
+    /// The model needs text to judge. Markers keep their own order.
+    var canBeReranked: Bool { !isLimitedToMarked && !words.isEmpty }
 }
 
 /// A person a search is about: their handles, which are what the system's records know them
@@ -654,7 +657,7 @@ nonisolated struct FoundPicture: Sendable, Equatable {
 }
 
 /// A moment on its way to becoming a search result.
-nonisolated struct SearchMoment: Sendable {
+nonisolated struct SearchMoment: Sendable, Identifiable {
     /// What stands for the moment.
     enum Place: Sendable {
         /// The frame that shows it.

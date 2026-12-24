@@ -6,6 +6,7 @@ import VisionKit
 final class AppServices {
     let preferences: Preferences
     let library: Library
+    let spelling: SearchSpelling
     /// Runs the deletions of recordings, one after another.
     private let deletions = OrderedTasks(priority: .background)
     /// The pass of retention under way or waiting, the date before which it deletes, and
@@ -64,6 +65,7 @@ final class AppServices {
     init(preferences: Preferences, library: Library, seeds: IdentifierSeeds, system: SystemSources) async {
         self.preferences = preferences
         settingsSystem = system.settings
+        spelling = system.spelling
         openSystemSettings = system.openSystemSettings
         let permissions = await PermissionMonitor(system: system.permissions, workspace: system.announcements.workspace, clock: system.clock)
         self.permissions = permissions
@@ -216,7 +218,7 @@ final class AppServices {
             onDeleted: { await reranker.setModel(directory: nil) }
         )
         agents = AgentServer(protocolHandler: AgentProtocol(tools: AgentTools(
-            library: library, people: people, semanticIndex: semanticIndex, pictureSearch: pictureSearch, reranker: reranker, imageProvider: imageProvider,
+            library: library, spelling: system.spelling, people: people, semanticIndex: semanticIndex, pictureSearch: pictureSearch, reranker: reranker, imageProvider: imageProvider,
             exclusions: preferences.agentExclusions, finishPictures: { await capture.sealForViewing(through: $0) }
         )), path: system.agentSocketPath)
         transcriptionModel = ModelStore(

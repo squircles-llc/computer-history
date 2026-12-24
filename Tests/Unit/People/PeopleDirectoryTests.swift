@@ -105,7 +105,7 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func agentsGetEachPersonWithAllTheirHandles() async throws {
         let library = try await makeLibrary()
         let tools = AgentTools(
-            library: library, people: PeopleDirectory(library: library, contacts: Self.contacts(reads: Reads()), mayReadContacts: { true }),
+            library: library, spelling: .none, people: PeopleDirectory(library: library, contacts: Self.contacts(reads: Reads()), mayReadContacts: { true }),
             semanticIndex: nil, pictureSearch: nil, reranker: nil, imageProvider: FrameImageProvider(location: library.location, clock: TestClock()),
             exclusions: AgentExclusions()
         )
@@ -124,7 +124,7 @@ import Testing
         let exclusions = AgentExclusions()
         exclusions.set(["com.burbn.instagram"])
         let excluding = AgentTools(
-            library: library, people: PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { false }),
+            library: library, spelling: .none, people: PeopleDirectory(library: library, contacts: .empty, mayReadContacts: { false }),
             semanticIndex: nil, pictureSearch: nil, reranker: nil, imageProvider: FrameImageProvider(location: library.location, clock: TestClock()), exclusions: exclusions
         )
         let left = try #require(try await excluding.listPeople()["people"]?.array)

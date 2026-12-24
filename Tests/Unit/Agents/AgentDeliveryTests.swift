@@ -25,7 +25,7 @@ import Testing
             return false
         })
         return AgentTools(
-            library: library, people: directory, semanticIndex: nil, pictureSearch: nil, reranker: nil,
+            library: library, spelling: .none, people: directory, semanticIndex: nil, pictureSearch: nil, reranker: nil,
             imageProvider: FrameImageProvider(location: location, clock: TestClock()), exclusions: exclusions
         )
     }

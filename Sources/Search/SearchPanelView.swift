@@ -62,6 +62,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private static let cornerRadius: CGFloat = 22
 
     private let library: Library
+    private let spelling: SearchSpelling
     private let people: PeopleDirectory
     private let imageProvider: FrameImageProvider
     private let semanticIndex: SemanticIndex
@@ -176,13 +177,14 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     private var transitionGeneration = 0
 
     init(
-        library: Library, people: PeopleDirectory, imageProvider: FrameImageProvider, semanticIndex: SemanticIndex, pictureSearch: PictureSearch,
+        library: Library, spelling: SearchSpelling, people: PeopleDirectory, imageProvider: FrameImageProvider, semanticIndex: SemanticIndex, pictureSearch: PictureSearch,
         reranker: Reranker, searchModel: ModelStore, recentIndexing: RecentIndexing, offersTokens: Bool, motion: Motion, clock: any Clock<Duration>
     ) {
         self.offersTokens = offersTokens
         self.motion = motion
         self.clock = clock
         self.library = library
+        self.spelling = spelling
         self.people = people
         self.imageProvider = imageProvider
         self.semanticIndex = semanticIndex
@@ -939,10 +941,9 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         searchTask?.cancel()
         let query = query
         setSearching(!query.isEmpty)
-        let isRanked = !query.terms.isEmpty && !query.isLimitedToMarked
         // The reranking model is loaded by the first search that needs it, while typing
         // pauses and the first stage runs.
-        if isRanked { Task(priority: .userInitiated) { [reranker] in await reranker.prepare() } }
+        if query.canBeReranked { Task(priority: .userInitiated) { [reranker] in await reranker.prepare() } }
         searchTask = Task {
             if debounced { try? await clock.sleep(for: .milliseconds(200)) }
             guard !Task.isCancelled else { return }
@@ -951,27 +952,32 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             let signpost = Self.signposter.beginInterval("Search")
             defer { Self.signposter.endInterval("Search", signpost) }
             // A search that failed is not a search that found nothing, and must not read as one.
-            let found = try? await library.search(
-                query,
-                related: { [semanticIndex] limit, scope in
-                    try await semanticIndex.related(to: query.text, limit: limit, among: { try await scope()?.entries })
-                },
-                pictures: { [pictureSearch] limit, scope in try await pictureSearch.matches(for: query.text, in: scope, limit: limit) }
-            )
+            let found: SearchResults?
+            do {
+                let chosen = try await library.queryForSearch(query, spelling: spelling, asTyped: false, withPictures: true)
+                found = try await SearchResults.find(query, using: chosen, in: library, semanticIndex: semanticIndex, pictureSearch: pictureSearch)
+            } catch {
+                found = nil
+            }
             guard !Task.isCancelled else { return }
-            show(found ?? [], of: query, closeCount: nil)
-            // The first stage's order shows at once; the second stage's replaces it once the
-            // reranking model has judged the text, and the next key stops that. Only then is it
-            // known which results a model judged to answer the query.
-            if isRanked, let found, !found.isEmpty, let ranked = try? await reranker.rerank(found, query: query.text, in: library) {
+            show(found?.ordered ?? [], of: query, closeCount: nil)
+            if let ranked = try? await found?.reranked(by: reranker, in: library) {
                 guard !Task.isCancelled else { return }
-                show(ranked, of: query, closeCount: ranked.prefix(while: \.isJudgedClose).count)
+                let results = ranked.ordered
+                show(results, of: query, closeCount: Self.closeCount(in: results))
             }
             guard !Task.isCancelled else { return }
             setSearching(false)
             showEmpty(failed: found == nil, of: query)
             followIndexing(wasIncomplete: lacksRecentFrames)
         }
+    }
+
+    /// One heading can divide the list only when all close matches come first.
+    /// A close match for the words typed can follow a less certain correction.
+    nonisolated static func closeCount(in results: [SearchResult]) -> Int? {
+        let count = results.prefix(while: \.isJudgedClose).count
+        return results.dropFirst(count).contains(where: \.isJudgedClose) ? nil : count
     }
 
     /// Says that the search found nothing, or failed, while the list is empty. With filters it
@@ -1025,7 +1031,7 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// results that stay to their new places in one animation, so that a change of order is
     /// seen as one rather than as a jump; the heading comes and goes in the same animation.
     /// - Parameter closeCount: How many of the results, from the first, a model judged to
-    ///   answer the query, once the second stage has judged them; `nil` before.
+    ///   answer the query. A missing count means there is no single boundary to show.
     func show(_ newResults: [SearchResult], of query: SearchQuery, closeCount newCloseCount: Int?) {
         let oldResults = results
         let oldSplit = split

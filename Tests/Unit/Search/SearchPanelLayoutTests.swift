@@ -47,13 +47,17 @@ import Testing
         return (panel, window)
     }
 
-    private func makePanel(library: Library, pictureEncoder: PictureQueryEncoder?, offersTokens: Bool, people: PeopleDirectory? = nil) async throws -> (SearchPanelView, NSWindow, AppServices) {
+    private func makePanel(
+        library: Library, pictureEncoder: PictureQueryEncoder?, offersTokens: Bool, people: PeopleDirectory? = nil, spelling: SearchSpelling = .none
+    ) async throws -> (SearchPanelView, NSWindow, AppServices) {
+        var system = SystemSources.test(clock: clock)
+        system.spelling = spelling
         let services = await AppServices(
             preferences: Preferences(defaults: try #require(UserDefaults(suiteName: "SearchPanelLayoutTests-\(UUID().uuidString)"))),
-            library: library, seeds: try await library.identifierSeeds(), system: .test(clock: clock)
+            library: library, seeds: try await library.identifierSeeds(), system: system
         )
         let panel = SearchPanelView(
-            library: library, people: people ?? services.people, imageProvider: services.imageProvider,
+            library: library, spelling: services.spelling, people: people ?? services.people, imageProvider: services.imageProvider,
             semanticIndex: services.semanticIndex, pictureSearch: PictureSearch(library: library, encoder: pictureEncoder),
             reranker: services.reranker, searchModel: services.searchModel, recentIndexing: services.recentIndexing,
             offersTokens: offersTokens, motion: services.motion, clock: services.clock
@@ -963,7 +967,7 @@ import Testing
     }
 
     /// A library with seven moments that hold "budget", and a panel on it.
-    private func makePanelWithBudgets() async throws -> (SearchPanelView, NSWindow, Library) {
+    private func makePanelWithBudgets(spelling: SearchSpelling = .none) async throws -> (SearchPanelView, NSWindow, Library) {
         let directory = TemporaryFolder.current.appending(path: "LibraryTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))
         let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -977,8 +981,52 @@ import Testing
             let content = FrameContent(lines: [FrameContent.Line(text: "budget \(id)", box: CGRect(x: 0.1, y: 0.1, width: 0.03 * Double(id), height: 0.02))])
             try await library.setReading(content.partitioned(byFrontWindow: CGRect(x: 0, y: 0, width: 1, height: 1)).reading, forFrame: id)
         }
-        let (panel, window) = try await makePanel(library: library, pictureEncoder: nil)
+        let (panel, window, _) = try await makePanel(library: library, pictureEncoder: nil, offersTokens: true, spelling: spelling)
         return (panel, window, library)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func thePanelKeepsTheTypedWordsAndShowsBothSearchesInOrder() async throws {
+        let spelling = SearchSpelling { word in word == "buddgget" ? .init(correction: "budget") : nil }
+        let (panel, window, library) = try await makePanelWithBudgets(spelling: spelling)
+        defer { close(window) }
+        let field = try #require(panel.descendants(ofType: NSTextField.self).first { $0.isEditable })
+        for (index, text) in ["budget plan north", "budget plan south", "plan a", "plan b"].enumerated() {
+            let line = FrameContent.Line(
+                text: text, box: CGRect(x: 0.1, y: 0.1, width: 0.1 * Double(index + 1), height: 0.02), isInFrontWindow: true
+            )
+            try await library.setReading(FrameContent(lines: [line]).reading, forFrame: Int64(index + 1))
+        }
+        let typed = "buddgget plan"
+        let first = try await library.search(SearchQuery(text: "budget plan")).map(\.id)
+        let original = try await library.search(SearchQuery(text: typed)).map(\.id)
+        #expect(Set(first) == [.frame(1), .frame(2)])
+        #expect(Set(original) == [.frame(1), .frame(2), .frame(3), .frame(4)])
+        #expect(original.first != first.first)
+        panel.showAtRest()
+        await type(typed, in: field, of: panel)
+        await panel.settled()
+        #expect(TextFieldTokens.text(in: field) == typed)
+        #expect(panel.query.text == typed)
+        #expect(panel.resultIDs == first + original.filter { !first.contains($0) })
+    }
+
+    @Test func aCloseTypedMatchCanFollowAWeakerCorrection() {
+        func match(_ id: Int64, probability: Float) -> SearchResult {
+            let moment = SearchMoment(place: .span(id, bundleID: nil), date: .now)
+            var result = SearchResult(moment: moment, matches: [])
+            result.answerProbability = probability
+            return result
+        }
+        let weaker = match(1, probability: 0.2)
+        let close = match(2, probability: 0.9)
+        let ranked = SearchResults(
+            first: (SearchQuery(text: "cat"), [weaker]),
+            second: (SearchQuery(text: "cot"), [close, match(1, probability: 0.1)])
+        )
+        #expect(ranked.ordered.map(\.id) == [weaker.id, close.id])
+        #expect(SearchPanelView.closeCount(in: ranked.ordered) == nil)
+        #expect(SearchPanelView.closeCount(in: [close, weaker]) == 1)
+        #expect(SearchPanelView.closeCount(in: [weaker]) == 0)
     }
 
     /// Once the second stage has judged the results, those no model judged to answer the

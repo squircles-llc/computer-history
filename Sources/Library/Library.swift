@@ -4969,7 +4969,7 @@ actor Library {
     }
 
     /// Those of `others` whose identities are not among `moments` and differ from each other.
-    nonisolated static func following(_ moments: [SearchMoment], with others: [SearchMoment]) -> [SearchMoment] {
+    nonisolated static func following<Match: Identifiable>(_ moments: [Match], with others: [Match]) -> [Match] {
         var seen = Set(moments.map(\.id))
         return others.filter { seen.insert($0.id).inserted }
     }

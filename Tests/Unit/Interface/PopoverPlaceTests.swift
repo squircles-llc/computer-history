@@ -57,7 +57,7 @@ import Testing
             library: library, seeds: try await library.identifierSeeds(), system: .test()
         )
         let panel = SearchPanelView(
-            library: library, people: services.people, imageProvider: services.imageProvider, semanticIndex: services.semanticIndex,
+            library: library, spelling: services.spelling, people: services.people, imageProvider: services.imageProvider, semanticIndex: services.semanticIndex,
             pictureSearch: services.pictureSearch, reranker: services.reranker, searchModel: services.searchModel, recentIndexing: services.recentIndexing,
             offersTokens: true, motion: services.motion, clock: services.clock
         )
