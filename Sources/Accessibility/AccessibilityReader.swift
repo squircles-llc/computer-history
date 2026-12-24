@@ -210,12 +210,42 @@ nonisolated final class AccessibilityReader: Sendable {
     func askFocus(
         readsSelection: Bool, excluding excluded: [pid_t], answer: @escaping @Sendable (Asked<Excludable<AccessibilityFocus?>>) -> Void
     ) {
-        ask(.focus(readsSelection: readsSelection, excluded: excluded), within: Self.limit, isOfTheMoment: true) { found in
+        let asked = clock.now()
+        ask(.focus(readsSelection: readsSelection, excluded: excluded), within: Self.limit, isOfTheMoment: true) { [clock, logger] found in
+            let told = clock.now()
             switch found {
             case .focus(let focus): answer(.answered(.value(focus)))
             case .excluded: answer(.answered(.excluded))
             default: answer(.unanswered)
             }
+            // The answer is given first: it has a time limit, which the log takes nothing of.
+            if !readsSelection, let note = Self.note(onKeyboard: found, after: Double(told.uptimeNanoseconds - asked.uptimeNanoseconds) / 1e9) {
+                logger.notice("\(note, privacy: .public)")
+            }
+        }
+    }
+
+    /// From this time on the log says how long the answer about a key took.
+    static let slowKeyAnswer: TimeInterval = 0.1
+
+    /// What the log says of the answer about a key: why nothing told who had the keyboard,
+    /// and how long an answer took that was slow. It names no app. A question that was not
+    /// given to the accessibility process ends at once; one that it did not answer ends later.
+    /// - Returns: `nil` for an answer that came soon.
+    static func note(onKeyboard answer: AccessibilityAnswer?, after time: TimeInterval) -> String? {
+        let isSlow = time >= slowKeyAnswer
+        let time = "after \(Int((time * 1000).rounded())) ms"
+        switch answer {
+        case .focus(let focus?) where focus.application == .unknown:
+            return "Who has the keyboard is not known: the app of the element could not be read, \(time)."
+        case .focus, .excluded:
+            return isSlow ? "The answer about who has the keyboard came \(time)." : nil
+        case .focusUnknown(failed: .element):
+            return "Who has the keyboard is not known: the request for the element failed, \(time)."
+        case .focusUnknown(failed: .subrole):
+            return "Who has the keyboard is not known: the request whether it is a password field failed, \(time)."
+        default:
+            return "Who has the keyboard is not known: the accessibility process was not asked or gave no answer, \(time)."
         }
     }
 

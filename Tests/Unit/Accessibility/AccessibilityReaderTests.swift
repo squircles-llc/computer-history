@@ -92,6 +92,19 @@ import Testing
     /// not otherwise: a busy Mac ends no question and brings no start of the process.
     private let time = TestAccessibilityClock()
 
+    /// The log says why nothing told who had the keyboard and how long a slow answer took;
+    /// an answer that came soon is not mentioned.
+    @Test func theLogSaysWhyNothingToldWhoHadTheKeyboard() {
+        let found = AccessibilityAnswer.focus(AccessibilityFocus(process: 10))
+        #expect(AccessibilityReader.note(onKeyboard: found, after: 0.05) == nil)
+        #expect(AccessibilityReader.note(onKeyboard: .excluded, after: 0.05) == nil)
+        #expect(AccessibilityReader.note(onKeyboard: .focus(nil), after: 0.05) == nil)
+        #expect(AccessibilityReader.note(onKeyboard: found, after: 0.3) == "The answer about who has the keyboard came after 300 ms.")
+        let nameless = AccessibilityAnswer.focus(AccessibilityFocus(process: 10, application: .unknown))
+        let notes = [nameless, .focusUnknown(failed: .element), .focusUnknown(failed: .subrole), nil].map { AccessibilityReader.note(onKeyboard: $0, after: 0) }
+        #expect(notes.allSatisfy { $0?.hasPrefix("Who has the keyboard is not known: ") == true } && Set(notes).count == 4)
+    }
+
     @Test func questionsAreAnsweredByTheProcess() async {
         let content = WindowContent(lines: ["Button: Send"], elementCount: 3, isTruncated: false)
         let service = Service { question in
@@ -620,7 +633,7 @@ import Testing
         let content = WindowContent(lines: ["a"], elementCount: 1, isTruncated: true)
         let outcomes: [AccessibilityOutcome] = [
             .refused, .busy, .tooLong, .answer(.permitted), .answer(.elementUnknown), .answer(.element(Self.element)),
-            .answer(.focus(AccessibilityFocus(process: 3, subrole: AccessibilityFocus.secureTextFieldSubrole, isSelectionCut: true))), .answer(.focusUnknown), .answer(.focusedWindow(nil)), .answer(.focusedWindow(AccessibilityWindow(id: 7, title: "a", document: "/tmp/a.txt"))), .answer(.windowContent(content, tree: .unanswered)),
+            .answer(.focus(AccessibilityFocus(process: 3, subrole: AccessibilityFocus.secureTextFieldSubrole, isSelectionCut: true))), .answer(.focusUnknown(failed: .element)), .answer(.focusUnknown(failed: .subrole)), .answer(.focusedWindow(nil)), .answer(.focusedWindow(AccessibilityWindow(id: 7, title: "a", document: "/tmp/a.txt"))), .answer(.windowContent(content, tree: .unanswered)),
             .answer(.windowDocument(url: nil, document: "/tmp/a.txt")), .answer(.notifications(nil)),
         ]
         for outcome in outcomes {

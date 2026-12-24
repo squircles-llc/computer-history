@@ -164,10 +164,10 @@ struct AccessibilityInspectorTests {
     @Test func aFailedRequestIsNotAnAnswerOfNoPasswordField() {
         var failing = inspector()
         failing.elements.failsFocus = true
-        #expect(failing.focus(readsSelection: false) == .focusUnknown)
+        #expect(failing.focus(readsSelection: false) == .focusUnknown(failed: .element))
         let field = Element(process: 10, texts: [kAXRoleAttribute: "AXTextField", kAXSelectedTextAttribute: "hunter2"], failing: [kAXSubroleAttribute])
-        #expect(inspector(focused: field).focus(readsSelection: false) == .focusUnknown)
-        #expect(inspector(focused: field).focus(readsSelection: true) == .focusUnknown)
+        #expect(inspector(focused: field).focus(readsSelection: false) == .focusUnknown(failed: .subrole))
+        #expect(inspector(focused: field).focus(readsSelection: true) == .focusUnknown(failed: .subrole))
         // An element that says it has no subrole is no password field.
         #expect(inspector(focused: Element(process: 10)).focus(readsSelection: false) == .focus(AccessibilityFocus(process: 10)))
     }

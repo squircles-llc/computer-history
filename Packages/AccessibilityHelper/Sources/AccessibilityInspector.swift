@@ -56,7 +56,7 @@ struct AccessibilityInspector<Elements: AccessibilityElements>: Sendable {
         switch elements.focusedElement() {
         case .value(let element): found = element
         case .none: return (nil, all(.focus(nil)))
-        case .unknown: return (nil, all(.focusUnknown))
+        case .unknown: return (nil, all(.focusUnknown(failed: .element)))
         }
         let process = elements.process(of: found)
         let isExcluded = askers.map { excluded in process.map { $0 == owner || excluded.contains($0) } ?? false }
@@ -67,7 +67,7 @@ struct AccessibilityInspector<Elements: AccessibilityElements>: Sendable {
         switch elements.read(kAXSubroleAttribute, of: found) {
         case .value(let text): known = .focus(focus(of: process, subrole: text.isEmpty ? nil : String(text.prefix(Self.maximumLength))))
         case .none: known = .focus(focus(of: process, subrole: nil))
-        case .unknown: known = .focusUnknown
+        case .unknown: known = .focusUnknown(failed: .subrole)
         }
         return (found, isExcluded.map { $0 ? .excluded : known })
     }
