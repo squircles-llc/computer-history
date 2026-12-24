@@ -168,6 +168,66 @@ struct AgentDisplaysTests {
         #expect(try await size([0, 0, 10]) == nil)
     }
 
+    /// Whatever a moment tells of a display's screen is the picture that `moment_image` gives
+    /// for the same link: across breaks in the recording, a display that was taken away, a
+    /// change of the window in use, pictures of no window, and the links of the pictures.
+    @Test(.timeLimit(.minutes(2))) func aMomentAndItsImageAreOfTheSamePicture() async throws {
+        let fixture = try await makeFixture()
+        let library = fixture.library
+        try await store(SessionStateSource.asleepKind, "{}", from: 100, to: 200, in: fixture)
+        try await store(SpanRecord.unavailableKind, "{}", identifier: Permission.screenRecording.identifier, from: 400, to: 450, in: fixture)
+        try await store(SystemStateSource.displayKind, StateReading.encoded(
+            DisplayValue(displayID: 3, height: 900, isMain: false, name: "Projector", scale: 1, width: 1440, x: -1440, y: 0)
+        ), identifier: "Projector", from: 0, to: 460, in: fixture)
+        try await store(SpanRecord.windowKind, StateReading.encoded(WindowValue(
+            bundleID: "com.example.Chat", applicationName: "Chat", title: "Team", displayID: 2, frame: [1500, 100, 800, 600], isFront: true
+        )), from: 500, to: 600, in: fixture)
+        for (id, display, seconds) in [(3, 3, 455), (4, 2, 520), (5, 1, 650)] as [(Int64, UInt32, Double)] {
+            try await library.insert(ChunkRecord(id: id, relativePath: "\(id).mov", displayID: display, width: 200, height: 100, startDate: date(seconds)))
+            try await library.insert(FrameRecord(id: id + 1, date: date(seconds), chunkID: id, chunkIndex: 0, windowSpanID: nil))
+            try await library.sealChunk(id: id, frameCount: 1, byteCount: 1)
+        }
+        for (id, count) in [(1, 1), (2, 2), (3, 1), (4, 1), (5, 1)] {
+            let url = library.location.chunkURL(relativePath: "\(id).mov")
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let writer = try await ChunkWriter(url: url, width: 200, height: 100)
+            for _ in 0..<count { _ = try await writer.append(TestImages.pixelBuffer(lines: ["\(id)"], width: 200, height: 100)) }
+            _ = try await writer.finish()
+        }
+        let tools = tools(library)
+        func caption(_ answer: [String: JSONValue]) throws -> JSONValue {
+            try JSONDecoder().decode(JSONValue.self, from: Data((answer["content"]?.array?.last?["text"]?.string ?? "").utf8))
+        }
+        var given = 0, refused = 0
+        for seconds in [0, 1, 2, 50, 99, 100, 150, 200, 201, 299, 300, 310, 399, 400, 425, 450, 454, 455, 459, 460, 461, 499, 500, 519, 520, 599, 600, 649, 650, 651, 5_000] as [Double] {
+            let link = JSONValue.string(LibraryLink.format(date(seconds)))
+            let moment = try await moment(fixture, at: seconds)
+            let screens = try #require(moment["screens"]?.array)
+            for display in [nil, 1, 2, 3] as [Double?] {
+                let place = Comment(rawValue: "at \(seconds), display \(display ?? 0)")
+                var arguments: [String: JSONValue] = ["link": link]
+                if let display { arguments["displayID"] = .number(display) }
+                let image = await tools.call("moment_image", arguments: arguments)
+                guard let told = screens.first(where: { display == nil || $0["displayID"]?.number == display }) else {
+                    #expect(image["isError"] == true, place)
+                    #expect(image["content"]?.array?.first?["text"] == "No picture of the screen is held for this moment.", place)
+                    refused += 1
+                    continue
+                }
+                try #require(image["isError"] == false, place)
+                let shown = try caption(image)
+                #expect(shown["time"] == told["time"] && shown["moment"] == told["moment"] && shown["displayID"] == told["displayID"], place)
+                given += 1
+                // The picture's own link leads to that very picture.
+                let own: [String: JSONValue] = ["link": try #require(told["moment"]), "displayID": try #require(told["displayID"])]
+                let again = await tools.call("moment_image", arguments: own)
+                try #require(again["isError"] == false, place)
+                #expect(try caption(again)["time"] == told["time"], place)
+            }
+        }
+        #expect(given > 20 && refused > 20)
+    }
+
     /// Recordings from before each picture had the window of its own display name the window
     /// in use instead. What an excluded app hides is the same for both: every picture taken
     /// while a window of it was on either display, and no other.
