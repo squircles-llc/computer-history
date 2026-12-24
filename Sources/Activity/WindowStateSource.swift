@@ -1,14 +1,16 @@
 import AppKit
 import Synchronization
 
-/// Reports every window on screen, and which of them is in front. Safe to call from any
-/// thread.
+/// Reports every window on screen, and which of them is in front. While the screen is locked
+/// it reports none: the system still lists the windows behind the lock screen, but nobody
+/// sees them. Safe to call from any thread.
 nonisolated final class WindowStateSource: StateSource {
     let kinds: Set<String> = [SpanRecord.windowKind]
     let readsScreen = true
 
     /// Asks an app what its focused window shows.
     private let reader: AccessibilityReader
+    private let isScreenLocked: @Sendable () -> Bool
     private let excludedApps = Mutex(ExcludedApps.none)
 
     /// The number of the uninterrupted observation. Each exclusion and each pause begins another.
@@ -18,8 +20,9 @@ nonisolated final class WindowStateSource: StateSource {
     /// was in use before.
     private let lastFrontWindowID = Mutex<CGWindowID?>(nil)
 
-    init(reader: AccessibilityReader) {
+    init(reader: AccessibilityReader, isScreenLocked: @escaping @Sendable () -> Bool = { SessionStateSource.isScreenLocked }) {
         self.reader = reader
+        self.isScreenLocked = isScreenLocked
     }
 
     func setExcludedApps(_ apps: ExcludedApps) {
@@ -33,6 +36,7 @@ nonisolated final class WindowStateSource: StateSource {
     }
 
     func read() async -> [StateReading] {
+        guard !isScreenLocked() else { return [] }
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[CFString: Any]] else { return [] }
         let ownPID = ProcessInfo.processInfo.processIdentifier

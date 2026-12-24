@@ -426,6 +426,12 @@ import Testing
         #expect(readings.allSatisfy { $0.identifier != nil && $0.kind == SpanRecord.windowKind })
     }
 
+    /// The system lists the windows behind the lock screen as on screen. A picture of the lock
+    /// screen shows none of them, so none may be recorded as its window.
+    @Test(.timeLimit(.minutes(1))) func noWindowIsOnScreenWhileItIsLocked() async {
+        #expect(await WindowStateSource(reader: .none, isScreenLocked: { true }).read().isEmpty)
+    }
+
     /// Opens a copy of a real library when `TEST_RUNNER_LIBRARY_COPY_DIRECTORY` names its
     /// folder, which migrates it, and checks that what was recorded is all still there.
     @Test(.timeLimit(.minutes(60)), .enabled(if: ProcessInfo.processInfo.environment["LIBRARY_COPY_DIRECTORY"] != nil))

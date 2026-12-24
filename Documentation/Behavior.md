@@ -122,7 +122,7 @@ What the app is required to do, where the code alone would not tell a requiremen
 
 ## Capture
 
-- The lock screen and the login window are recorded. While every display sleeps nothing is taken, and the timeline shows a pause; capture starts again when they wake.
+- The lock screen and the login window are recorded. A picture taken while the screen is locked names no app, since the windows behind the lock screen are not in it. While every display sleeps nothing is taken, and the timeline shows a pause; capture starts again when they wake.
 - Recording does not silence notifications.
 - While recording, the menu bar's screen-capture indicator is on steadily; it does not blink with each image.
 - Frames show no pointer.
