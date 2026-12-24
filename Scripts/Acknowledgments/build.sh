@@ -8,7 +8,7 @@
 set -eu
 
 # Xcode gives scripts a short PATH. Cargo is where rustup or Homebrew's rustup put it.
-PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+PATH="${CARGO_HOME:-$HOME/.cargo}/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if ! command -v cargo-about >/dev/null; then
     echo "error: cargo-about was not found. Install it with \`brew install cargo-about\` (see README.md)." >&2
     exit 1

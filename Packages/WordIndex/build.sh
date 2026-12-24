@@ -11,7 +11,7 @@
 set -eu
 
 # Xcode gives scripts a short PATH. Cargo is where rustup or Homebrew's rustup put it.
-PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:$PATH"
+PATH="${CARGO_HOME:-$HOME/.cargo}/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:$PATH"
 if ! command -v cargo >/dev/null; then
     echo "error: Cargo was not found. Install Rust with rustup (see README.md)." >&2
     exit 1

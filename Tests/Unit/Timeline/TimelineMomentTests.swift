@@ -693,7 +693,12 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1))) func aPastMomentStaysUnderThePlayheadAsTheEndAdvances() async throws {
-        let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 20), Recorded(secondsAgo: 5)])
+        // A fixed time: on a busy Mac more than the 10 s below can pass before the overlay is prepared,
+        // and the end never moves back.
+        let opened = Date()
+        let overlay = try await makeOverlay(
+            [Recorded(secondsAgo: 900), Recorded(secondsAgo: 20), Recorded(secondsAgo: 5)], wallTime: { opened }
+        )
         defer { overlay.close() }
         let chosen = overlay.date(secondsAgo: 15)
         await overlay.controller.prepare(on: nil, opening: .moment(chosen))
@@ -713,7 +718,9 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1))) func aPauseCanBeginGrowAndEndWhileTheTimelineIsOpen() async throws {
-        let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 5)])
+        // A fixed time, so that a busy Mac cannot open the overlay after the ends set below.
+        let opened = Date()
+        let overlay = try await makeOverlay([Recorded(secondsAgo: 900), Recorded(secondsAgo: 5)], wallTime: { opened })
         defer { overlay.close() }
         try await overlay.library.insert(frontWindow(
             id: 2, bundleID: "com.example.later", appName: "Later", windowTitle: nil, url: nil,
