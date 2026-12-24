@@ -25,7 +25,7 @@ actor Library {
     private let hashes: Hashes
     /// How the readings that show an entry are found.
     private let entryUses: EntryUseIndex
-    /// The readings that the SQL function `readingIsInScope` holds true, while a scope is worked out.
+    /// The readings in scope and when they were last shown, for the statements that need them.
     private let readingScope = ReadingScope()
     /// The most recent period filter. Keep the frame bits too, so a late reading or
     /// picture can invalidate the filter without looking up the frame's date.
@@ -35,6 +35,7 @@ actor Library {
 
     private final class ReadingScope: @unchecked Sendable {
         var readings = IdentifierSet()
+        var lastShown = Recency()
     }
 
     /// The indexes of the rows that the library keeps once, by their hashes.
@@ -251,6 +252,11 @@ actor Library {
         entryUses = try EntryUseIndex(database: database)
         try database.define(function: "readingIsInScope", argumentCount: 1) { [readingScope] call in
             call.answer(readingScope.readings.contains(call.integer(0)) ? 1 : 0)
+        }
+        try database.define(function: "readingRecency", argumentCount: 1) { [readingScope] call in
+            let key = readingScope.lastShown[call.integer(0)]
+            // SQLite compares blobs byte by byte. Both parts of the key are unsigned.
+            withUnsafeBytes(of: (key.number.bigEndian, key.row.bigEndian)) { call.answer(blob: $0) }
         }
         wordIndex = WordIndex(directory: location.wordIndexDirectory, duringMerge: duringWordIndexMerge)
         // A file that no row names is listed to remove, as one that a deletion left; the next
@@ -4613,9 +4619,17 @@ actor Library {
         from seeds: [Int64], in scope: SearchScope?
     ) throws -> [(readingID: Int64, source: TextReading.Source, passages: [(position: Int, entryID: Int64)])] {
         guard !seeds.isEmpty else { return [] }
-        if let scope { readingScope.readings = scope.readings }
-        defer { if scope != nil { readingScope.readings = IdentifierSet() } }
+        if let scope {
+            readingScope.readings = scope.readings
+            readingScope.lastShown = scope.lastShown?.readings ?? Recency()
+        }
+        defer {
+            readingScope.readings = IdentifierSet()
+            readingScope.lastShown = Recency()
+        }
         let scopeFilter = scope == nil ? "" : "AND readingIsInScope(use.readingID)"
+        // An excluded app may have shown a reading first. Break ties before the cut.
+        let latest = scope?.lastShown == nil ? "use.readingID" : "readingRecency(use.readingID)"
         let candidates = try database.query(
             """
             SELECT use.readingID, reading.source, GROUP_CONCAT(DISTINCT use.position) FROM (
@@ -4629,7 +4643,7 @@ actor Library {
                 WHERE second.readingID = use.readingID AND second.position = 1 AND second.part = ?4 AND second.entryID IS NOT NULL
             )
             GROUP BY use.readingID
-            ORDER BY (reading.source = ?2), MIN(use.seedRank), use.readingID DESC
+            ORDER BY (reading.source = ?2), MIN(use.seedRank), \(latest) DESC
             LIMIT ?3
             """,
             [Self.jsonArray(seeds), TextReading.Source.accessibility.rawValue, Self.crossPassageReadingLimit, TextReading.Part.frontWindow.rawValue]

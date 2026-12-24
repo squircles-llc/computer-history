@@ -1034,16 +1034,35 @@ struct WordIndexTests {
         }
     }
 
-    /// A word in an excluded app's name still counts where a permitted passage
-    /// or another app's name holds it.
+    /// A hidden name cannot keep a misspelling. The same word in the passage
+    /// or in another app's name still counts, also outside the search's period.
     @Test(.timeLimit(.minutes(1))) func aSharedDocumentKeepsItsPermittedWords() async throws {
         let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "SharedDocument"))
         try await record(1, in: library, minutes: 0, lines: ["secret"], app: "Vault", title: "Budget")
         try await record(2, in: library, minutes: 10, lines: ["rent"], app: "Editor", title: "Budget")
         #expect(try await library.search(SearchQuery(text: "vault"), hiding: ["vault"]).isEmpty)
+        let spelling = SearchSpelling { word in
+            switch word {
+            case "vault": .init(correction: "rent")
+            case "vualt": .init(correction: "vault")
+            case "keper": .init(correction: "keeper")
+            default: nil
+            }
+        }
+        func corrected(_ text: String) async throws -> String {
+            let query = SearchQuery(text: text, period: DateInterval(start: start, duration: 1))
+            return try await Library.$hiddenApps.withValue(ExcludedApps(["vault"])) {
+                try await library.queryForSearch(query, spelling: spelling, asTyped: false, withPictures: false).text
+            }
+        }
+        #expect(try await corrected("vault budget") == "rent budget")
+        #expect(try await corrected("vualt") == "vualt")
         try await record(3, in: library, minutes: 20, lines: ["vault key"], app: "Editor", title: "Budget")
+        #expect(try await corrected("vault budget") == "vault budget")
+        #expect(try await corrected("vualt") == "vault")
         #expect(try await library.search(SearchQuery(text: "vault"), hiding: ["vault"]).compactMap(\.frame?.id) == [3])
         try await record(4, in: library, minutes: 30, lines: ["savings"], app: "Vault Keeper", title: "Budget")
+        #expect(try await corrected("keper") == "keeper")
         #expect(try await library.search(SearchQuery(text: "vault rent"), hiding: ["vault"]).compactMap(\.frame?.id) == [2])
     }
 
@@ -1424,6 +1443,33 @@ struct WordIndexTests {
         #expect(axResults.first { $0.frame?.id == 5 }?.crossPassageEntryIDs.isEmpty == true)
     }
 
+    /// All 257 readings share the rare word. The latest is the best match, but the
+    /// excluded app gave it the lowest reading number before the cut at 256.
+    @Test(.timeLimit(.minutes(1))) func theCutAcrossPassagesUsesTheLastPermittedShowing() async throws {
+        let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "PassageCut"))
+        try await library.insert(ChunkRecord(id: 2, relativePath: "2.mov", displayID: 1, width: 10, height: 10, startDate: start))
+        for (id, app, first, last) in [(Int64(1), "Vault", 0.0, 1.0), (2, "Editor", 1.0, 258.0)] {
+            try await library.insert(frontWindow(
+                id: id, bundleID: app, appName: app, windowTitle: nil, url: nil, displayID: 1,
+                startDate: start + first, endDate: start + last
+            ))
+        }
+        for index in 0..<258 {
+            let id = Int64(index + 1)
+            try await library.insert(FrameRecord(id: id, date: start + Double(index), chunkID: 2, chunkIndex: index, windowSpanID: index == 0 ? 1 : 2))
+            let last = index == 0 || index == 257 ? "cormorant" : "cormorant at sea \(index)"
+            try await library.setReading(TextReading(source: .recognition, passages: [
+                .init(part: .frontWindow, text: "albatross"), .init(part: .frontWindow, text: last),
+            ]), forFrame: id)
+        }
+        try await library.sealChunk(id: 2, frameCount: 258, byteCount: 1)
+        let query = SearchQuery(text: "albatross cormorant")
+        let results = try await library.search(query, hiding: ["Vault"])
+        #expect(results.first?.frame?.id == 258)
+        #expect(results.first?.crossPassageEntryIDs.count == 2)
+        let panel = try await library.search(query)
+        #expect(!panel.contains { $0.frame?.id == 258 && !$0.crossPassageEntryIDs.isEmpty })
+    }
 
     private func isFinished(_ task: Task<Void, any Error>) async -> Bool {
         await withTaskGroup(of: Bool.self) { group in
