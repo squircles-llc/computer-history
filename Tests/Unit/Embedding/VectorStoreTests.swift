@@ -309,6 +309,60 @@ struct VectorStoreTests {
         #expect(store.count == 1)
     }
 
+    @Test func theMostRowsOfOnePassageAreKeptAcrossAdditionsRemovalsAndReopening() throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func tilted(_ tilt: Float) -> Data {
+            var values = [Float](repeating: 0, count: 8)
+            values[5] = (1 - tilt * tilt).squareRoot()
+            values[6] = tilt
+            return VectorStore.quantized(values)
+        }
+        var query = [Float](repeating: 0, count: 8)
+        query[5] = 1
+        let store = try VectorStore(directory: folder, format: .signedBytes, dimension: 8, scanCandidateCount: 2)
+        #expect(store.mostRowsOfOne == 1)
+        try store.append([(7, tilted(0)), (8, tilted(0.2)), (9, tilted(0.5))])
+        #expect(store.mostRowsOfOne == 1)
+        // More rows for a passage the store holds, in a later addition: its rows are counted.
+        try store.append([(7, tilted(0.05)), (7, tilted(0.1))])
+        #expect(store.mostRowsOfOne == 3)
+        #expect(store.nearest(to: query, limit: 2).map(\.identifier) == [7, 8])
+        try store.append([(10, tilted(0.6)), (10, tilted(0.7))])
+        #expect(store.mostRowsOfOne == 3)
+        try store.synchronize()
+        // A removal leaves it at least as large as any passage's rows.
+        try store.remove(identifiers: [7])
+        #expect(store.mostRowsOfOne >= 2)
+        #expect(store.nearest(to: query, limit: 2).map(\.identifier) == [8, 9])
+        // A passage removed and added again counts only its new rows.
+        try store.append([(7, tilted(0.3))])
+        #expect(store.nearest(to: query, limit: 2).map(\.identifier) == [8, 7])
+        try store.synchronize()
+        let reopened = try VectorStore(directory: folder, format: .signedBytes, dimension: 8, scanCandidateCount: 2)
+        #expect(reopened.mostRowsOfOne >= 2)
+        try reopened.append([(10, tilted(0.8))])
+        #expect(reopened.mostRowsOfOne >= 3)
+        #expect(reopened.nearest(to: query, limit: 3).map(\.identifier) == [8, 7, 9])
+    }
+
+    @Test func aStoreThatDoesNotKeepTheMostRowsOfOneCountsThemOnce() throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var generator = Generator(state: 0x51)
+        let store = try VectorStore(directory: folder, format: .signedBytes, dimension: 64)
+        try store.append((0..<4).map { _ in (Int64(3), VectorStore.quantized(unitVector(dimension: 64, using: &generator))) })
+        try store.append([(Int64(4), VectorStore.quantized(unitVector(dimension: 64, using: &generator)))])
+        try store.synchronize()
+        // The state as a store written before the count was kept.
+        let stateURL = folder.appending(path: "state")
+        var state = try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as! [String: Any]
+        #expect(state["mostRowsOfOne"] as? Int == 4)
+        state.removeValue(forKey: "mostRowsOfOne")
+        try JSONSerialization.data(withJSONObject: state).write(to: stateURL)
+        #expect(try VectorStore(directory: folder, format: .signedBytes, dimension: 64).mostRowsOfOne == 4)
+    }
+
     @Test func onlyThePassagesAllowedAreRankedHoweverFarTheyAre() throws {
         let folder = makeFolder()
         /// A unit vector along the first axis, tilted toward the second by `tilt`.

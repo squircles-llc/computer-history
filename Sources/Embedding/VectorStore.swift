@@ -143,6 +143,9 @@ nonisolated final class VectorStore {
         var count = 0
         /// Rows are being moved; if the store is found so, the change did not end.
         var isChanging = false
+        /// At least as many rows as any one identifier has, kept as rows are added so that a
+        /// search need not count them; `nil` until counted once. Removals leave it as it is.
+        var mostRowsOfOne: Int?
     }
 
     /// The design of the files. A store of another design cannot be read.
@@ -176,8 +179,8 @@ nonisolated final class VectorStore {
     private let truncateFile: (Int32, off_t) -> Int32
     /// Whether rows were added that `state` does not count yet.
     private var hasUncountedRows = false
-    /// The most rows that one thing has, once worked out; forgotten at each change.
-    private var mostRowsOfOne: Int?
+    /// The identifiers that have rows, worked out when rows are first added after opening.
+    private var present: IdentifierSet?
     /// Rows whose checksum did not hold when a search read them.
     private(set) var hasDamage = false
 
@@ -224,6 +227,8 @@ nonisolated final class VectorStore {
         if !isShort { while held < whole, isIntact(row: held) { held += 1 } }
         let isLonger = held > state.count
         state.count = held
+        // Rows that the state did not count may have more of one identifier than it says.
+        if isLonger || isShort || state.isChanging { state.mostRowsOfOne = nil }
         try vectors.truncate(rowCount: held)
         try identifiers.truncate(rowCount: held)
         try map()
@@ -279,12 +284,48 @@ nonisolated final class VectorStore {
     /// things are among them: a thing's best row has above it only rows of things nearer
     /// than it, and each of those has at most the most rows that one thing has.
     private func rowCount(holdingNearest thingCount: Int) -> Int {
-        if mostRowsOfOne == nil {
-            var rows: [Int64: Int] = [:]
-            for row in 0..<count { rows[identifier(ofRow: row), default: 0] += 1 }
-            mostRowsOfOne = rows.values.max() ?? 1
+        min(count, thingCount * mostRowsOfOne)
+    }
+
+    /// At least as many rows as any one identifier has: kept in `state`, counted once for a
+    /// store that does not keep it yet.
+    var mostRowsOfOne: Int {
+        if let most = state.mostRowsOfOne { return most }
+        let most = Self.mostRepeated((0..<count).map(identifier(ofRow:)))
+        state.mostRowsOfOne = most
+        return most
+    }
+
+    /// How many times the most frequent identifier stands; 1 for none.
+    private static func mostRepeated(_ identifiers: [Int64]) -> Int {
+        var sorted = identifiers
+        sorted.sort()
+        var most = 1
+        var run = 0
+        for (index, identifier) in sorted.enumerated() {
+            run = index > 0 && sorted[index - 1] == identifier ? run + 1 : 1
+            most = max(most, run)
         }
-        return min(count, thingCount * (mostRowsOfOne ?? 1))
+        return most
+    }
+
+    /// Raises `mostRowsOfOne` for rows about to be added at the end: an identifier the store
+    /// does not hold yet has the rows it is added with, and one it holds (seldom) is counted.
+    private func countRows(adding added: [Int64]) {
+        var most = mostRowsOfOne
+        if present == nil { present = IdentifierSet((0..<count).map(identifier(ofRow:))) }
+        var adding: [Int64: Int] = [:]
+        for identifier in added { adding[identifier, default: 0] += 1 }
+        let held = Set(adding.keys.filter { present!.contains($0) })
+        var heldRows: [Int64: Int] = [:]
+        if !held.isEmpty {
+            for row in 0..<count where held.contains(identifier(ofRow: row)) { heldRows[identifier(ofRow: row), default: 0] += 1 }
+        }
+        for (identifier, rows) in adding {
+            most = max(most, rows + heldRows[identifier, default: 0])
+            present!.insert(identifier)
+        }
+        state.mostRowsOfOne = most
     }
 
     private func identifier(ofRow row: Int) -> Int64 {
@@ -493,6 +534,7 @@ nonisolated final class VectorStore {
         try finishTruncating()
         let rows = rows.filter { $0.vector.count == vectors.rowSize }
         guard !rows.isEmpty else { return }
+        countRows(adding: rows.map(\.identifier))
         var vectorBytes = Data(capacity: rows.count * vectors.rowSize)
         var identifierBytes = Data(capacity: rows.count * Self.identifierRowSize)
         for row in rows {
@@ -509,7 +551,6 @@ nonisolated final class VectorStore {
             vectorBytes.withUnsafeBytes { vector_scan_bits($0.bindMemory(to: Int8.self).baseAddress, rows.count, dimension, &bitWords) }
             try bitWords.withUnsafeBytes { try bits.write($0, atRow: count) }
         }
-        mostRowsOfOne = nil
         state.count += rows.count
         hasUncountedRows = true
         try map()
@@ -537,6 +578,7 @@ nonisolated final class VectorStore {
         if state.isChanging { try repair() }
         guard !going.isEmpty else { return }
         try remove(rows: (0..<count).filter { going.contains(identifier(ofRow: $0)) })
+        for identifier in going { present?.remove(identifier) }
     }
 
     /// Checks every row against its checksum and removes the rows that are not what was
@@ -607,7 +649,6 @@ nonisolated final class VectorStore {
         finished.isChanging = false
         try writeState(finished)
         state = finished
-        mostRowsOfOne = nil
         truncatingTo = nil
     }
 
