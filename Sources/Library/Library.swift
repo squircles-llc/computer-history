@@ -9264,7 +9264,7 @@ actor Library {
         guard !isEnding else { return pass }
         if !batch.isEmpty || oldBefore != nil {
             do {
-                try listUnnamedFiles(for: batch, before: oldBefore)
+                try await listUnnamedFiles(for: batch, before: oldBefore)
             } catch {
                 logger.error("Could not list the movies and sounds that no row names: \(String(describing: error))")
                 pass.old.note(.filesNotRemoved)
@@ -9705,19 +9705,32 @@ actor Library {
     /// recorded after it, but a deletion the person asked for leaves none of what it covers.
     /// It has no rows that say what it holds, so its time is that of its folders and its dates
     /// (`RecordingFileRemoval.UnnamedFile`): Delete All takes every one from before its moment,
-    /// a stretch every one that may reach into it, since a file with no rows cannot be cut,
+    /// a stretch every one that may reach into it (`latestInStretch`), since a file with no rows
+    /// cannot be cut,
     /// and the old recordings every one that ends before `boundary`. What a file holds of an
     /// app cannot be known, so a deletion of apps keeps them all.
-    private func listUnnamedFiles(for batch: [DeletionRequest], before boundary: Date?) throws {
+    private func listUnnamedFiles(for batch: [DeletionRequest], before boundary: Date?) async throws {
         let named = Set(try Self.namedFiles(in: database, at: location).map { $0.lowercased() })
-        let unnamed = RecordingFileRemoval(location: location).unnamedFiles(named: named, prune: false)
+        let listedBefore = Set(try database.query("SELECT path FROM fileToRemove") { $0.text(0).lowercased() })
+        var unnamed = RecordingFileRemoval(location: location).unnamedFiles(named: named, prune: false).filter { !listedBefore.contains($0.path.lowercased()) }
         guard !unnamed.isEmpty else { return }
+        // A stretch takes a file by how long it can run from its day: a movie no longer than
+        // capture keeps one open, a sound as long as it reads.
+        if batch.contains(where: { $0.start != nil && $0.apps == nil }) {
+            let sounds = location.soundsDirectory.lastPathComponent + "/"
+            for index in unnamed.indices where unnamed[index].day != nil {
+                let path = unnamed[index].path
+                unnamed[index].longest = path.hasPrefix(sounds)
+                    ? try? await SoundFileReader.duration(of: location.directory.appending(path: path))
+                    : CapturePipeline.maximumChunkDuration
+            }
+        }
         var listed: [(path: String, deletion: Int64?)] = [], kept = 0
         for file in unnamed {
             let request = batch.first { request in
                 if request.clears { return file.earliest < request.moment }
                 guard let start = request.start, request.apps == nil else { return false }
-                return file.earliest < request.moment && file.latest > start
+                return file.earliest < request.moment && file.latestInStretch > start
             }
             if let request {
                 listed.append((file.path, request.id))

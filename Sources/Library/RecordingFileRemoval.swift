@@ -61,6 +61,8 @@ nonisolated struct RecordingFileRemoval {
         let day: DateInterval?
         let created: Date
         let modified: Date
+        /// The longest it can run, when that is known.
+        var longest: TimeInterval?
 
         /// The latest time it can hold: the newer of its creation and its last change, which
         /// come after what was written in it. One that says it is older than its day says
@@ -71,11 +73,20 @@ nonisolated struct RecordingFileRemoval {
             return day.end
         }
 
-        /// The earliest time it can hold: its creation when that falls in its day and before
-        /// `latest`, else the start of its day; with no day, `latest`.
+        /// The latest time it can hold, for a deletion of a stretch of time: no later than the
+        /// end of its day and `longest` after, the end of its day when that is not known, since
+        /// a file copied back has the date of the copy, which would take it into every stretch
+        /// since its day.
+        var latestInStretch: Date {
+            guard let day else { return latest }
+            return min(latest, day.end.addingTimeInterval(longest ?? 0))
+        }
+
+        /// The earliest time it can hold: its creation when that falls in its day, else the
+        /// start of its day; with no day, `latest`.
         var earliest: Date {
             guard let day else { return latest }
-            return created >= day.start && created <= latest ? created : day.start
+            return day.contains(created) ? created : day.start
         }
     }
 

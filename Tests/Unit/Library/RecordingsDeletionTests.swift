@@ -481,6 +481,29 @@ import Testing
         try await reopened.close()
     }
 
+    /// A movie and a sound that no row names were copied back today into the folder of a day
+    /// 24 days ago (1 December, on Christmas): their dates are today's. Deleting ten minutes
+    /// of today keeps them; deleting ten minutes of their day deletes them.
+    @Test func aFileCopiedBackReachesNoLaterThanItsDay() async throws {
+        let (library, _, _) = try await make()
+        let location = library.location
+        try await library.close()
+        let now = Date()
+        let day = now.addingTimeInterval(-24 * 86_400)
+        let files = [
+            try unnamedFile(location.chunkRelativePath(id: 80, startDate: day), in: location),
+            try unnamedFile(location.soundRelativePath(id: 80, startDate: day), in: location, sound: true),
+        ]
+        let reopened = try Library(location: location)
+        let today = try #require(try await reopened.requestDeletion(from: now.addingTimeInterval(-600), to: now, now: now))
+        try #require(try await reopened.runDeletions()[today]).requireComplete()
+        for file in files { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        let then = try #require(try await reopened.requestDeletion(from: day.addingTimeInterval(-300), to: day.addingTimeInterval(300), now: now))
+        try #require(try await reopened.runDeletions()[then]).requireComplete()
+        for file in files { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+        try await reopened.close()
+    }
+
     /// Deleting an app's recordings keeps a movie and a sound that no row names, since what
     /// they hold of the app cannot be known.
     @Test func deletingAnAppsRecordingsKeepsTheUnnamedFiles() async throws {
