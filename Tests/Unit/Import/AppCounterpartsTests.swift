@@ -33,7 +33,9 @@ import Testing
         _ = await iterator.next()
         #expect(later.revision == 1)
         #expect(later.counterparts(of: "com.example.app") == ["com.example.pad"])
-        #expect(AppCounterparts(defaults: store, read: { _ in [] }, patience: .zero).counterparts(of: "com.example.app") == ["com.example.pad"])
+        let stuck = DispatchSemaphore(value: 0)
+        defer { stuck.signal() }
+        #expect(AppCounterparts(defaults: store, read: { _ in stuck.wait(); stuck.signal(); return [] }, patience: .milliseconds(100)).counterparts(of: "com.example.app") == ["com.example.pad"])
     }
 
     /// The recorders ask about the same apps as capture starts: they share one read and its answer.
@@ -41,9 +43,9 @@ import Testing
         let asked = Mutex(0)
         let counterparts = AppCounterparts(defaults: try defaults(), read: { _ in
             asked.withLock { $0 += 1 }
-            Thread.sleep(forTimeInterval: 0.1)
+            Thread.sleep(forTimeInterval: 0.4)
             return ["com.example.phone"]
-        })
+        }, patience: .seconds(5))
         let answers = await withTaskGroup(of: [String].self) { group in
             for _ in 0 ..< 3 { group.addTask { counterparts.counterparts(of: "com.example.app") } }
             return await group.reduce(into: []) { $0.append($1) }

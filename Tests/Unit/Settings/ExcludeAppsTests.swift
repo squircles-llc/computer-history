@@ -28,6 +28,9 @@ import Testing
         let known = Dictionary(uniqueKeysWithValues: (installed + [.init(bundleID: "com.example.elsewhere", name: "Elsewhere")]).map { ($0.bundleID, $0.name) })
         system.applications.installed = { known[$0].map { AppCatalog.SystemApplication(name: $0, icon: NSImage(size: NSSize(width: 32, height: 32)), defaultIcon: nil) } }
         await apps.restore(from: library, sources: system.applications)
+        // The system is asked about each app apart: once it has answered, the catalog has their names.
+        for bundleID in known.keys { _ = apps.name(for: bundleID) }
+        await apps.settled()
         let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ExcludeAppsTests-\(UUID().uuidString)")))
         let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
         let (pane, window) = settingsPane(.general, services: services, apps: apps)

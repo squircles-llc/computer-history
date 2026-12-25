@@ -199,8 +199,11 @@ import Testing
             store: { AppStoreLookup(library: $0, service: AppStoreLookupTests.service(server, now: { Date() })) }
         ))
 
+        // The apps the system knows are announced as it answers; then Apple's.
         var iterator = announced.makeAsyncIterator()
-        #expect(await iterator.next() == ["com.example.listed"])
+        var changed: [String]?
+        repeat { changed = await iterator.next() } while changed.map({ !$0.contains("com.example.listed") }) ?? false
+        #expect(changed == ["com.example.listed"])
         #expect(server.requests.first?.path == "lookup?bundleId=com.example.listed,com.example.unknown&country=us")
         #expect(catalog.name(for: "com.example.listed") == "Listed")
         #expect(catalog.name(for: "com.example.unknown") == "com.example.unknown")
