@@ -222,17 +222,19 @@ nonisolated struct TextRecognizer: TextReader {
         _ languages: [Locale.Language], in part: CGRect, whole: Bool, with handler: VNImageRequestHandler
     ) async throws -> [RecognitionTiles.Reading] {
         try Task.checkCancellation()
-        return try await withTaskExecutorPreference(thread) {
-            try await withTaskPriorityEscalationHandler {
-                // A request can pass its deadline waiting behind another on this thread.
-                try Task.checkCancellation()
-                let request = try Self.request(languages: languages)
-                // Vision's origin is the bottom-left corner.
-                if !whole { request.regionOfInterest = CGRect(x: part.minX, y: 1 - part.maxY, width: part.width, height: part.height) }
-                try handler.perform([request])
-                return (request.results ?? []).compactMap { reading(of: $0, in: part) }
-            } onPriorityEscalated: { _, priority in
-                thread.raise(to: priority)
+        return try await leftovers.whileReading {
+            try await withTaskExecutorPreference(thread) {
+                try await withTaskPriorityEscalationHandler {
+                    // A request can pass its deadline waiting behind another on this thread.
+                    try Task.checkCancellation()
+                    let request = try Self.request(languages: languages)
+                    // Vision's origin is the bottom-left corner.
+                    if !whole { request.regionOfInterest = CGRect(x: part.minX, y: 1 - part.maxY, width: part.width, height: part.height) }
+                    try handler.perform([request])
+                    return (request.results ?? []).compactMap { reading(of: $0, in: part) }
+                } onPriorityEscalated: { _, priority in
+                    thread.raise(to: priority)
+                }
             }
         }
     }
@@ -256,7 +258,11 @@ nonisolated struct TextRecognizer: TextReader {
         request.recognitionLanguages = languages
         // Vision's origin is the bottom-left corner.
         if !whole { request.regionOfInterest = NormalizedRect(x: part.minX, y: 1 - part.maxY, width: part.width, height: part.height) }
-        let observations = try await Task { try await request.perform(on: buffer.value) }.value
+        let observations = try await leftovers.whileReading { [request] in
+            // A request can pass its deadline waiting for a clearing.
+            try Task.checkCancellation()
+            return try await Task { try await request.perform(on: buffer.value) }.value
+        }
         return observations.compactMap { reading(of: $0, in: part) }
     }
 
@@ -302,6 +308,9 @@ nonisolated struct TextRecognizer: TextReader {
     /// Vision does that API's requests one at a time (six tiles asked for at once on six
     /// threads took as long as one after another).
     private static let thread = QueueTaskExecutor(label: "Capture.TextRecognizer")
+
+    /// Clears what the request-handler API leaves in memory, while no request of either API runs.
+    private static let leftovers = VisionLeftovers(clock: ContinuousClock(), clear: VisionLeftovers.releaseVisionsReaders)
 
     /// What is kept of a frame to read the next one: its pixels and its lines.
     struct Record: @unchecked Sendable {
