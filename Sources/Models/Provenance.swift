@@ -7,7 +7,8 @@ import Foundation
 /// Whatever the app stores from a model, it keeps under this name, as a search engine keeps
 /// an index under the version of the pipeline that built it. A vector can so be traced to the
 /// exact files and code that made it. New files, even under the same identifier, or a new
-/// processing version make everything stored under the old name go and be made again.
+/// processing version make everything stored under the old name be made again; what was stored goes at once, or
+/// stays until its replacement is there (pictures of another finder, `PictureProvenance`; text and speech).
 ///
 /// The digest is the SHA-256 of the lines `shasum -a 256` prints for the files, in the
 /// order of their paths, so it can be checked from the command line in the model's folder:
@@ -18,7 +19,7 @@ nonisolated struct Provenance: Sendable, Equatable, CustomStringConvertible {
     let digest: String
     /// The version of the code between the model's files and what is stored, which is raised
     /// whenever that code changes what is stored (`TextEmbedder.processingVersion`,
-    /// `PictureEncoder.processingVersion`, `SpeechIndexer.processingVersion`).
+    /// `PictureEncoder.vectorsVersion`, `SpeechIndexer.processingVersion`).
     let processingVersion: Int
 
     var description: String { "\(identifier)-\(digest)-processing\(processingVersion)" }
@@ -49,7 +50,8 @@ nonisolated struct Provenance: Sendable, Equatable, CustomStringConvertible {
     static func make(identifier: String, products: [String], in directory: URL, processingVersion: Int) async throws -> Provenance {
         let recordURL = directory.appending(path: recordName)
         let old = (try? JSONDecoder().decode(Record.self, from: Data(contentsOf: recordURL))) ?? Record()
-        var new = Record()
+        // Another provenance can be made from other products in the same folder: their digests stay.
+        var new = Record(files: old.files.filter { path, _ in !products.contains { path == $0 || path.hasPrefix($0 + "/") } })
         var lines = ""
         for path in try files(of: products, in: directory) {
             let url = directory.appending(path: path).resolvingSymlinksInPath()

@@ -117,6 +117,15 @@ actor Library {
     /// (`pictureVectorsInUse`).
     private enum VectorsWithoutPicture { case none, whenUndone, some }
     private var vectorsWithoutPicture = VectorsWithoutPicture.none
+    /// Pictures that no frame shows since theirs was looked at again: those of the transaction under way, whose vectors
+    /// are needed when it is undone, and those committed, whose vectors are removed many at a time. No search gives them.
+    private var replacedPictures = (uncommitted: Set<Int64>(), committed: Set<Int64>())
+    /// How many times a frame got its pictures since the library was opened, and the frames that did last, the latest last.
+    private var framesGivenPictures = (count: 0, last: [Int64]())
+    /// Far more than get theirs while a search runs.
+    private static let framesGivenPicturesKept = 1000
+    /// Removing vectors brings the files to the disk, which stops the library for tens of milliseconds.
+    private static let replacedPicturesRemovedTogether = 1000
     /// The last number given to a picture. SQLite counts in a table, which is undone with the
     /// pictures: then it would give a number to a second picture while a search still holds it
     /// for the first, or the first's vector is still in the files.
@@ -1471,6 +1480,14 @@ actor Library {
             SELECT id FROM reading WHERE id = json_extract(OLD.value, '$.reading');
         END;
         """),
+        // The files and code that make the pictures' vectors are named apart from those that find
+        // the pictures (`PictureProvenance`). Until now one name stood for both. A frame that an
+        // earlier version looked at waits after those that nobody looked at.
+        Migration("pictureVectorProvenance", sql: """
+        INSERT INTO property (name, value) SELECT 'pictureVectorProvenance', value FROM property WHERE name = 'pictureProvenance';
+        DROP INDEX frame_picturesNotLookedAt;
+        CREATE INDEX frame_awaitingPictures ON frame(pictureState, id DESC) WHERE pictureState IN (0, 3);
+        """),
     ]
 
     /// The SQL condition of the partial index `span_resolution`, word for word (migration
@@ -2265,6 +2282,9 @@ actor Library {
         commitTask = nil
         forgetStoredRows()
         if vectorsWithoutPicture == .whenUndone { vectorsWithoutPicture = .some }
+        replacedPictures.uncommitted = []
+        // Those whose pictures were undone have their former ones again.
+        noteFramesGivenPictures(framesGivenPictures.last)
         guard let lost = gathered else { return }
         gathered = nil
         logger.error("The changes gathered are lost: \(String(describing: error))")
@@ -2290,6 +2310,7 @@ actor Library {
             throw error
         }
         if vectorsWithoutPicture == .whenUndone { vectorsWithoutPicture = .none }
+        replacedPictures = ([], replacedPictures.committed.union(replacedPictures.uncommitted))
         let committed = gathered
         gathered = nil
         committed?.end()
@@ -2303,6 +2324,13 @@ actor Library {
         // The pictures' vectors are written as they come and not waited for (`close`); the
         // space the file system set aside for them to grow into goes back with each commit.
         pictureVectors?.giveBackSetAsideSpace()
+        if replacedPictures.committed.count >= Self.replacedPicturesRemovedTogether, let pictureVectors {
+            // When this fails they stay noted, and the next commit tries again.
+            do {
+                try removeForGood(replacedPictures.committed, from: pictureVectors)
+                replacedPictures.committed = []
+            } catch { logger.error("Could not remove the vectors of replaced pictures: \(String(describing: error))") }
+        }
     }
 
     /// Packs the new values that hold a block's worth and moves the hashes that are due,
@@ -5203,11 +5231,15 @@ actor Library {
         let started = period.map { $0.start.timeIntervalSince1970 < now.timeIntervalSince1970 } ?? false
         if started, let filter = periodFilter, filter.period == period,
            filter.scope.windows.hasSameBindings(as: windows) {
-            if (filter.scope.pictures != nil) == withPictures { return filter.scope }
+            if (filter.scope.pictures != nil) == withPictures {
+                // It would not be kept if a frame inside had got other pictures.
+                periodFilter?.scope.pictureChangeCount = framesGivenPictures.count
+                return periodFilter?.scope ?? filter.scope
+            }
             let scope = SearchScope(
                 windows: windows, periods: periods, readings: filter.scope.readings, entries: filter.scope.entries,
                 pictures: withPictures ? try values(of: "pictureID", in: "framePicture", whereKeyIsIn: filter.frames, key: "frameID") : nil,
-                lastShown: nil
+                pictureChangeCount: framesGivenPictures.count, lastShown: nil
             )
             if withPictures { periodFilter?.scope = scope }
             return scope
@@ -5283,7 +5315,7 @@ actor Library {
         let scope = SearchScope(
             windows: windows, periods: periods, readings: readings, entries: entries,
             pictures: withPictures ? try values(of: "pictureID", in: "framePicture", whereKeyIsIn: frames, key: "frameID") : nil,
-            lastShown: nil
+            pictureChangeCount: framesGivenPictures.count, lastShown: nil
         )
         if started, let period { periodFilter = (period, frames, scope) }
         return scope
@@ -7000,20 +7032,40 @@ actor Library {
 
     // MARK: Pictures
 
-    /// Makes the stored pictures those that `provenance` makes, their vectors coded by `ranges`:
-    /// pictures stored from other files or by other code are deleted, and every frame waits
-    /// to be looked at again.
-    func preparePictures(for provenance: Provenance, ranges: VectorRanges) throws {
-        let name = provenance.description
-        let current = try database.query("SELECT value FROM property WHERE name = 'pictureProvenance'") { $0.text(0) }.first
-        if current != name {
+    /// Makes the stored pictures those that `provenance` makes, their vectors coded by `ranges`.
+    ///
+    /// Vectors made by another encoder cannot be ranked with new ones: the pictures are deleted, and every frame waits to
+    /// be looked at. Pictures that another finder found stay, and each frame that was looked at, or could not be read, waits to be looked at
+    /// again. Those of a finder shown to find the same are as good as new, and no frame waits for them.
+    func preparePictures(for provenance: PictureProvenance, ranges: VectorRanges) throws {
+        func stored(_ property: String) throws -> String? {
+            try database.query("SELECT value FROM property WHERE name = ?", [property]) { $0.text(0) }.first
+        }
+        // The folder of the vectors keeps the name it was made with.
+        var name = provenance.vectors.description
+        let regions = try stored("pictureProvenance")
+        if let vectors = try stored("pictureVectorProvenance"), provenance.makesVectors(of: vectors) {
+            name = vectors
+            if regions != provenance.regions.description {
+                try change {
+                    if !provenance.findsPictures(of: regions) {
+                        try database.run(
+                            "UPDATE frame SET pictureState = ? WHERE pictureState IN (?, ?)",
+                            FramePictureState.lookedAtByEarlierVersion.rawValue, FramePictureState.lookedAt.rawValue, FramePictureState.unreadable.rawValue
+                        )
+                    }
+                    try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('pictureProvenance', ?)", provenance.regions.description)
+                }
+            }
+        } else {
             pictureVectors = nil
             try change {
                 try database.execute("DELETE FROM picture")
                 try hashes.pictures.rowsWereDeleted()
                 try database.run("UPDATE frame SET pictureState = ? WHERE pictureState != ?", FramePictureState.notLookedAt.rawValue, FramePictureState.notLookedAt.rawValue)
-                try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('pictureProvenance', ?)", name)
+                try database.run("INSERT OR REPLACE INTO property (name, value) VALUES ('pictureProvenance', ?), ('pictureVectorProvenance', ?)", provenance.regions.description, name)
             }
+            replacedPictures = ([], [])
             try giveBackFreePages()
         }
         let others = (try? FileManager.default.contentsOfDirectory(at: location.pictureVectorsDirectory, includingPropertiesForKeys: nil)) ?? []
@@ -7035,8 +7087,7 @@ actor Library {
         guard let pictureVectors else { return }
         let stored = pictureVectors.storedIdentifiers
         let known = Set(try database.query("SELECT id FROM picture") { $0.integer(0) })
-        try pictureVectors.remove(identifiers: stored.subtracting(known))
-        vectorsWithoutPicture = database.isAutocommit ? .none : .whenUndone
+        try removeVectors(besides: known, from: pictureVectors)
         let lost = known.subtracting(stored)
         guard !lost.isEmpty else { return }
         logger.error("\(lost.count) pictures had no vector and are made again.")
@@ -7052,13 +7103,34 @@ actor Library {
         }
     }
 
+    /// Removes the vectors whose picture is gone for good. Those replaced in the transaction under way can come back.
+    private func removeVectors(besides known: Set<Int64>, from pictureVectors: VectorStore) throws {
+        try removeForGood(pictureVectors.storedIdentifiers.subtracting(known).subtracting(replacedPictures.uncommitted), from: pictureVectors)
+        replacedPictures.committed = []
+        // Pictures of the transaction under way can still be undone.
+        vectorsWithoutPicture = database.isAutocommit ? .none : .whenUndone
+    }
+
+    /// Removes vectors whose pictures' deletion was committed. The commit reaches the disk first: a failure of power that
+    /// undid it would leave the pictures without their vectors.
+    private func removeForGood(_ identifiers: Set<Int64>, from pictureVectors: VectorStore) throws {
+        if !identifiers.isEmpty { try flushLogOfWrites() }
+        try pictureVectors.remove(identifiers: identifiers)
+    }
+
+    /// Notes that frames got other pictures than they had, for the searches under way.
+    private func noteFramesGivenPictures(_ frames: [Int64]) {
+        framesGivenPictures.count += frames.count
+        framesGivenPictures.last += frames
+        if framesGivenPictures.last.count >= 2 * Self.framesGivenPicturesKept {
+            framesGivenPictures.last.removeFirst(framesGivenPictures.last.count - Self.framesGivenPicturesKept)
+        }
+    }
+
     /// The pictures' vectors, without any whose picture was undone.
     private func pictureVectorsInUse() throws -> VectorStore? {
         if vectorsWithoutPicture == .some, let pictureVectors {
-            let known = Set(try database.query("SELECT id FROM picture") { $0.integer(0) })
-            try pictureVectors.remove(identifiers: pictureVectors.storedIdentifiers.subtracting(known))
-            // Pictures of the transaction under way can still be undone.
-            vectorsWithoutPicture = database.isAutocommit ? .none : .whenUndone
+            try removeVectors(besides: Set(try database.query("SELECT id FROM picture") { $0.integer(0) }), from: pictureVectors)
         }
         return pictureVectors
     }
@@ -7073,8 +7145,9 @@ actor Library {
     }
 
     /// Records the pictures a frame shows, each picture once in the library, and that the
-    /// frame was looked at. A picture given without its vector must be stored already; one
-    /// that is not, because its last frame was deleted meanwhile, leaves the frame waiting.
+    /// frame was looked at. They take the place of those it had, in one change, and a picture that no frame shows any more
+    /// goes. A picture given without its vector must be stored already; when one is not, because its last frame was
+    /// deleted meanwhile, nothing changes and the frame goes on waiting.
     func setPictures(_ pictures: [FramePicture], forFrame frameID: Int64) throws {
         guard let pictureVectors else { throw PictureStorageError.notPrepared }
         let vectorSize = pictureVectors.dimension
@@ -7082,33 +7155,45 @@ actor Library {
         try change(commit: .gathered, scope: .frame(frameID)) {
             // Pictures of a frame deleted while they were found are not stored.
             guard try frameExists(frameID) else { return }
-            var state = FramePictureState.lookedAt
-            var new: [(identifier: Int64, vector: Data)] = []
-            func identifier(of picture: FramePicture) throws -> Int64? {
-                try hashes.pictures.row(withHash: picture.hash)
+            var identifiers: [Data: Int64] = [:]
+            var unknown: [Data: Data] = [:]
+            for picture in pictures where identifiers[picture.hash] == nil {
+                identifiers[picture.hash] = try hashes.pictures.row(withHash: picture.hash)
+                if identifiers[picture.hash] == nil, let vector = picture.vector { unknown[picture.hash] = vector }
             }
+            guard pictures.allSatisfy({ identifiers[$0.hash] != nil || unknown[$0.hash] != nil }) else { return }
+            let former = try database.query("SELECT DISTINCT pictureID FROM framePicture WHERE frameID = ?", [frameID]) { $0.integer(0) }
+            var new: [(identifier: Int64, vector: Data)] = []
             try database.run("DELETE FROM framePicture WHERE frameID = ?", frameID)
             for picture in pictures {
-                var id = try identifier(of: picture)
-                if id == nil, let vector = picture.vector {
-                    let next = try nextPictureID()
-                    try database.run("INSERT INTO picture (id, hash) VALUES (?, ?)", next, picture.hash)
-                    id = next
-                    try hashes.pictures.add(row: next, hash: picture.hash)
-                    new.append((next, vector))
-                }
-                guard let id else {
-                    state = .notLookedAt
-                    continue
+                let id: Int64
+                if let known = identifiers[picture.hash] {
+                    id = known
+                } else {
+                    id = try nextPictureID()
+                    try database.run("INSERT INTO picture (id, hash) VALUES (?, ?)", id, picture.hash)
+                    try hashes.pictures.add(row: id, hash: picture.hash)
+                    identifiers[picture.hash] = id
+                    if let vector = unknown[picture.hash] { new.append((id, vector)) }
                 }
                 try database.run(
                     "INSERT OR IGNORE INTO framePicture (frameID, pictureID, box) VALUES (?, ?, ?)", frameID, id, FramePicture.packed(picture.box)
                 )
             }
-            try database.run("UPDATE frame SET pictureState = ? WHERE id = ?", state.rawValue, frameID)
+            let replaced = former.isEmpty ? [] : try database.query(
+                """
+                DELETE FROM picture WHERE id IN (SELECT value FROM json_each(?))
+                    AND NOT EXISTS (SELECT 1 FROM framePicture WHERE framePicture.pictureID = picture.id)
+                RETURNING id, hash
+                """, [Self.jsonArray(former)]
+            ) { (row: $0.integer(0), hash: $0.data(1)) }
+            hashes.pictures.rowsWereDeleted(replaced)
+            try database.run("UPDATE frame SET pictureState = ? WHERE id = ?", FramePictureState.lookedAt.rawValue, frameID)
             // Last, when nothing else of the change can fail: the files do not undo with it.
             if !new.isEmpty, vectorsWithoutPicture == .none { vectorsWithoutPicture = .whenUndone }
             try pictureVectors.append(new)
+            replacedPictures.uncommitted.formUnion(replaced.map(\.row))
+            noteFramesGivenPictures([frameID])
         }
     }
 
@@ -7138,20 +7223,24 @@ actor Library {
         }
     }
 
-    /// Frames in sealed chunks that nobody has looked at for pictures, from one chunk, in the
+    /// Frames in sealed chunks that wait to be looked at for pictures, from one chunk, in the
     /// order the chunk holds them, so that the chunk is decoded once for all of them: the
-    /// chunk that holds the newest of them. With `since`, only frames captured from then on count.
+    /// chunk that holds the newest that nobody looked at, or, when there is none, the newest that an earlier version
+    /// looked at. With `since`, only frames captured from then on that nobody looked at count: the others have pictures
+    /// to find, and nobody waits for them.
     func framesAwaitingPictures(limit: Int, since: Date? = nil, skipping skipped: [Int64] = []) throws -> [FrameReference] {
         let bound = Self.frameBound(since, skipping: skipped)
         // The background queue can stop at the first waiting picture in ID order.
         // With a cutoff that scan can visit every old picture when no recent one waits.
-        let join = since == nil ? "JOIN" : "INDEXED BY frame_date CROSS JOIN"
+        let join = since == nil ? "CROSS JOIN" : "INDEXED BY frame_date CROSS JOIN"
+        // The first is word for word that of the partial index `frame_awaitingPictures`.
+        let waits = since == nil ? "frame.pictureState IN (0, 3)" : "frame.pictureState = 0"
         return try database.query(
             """
             SELECT \(Self.frameColumns) FROM frame \(Self.frameJoins)
-            WHERE frame.pictureState = 0 \(bound.condition) AND frame.chunkID = (
+            WHERE \(waits) \(bound.condition) AND frame.chunkID = (
                 SELECT frame.chunkID FROM frame \(join) chunk ON chunk.id = frame.chunkID AND chunk.isSealed = 1
-                WHERE frame.pictureState = 0 \(bound.condition) ORDER BY frame.id DESC LIMIT 1
+                WHERE \(waits) \(bound.condition) ORDER BY frame.pictureState, frame.id DESC LIMIT 1
             )
             ORDER BY frame.chunkIndex LIMIT ?
             """,
@@ -7160,12 +7249,13 @@ actor Library {
         )
     }
 
-    /// How many frames were looked at for pictures, out of how many there are.
+    /// How many frames were looked at for pictures, out of how many there are. One that waits to be
+    /// looked at again does not count, though its pictures are found: there is work left.
     func pictureProgress() throws -> (lookedAt: Int, total: Int) {
         try database.query(
             """
-            SELECT (SELECT COUNT(*) FROM frame WHERE pictureState != 0), (SELECT COUNT(*) FROM frame)
-                - (SELECT COUNT(*) FROM frame WHERE chunkID IN (SELECT value FROM json_each(?)) AND pictureState = 0)
+            SELECT (SELECT COUNT(*) FROM frame) - (SELECT COUNT(*) FROM frame WHERE pictureState IN (0, 3)), (SELECT COUNT(*) FROM frame)
+                - (SELECT COUNT(*) FROM frame WHERE chunkID IN (SELECT value FROM json_each(?)) AND pictureState IN (0, 3))
             """,
             [chunksSetAside]
         ) {
@@ -7180,13 +7270,46 @@ actor Library {
         // A search goes on when they cannot be removed now.
         guard let pictureVectors = (try? pictureVectorsInUse()) ?? pictureVectors else { return [] }
         // For an agent the pictures as near as the last are all given (`PictureSearch`).
-        let nearest = pictureVectors.nearest(to: query, limit: limit, among: allowed, keepingTies: Self.hiddenApps != nil)
+        // A replaced picture is shown by no frame, and takes no place from another. An agent's search is always kept to
+        // some pictures, and its limit stays what was asked for.
+        let replaced = replacedPictures.committed.union(replacedPictures.uncommitted)
+        var allowed = allowed
+        if allowed != nil { for id in replaced { allowed?.remove(id) } }
+        let nearest = pictureVectors.nearest(
+            to: query, limit: allowed == nil ? limit + replaced.count : limit, among: allowed, keepingTies: Self.hiddenApps != nil
+        )
         if pictureVectors.hasDamage {
             let removed = try pictureVectors.verify()
             logger.error("Removed \(removed) vectors of pictures that were not what was written.")
             try reconcilePictureVectors()
         }
-        return nearest.map { ($0.identifier, $0.score) }
+        guard allowed == nil else { return nearest.map { ($0.identifier, $0.score) } }
+        return nearest.filter { !replaced.contains($0.identifier) }.prefix(limit).map { ($0.identifier, $0.score) }
+    }
+
+    /// The pictures of `scope` most like `query`, best first, each with the frames that show it (`appearances`). Both are read
+    /// in one step, so that no frame gets other pictures between them. One that got others since the scope was worked
+    /// out is found by those, except by an agent, who is given only what was permitted when the scope was worked out.
+    func pictures(
+        nearestTo query: [Float], limit: Int, in scope: SearchScope?, appearanceLimit: Int
+    ) throws -> [(pictureID: Int64, cosine: Float, appearances: [PictureAppearance])] {
+        let windows = scope?.windows ?? WindowCondition()
+        var allowed = scope?.pictures
+        if let scope, allowed != nil, Self.hiddenApps == nil, framesGivenPictures.count > scope.pictureChangeCount {
+            let changed = framesGivenPictures.last.suffix(framesGivenPictures.count - scope.pictureChangeCount)
+            let window = windows.sql(span: "window", firstParameter: 3)
+            _ = try database.query(
+                """
+                SELECT shown.pictureID FROM json_each(?1) AS changed CROSS JOIN frame ON frame.id = changed.value
+                CROSS JOIN framePicture AS shown ON shown.frameID = frame.id \(Self.frameJoins)
+                WHERE \(SearchStretches.holds("frame.date", in: "?2")) AND \(window.sql)
+                """,
+                [Self.jsonArray(Array(Set(changed))), SearchStretches.packed(scope.periods)] + window.bindings
+            ) { allowed?.insert($0.integer(0)) }
+        }
+        let nearest = try pictures(nearestTo: query, limit: limit, among: allowed)
+        let seen = try appearances(ofPictures: nearest.map(\.pictureID), windows: windows, periods: scope?.periods, limit: appearanceLimit)
+        return nearest.map { ($0.pictureID, $0.cosine, seen[$0.pictureID] ?? []) }
     }
 
     /// The frames in sealed chunks that show each picture, the latest first, `limit` at most

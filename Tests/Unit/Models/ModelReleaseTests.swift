@@ -24,13 +24,16 @@ struct ModelReleaseTests {
         #expect(package.isInstalled(in: location))
         let downloaded = package.directory(in: location)
         // What the app keeps stored data under for these files, to compare with a library's.
-        let provenance: Provenance? = switch identifier {
-        case EmbeddingModel.standard.identifier: try await EmbeddingModel.standard.provenance(in: downloaded)
-        case PictureModel.standard.identifier: try await PictureModel.standard.provenance(in: downloaded)
-        case TranscriptionModel.identifier: try await TranscriptionModel.provenance(in: downloaded)
-        default: nil
+        let provenances: [Provenance]
+        switch identifier {
+        case EmbeddingModel.standard.identifier: provenances = [try await EmbeddingModel.standard.provenance(in: downloaded)]
+        case PictureModel.standard.identifier:
+            let pictures = try await PictureModel.standard.provenance(in: downloaded)
+            provenances = [pictures.vectors, pictures.regions]
+        case TranscriptionModel.identifier: provenances = [try await TranscriptionModel.provenance(in: downloaded)]
+        default: provenances = []
         }
-        print("\(identifier): \(try Self.digests(in: downloaded).count) files, provenance \(provenance?.description ?? "none")")
+        print("\(identifier): \(try Self.digests(in: downloaded).count) files, provenance \(provenances.isEmpty ? "none" : provenances.map(\.description).joined(separator: ", "))")
 
         guard let reference = environment["MODEL_REFERENCE_DIRECTORY"] else { return }
         let installed = URL(filePath: reference, directoryHint: .isDirectory).appending(path: identifier, directoryHint: .isDirectory)

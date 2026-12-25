@@ -198,8 +198,8 @@ final class AppServices {
         pictureModel = ModelStore(
             package: pictures.package, location: library.location, conditions: system.modelDownloads, preferences: preferences,
             onInstalled: { directory in
-                // Nothing uses the old models while the pictures stored from other files or by
-                // other code go.
+                // Nothing uses the old models while the pictures of another encoder go, or the frames
+                // that another finder looked at are marked.
                 await pictureSearch.setEncoder(nil)
                 await capture.setPictureEncoder(nil)
                 do {

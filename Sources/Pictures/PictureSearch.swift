@@ -59,15 +59,12 @@ actor PictureSearch {
         }
         let scope = try await scope()
         do {
-            let nearest = try await library.pictures(nearestTo: query, limit: limit, among: scope?.pictures)
-            let appearances = try await library.appearances(
-                ofPictures: nearest.map(\.pictureID), windows: scope?.windows ?? WindowCondition(), periods: scope?.periods, limit: appearanceLimit
-            )
+            let nearest = try await library.pictures(nearestTo: query, limit: limit, in: scope, appearanceLimit: appearanceLimit)
             // A picture all of whose frames are in a chunk still being written cannot be shown yet.
             let matches = nearest.compactMap { found -> PictureMatch? in
-                guard let seen = appearances[found.pictureID], !seen.isEmpty else { return nil }
+                guard !found.appearances.isEmpty else { return nil }
                 return PictureMatch(
-                    pictureID: found.pictureID, cosine: found.cosine, probability: encoder.model.probability(cosine: found.cosine), appearances: seen
+                    pictureID: found.pictureID, cosine: found.cosine, probability: encoder.model.probability(cosine: found.cosine), appearances: found.appearances
                 )
             }
             return Library.hiddenApps == nil ? matches : Self.agentsOrder(of: matches)

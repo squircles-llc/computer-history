@@ -9,6 +9,29 @@ nonisolated enum FramePictureState: Int64, Sendable {
     case lookedAt = 1
     /// The frame's image cannot be had, so there is nothing to look at.
     case unreadable = 2
+    /// An earlier version of what finds pictures looked at the frame, or could not read it. It keeps the pictures that
+    /// were found then, and is shown for them, until it is looked at again.
+    case lookedAtByEarlierVersion = 3
+}
+
+/// What makes the stored pictures, in two parts that can change apart: what gives a picture its vector, and
+/// what finds the pictures of a frame.
+///
+/// The vectors of one encoder can be ranked together, whatever found the pictures. So when only the finder changes, the
+/// stored pictures stay, and those of each frame are replaced when it is looked at again. When the
+/// encoder changes, the stored pictures go.
+nonisolated struct PictureProvenance: Sendable {
+    /// The image encoder, with the code that makes its input and stores its vectors.
+    let vectors: Provenance
+    /// The finder, with the code that decides which parts of a frame are pictures.
+    let regions: Provenance
+    /// Earlier provenances, as stored, whose vectors were shown to be the same as those of `vectors`.
+    var sameVectors: Set<String> = []
+    /// Earlier provenances, as stored, that were shown to find the same pictures as `regions`.
+    var sameRegions: Set<String> = []
+
+    func makesVectors(of stored: String?) -> Bool { stored.map { $0 == vectors.description || sameVectors.contains($0) } ?? false }
+    func findsPictures(of stored: String?) -> Bool { stored.map { $0 == regions.description || sameRegions.contains($0) } ?? false }
 }
 
 /// A picture as a frame shows it, on its way into the library.

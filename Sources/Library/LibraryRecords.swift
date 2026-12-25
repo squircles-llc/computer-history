@@ -314,6 +314,9 @@ nonisolated struct SearchScope: Sendable {
     let entries: IdentifierSet
     /// The pictures that frames of those windows showed in the stretches; `nil` when not asked for.
     let pictures: IdentifierSet?
+    /// How many times a frame had got pictures when `pictures` was made: one can get others while the search runs
+    /// (`Library.pictures(nearestTo:limit:in:appearanceLimit:)`).
+    var pictureChangeCount = 0
     /// When the readings and the entries were last shown inside, for an agent. The rows of
     /// both are numbered as they were first stored, which an excluded app can have caused.
     let lastShown: (readings: Recency, entries: Recency)?

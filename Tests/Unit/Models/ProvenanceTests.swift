@@ -51,6 +51,24 @@ struct ProvenanceTests {
         #expect(try await EmbeddingModel.standard.provenance(in: directory) == second)
     }
 
+    /// The two parts of the picture models are named apart and share the folder: naming one keeps the digests of the other's files.
+    @Test(.timeLimit(.minutes(1))) func productsOfOneFolderCanBeNamedApart() async throws {
+        let directory = try makeModel()
+        func provenance(_ product: String) async throws -> Provenance {
+            try await Provenance.make(identifier: "part", products: [product], in: directory, processingVersion: 1)
+        }
+        let model = try await provenance("Model.mlmodelc")
+        let record = directory.appending(path: "FileDigests.json")
+        let tokenizer = try await provenance("tokenizer.json")
+        #expect(tokenizer.digest != model.digest)
+        #expect(tokenizer.digest == hex(Data("\(hex(Data("tokens".utf8)))  tokenizer.json\n".utf8)))
+        let both = try Data(contentsOf: record)
+        for name in ["Model.mlmodelc/model.mil", "Model.mlmodelc/weights/weight.bin", "tokenizer.json"] {
+            #expect(String(decoding: both, as: UTF8.self).replacing("\\/", with: "/").contains(name))
+        }
+        #expect(try await provenance("Model.mlmodelc") == model)
+    }
+
     @Test(.timeLimit(.minutes(1))) func aMissingFileIsAnError() async throws {
         let directory = try makeModel()
         try FileManager.default.removeItem(at: directory.appending(path: "tokenizer.json"))

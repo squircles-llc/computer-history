@@ -95,6 +95,12 @@ nonisolated final class HashIndex {
         forget()
     }
 
+    /// Takes note that these rows were deleted from a table that never gives an identifier again; a trigger took their
+    /// hashes out of the table by hash. What is in memory of the others stays.
+    func rowsWereDeleted(_ rows: [(row: Int64, hash: Data)]) {
+        for (row, hash) in rows where recent?[hash] == row { recent?[hash] = nil }
+    }
+
     /// Reads the part in memory again when it is next needed: after rows were deleted, or
     /// a change that stored rows was undone.
     func forget() {

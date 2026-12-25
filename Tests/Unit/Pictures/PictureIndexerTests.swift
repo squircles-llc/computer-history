@@ -52,6 +52,23 @@ import Testing
         return (frame.reference.id, library.location.chunkURL(relativePath: frame.reference.chunkRelativePath).path)
     }
 
+    /// A new finder looks at every frame again in the background, and what was just recorded asks for none of them.
+    @Test(.timeLimit(.minutes(1))) func aNewFinderLooksAtTheFramesAgain() async throws {
+        let (library, pictures, _, finds) = try await waitingChunks()
+        #expect(await pictures.lookAtWaitingFrames())
+        #expect(finds.count.withLock { $0 } == 3)
+        let encoder = Provenance(identifier: "pictures", digest: "a", processingVersion: 1), finder = Provenance(identifier: "finder", digest: "b", processingVersion: 1)
+        try await library.preparePictures(for: PictureProvenance(vectors: encoder, regions: finder), ranges: PictureModel.standard.vectorRanges)
+        #expect(try await library.framesAwaitingPictures(limit: 10).count == 1)
+        #expect(try await library.pictureProgress() == (lookedAt: 0, total: 3))
+        #expect(await pictures.raise(since: start))
+        #expect(finds.count.withLock { $0 } == 3)
+        #expect(await pictures.lookAtWaitingFrames())
+        #expect(finds.count.withLock { $0 } == 6)
+        #expect(try await library.framesAwaitingPictures(limit: 10).isEmpty)
+        #expect(try await library.pictureProgress() == (lookedAt: 3, total: 3))
+    }
+
     /// A chunk that cannot be opened for the moment keeps its frames waiting, and they are looked at once it opens again.
     @Test(.timeLimit(.minutes(1))) func aChunkThatCannotBeOpenedForTheMomentIsLookedAtLater() async throws {
         let (library, pictures, _, finds) = try await waitingChunks()

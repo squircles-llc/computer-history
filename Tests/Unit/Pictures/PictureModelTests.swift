@@ -44,6 +44,19 @@ struct PictureModelTests {
         }
     }
 
+    /// What the code says of the released files holds for the installed ones, which are those. New files or a new version make this fail:
+    /// name what they were compared with, or take the names out.
+    @Test func theFilesNamedAsTheSameAreTheInstalledOnes() async throws {
+        let provenance = try await PictureModel.standard.provenance(in: directory)
+        #expect(PictureEncoder.sameVectors.keys.sorted() == [provenance.vectors.description])
+        #expect(PictureEncoder.sameRegions.keys.sorted() == [provenance.regions.description])
+        let together = try await Provenance.make(
+            identifier: "siglip2-base-patch16-256", products: ["ImageEncoder.mlmodelc", "LayoutFeatures.mlmodelc", "LayoutDecoder.safetensors"],
+            in: directory, processingVersion: 6
+        )
+        #expect(provenance.sameVectors == [together.description] && provenance.sameRegions == [together.description])
+    }
+
     @Test(.timeLimit(.minutes(60))) func aScreenIsFoundByWordsForWhatItShows() async throws {
         let libraryDirectory = TemporaryFolder.current.appending(path: "PictureModelTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: libraryDirectory))

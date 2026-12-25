@@ -45,14 +45,32 @@ actor PictureEncoder {
         static let coreML = Loader(checkPlacement: PictureEncoder.checkPlacement(ofEncoderAt:), renewFiles: PictureEncoder.renewFiles(at:), loadFinder: PictureEncoder.loadFinder(in:), loadEncoder: PictureEncoder.loadEncoder(in:))
     }
 
-    /// The version of the code that makes the stored pictures of a frame with the models'
-    /// files: reading the frame's pixels (`PixelImage`), the finder's input and output
-    /// (`Resampling.cubic`, `LayoutFinder`, `LayoutDecoder`), keeping boxes (`RegionList`), resizing the cuts
-    /// (`QuarterScreen`, `Resampling.triangle`), hashing them and the vectors (here), and storing them (`PictureIndexer`,
-    /// with `PictureModel.vectorRanges`). Raise it with any change there that changes a stored picture,
-    /// its box or its vector: the pictures are kept under it (`Provenance`), and a new
-    /// version makes them all again.
-    static let processingVersion = 6
+    /// The version of the code that finds the pictures of a frame with the finder's files: reading the frame's pixels
+    /// (`PixelImage`), the finder's input and output (`Resampling.cubic`, `LayoutFinder`, `LayoutDecoder`), keeping boxes
+    /// (`RegionList`), and which frames show the pictures of the one before (`ScreenChange`, `PictureIndexer`). Raise it with
+    /// any change there that changes which pictures a frame has or their boxes. The stored pictures stay
+    /// to be found, and each frame is looked at again.
+    static let regionsVersion = 6
+    /// For a provenance of the finder, the earlier ones that find the same pictures, for which no frame is looked at
+    /// again. Add one only after a comparison of the two on recordings (`PictureModelTests.thePicturesOfRecordings`), and say
+    /// here what it showed; without one the frames are looked at again, which is always right. It holds for exactly
+    /// the files and the version named: with any other nothing is taken to be the same.
+    static let sameRegions = ["pp-doclayout-v4-62038c6b673f06b58dcfb5b1cd1c68ded1ef64ef70d963e02e70069a1307848e-processing6": [combinedProvenance]]
+
+    /// The version of the code that makes the vector of a picture with the image encoder's files: reading the frame's pixels
+    /// (`PixelImage`), resizing the cuts (`QuarterScreen`, `Resampling.triangle`), hashing them and the vectors
+    /// (here), and coding the vectors (`PictureModel.vectorRanges`). Raise it with any change there that changes a
+    /// vector or a hash: vectors of two versions cannot be ranked together, so all stored pictures are
+    /// deleted and found again, for hours in a large library.
+    static let vectorsVersion = 6
+    /// For a provenance of the image encoder, the earlier ones whose vectors and hashes are the same, under the rule of
+    /// `sameRegions`. The folder of the vectors keeps the name it was made with, so one named here is named for every
+    /// encoder that is the same as this one too.
+    static let sameVectors = ["siglip2-base-patch16-256-c43506e032c65692d80e1f91135f7235d18d2ef3a14ab5d9dd6547542f68a5a0-processing6": [combinedProvenance]]
+
+    /// The files and code of version 6 of both, under the one name they had together before they were told apart. No
+    /// comparison was needed: they are the same files and the same code.
+    private static let combinedProvenance = "siglip2-base-patch16-256-ea61102e840595d37bb60c93eaadb6cef5f0a2811bccbca1174e2c0ae91812e6-processing6"
 
     let model: PictureModel
     private let directory: URL

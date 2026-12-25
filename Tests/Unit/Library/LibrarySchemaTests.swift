@@ -278,6 +278,57 @@ struct LibrarySchemaTests {
         try database.query("PRAGMA freelist_count") { $0.integer(0) }.first ?? -1
     }
 
+    /// The one name of what makes the pictures becomes two, in a library whose frames were all looked at, half
+    /// of them, or none: with the same files and code nothing is made again, and with another encoder all is.
+    @Test(.timeLimit(.minutes(1)), arguments: [0, 1, 2, nil], [false, true])
+    func theEncoderAndTheFinderOfPicturesGetNamesOfTheirOwn(lookedAt: Int?, withAnotherEncoder: Bool) async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "LibrarySchemaTests-\(UUID().uuidString)"))
+        try FileManager.default.createDirectory(at: location.chunksDirectory, withIntermediateDirectories: true)
+        let combined = Provenance(identifier: "pictures", digest: "both", processingVersion: 1).description
+        let ranges = VectorRanges.exact(dimension: 2)
+        do {
+            let database = try SQLiteDatabase(url: location.databaseURL)
+            try Library.migrate(database, at: location, through: "documentApplicationChanges", device: .current)
+            // A library that no picture model was installed for has no name.
+            if let lookedAt {
+                try database.run("INSERT INTO property (name, value) VALUES ('pictureProvenance', ?)", combined)
+                try database.run(
+                    "INSERT INTO chunk (id, relativePath, displayID, width, height, startDate, frameCount, isSealed) VALUES (1, '1.mov', 1, 10, 10, ?, 2, 1)",
+                    Date(timeIntervalSinceReferenceDate: 800_000_000)
+                )
+                let store = try VectorStore(
+                    directory: location.pictureVectorsDirectory.appending(path: combined), format: .rangedBytes, dimension: 2, ranges: ranges
+                )
+                for id in 1...2 {
+                    try database.run(
+                        "INSERT INTO frame (id, date, chunkID, chunkIndex, pictureState) VALUES (?, ?, 1, ?, ?)",
+                        id, Date(timeIntervalSinceReferenceDate: 800_000_000 + Double(id)), id - 1, id <= lookedAt ? 1 : 0
+                    )
+                    guard id <= lookedAt else { continue }
+                    try database.run("INSERT INTO picture (id, hash) VALUES (?, ?)", id, Data([UInt8(id)]))
+                    try database.run("INSERT INTO framePicture (frameID, pictureID, box) VALUES (?, ?, ?)", id, id, Data(count: 8))
+                    try store.append([(identifier: Int64(id), vector: ranges.coded([1, 0]))])
+                }
+                try store.synchronize()
+            }
+        }
+        let library = try Library(location: location)
+        let provenance = PictureProvenance(
+            vectors: Provenance(identifier: "encoder", digest: "a", processingVersion: 1), regions: Provenance(identifier: "finder", digest: "b", processingVersion: 1),
+            sameVectors: withAnotherEncoder ? [] : [combined], sameRegions: [combined]
+        )
+        // The second time is the next launch.
+        for _ in 0..<2 {
+            try await library.preparePictures(for: provenance, ranges: ranges)
+            let kept = withAnotherEncoder ? 0 : lookedAt ?? 0
+            #expect(try await library.pictures(nearestTo: [1, 0], limit: 10).count == kept)
+            #expect(try await library.framesAwaitingPictures(limit: 10).map(\.id) == (lookedAt == nil ? [] : Array([1, 2].dropFirst(kept))))
+            let folder = withAnotherEncoder || lookedAt == nil ? provenance.vectors.description : combined
+            #expect(try FileManager.default.contentsOfDirectory(atPath: location.pictureVectorsDirectory.path) == [folder])
+        }
+        try await library.close()
+    }
+
     /// The vectors of pictures stored in their rows move into a store of their own, in half
     /// floats as at that version, and the stores of the passages' vectors move into the folder
     /// of their kind.

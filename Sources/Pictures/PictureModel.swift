@@ -55,14 +55,25 @@ nonisolated struct PictureModel: Sendable {
 
     /// What makes the stored pictures with the files installed in `directory`: the finder,
     /// which decides the pictures of a screen, and the image encoder, which makes their
-    /// vectors, run by the code of `PictureEncoder.processingVersion`. The text encoder and
+    /// vectors, each with its code in `PictureEncoder`. The text encoder and
     /// the tokenizer make only the vectors of queries.
-    func provenance(in directory: URL) async throws -> Provenance {
-        try await Provenance.make(
-            identifier: identifier, products: [Self.imageEncoderName, Self.layoutFeaturesName, Self.layoutDecoderName], in: directory,
-            processingVersion: PictureEncoder.processingVersion
+    func provenance(in directory: URL) async throws -> PictureProvenance {
+        // One after the other: both keep the digests of the files in one record.
+        let vectors = try await Provenance.make(
+            identifier: identifier, products: [Self.imageEncoderName], in: directory, processingVersion: PictureEncoder.vectorsVersion
+        )
+        let regions = try await Provenance.make(
+            identifier: Self.finderIdentifier, products: [Self.layoutFeaturesName, Self.layoutDecoderName], in: directory,
+            processingVersion: PictureEncoder.regionsVersion
+        )
+        return PictureProvenance(
+            vectors: vectors, regions: regions, sameVectors: Set(PictureEncoder.sameVectors[vectors.description] ?? []),
+            sameRegions: Set(PictureEncoder.sameRegions[regions.description] ?? [])
         )
     }
+
+    /// Names the finder in the provenance of what it finds.
+    private static let finderIdentifier = "pp-doclayout-v4"
 
     static func imageEncoderURL(in directory: URL) -> URL { directory.appending(path: imageEncoderName, directoryHint: .isDirectory) }
     static func textEncoderURL(in directory: URL) -> URL { directory.appending(path: textEncoderName, directoryHint: .isDirectory) }
