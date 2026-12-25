@@ -9,11 +9,11 @@ nonisolated struct RerankerModel: Sendable {
     /// Names the model and its folder.
     let identifier: String
     /// The lengths of input, in tokens, that the model's file has a function for. The file
-    /// is one Core ML model with several functions that share its weights; each reads
+    /// is one Core AI model with several functions that share its weights; each reads
     /// inputs of one length, and a pair is run by the shortest that holds it (`Reranker`).
     let inputLengths: [Int]
 
-    private static let compiledModelName = "Model.mlmodelc"
+    private static let modelName = "Model.aimodel"
     private static let tokenizerName = "tokenizer.json"
 
     /// Qwen3-Reranker-0.6B.
@@ -55,11 +55,11 @@ nonisolated struct RerankerModel: Sendable {
 
     /// The model as files on disk.
     var package: ModelPackage {
-        ModelPackage(identifier: identifier, productNames: [Self.compiledModelName, Self.tokenizerName], archives: [ModelRelease.ranking])
+        ModelPackage(identifier: identifier, productNames: [Self.modelName, Self.tokenizerName], archives: [ModelRelease.ranking])
     }
 
-    static func compiledModelURL(in directory: URL) -> URL {
-        directory.appending(path: compiledModelName, directoryHint: .isDirectory)
+    static func modelURL(in directory: URL) -> URL {
+        directory.appending(path: modelName, directoryHint: .isDirectory)
     }
 
     static func tokenizerURL(in directory: URL) -> URL {

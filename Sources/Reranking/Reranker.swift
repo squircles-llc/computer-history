@@ -1,4 +1,4 @@
-import CoreML
+import CoreAI
 import Foundation
 import OSLog
 
@@ -8,18 +8,22 @@ import OSLog
 ///
 /// It works only while the model is installed; without it `rerank(_:query:in:)` gives
 /// `nil` and the first stage's order stands. The model's file holds one function for each
-/// length of input (`RerankerModel.inputLengths`), sharing the weights, and a pair runs on
-/// the function with the shortest input that holds it, on the processor and the Neural
-/// Engine. The tokenizer and the functions take about 1.3 GB while loaded. They are loaded
-/// when a search first needs them, and released a minute after the last search that used them.
+/// length of input (`RerankerModel.inputLengths`), and a pair runs on the function with the
+/// shortest input that holds it, on the Neural Engine. The model runs through Core AI, whose
+/// functions share the weights in memory too: the tokenizer and all the functions take about
+/// 1.4 GB while loaded, about what one length takes alone. They are loaded when a search first
+/// needs them, and released a minute after the last search that used them.
 actor Reranker {
     private let model: RerankerModel
     private var directory: URL?
     private var tokenizer: RerankerTokenizer?
     /// The prompt's tokens before and after a pair's, and the token that fills an input out.
     private var prompt: (prefix: [Int32], suffix: [Int32], padding: Int32)?
+    /// The opening of the model's file, specialized for this Mac, kept while loaded so that
+    /// searches that start meanwhile wait for the same opening.
+    private var opening: Task<AIModel, any Error>?
     /// The functions loaded, by the length of their input.
-    private var functions: [Int: MLModel] = [:]
+    private var functions: [Int: InferenceFunction] = [:]
     private var useCount = 0
     private static let idleInterval: Duration = .seconds(60)
     private let logger = Logger(subsystem: "Search", category: "Reranker")
@@ -39,12 +43,12 @@ actor Reranker {
     var isAvailable: Bool { directory != nil }
 
     /// Loads the tokenizer and every function, so that the search that follows does not
-    /// wait for them. The first load on a Mac compiles each function for the Neural Engine,
-    /// which takes a minute or more; later loads take about a second.
-    func prepare() {
+    /// wait for them. The first load on a Mac specializes the model for the Neural Engine,
+    /// which takes a few minutes; later loads take about a second.
+    func prepare() async {
         guard directory != nil else { return }
         do {
-            try load()
+            try await load()
         } catch {
             logger.error("Could not load the reranking model: \(error.localizedDescription)")
         }
@@ -86,7 +90,7 @@ actor Reranker {
         }
         try Task.checkCancellation()
         do {
-            try load()
+            try await load()
         } catch {
             logger.error("Could not load the reranking model: \(error.localizedDescription)")
             return nil
@@ -96,7 +100,7 @@ actor Reranker {
         for entry in entries {
             guard let text = texts[entry] else { continue }
             try Task.checkCancellation()
-            probabilities[entry] = try probability(query: query, document: text, preferCompact: crossEntriesByEntry[entry] != nil, overhead: overhead)
+            probabilities[entry] = try await probability(query: query, document: text, preferCompact: crossEntriesByEntry[entry] != nil, overhead: overhead)
         }
         return RerankedOrder.order(results, probabilities: probabilities)
     }
@@ -104,30 +108,30 @@ actor Reranker {
     /// The probability that `document` answers `query`, as the model's publisher scores it:
     /// the prompt cut at the model's longest input, and the model's log-odds of "yes"
     /// against "no" at its last token.
-    func probability(query: String, document: String) throws -> Float {
-        try probability(query: query, document: document, preferCompact: false, overhead: nil)
+    func probability(query: String, document: String) async throws -> Float {
+        try await load()
+        return try await probability(query: query, document: document, preferCompact: false, overhead: nil)
     }
 
-    private func probability(query: String, document: String, preferCompact: Bool, overhead: Int?) throws -> Float {
+    private func probability(query: String, document: String, preferCompact: Bool, overhead: Int?) async throws -> Float {
         let tokens = try tokens(query: query, document: document, preferCompact: preferCompact, overhead: overhead)
-        guard let length = model.inputLengths.sorted().first(where: { $0 >= tokens.count }), let prompt else {
+        guard let length = model.inputLengths.sorted().first(where: { $0 >= tokens.count }), let prompt, let function = functions[length] else {
             throw CocoaError(.featureUnsupported)
         }
-        let function = try function(forLength: length)
-        let shape = [1, NSNumber(value: length)]
-        let identifiers = try MLMultiArray(shape: shape, dataType: .int32)
-        let last = try MLMultiArray(shape: shape, dataType: .float16)
-        identifiers.withUnsafeMutableBufferPointer(ofType: Int32.self) { buffer, _ in
-            buffer.update(repeating: prompt.padding)
-            for (index, token) in tokens.enumerated() { buffer[index] = token }
+        var identifiers = [Int32](repeating: prompt.padding, count: length)
+        identifiers.replaceSubrange(0..<tokens.count, with: tokens)
+        var last = [Float16](repeating: 0, count: length)
+        last[tokens.count - 1] = 1
+        var output = try await function.run(inputs: [
+            "ids": NDArray(scalars: identifiers, shape: [1, length]), "last": NDArray(scalars: last, shape: [1, length]),
+        ])
+        guard let score = output.remove("score")?.ndArray else { throw CocoaError(.featureUnsupported) }
+        let logOdds = switch score.scalarType {
+        case .float16: score.view(as: Float16.self).contiguousElements.flatMap { $0.first }.map(Float.init)
+        case .float32: score.view(as: Float.self).contiguousElements?.first
+        default: nil as Float?
         }
-        last.withUnsafeMutableBufferPointer(ofType: Float16.self) { buffer, _ in
-            buffer.update(repeating: 0)
-            buffer[tokens.count - 1] = 1
-        }
-        let output = try function.prediction(from: MLDictionaryFeatureProvider(dictionary: ["ids": identifiers, "last": last]))
-        guard let score = output.featureValue(for: "score")?.multiArrayValue, score.count > 0 else { throw CocoaError(.featureUnsupported) }
-        let logOdds = score[0].floatValue
+        guard let logOdds else { throw CocoaError(.featureUnsupported) }
         return 1 / (1 + exp(-logOdds))
     }
 
@@ -140,7 +144,7 @@ actor Reranker {
     }
 
     private func tokens(query: String, document: String, preferCompact: Bool, overhead: Int?) throws -> [Int32] {
-        try load(functions: false)
+        try loadTokenizer()
         let sortedLengths = model.inputLengths.sorted()
         guard let tokenizer, let prompt, let longest = sortedLengths.last else { throw CocoaError(.featureUnsupported) }
         let promptCount = prompt.prefix.count + prompt.suffix.count
@@ -165,46 +169,54 @@ actor Reranker {
         return prompt.prefix + fallback.prefix(maxBudget) + prompt.suffix
     }
 
-    /// Loads the tokenizer and, unless asked not to, every function. Counts as a use.
-    private func load(functions loadsFunctions: Bool = true) throws {
+    /// Loads the tokenizer and every function. Counts as a use.
+    private func load() async throws {
+        try loadTokenizer()
+        guard functions.count < model.inputLengths.count else { return }
+        guard let directory else { throw CocoaError(.fileNoSuchFile) }
+        let started = ContinuousClock.now
+        // The Neural Engine: the GPU is not offered, as for the embedding model (`Lessons.md`,
+        // "Tests and tools").
+        let opening = opening ?? Task {
+            try await AIModel(contentsOf: RerankerModel.modelURL(in: directory), options: SpecializationOptions(preferredComputeUnitKind: .neuralEngine))
+        }
+        self.opening = opening
+        let file: AIModel
+        do {
+            file = try await opening.value
+        } catch {
+            if self.opening == opening { self.opening = nil }
+            throw error
+        }
+        // The model was changed or released meanwhile, or a search that waited too has loaded the functions.
+        guard self.opening == opening, functions.count < model.inputLengths.count else { return }
+        for length in model.inputLengths where functions[length] == nil {
+            guard let function = try file.loadFunction(named: RerankerModel.functionName(forLength: length)) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            functions[length] = function
+        }
+        logger.info("Loaded the reranking model in \(ContinuousClock.now - started)")
+    }
+
+    /// Loads the tokenizer and the prompt's tokens. Counts as a use.
+    private func loadTokenizer() throws {
         guard let directory else { throw CocoaError(.fileNoSuchFile) }
         useCount += 1
         scheduleRelease(after: useCount)
-        if tokenizer == nil {
-            let tokenizer = try RerankerTokenizer(contentsOf: RerankerModel.tokenizerURL(in: directory))
-            guard let padding = tokenizer.specialToken(RerankerModel.paddingToken) else { throw CocoaError(.fileReadCorruptFile) }
-            prompt = (
-                tokenizer.encode(RerankerModel.promptPrefix, specialTokens: true), tokenizer.encode(RerankerModel.promptSuffix, specialTokens: true),
-                padding
-            )
-            self.tokenizer = tokenizer
-        }
-        guard loadsFunctions else { return }
-        for length in model.inputLengths { _ = try function(forLength: length) }
-    }
-
-    /// The function for inputs of `length` tokens, loaded when it is not. This holds the
-    /// actor while it loads, so that a second caller waits for the same load.
-    private func function(forLength length: Int) throws -> MLModel {
-        if let function = functions[length] { return function }
-        guard let directory else { throw CocoaError(.fileNoSuchFile) }
-        let configuration = MLModelConfiguration()
-        // The Neural Engine and the processor: the GPU is not offered, as for the embedding
-        // model (`Lessons.md`, "Tests and tools").
-        configuration.computeUnits = .cpuAndNeuralEngine
-        configuration.functionName = RerankerModel.functionName(forLength: length)
-        let started = ContinuousClock.now
-        let function = try MLModel(contentsOf: RerankerModel.compiledModelURL(in: directory), configuration: configuration)
-        guard function.modelDescription.inputDescriptionsByName["ids"]?.multiArrayConstraint?.shape.last?.intValue == length,
-              function.modelDescription.outputDescriptionsByName["score"] != nil
-        else { throw CocoaError(.fileReadCorruptFile) }
-        functions[length] = function
-        logger.info("Loaded the reranking model for \(length) tokens in \(ContinuousClock.now - started)")
-        return function
+        guard tokenizer == nil else { return }
+        let tokenizer = try RerankerTokenizer(contentsOf: RerankerModel.tokenizerURL(in: directory))
+        guard let padding = tokenizer.specialToken(RerankerModel.paddingToken) else { throw CocoaError(.fileReadCorruptFile) }
+        prompt = (
+            tokenizer.encode(RerankerModel.promptPrefix, specialTokens: true), tokenizer.encode(RerankerModel.promptSuffix, specialTokens: true),
+            padding
+        )
+        self.tokenizer = tokenizer
     }
 
     private func release() {
         functions = [:]
+        opening = nil
         tokenizer = nil
         prompt = nil
     }
