@@ -132,7 +132,9 @@ nonisolated final class SystemCallThreads: Sendable {
             resume(answer as? Value)
             return
         }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + patience.timeInterval) {
+        // The caller is woken from here when no answer came, so this runs at the caller's own
+        // priority: a waiting main thread is never woken by work of a lower one.
+        DispatchQueue.global(qos: Self.callerPriority).asyncAfter(deadline: .now() + patience.timeInterval) {
             let (givenUp, first, place) = self.state.withLock { state -> (Bool, Bool, Bool) in
                 guard call.waiters.removeValue(forKey: id) != nil else { return (false, false, false) }
                 if let late { call.late.append { late($0 as! Value) } }
@@ -174,8 +176,16 @@ nonisolated final class SystemCallThreads: Sendable {
             for handler in late { handler(value) }
         }
         thread.name = "\(label) \(key)"
-        thread.qualityOfService = .userInitiated
+        // At the priority of the caller that asked first, which may wait for it: a main thread
+        // that waits for a call is not held back by a thread of a lower priority. A later
+        // caller of a higher priority waits at most the patience.
+        thread.qualityOfService = Self.callerPriority == .userInteractive ? .userInteractive : .userInitiated
         thread.start()
+    }
+
+    /// The priority of the calling thread, at least user initiated.
+    private static var callerPriority: DispatchQoS.QoSClass {
+        DispatchQoS.QoSClass(rawValue: qos_class_self()) == .userInteractive ? .userInteractive : .userInitiated
     }
 
     private func takePlace() async {
