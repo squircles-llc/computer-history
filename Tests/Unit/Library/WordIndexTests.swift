@@ -1152,6 +1152,15 @@ struct WordIndexTests {
 
     /// Either word can be missing, even when another result holds that word exactly.
     /// Only lines for the missing word and the ordinary words are marked.
+    /// The words of a text as the index splits them: each once, in lower case, folded to
+    /// ASCII, and a name by its parts.
+    @Test func aTextsWordsAreSplitAsTheIndexSplitsThem() {
+        let words = WordIndex.words(of: "Café cafe\nbom_sniffing, Zeppelin!")
+        #expect(words.isSuperset(of: ["cafe", "bom", "sniffing", "zeppelin"]), "\(words)")
+        #expect(!words.contains("café") && !words.contains("Zeppelin"), "\(words)")
+        #expect(WordIndex.words(of: "").isEmpty)
+    }
+
     @Test(.timeLimit(.minutes(1))) func oneEditedWordLeadsPartialMatchesWithinTheScope() async throws {
         let library = try await makeLibrary(in: TemporaryFolder.current.appending(path: "OneEdit"))
         try await record(1, in: library, minutes: 0, lines: ["harbour", "keeper", "keener"])

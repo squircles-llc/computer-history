@@ -5865,10 +5865,21 @@ actor Library {
         return matches
     }
 
-    /// A moment found in a window's own text, which no picture holds, is shown at a picture
-    /// of the same visit to the window whose recognized text holds every word, where one
-    /// does: the latest of them. The text said what the page held, and the picture that
-    /// shows the words is the screen of the page that was being read.
+    /// A moment found in a window's own text, which no picture holds, is shown at the picture
+    /// of the same visit to the window that shows what was found. The text said what the page
+    /// held, and the picture that shows it is the screen of the page that was being read. The
+    /// pictures looked at are the latest of each reading of the visit inside the search's
+    /// times, up to `orderLength` readings.
+    ///
+    /// The latest picture whose recognized text holds every word stands first. Where none
+    /// does, as for a moment found by meaning, the passage that led to the moment is the
+    /// query, and the pictures are ranked by the passage's words that the text of their front
+    /// window holds, split and folded as the index does (`WordIndex.words`), each word weighed by its
+    /// inverse document frequency over the pictures of the visit: a binary independence
+    /// ranking (Robertson and Spärck Jones, 1976), which is BM25 with k1 = 0.
+    /// The picture with the highest score is shown, the latest of those that tie, when it is
+    /// higher than the score of the picture the moment already has; a visit none of whose
+    /// pictures shows more of the passage keeps it.
     private func screensShowing(
         _ terms: [String], rule: WordIndexRule, instead moments: [SearchMoment], periods: [DateInterval]?
     ) async throws -> [SearchMoment] {
@@ -5880,24 +5891,41 @@ actor Library {
         let showing = try await frames(held.map(\.1), holdingEvery: terms, rule: rule)
         let away = held.filter { showing[$0.1] == nil }
         guard !away.isEmpty else { return moments }
-        // The pictures of each visit, latest first, inside the search's times.
+        // The latest picture of each reading of each visit, latest first, inside the search's
+        // times; and the reading of the picture each moment has.
         let during = SearchStretches.packed(periods)
         let pictures = try database.query(
             """
-            SELECT asked.value, frame.id FROM json_each(?1) AS asked JOIN frame AS seen ON seen.id = asked.value
+            SELECT asked.value, seen.readingID, frame.id, frame.readingID
+            FROM json_each(?1) AS asked JOIN frame AS seen ON seen.id = asked.value
             JOIN frame ON frame.id IN (
-                SELECT shown.id FROM \(Self.viewableFrames)
+                SELECT MAX(shown.id) FROM \(Self.viewableFrames)
                 WHERE shown.windowSpanID = seen.windowSpanID AND shown.readingID IS NOT NULL AND \(SearchStretches.holds("shown.date", in: "?2"))
-                ORDER BY shown.id DESC LIMIT \(Self.orderLength)
+                GROUP BY shown.readingID ORDER BY MAX(shown.id) DESC LIMIT \(Self.orderLength)
             )
             ORDER BY asked.value, frame.id DESC
             """,
             [Self.jsonArray(away.map(\.1)), during]
-        ) { (seen: $0.integer(0), frame: $0.integer(1)) }
+        ) { (seen: $0.integer(0), seenReading: $0.optionalInteger(1), frame: $0.integer(2), reading: $0.integer(3)) }
         let holding = try await frames(Array(Set(pictures.map(\.frame))), holdingEvery: terms, rule: rule)
-        var better: [Int64: Int64] = [:]
-        for picture in pictures where better[picture.seen] == nil && holding[picture.frame] != nil {
-            better[picture.seen] = picture.frame
+        var byWords: [Int64: Int64] = [:]
+        for picture in pictures where byWords[picture.seen] == nil && holding[picture.frame] != nil {
+            byWords[picture.seen] = picture.frame
+        }
+        var better: [Int: Int64] = [:]
+        var byPassage: [(index: Int, passageID: Int64, seen: Int64)] = []
+        for (index, frameID) in away {
+            if let frame = byWords[frameID] {
+                better[index] = frame
+            } else if let passageID = moments[index].passageID {
+                byPassage.append((index, passageID, frameID))
+            }
+        }
+        if !byPassage.isEmpty {
+            let visits = Dictionary(grouping: pictures, by: \.seen)
+            for (index, frame) in try picturesShowing(passages: byPassage.map { ($0.index, $0.passageID, visits[$0.seen] ?? []) }) {
+                better[index] = frame
+            }
         }
         guard !better.isEmpty else { return moments }
         let references = try database.query(
@@ -5906,11 +5934,70 @@ actor Library {
         ) { Self.frameReference($0) }
         let byID = Dictionary(uniqueKeysWithValues: references.map { ($0.id, $0) })
         var result = moments
-        for (index, frameID) in away {
-            guard let frame = better[frameID].flatMap({ byID[$0] }) else { continue }
+        for (index, frameID) in better {
+            guard let frame = byID[frameID] else { continue }
             result[index] = result[index].shown(at: frame)
         }
         return result
+    }
+
+    /// For each moment, by its index, the picture of its visit that shows the most of the
+    /// passage that led to it, where that is more than the picture it has shows
+    /// (`screensShowing`). `pictures` are the visit's, latest first, each with the reading of
+    /// the picture the moment has.
+    private func picturesShowing(
+        passages asked: [(index: Int, passageID: Int64, pictures: [(seen: Int64, seenReading: Int64?, frame: Int64, reading: Int64)])]
+    ) throws -> [Int: Int64] {
+        let readings = Set(asked.flatMap { $0.pictures.flatMap { [$0.reading] + ($0.seenReading.map { [$0] } ?? []) } })
+        guard !readings.isEmpty else { return [:] }
+        let shown = try database.query(
+            """
+            SELECT use.readingID, use.passageID FROM json_each(?1) AS asked
+            JOIN readingPassage AS use ON use.readingID = asked.value
+            WHERE use.part = ?2
+            ORDER BY use.readingID, use.position
+            """,
+            [Self.jsonArray(Array(readings)), TextReading.Part.frontWindow.rawValue]
+        ) { (reading: $0.integer(0), passage: $0.integer(1)) }
+        let texts = try passageTexts(Set(shown.map(\.passage) + asked.map(\.passageID)))
+        var textOfReading: [Int64: String] = [:]
+        for use in shown {
+            guard let text = texts[use.passage] else { continue }
+            textOfReading[use.reading, default: ""] += text + "\n"
+        }
+        var wordsOfReading: [Int64: Set<String>] = [:]
+        var found: [Int: Int64] = [:]
+        for moment in asked {
+            try Task.checkCancellation()
+            guard let passage = texts[moment.passageID] else { continue }
+            let words = Array(WordIndex.words(of: passage))
+            let visit = Array(Set(moment.pictures.map(\.reading) + moment.pictures.compactMap(\.seenReading)))
+            guard !words.isEmpty else { continue }
+            // The passage's words each picture shows, by their place in `words`.
+            var held: [Int64: [Int]] = [:]
+            var counts = [Int](repeating: 0, count: words.count)
+            for reading in visit {
+                if wordsOfReading[reading] == nil { wordsOfReading[reading] = WordIndex.words(of: textOfReading[reading] ?? "") }
+                let shownWords = wordsOfReading[reading] ?? []
+                let passageWords = words.indices.filter { shownWords.contains(words[$0]) }
+                held[reading] = passageWords
+                for word in passageWords { counts[word] += 1 }
+            }
+            // A word shown in fewer pictures of the visit tells more about which shows the
+            // passage: inverse document frequency over the visit's pictures (Robertson and
+            // Spärck Jones, 1976), in the form BM25 takes, which is never negative.
+            let pictureCount = Double(visit.count)
+            let weights = counts.map { count in log(1 + (pictureCount - Double(count) + 0.5) / (Double(count) + 0.5)) }
+            func score(of reading: Int64) -> Double { (held[reading] ?? []).reduce(0) { $0 + weights[$1] } }
+            var choice: (frame: Int64, score: Double)?
+            for picture in moment.pictures {
+                let value = score(of: picture.reading)
+                if value > (choice?.score ?? 0) { choice = (picture.frame, value) }
+            }
+            let current = moment.pictures.first?.seenReading.map(score(of:)) ?? 0
+            if let choice, choice.score > current { found[moment.index] = choice.frame }
+        }
+        return found
     }
 
     /// The text recognized in each of the frames whose text holds every word, by frame. A

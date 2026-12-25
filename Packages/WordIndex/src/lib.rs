@@ -2100,6 +2100,35 @@ pub unsafe extern "C" fn word_index_holding(
     })
 }
 
+/// The words of a text as the index splits them, in lower case and folded to ASCII as its
+/// prefixes are, each once, in the order they first come.
+fn distinct_words(text: &str) -> Vec<String> {
+    let mut analyzer = TextAnalyzer::builder(Words).filter(LowerCaser).filter(AsciiFoldingFilter).build();
+    let mut stream = analyzer.token_stream(text);
+    let mut seen = HashSet::new();
+    let mut words = Vec::new();
+    while let Some(token) = stream.next() {
+        if seen.insert(token.text.clone()) {
+            words.push(token.text.clone());
+        }
+    }
+    words
+}
+
+/// # Safety
+/// `text` points to `text_length` bytes and `words` has room for `capacity` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn word_index_words(text: *const u8, text_length: usize, words: *mut u8, capacity: usize) -> i64 {
+    let text = self::text(text, text_length);
+    guarded(-1, || {
+        let joined = distinct_words(&text).join("\n");
+        if joined.len() <= capacity {
+            std::ptr::copy_nonoverlapping(joined.as_ptr(), words, joined.len());
+        }
+        Ok(joined.len() as i64)
+    })
+}
+
 /// # Safety
 /// `words` points to `words_length` bytes and `text` to `text_length` bytes; `lines` has room for `capacity` numbers.
 #[no_mangle]
