@@ -133,17 +133,23 @@ final class AppServices {
         self.capture = capture
         var excludedBundleIDs = preferences.excludedBundleIDs
         var retention = preferences.retentionPeriod
-        NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [weak capture, weak activity, weak audio, playback] _ in
+        /// Takes the preferences in, or the excluded apps again when an app's counterparts changed.
+        let apply = { @MainActor [weak capture, weak activity, weak audio] (counterpartsChanged: Bool) in
+            // Close the sample gates before the log timestamps the change. Looking
+            // up bundles and stopping devices can block.
+            guard let capture, !capture.isSuspended else { return }
+            audio?.retireInputsIfNeeded(counterpartsChanged: counterpartsChanged)
+            let round = capture.retireRound()
+            activity?.applyPreferences(counterpartsChanged: counterpartsChanged)
+            capture.restart(after: .zero, in: round)
+            audio?.synchronize()
+        }
+        NotificationCenter.default.addObserver(forName: AppCounterparts.didChangeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { apply(true) }
+        }
+        NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [playback] _ in
             MainActor.assumeIsolated {
-                // Close the sample gates before the log timestamps the change. Looking
-                // up bundles and stopping devices can block.
-                if let capture, !capture.isSuspended {
-                    audio?.retireInputsIfNeeded()
-                    let round = capture.retireRound()
-                    activity?.applyPreferences()
-                    capture.restart(after: .zero, in: round)
-                    audio?.synchronize()
-                }
+                apply(false)
                 if preferences.retentionPeriod != retention {
                     retention = preferences.retentionPeriod
                     importer.readSoon()

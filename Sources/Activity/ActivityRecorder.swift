@@ -258,13 +258,15 @@ actor ActivityRecorder {
     /// The input monitor needs the same boundary in the clock of AppKit events.
     @discardableResult
     nonisolated func configure(
-        isPaused: Bool, excludedBundleIDs: Set<String>, turnedOff: Set<RecordingSwitch> = [], at date: Date? = nil
+        isPaused: Bool, excludedBundleIDs: Set<String>, turnedOff: Set<RecordingSwitch> = [], counterpartsChanged: Bool = false, at date: Date? = nil
     ) -> (date: Date, uptime: TimeInterval) {
         requested.withLock { choices in
             // A finishing read cannot validate its revision between taking the
             // two clocks for this boundary and publishing the new choices.
             let moment = (date: date ?? Date(), uptime: ProcessInfo.processInfo.systemUptime)
-            if choices.update(isPaused: isPaused, excludedBundleIDs: excludedBundleIDs, turnedOff: turnedOff, counterparts: counterparts) {
+            if choices.update(
+                isPaused: isPaused, excludedBundleIDs: excludedBundleIDs, turnedOff: turnedOff, counterparts: counterparts, counterpartsChanged: counterpartsChanged
+            ) {
                 send(.configure(choices, date: moment.date))
             }
             return moment
@@ -501,10 +503,10 @@ actor ActivityRecorder {
     private func apply(_ choices: RecordingConfiguration, at date: Date, readingSources: Bool) async throws {
         let previous = Set(rules)
         let changed = applied.turnedOff.symmetricDifference(choices.turnedOff)
-        let affectsReports = applied.isPaused != choices.isPaused || applied.excludedBundleIDs != choices.excludedBundleIDs
+        let affectsReports = applied.isPaused != choices.isPaused || applied.exclusionsRevision != choices.exclusionsRevision
             || !changed.isDisjoint(with: RecordingSwitch.imported)
         let switched = sources.filter { $0.recordingSwitch.map(changed.contains) ?? false }.flatMap(\.kinds)
-        if applied.excludedBundleIDs != choices.excludedBundleIDs {
+        if applied.exclusionsRevision != choices.exclusionsRevision {
             for app in applied.excludedApps.identifiers.subtracting(choices.excludedApps.identifiers) { includedSince[app] = date }
             for source in sources { source.setExcludedApps(choices.excludedApps) }
             windowBoundary = date

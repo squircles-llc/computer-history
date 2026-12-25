@@ -4,40 +4,50 @@ import Testing
 @testable import App
 
 @Suite struct SystemCallThreadsTests {
-    /// A call that never returns holds up its caller for the patience, once: the same app is
-    /// not asked again until the call returns, and other apps are asked meanwhile.
-    @Test(.timeLimit(.minutes(1))) func aCallThatNeverReturnsIsGivenUpOnce() async throws {
+    /// Callers that ask the same question while it is answered share the one call and its answer.
+    @Test(.timeLimit(.minutes(1))) func callersOfOneQuestionShareItsAnswer() async throws {
+        let calls = SystemCallThreads(label: "Test", width: 4, patience: .seconds(5))
+        let asked = Mutex(0)
+        let work: @Sendable () -> Int = {
+            asked.withLock { $0 += 1 }
+            Thread.sleep(forTimeInterval: 0.2)
+            return 5
+        }
+        async let first = calls.run("a", group: "a", work)
+        async let second = calls.run("a", group: "a", work)
+        async let third = Task.detached { calls.runWaiting("a", group: "a", work) }.value
+        let answers = await [first, second, third]
+        #expect(answers == [5, 5, 5])
+        #expect(asked.withLock { $0 } == 1)
+    }
+
+    /// A call that never returns holds its callers up for the patience, once: while it is
+    /// overdue its app is not asked again, and every caller that went on without it is handed
+    /// the answer when it comes. Other apps are asked meanwhile.
+    @Test(.timeLimit(.minutes(1))) @MainActor func aCallThatDoesNotReturnIsGivenUpOnceAndAnsweredLate() async throws {
         let calls = SystemCallThreads(label: "Test", width: 1, patience: .milliseconds(200))
         let release = DispatchSemaphore(value: 0)
         let asked = Mutex(0)
-        defer { release.signal() }
         let hanging: @Sendable () -> Int = {
             asked.withLock { $0 += 1 }
             release.wait()
-            release.signal()
             return 1
         }
-        #expect(await calls.run("a", group: "a", hanging) == nil)
-        #expect(await calls.run("a", group: "a", hanging) == nil)
-        #expect(calls.runWaiting("a icon", group: "a", hanging) == nil)
-        #expect(asked.withLock { $0 } == 1)
-        // The place the hanging call held is given back when it is given up.
-        #expect(await calls.run("b", group: "b") { 2 } == 2)
-        #expect(calls.runWaiting("c", group: "c") { 3 } == 3)
-        let start = ContinuousClock.now
-        #expect(calls.runWaiting("d", group: "d", { release.wait(); release.signal(); return 4 }) == nil)
-        #expect(ContinuousClock.now - start < .seconds(2))
-    }
-
-    /// A call that returns after the patience hands its answer on, and its app is asked again.
-    @Test(.timeLimit(.minutes(1))) @MainActor func aLateAnswerIsHandedOn() async throws {
-        let calls = SystemCallThreads(label: "Test", width: 2, patience: .milliseconds(100))
-        let release = DispatchSemaphore(value: 0)
         let (answers, continuation) = AsyncStream<Int>.makeStream()
-        #expect(await calls.run("a", group: "a", late: { continuation.yield($0) }) { release.wait(); return 7 } == nil)
+        let late: @MainActor @Sendable (Int) -> Void = { continuation.yield($0) }
+        #expect(await calls.run("a", group: "a", late: late, hanging) == nil)
+        let start = ContinuousClock.now
+        #expect(await calls.run("a", group: "a", late: late, hanging) == nil)
+        #expect(calls.runWaiting("a icon", group: "a", hanging) == nil)
+        #expect(ContinuousClock.now - start < .milliseconds(150))
+        // The one place was given back when the call was given up.
+        #expect(await calls.run("b", group: "b") { 2 } == 2)
+        #expect(asked.withLock { $0 } == 1)
+
         release.signal()
         var iterator = answers.makeAsyncIterator()
-        #expect(await iterator.next() == 7)
-        #expect(await calls.run("a", group: "a") { 8 } == 8)
+        #expect(await iterator.next() == 1)
+        #expect(await iterator.next() == 1)
+        #expect(await calls.run("a", group: "a") { 3 } == 3)
     }
 }

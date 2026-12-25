@@ -270,6 +270,13 @@ import Testing
         // Asked once for its look and once for its icon, however often it was shown.
         #expect(gate.waiting == 2)
 
+        // A deletion during the look up reloads the catalog: the new look up shares the old
+        // call and is handed its late answer.
+        NotificationCenter.default.post(name: .libraryDidDeleteRecordings, object: library)
+        await catalog.settled()
+        #expect(catalog.name(for: "com.example.stuck") == "Recorded com.example.stuck")
+        #expect(gate.waiting == 2)
+
         // Once the system answers, the app is shown as it shows it.
         let announced = NotificationCenter.default.notifications(named: AppCatalog.didChangeNotification, object: catalog).map {
             $0.userInfo?[AppCatalog.bundleIDsKey] as? [String] ?? []

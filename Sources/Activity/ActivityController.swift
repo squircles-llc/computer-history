@@ -249,15 +249,17 @@ final class ActivityController {
     }
 
     /// A pass cannot commit between the timestamp of a change and its submission to the log.
-    func applyPreferences(starting: Bool = false) {
+    /// `counterpartsChanged`: an app's counterparts changed (`AppCounterparts`), so the
+    /// excluded apps are worked out again.
+    func applyPreferences(starting: Bool = false, counterpartsChanged: Bool = false) {
         let isPaused = !preferences.isRecordingEnabled
         let turnedOff = preferences.turnedOffSources
         let excluded = preferences.excludedBundleIDs
         let before = recorder.configuration
-        guard starting || isPaused != before.isPaused || turnedOff != before.turnedOff || excluded != before.excludedBundleIDs else { return }
+        guard starting || counterpartsChanged || isPaused != before.isPaused || turnedOff != before.turnedOff || excluded != before.excludedBundleIDs else { return }
         var uptime: TimeInterval = 0
         importer.configure(turnedOff: turnedOff) {
-            let moment = recorder.configure(isPaused: isPaused, excludedBundleIDs: excluded, turnedOff: turnedOff)
+            let moment = recorder.configure(isPaused: isPaused, excludedBundleIDs: excluded, turnedOff: turnedOff, counterpartsChanged: counterpartsChanged)
             uptime = moment.uptime
             if starting { recorder.start(at: moment.date) }
             return recorder.submitted()

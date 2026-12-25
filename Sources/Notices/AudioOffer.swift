@@ -319,11 +319,12 @@ extension AudioOffer.System {
             app: { bundleID in
                 guard let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first(where: { $0.activationPolicy != .prohibited }),
                       let url = running.bundleURL, !url.path.hasPrefix("/System/Library/") else { return nil }
-                // From the running app alone: its bundle may be on a volume that waits for the
-                // user's answer, and this runs on the main thread.
+                // Nothing here reads the bundle, which can wait without end on a volume that
+                // waits for the user's answer: the name is Launch Services', and the icon is the
+                // catalog's, which reads the system's apart and has the library's until then.
                 return AudioOffer.App(
                     bundleID: bundleID, name: running.localizedName ?? url.deletingPathExtension().lastPathComponent,
-                    icon: running.icon ?? NSWorkspace.shared.icon(for: .applicationBundle)
+                    icon: AppCatalog.shared.icon(for: bundleID)
                 )
             },
             clock: Date.init,

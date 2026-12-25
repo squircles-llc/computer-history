@@ -248,6 +248,8 @@ final class AppCatalog {
     /// Icons drawn in a style, by bundle identifier in lower case and style, kept for the
     /// life of the process.
     private var drawnIcons: [DrawnIconKey: NSImage] = [:]
+    /// Icons drawn from a look that has changed since: each is shown until it is drawn again.
+    private var staleIcons: Set<DrawnIconKey> = []
     /// Icons to draw, the most needed first, each with its bundle identifier as asked.
     private var iconsToDraw: [(key: DrawnIconKey, bundleID: String)] = []
     /// The drawing of the icons to draw, while there are any.
@@ -327,6 +329,7 @@ final class AppCatalog {
         recordedIdentifiers = [:]
         looks = [:]
         drawnIcons = [:]
+        staleIcons = []
         reload = Task {
             let appearances = (try? await library.applicationAppearances()) ?? [:]
             let listings = (try? await library.storeApplications()) ?? [:]
@@ -478,8 +481,9 @@ final class AppCatalog {
         saved[key] = nil
         unsaved.append(key)
         saveUnsavedLooks()
+        // The icons drawn from the old look stay until the new ones replace them.
         let redrawn = drawnIcons.keys.filter { $0.bundleID == key }
-        for drawn in redrawn { drawnIcons[drawn] = nil }
+        staleIcons.formUnion(redrawn)
         for drawn in redrawn { drawIcons(for: [bundleID], style: drawn.style) }
         announceChange(of: key)
     }
@@ -540,7 +544,7 @@ final class AppCatalog {
         var given: Set<DrawnIconKey> = []
         let wanted = bundleIDs.compactMap { bundleID -> (key: DrawnIconKey, bundleID: String)? in
             let key = DrawnIconKey(bundleID: bundleID.lowercased(), style: style)
-            guard drawnIcons[key] == nil, given.insert(key).inserted else { return nil }
+            guard drawnIcons[key] == nil || staleIcons.contains(key), given.insert(key).inserted else { return nil }
             return (key, bundleID)
         }
         if first {
@@ -555,9 +559,10 @@ final class AppCatalog {
             guard !Task.isCancelled else { return }
             while !iconsToDraw.isEmpty {
                 let (key, bundleID) = iconsToDraw.removeFirst()
-                guard drawnIcons[key] == nil else { continue }
+                guard drawnIcons[key] == nil || staleIcons.contains(key) else { continue }
                 let image = await drawIcon(of: bundleID, style: key.style)
                 guard !Task.isCancelled else { return }
+                staleIcons.remove(key)
                 drawnIcons[key] = image.map { NSImage(cgImage: $0, size: NSSize(width: key.style.points, height: key.style.points)) }
                     ?? NSImage(size: NSSize(width: key.style.points, height: key.style.points))
                 NotificationCenter.default.post(
@@ -672,7 +677,7 @@ final class AppCatalog {
                 for key in shown { looks[key] = nil }
                 // Icons drawn from the old look are drawn again; their lists hear of each.
                 let redrawn = drawnIcons.keys.filter { shown.contains($0.bundleID) }
-                for key in redrawn { drawnIcons[key] = nil }
+                staleIcons.formUnion(redrawn)
                 for key in redrawn { drawIcons(for: [key.bundleID], style: key.style) }
                 if !shown.isEmpty {
                     NotificationCenter.default.post(name: Self.didChangeNotification, object: self, userInfo: [Self.bundleIDsKey: shown])

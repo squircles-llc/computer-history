@@ -8,6 +8,9 @@ nonisolated struct RecordingConfiguration: Sendable {
     private(set) var isPaused = false
     private(set) var excludedBundleIDs: Set<String> = []
     private(set) var turnedOff: Set<RecordingSwitch> = []
+    /// Bumped whenever the excluded apps are worked out again: for other apps, or because
+    /// an app's counterparts changed (`AppCounterparts`).
+    private(set) var exclusionsRevision = 0
     private var resolveApps: @Sendable () -> ExcludedApps = { .none }
     var excludedApps: ExcludedApps { resolveApps() }
     private var lastPause = 0
@@ -15,14 +18,16 @@ nonisolated struct RecordingConfiguration: Sendable {
 
     mutating func update(
         isPaused: Bool, excludedBundleIDs: Set<String>, turnedOff: Set<RecordingSwitch>,
-        counterparts: @escaping @Sendable (String) -> [String]
+        counterparts: @escaping @Sendable (String) -> [String], counterpartsChanged: Bool = false
     ) -> Bool {
-        guard isPaused != self.isPaused || excludedBundleIDs != self.excludedBundleIDs || turnedOff != self.turnedOff else { return false }
+        guard counterpartsChanged || isPaused != self.isPaused || excludedBundleIDs != self.excludedBundleIDs || turnedOff != self.turnedOff
+        else { return false }
         revision += 1
         if isPaused { lastPause = revision }
         for source in turnedOff.subtracting(self.turnedOff) { lastStop[source] = revision }
         self.isPaused = isPaused
-        if excludedBundleIDs != self.excludedBundleIDs {
+        if counterpartsChanged || excludedBundleIDs != self.excludedBundleIDs {
+            exclusionsRevision += 1
             // Reading installed bundles must wait until every producer has
             // retired its old configuration. All copies share the same lookup.
             let resolved = OSAllocatedUnfairLock(initialState: Optional<ExcludedApps>.none)

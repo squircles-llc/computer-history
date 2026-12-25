@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import Synchronization
 import OSLog
 
 /// The app a process works for: the process macOS holds responsible for it, when that
@@ -36,8 +37,16 @@ nonisolated enum ResponsibleApp {
     /// The app the process `processID` works for.
     static func of(_ processID: pid_t) -> App {
         let responsibleID = responsible.map { $0(processID) }.flatMap { $0 > 0 ? $0 : nil } ?? processID
-        return App(processID: responsibleID, bundleID: ProcessInfo.executablePath(of: responsibleID).flatMap(appBundleID(ofExecutable:)))
+        // Launch Services knows a running app's identifier without reading its bundle, which
+        // can wait without end on a volume that waits for the user's answer.
+        let bundleID = NSRunningApplication(processIdentifier: responsibleID)?.bundleIdentifier
+            ?? ProcessInfo.executablePath(of: responsibleID).flatMap(appBundleID(ofExecutable:))
+        return App(processID: responsibleID, bundleID: bundleID)
     }
+
+    /// The identifiers read from bundles, by the bundle's path: a bundle that answered once,
+    /// even late, is not read again.
+    private static let identifiers = Mutex<[String: String]>([:])
 
     /// The bundle identifier of the app whose main executable is at `path`: a file in the
     /// `Contents/MacOS` folder of a bundle whose name ends in `.app`. A program outside such
@@ -48,6 +57,13 @@ nonisolated enum ResponsibleApp {
         let contents = macOS.deletingLastPathComponent()
         let bundle = contents.deletingLastPathComponent()
         guard macOS.lastPathComponent == "MacOS", contents.lastPathComponent == "Contents", bundle.pathExtension == "app" else { return nil }
-        return SystemCallThreads.bundleReads.runWaiting("identifier \(bundle.path)", group: bundle.path) { Bundle(url: bundle)?.bundleIdentifier } ?? nil
+        let path = bundle.path
+        if let known = identifiers.withLock({ $0[path] }) { return known }
+        let remember: @Sendable (String?) -> Void = { identifier in
+            if let identifier { identifiers.withLock { $0[path] = identifier } }
+        }
+        let answer = SystemCallThreads.bundleReads.runWaiting("identifier \(path)", group: path, late: remember) { Bundle(url: bundle)?.bundleIdentifier }
+        if let answer { remember(answer) }
+        return answer ?? nil
     }
 }

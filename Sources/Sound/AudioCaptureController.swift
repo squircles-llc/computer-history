@@ -151,15 +151,17 @@ final class AudioCaptureController {
 
     /// Retire the sinks synchronously, and end the tracks of apps just excluded. Closing the
     /// taps can wait on the window server.
-    func retireInputsIfNeeded() {
-        applyExclusions()
+    /// `counterpartsChanged`: an app's counterparts changed (`AppCounterparts`), so the
+    /// excluded apps are worked out again.
+    func retireInputsIfNeeded(counterpartsChanged: Bool = false) {
+        applyExclusions(counterpartsChanged: counterpartsChanged)
         if !isWanted { run?.stop() }
     }
 
     /// Takes the excluded apps of the preferences: their processes go to no source from now
     /// on, their tracks end, and the tracks of apps no longer excluded are kept again.
-    private func applyExclusions(settling: Bool = false) {
-        let changed = excludedBundleIDs != preferences.excludedBundleIDs
+    private func applyExclusions(settling: Bool = false, counterpartsChanged: Bool = false) {
+        let changed = counterpartsChanged || excludedBundleIDs != preferences.excludedBundleIDs
         guard changed || settling else { return }
         if changed {
             excludedBundleIDs = preferences.excludedBundleIDs
