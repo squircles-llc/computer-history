@@ -392,9 +392,10 @@ import Testing
         }
     }
 
-    /// Only the database is put back from a backup: the movie and sound recorded after it stay
-    /// through the opening, a pass with no cutoff, as at launch, and a pass of retention.
-    @Test func aDatabasePutBackAloneKeepsTheMoviesAndSoundsRecordedAfterTheBackup() async throws {
+    /// Records a movie and a sound, backs up the database, then records another movie and
+    /// sound. The libraries are closed and gone on return, so that no connection holds the
+    /// files of the database when they are put back.
+    private func recordAfterABackup() async throws -> (LibraryLocation, URL, URL, [URL], URL) {
         let (library, movie, audio) = try await make()
         let location = library.location
         try await library.close()
@@ -403,6 +404,13 @@ import Testing
         let later = try Library(location: location)
         let newer = try await recordLater(2, at: start.addingTimeInterval(3600), in: later)
         try await later.close()
+        return (location, movie, audio, newer, backup)
+    }
+
+    /// Only the database is put back from a backup: the movie and sound recorded after it stay
+    /// through the opening, a pass with no cutoff, as at launch, and a pass of retention.
+    @Test func aDatabasePutBackAloneKeepsTheMoviesAndSoundsRecordedAfterTheBackup() async throws {
+        let (location, movie, audio, newer, backup) = try await recordAfterABackup()
         try copyDatabase(from: backup, to: location.directory)
         let reopened = try Library(location: location)
         _ = await reopened.runDeletions([])
@@ -419,14 +427,7 @@ import Testing
     /// sound recorded after the backup with the others, and nothing that the library did not
     /// make.
     @Test func deleteAllAfterADatabasePutBackAloneDeletesTheNewerMoviesAndSoundsAndNoStranger() async throws {
-        let (library, movie, audio) = try await make()
-        let location = library.location
-        try await library.close()
-        let backup = TemporaryFolder.current.appending(path: "Backup-\(UUID().uuidString)")
-        try copyDatabase(from: location.directory, to: backup)
-        let later = try Library(location: location)
-        let newer = try await recordLater(2, at: start.addingTimeInterval(3600), in: later)
-        try await later.close()
+        let (location, movie, audio, newer, backup) = try await recordAfterABackup()
         try copyDatabase(from: backup, to: location.directory)
         let others = try strangers(in: location)
         let reopened = try Library(location: location)
@@ -522,25 +523,35 @@ import Testing
         #expect(try unnamedFiles(in: copy).isEmpty)
     }
 
-    /// The whole folder is put back: it opens as it was, and retention deletes as before.
+    /// The whole folder is put back from a backup taken before later recordings: it opens as
+    /// it was then, and retention deletes as before.
     @Test func aWholeLibraryPutBackOpensAsItWas() async throws {
-        let (library, movie, audio) = try await make()
-        let location = library.location
-        let newer = try await recordLater(2, at: start.addingTimeInterval(3600), in: library)
-        try await library.close()
-        let backup = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Backup-\(UUID().uuidString)"))
-        try FileManager.default.copyItem(at: location.directory, to: backup.directory)
+        let (location, movie, audio, newer, backup) = try await recordAfterAWholeBackup()
         try FileManager.default.removeItem(at: location.directory)
-        try FileManager.default.copyItem(at: backup.directory, to: location.directory)
+        try FileManager.default.copyItem(at: backup, to: location.directory)
         let reopened = try Library(location: location)
         _ = await reopened.runDeletions([])
-        for file in newer + [movie, audio] { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        for file in [movie, audio] { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        for file in newer { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+        #expect(try await reopened.frame(id: 1) != nil)
+        #expect(try await reopened.frame(id: 2) == nil)
         try await reopened.purge(before: start.addingTimeInterval(1800)).requireComplete()
         for file in [movie, audio] { #expect(!FileManager.default.fileExists(atPath: file.path)) }
-        for file in newer { #expect(FileManager.default.fileExists(atPath: file.path)) }
         #expect(try await reopened.frame(id: 1) == nil)
-        #expect(try await reopened.frame(id: 2) != nil)
         try await reopened.close()
+    }
+
+    /// As `recordAfterABackup()`, with the whole folder backed up.
+    private func recordAfterAWholeBackup() async throws -> (LibraryLocation, URL, URL, [URL], URL) {
+        let (library, movie, audio) = try await make()
+        let location = library.location
+        try await library.close()
+        let backup = TemporaryFolder.current.appending(path: "Backup-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: location.directory, to: backup)
+        let later = try Library(location: location)
+        let newer = try await recordLater(2, at: start.addingTimeInterval(3600), in: later)
+        try await later.close()
+        return (location, movie, audio, newer, backup)
     }
 
     /// A deletion that stopped after its rows went still removes the files it listed, at the
