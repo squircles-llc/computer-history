@@ -961,7 +961,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
             }
             guard !Task.isCancelled else { return }
             show(found?.ordered ?? [], of: query, closeCount: nil)
-            if let ranked = try? await found?.reranked(by: reranker, in: library) {
+            // A newly installed model is specialized for this Mac first, for minutes: meanwhile
+            // the first stage's order stands rather than changing long after it is shown.
+            let ready = await reranker.isReady
+            if let ranked = try? await found?.reranked(by: ready ? reranker : nil, in: library) {
                 guard !Task.isCancelled else { return }
                 let results = ranked.ordered
                 show(results, of: query, closeCount: Self.closeCount(in: results))

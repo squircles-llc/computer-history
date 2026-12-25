@@ -24,6 +24,9 @@ actor Reranker {
     private var opening: Task<AIModel, any Error>?
     /// The functions loaded, by the length of their input.
     private var functions: [Int: InferenceFunction] = [:]
+    /// The first opening of a newly installed model, which specializes it for this Mac. It runs
+    /// in the background as soon as the model is set; later openings take a moment.
+    private var specialization: Task<Void, Never>?
     private var useCount = 0
     private static let idleInterval: Duration = .seconds(60)
     private let logger = Logger(subsystem: "Search", category: "Reranker")
@@ -37,16 +40,37 @@ actor Reranker {
     func setModel(directory: URL?) {
         self.directory = directory
         release()
+        specialization = directory.map { directory in
+            Task(priority: .utility) {
+                let started = ContinuousClock.now
+                do {
+                    _ = try await AIModel(contentsOf: RerankerModel.modelURL(in: directory), options: Self.specializationOptions)
+                    logger.info("Opened the reranking model in \(ContinuousClock.now - started)")
+                } catch {
+                    logger.error("Could not open the reranking model: \(error.localizedDescription)")
+                }
+                self.finishSpecialization(of: directory)
+            }
+        }
     }
 
-    /// Whether the model is installed, so that a search can say it is not final yet.
-    var isAvailable: Bool { directory != nil }
+    private func finishSpecialization(of directory: URL) {
+        if self.directory == directory { specialization = nil }
+    }
+
+    /// The Neural Engine: the GPU is not offered, as for the embedding model (`Lessons.md`,
+    /// "Tests and tools").
+    private static var specializationOptions: SpecializationOptions { SpecializationOptions(preferredComputeUnitKind: .neuralEngine) }
+
+    /// Whether the model is installed and ready to judge without a wait of minutes: false
+    /// while a newly installed model is specialized for this Mac.
+    var isReady: Bool { directory != nil && specialization == nil }
 
     /// Loads the tokenizer and every function, so that the search that follows does not
-    /// wait for them. The first load on a Mac specializes the model for the Neural Engine,
-    /// which takes a few minutes; later loads take about a second.
+    /// wait for them; it takes about a second. Nothing while a newly installed model is
+    /// specialized for this Mac (`isReady`).
     func prepare() async {
-        guard directory != nil else { return }
+        guard isReady else { return }
         do {
             try await load()
         } catch {
@@ -173,12 +197,12 @@ actor Reranker {
     private func load() async throws {
         try loadTokenizer()
         guard functions.count < model.inputLengths.count else { return }
+        // A newly installed model is opened once, by its specialization.
+        await specialization?.value
         guard let directory else { throw CocoaError(.fileNoSuchFile) }
         let started = ContinuousClock.now
-        // The Neural Engine: the GPU is not offered, as for the embedding model (`Lessons.md`,
-        // "Tests and tools").
         let opening = opening ?? Task {
-            try await AIModel(contentsOf: RerankerModel.modelURL(in: directory), options: SpecializationOptions(preferredComputeUnitKind: .neuralEngine))
+            try await AIModel(contentsOf: RerankerModel.modelURL(in: directory), options: Self.specializationOptions)
         }
         self.opening = opening
         let file: AIModel
