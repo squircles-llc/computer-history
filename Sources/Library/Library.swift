@@ -5887,8 +5887,8 @@ actor Library {
     /// with the highest score is shown, the latest of those that tie, when it is higher than
     /// the score of the picture the moment already has; a visit none of whose pictures shows
     /// more of the passage keeps it. Only the first `placedByPassage` moments are placed so:
-    /// the text of every picture of a visit is split into words, which costs about a
-    /// millisecond for a visit of a hundred readings.
+    /// the text of every picture of a visit is split into words, which is what this costs;
+    /// the words of a reading are kept between searches (`ReadingWords`).
     private func screensShowing(
         _ terms: [String], rule: WordIndexRule, instead moments: [SearchMoment], periods: [DateInterval]?
     ) async throws -> [SearchMoment] {
