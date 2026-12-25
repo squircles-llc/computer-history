@@ -116,8 +116,8 @@ import Testing
         let held = Mutex(0)
 
         /// Waits until nothing holds a function: the model has been released, however late
-        /// a busy Mac does that. A test that waits here has a time limit, which a model never
-        /// released exceeds.
+        /// a busy Mac runs the release once its time has come. A test that waits here has a
+        /// time limit, which a model never released exceeds.
         func waitForRelease() async throws {
             while held.withLock({ $0 }) > 0 { try await Task.sleep(for: .milliseconds(5)) }
         }
@@ -182,11 +182,36 @@ import Testing
         #expect(await record.specializations == 1)
     }
 
-    /// A clock that moves only when a test moves it.
+    /// A clock that moves only when a test moves it, and the waits for it, which end when it
+    /// reaches their time.
     final class Clock: Sendable {
-        private let instant = Mutex(ContinuousClock.now)
-        func now() -> ContinuousClock.Instant { instant.withLock { $0 } }
-        func advance(by duration: Duration) { instant.withLock { $0 += duration } }
+        private let state = Mutex<(instant: ContinuousClock.Instant, waits: [(until: ContinuousClock.Instant, continuation: CheckedContinuation<Void, Never>)])>(
+            (ContinuousClock.now, [])
+        )
+
+        func now() -> ContinuousClock.Instant { state.withLock { $0.instant } }
+
+        func advance(by duration: Duration) {
+            let ended = state.withLock { state in
+                state.instant += duration
+                let now = state.instant
+                let ended = state.waits.filter { $0.until <= now }
+                state.waits.removeAll { $0.until <= now }
+                return ended
+            }
+            ended.forEach { $0.continuation.resume() }
+        }
+
+        func sleep(until instant: ContinuousClock.Instant) async {
+            await withCheckedContinuation { continuation in
+                let hasPassed = state.withLock { state in
+                    guard state.instant < instant else { return true }
+                    state.waits.append((instant, continuation))
+                    return false
+                }
+                if hasPassed { continuation.resume() }
+            }
+        }
     }
 
     /// Searches until one has started a specialization, or none does.
@@ -231,11 +256,12 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1))) func aModelPurgedWhileTheAppRunsIsSpecializedAgain() async throws {
-        let record = Record(), standIn = StandIn(record: record)
-        let reranker = Reranker(model: model, runtime: standIn, idleInterval: .milliseconds(10))
+        let record = Record(), clock = Clock(), standIn = StandIn(record: record)
+        let reranker = Reranker(model: model, runtime: standIn, now: clock.now, sleep: clock.sleep)
         await reranker.setModel(directory: try modelFolder())
         await reranker.waitForSpecialization()
         #expect(try await search(reranker)?.count == 2)
+        clock.advance(by: Reranker.idleInterval)
         try await standIn.waitForRelease()
         standIn.purge()
         #expect(try await search(reranker) == nil)
@@ -369,31 +395,25 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1))) func theModelIsReleasedAMinuteAfterTheLastSearchEnds() async throws {
-        let interval = Duration.milliseconds(100)
-        while true {
-            let record = Record(), gate = Gate()
-            let standIn = StandIn(record: record)
-            let reranker = Reranker(model: model, runtime: standIn, idleInterval: interval)
-            await reranker.setModel(directory: try modelFolder())
-            await reranker.waitForSpecialization()
-            await record.set(runGate: gate)
-            let search = Task { try await reranker.probabilities(of: documents, query: "flight") }
-            // The search runs longer than the interval and still holds the model at its end.
-            while await record.runs < 1 { try await Task.sleep(for: .milliseconds(5)) }
-            try await Task.sleep(for: interval * 2)
-            let end = ContinuousClock.now
-            await gate.open()
-            _ = try await search.value
-            #expect(try await reranker.probabilities(of: documents, query: "flight")?.count == 2)
-            // On a busy Mac the second search can come after the interval, when the model may
-            // rightly be gone. That says nothing, so it is tried again.
-            guard ContinuousClock.now - end < interval else { continue }
-            #expect(standIn.loads.withLock { $0 } == model.inputLengths.count)
-            try await standIn.waitForRelease()
-            #expect(try await reranker.probabilities(of: documents, query: "flight")?.count == 2)
-            #expect(standIn.loads.withLock { $0 } == 2 * model.inputLengths.count)
-            return
-        }
+        let record = Record(), gate = Gate(), clock = Clock()
+        let standIn = StandIn(record: record)
+        let reranker = Reranker(model: model, runtime: standIn, now: clock.now, sleep: clock.sleep)
+        await reranker.setModel(directory: try modelFolder())
+        await reranker.waitForSpecialization()
+        await record.set(runGate: gate)
+        let search = Task { try await reranker.probabilities(of: documents, query: "flight") }
+        // The search runs longer than the interval and still holds the model at its end.
+        while await record.runs < 1 { try await Task.sleep(for: .milliseconds(5)) }
+        clock.advance(by: Reranker.idleInterval * 2)
+        await gate.open()
+        _ = try await search.value
+        clock.advance(by: Reranker.idleInterval - .seconds(1))
+        #expect(try await reranker.probabilities(of: documents, query: "flight")?.count == 2)
+        #expect(standIn.loads.withLock { $0 } == model.inputLengths.count)
+        clock.advance(by: Reranker.idleInterval)
+        try await standIn.waitForRelease()
+        #expect(try await reranker.probabilities(of: documents, query: "flight")?.count == 2)
+        #expect(standIn.loads.withLock { $0 } == 2 * model.inputLengths.count)
     }
 
     @Test(arguments: [Float.infinity, -.infinity])

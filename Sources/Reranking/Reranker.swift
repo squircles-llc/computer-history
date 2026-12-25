@@ -19,9 +19,11 @@ import Synchronization
 actor Reranker {
     private let model: RerankerModel
     private let runtime: any RerankerRuntime
-    private let idleInterval: Duration
-    /// The time, which tests set.
+    /// How long the model stays loaded after the last search that used it.
+    static let idleInterval: Duration = .seconds(60)
+    /// The time, and a wait until a time, which tests set.
     private let now: @Sendable () -> ContinuousClock.Instant
+    private let sleep: @Sendable (ContinuousClock.Instant) async throws -> Void
     private var directory: URL?
     /// Counts the models set, so that the end of an earlier model's specialization changes nothing.
     private var generation = 0
@@ -49,13 +51,14 @@ actor Reranker {
     }
 
     init(
-        model: RerankerModel, runtime: any RerankerRuntime = CoreAIRerankerRuntime(), idleInterval: Duration = .seconds(60),
-        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+        model: RerankerModel, runtime: any RerankerRuntime = CoreAIRerankerRuntime(),
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+        sleep: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { try await Task.sleep(until: $0, clock: .continuous) }
     ) {
         self.model = model
         self.runtime = runtime
-        self.idleInterval = idleInterval
         self.now = now
+        self.sleep = sleep
     }
 
     /// Starts using the model installed in `directory`, or stops when it is `nil`. When it is
@@ -360,10 +363,12 @@ actor Reranker {
         loaded = nil
     }
 
-    /// Releases the model unless it has been used again by the time the interval is over.
+    /// Releases the model unless it has been used again by the time the interval is over,
+    /// counted from now.
     private func scheduleRelease(after count: Int) {
+        let deadline = now() + Self.idleInterval
         Task {
-            try? await Task.sleep(for: idleInterval)
+            try? await sleep(deadline)
             if useCount == count, judging == 0, loaded != nil {
                 release()
                 logger.info("Released the reranking model")
