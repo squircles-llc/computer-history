@@ -174,11 +174,16 @@ struct RerankerTests {
         #expect(try await reranker.probability(query: "when does my flight to Lisbon depart", document: bread) < 0.5)
         // Inputs of every length the file has a function for, and longer: the publisher's
         // prompt cut at the longest, with the end of the prompt kept.
+        let lengths = RerankerModel.standard.inputLengths.sorted()
+        var used: Set<Int> = []
         for count in [5, 25, 40, 200] {
             let document = String(repeating: "The departure board lists every flight from Lisbon this afternoon. ", count: count)
             let tokens = try await reranker.tokens(query: "flights from Lisbon", document: document)
-            #expect(tokens.count <= RerankerModel.standard.inputLengths.max()!)
+            #expect(tokens.count <= lengths.last!)
+            used.insert(try #require(lengths.first { $0 >= tokens.count }))
             #expect(try await reranker.probability(query: "flights from Lisbon", document: document) > 0.5, "\(count) sentences")
         }
+        // Every function of the file ran.
+        #expect(used == Set(lengths))
     }
 }

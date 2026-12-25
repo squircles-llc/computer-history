@@ -105,6 +105,27 @@ nonisolated struct ModelDownloaderTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.deletingLastPathComponent().path) == ["test-model"])
     }
 
+    /// As when a new form of a model replaces the one an earlier version installed.
+    @Test func aNewModelReplacesTheOldOneWholeAndAFailureLeavesTheOldOne() async throws {
+        let scene = try await Scene()
+        let package = scene.package()
+        let directory = package.directory(in: scene.location)
+        let old = directory.appending(path: "old.mlpackage/weights.bin")
+        try FileManager.default.createDirectory(at: old.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("old weights".utf8).write(to: old)
+
+        // An archive that lacks a product fails after the download and leaves the old model.
+        await #expect(throws: ModelDownloadError.self) {
+            try await scene.downloader().install(scene.package(productNames: ["Model.mlmodelc", "tokenizer.json", "vocab.json"]), in: scene.location)
+        }
+        #expect(try Data(contentsOf: old) == Data("old weights".utf8))
+
+        try await scene.downloader().install(package, in: scene.location)
+        #expect(package.isInstalled(in: scene.location))
+        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: directory.path)) == ["Model.mlmodelc", "tokenizer.json"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.deletingLastPathComponent().path) == ["test-model"])
+    }
+
     @Test func aFileThatIsPartlyThereIsContinued() async throws {
         let scene = try await Scene()
         try scene.writePart(scene.archive.prefix(100_000))
