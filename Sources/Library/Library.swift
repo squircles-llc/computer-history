@@ -1445,11 +1445,12 @@ actor Library {
         // The documents whose windows went or changed, so that the index of words gives
         // their entries again with the names of only the apps whose windows are left
         // (`EntryText.applications`). A document that goes takes its note with it. A note
-        // made again takes a higher number, so that the index acknowledges only the notes it
-        // read (`finishedApplicationChanges(through:)`).
+        // made again takes a higher number, and no number is given twice, also once every note
+        // has gone, so that the index acknowledges only the notes it read
+        // (`finishedApplicationChanges(through:)`).
         Migration("documentApplicationChanges", sql: """
         CREATE TABLE documentApplicationChange (
-            id INTEGER PRIMARY KEY,
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
             readingID INTEGER NOT NULL UNIQUE REFERENCES reading(id) ON DELETE CASCADE
         );
         CREATE TRIGGER span_windowDelete AFTER DELETE ON span
