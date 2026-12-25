@@ -19,6 +19,15 @@ struct AccessibilityInspectorTests {
         var focused: Element?
         /// Whether the request for the element that has the keyboard fails.
         var failsFocus = false
+        /// How long that request takes.
+        var focusTime: TimeInterval = 0
+        /// The processes that receive the keys, one for each time it is asked; the last stays.
+        var typing: [pid_t] = []
+        let typingReads = Counter()
+        /// What each process says itself has the keyboard in it.
+        var focusedIn: [pid_t: Element] = [:]
+        /// How many times a process was asked that.
+        let processesAsked = Counter()
         /// How many times an element was asked for a text.
         let reads = Counter()
         /// The apps of the processes that are running apps.
@@ -29,7 +38,18 @@ struct AccessibilityInspectorTests {
         let lookups = Counter()
 
         func element(at point: CGPoint) -> Element? { atPoint }
-        func focusedElement() -> AccessibilityRead<Element> { failsFocus ? .unknown(error: -25204) : focused.map { .value($0) } ?? .none }
+        func focusedElement() -> AccessibilityRead<Element> {
+            if focusTime > 0 { Thread.sleep(forTimeInterval: focusTime) }
+            return failsFocus ? .unknown(error: -25204) : focused.map { .value($0) } ?? .none
+        }
+        func typingProcess() -> pid_t? {
+            let read = typingReads.count.add(1, ordering: .relaxed).oldValue
+            return typing.isEmpty ? nil : typing[min(read, typing.count - 1)]
+        }
+        func focusedElement(ofProcess process: pid_t) -> AccessibilityRead<Element> {
+            processesAsked.count.add(1, ordering: .relaxed)
+            return focusedIn[process].map { .value($0) } ?? .none
+        }
         func process(of element: Element) -> pid_t? { element.process }
         func application(of process: pid_t) -> AccessibilityApplication {
             lookups.count.add(1, ordering: .relaxed)
@@ -170,6 +190,68 @@ struct AccessibilityInspectorTests {
         #expect(inspector(focused: field).focus(readsSelection: true) == .focusUnknown(failed: .subrole, error: -25200))
         // An element that says it has no subrole is no password field.
         #expect(inspector(focused: Element(process: 10)).focus(readsSelection: false) == .focus(AccessibilityFocus(process: 10)))
+    }
+
+    /// An inspector whose system-wide element fails to say who has the keyboard.
+    private func failing(typing: [pid_t], focusedIn: [pid_t: Element], after time: TimeInterval = 0) -> AccessibilityInspector<Elements> {
+        AccessibilityInspector(elements: Elements(failsFocus: true, focusTime: time, typing: typing, focusedIn: focusedIn), owner: Self.owner)
+    }
+
+    private static let failed = AccessibilityAnswer.focusUnknown(failed: .element, error: -25204)
+
+    /// When the system-wide element fails, the app that receives the keys says it itself.
+    @Test func theAppThatReceivesTheKeysIsAskedWhenTheSystemFails() {
+        let field = Element(process: 10, texts: [kAXSubroleAttribute: "AXSearchField"])
+        #expect(failing(typing: [10], focusedIn: [10: field]).focus(readsSelection: false) == .focus(AccessibilityFocus(process: 10, subrole: "AXSearchField")))
+        // It is not asked when the system-wide element answers.
+        var answered = failing(typing: [10], focusedIn: [10: field])
+        answered.elements.failsFocus = false
+        #expect(answered.focus(readsSelection: false) == .focus(nil))
+        #expect(answered.elements.processesAsked.count.load(ordering: .relaxed) == 0)
+        // Nor when the request failed because an app let the time run out.
+        let slow = failing(typing: [10], focusedIn: [10: field], after: 0.06)
+        #expect(slow.focus(readsSelection: false) == Self.failed)
+        #expect(slow.elements.processesAsked.count.load(ordering: .relaxed) == 0)
+        // The process that receives the keys is not told, or says that nothing has them.
+        #expect(failing(typing: [], focusedIn: [10: field]).focus(readsSelection: false) == Self.failed)
+        #expect(failing(typing: [10], focusedIn: [:]).focus(readsSelection: false) == Self.failed)
+    }
+
+    /// A password field is told as one in this way too, its selection is not read, and one
+    /// that does not say what it is stays unknown.
+    @Test func aPasswordFieldIsToldWhenItsAppIsAsked() {
+        let password = Element(process: 10, texts: [kAXSubroleAttribute: "AXSecureTextField", kAXSelectedTextAttribute: "hunter2"])
+        #expect(failing(typing: [10], focusedIn: [10: password]).focus(readsSelection: true) == .focus(AccessibilityFocus(process: 10, subrole: "AXSecureTextField")))
+        let silent = Element(process: 10, failing: [kAXSubroleAttribute])
+        #expect(failing(typing: [10], focusedIn: [10: silent]).focus(readsSelection: false) == .focusUnknown(failed: .subrole, error: -25200))
+    }
+
+    /// An excluded app that receives the keys is not asked, and this app never is. An
+    /// element of an excluded app is left out whichever process named it.
+    @Test func anExcludedAppIsNotAskedWhoHasTheKeyboard() {
+        let field = Element(process: 10, texts: [kAXSelectedTextAttribute: "chosen"])
+        let excluded = failing(typing: [10], focusedIn: [10: field])
+        #expect(excluded.focus(readsSelection: true, excluding: [10]) == .excluded)
+        #expect(excluded.elements.processesAsked.count.load(ordering: .relaxed) == 0)
+        let own = failing(typing: [Self.owner], focusedIn: [Self.owner: Element(process: Self.owner)])
+        #expect(own.focus(readsSelection: true) == .excluded)
+        #expect(own.elements.processesAsked.count.load(ordering: .relaxed) == 0)
+        // Each asker leaves out its own, also when the app names no element.
+        #expect(failing(typing: [10], focusedIn: [10: field]).keyboard(excluding: [[], [10]]) == [.focus(AccessibilityFocus(process: 10)), .excluded])
+        #expect(failing(typing: [10], focusedIn: [:]).keyboard(excluding: [[], [10]]) == [Self.failed, .excluded])
+        // The process that receives the keys and the one of its element differ.
+        let within = failing(typing: [10], focusedIn: [10: Element(process: 11)])
+        #expect(within.keyboard(excluding: [[10], [11], [12]]) == [.excluded, .excluded, .focus(AccessibilityFocus(process: 11))])
+        #expect(within.elements.reads.count.load(ordering: .relaxed) == 1)
+    }
+
+    /// When another app receives the keys by the time the answer comes, nothing is known.
+    @Test func aChangeOfTheAppThatReceivesTheKeysTellsNothing() {
+        let field = Element(process: 10), other = Element(process: 11)
+        let changed = failing(typing: [10, 11], focusedIn: [10: field, 11: other])
+        #expect(changed.focus(readsSelection: true) == Self.failed)
+        #expect(changed.elements.reads.count.load(ordering: .relaxed) == 0)
+        #expect(changed.elements.processesAsked.count.load(ordering: .relaxed) == 1)
     }
 
     @Test func aLongSelectionIsCut() throws {

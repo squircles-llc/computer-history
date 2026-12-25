@@ -16,8 +16,26 @@ struct AccessibilityAPI: AccessibilityElements {
     }
 
     func focusedElement() -> AccessibilityRead<AXUIElement> {
+        focusedElement(of: AXUIElementCreateSystemWide())
+    }
+
+    func typingProcess() -> pid_t? { TypingProcess.current }
+
+    func focusedElement(ofProcess process: pid_t) -> AccessibilityRead<AXUIElement> {
+        let answer = focusedElement(of: AXUIElementCreateApplication(process))
+        // One line for each time, so that the log tells how often this way is needed and helps.
+        let told = switch answer {
+        case .value: "it told"
+        case .none: "it named no element"
+        case .unknown(let error): "error \(error)"
+        }
+        Self.logger.notice("The system-wide element did not say who has the keyboard, so the app that receives the keys was asked: \(told, privacy: .public).")
+        return answer
+    }
+
+    private func focusedElement(of element: AXUIElement) -> AccessibilityRead<AXUIElement> {
         var value: AnyObject?
-        switch Self.noted(AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &value)) {
+        switch Self.noted(AXUIElementCopyAttributeValue(element, kAXFocusedUIElementAttribute as CFString, &value)) {
         case .success:
             guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return .none }
             return .value(value as! AXUIElement)

@@ -9,6 +9,8 @@ import ApplicationServices
 struct AccessibilityInspector<Elements: AccessibilityElements>: Sendable {
     /// What an element says about itself is cut at this length.
     static var maximumLength: Int { 200 }
+    /// A request that failed within this time failed without waiting for an app.
+    static var quickFailure: Duration { .milliseconds(50) }
 
     var elements: Elements
     /// The app this process works for.
@@ -46,6 +48,9 @@ struct AccessibilityInspector<Elements: AccessibilityElements>: Sendable {
 
     /// Who has the keyboard, read once and answered for each of the askers, which differ
     /// in the processes of which nothing is read.
+    ///
+    /// The system-wide element at times fails to say it, at once and for many seconds, while
+    /// the app that has the keyboard answers. That app is then asked itself.
     func keyboard(excluding askers: [Set<pid_t>]) -> [AccessibilityAnswer] {
         keyboard(excluding: askers).answers
     }
@@ -53,15 +58,30 @@ struct AccessibilityInspector<Elements: AccessibilityElements>: Sendable {
     private func keyboard(excluding askers: [Set<pid_t>]) -> (element: Elements.Element?, answers: [AccessibilityAnswer]) {
         func all(_ answer: AccessibilityAnswer) -> [AccessibilityAnswer] { Array(repeating: answer, count: askers.count) }
         let found: Elements.Element
+        /// The process that receives the keys, when it was asked itself.
+        var asked: pid_t?
+        let start = ContinuousClock.now
         switch elements.focusedElement() {
         case .value(let element): found = element
         case .none: return (nil, all(.focus(nil)))
-        case .unknown(let error): return (nil, all(.focusUnknown(failed: .element, error: error)))
+        case .unknown(let error):
+            let failed = AccessibilityAnswer.focusUnknown(failed: .element, error: error)
+            // An app that let the time run out would do so again.
+            guard ContinuousClock.now - start < Self.quickFailure, let process = elements.typingProcess() else { return (nil, all(failed)) }
+            // Nothing is asked of a process that every asker leaves out.
+            guard !askers.allSatisfy({ isExcluded(process, by: $0) }) else { return (nil, all(.excluded)) }
+            // The process receives the keys, so an answer that no element has them tells
+            // nothing; nor does one from a process that no longer receives them.
+            guard case .value(let element) = elements.focusedElement(ofProcess: process), elements.typingProcess() == process else {
+                return (nil, askers.map { isExcluded(process, by: $0) ? .excluded : failed })
+            }
+            found = element
+            asked = process
         }
         let process = elements.process(of: found)
-        let isExcluded = askers.map { excluded in process.map { $0 == owner || excluded.contains($0) } ?? false }
+        let areExcluded = askers.map { isExcluded(process, by: $0) || isExcluded(asked, by: $0) }
         // Nothing more is read of an element that every asker leaves out.
-        guard isExcluded.contains(false) else { return (found, all(.excluded)) }
+        guard areExcluded.contains(false) else { return (found, all(.excluded)) }
         // The subrole tells a password field. A request for it that failed tells nothing.
         let known: AccessibilityAnswer
         switch elements.read(kAXSubroleAttribute, of: found) {
@@ -69,7 +89,11 @@ struct AccessibilityInspector<Elements: AccessibilityElements>: Sendable {
         case .none: known = .focus(focus(of: process, subrole: nil))
         case .unknown(let error): known = .focusUnknown(failed: .subrole, error: error)
         }
-        return (found, isExcluded.map { $0 ? .excluded : known })
+        return (found, areExcluded.map { $0 ? .excluded : known })
+    }
+
+    private func isExcluded(_ process: pid_t?, by excluded: Set<pid_t>) -> Bool {
+        process.map { $0 == owner || excluded.contains($0) } ?? false
     }
 
     private func focus(of process: pid_t?, subrole: String?) -> AccessibilityFocus {

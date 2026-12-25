@@ -10,6 +10,11 @@ protocol AccessibilityElements: Sendable {
     func element(at point: CGPoint) -> Element?
     /// The element that has the keyboard, in whichever app has it.
     func focusedElement() -> AccessibilityRead<Element>
+    /// The process that receives the keys now, as the window server names it; `nil` when it does
+    /// not tell.
+    func typingProcess() -> pid_t?
+    /// The element that has the keyboard in a process, as that process says itself.
+    func focusedElement(ofProcess process: pid_t) -> AccessibilityRead<Element>
     /// The process an element belongs to; `nil` when the system does not tell.
     func process(of element: Element) -> pid_t?
     /// The app of a process, as the system's list of running apps names it.
