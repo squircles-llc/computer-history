@@ -1,4 +1,3 @@
-import CoreAI
 import Foundation
 import OSLog
 
@@ -6,82 +5,112 @@ import OSLog
 /// that it answers the query, and from those the order a search's results end in
 /// (`RerankedOrder`).
 ///
-/// It works only while the model is installed; without it `rerank(_:query:in:)` gives
-/// `nil` and the first stage's order stands. The model's file holds one function for each
-/// length of input (`RerankerModel.inputLengths`), and a pair runs on the function with the
-/// shortest input that holds it, on the Neural Engine. The model runs through Core AI, whose
-/// functions share the weights in memory too: the tokenizer and all the functions take about
-/// 1.4 GB while loaded, about what one length takes alone. They are loaded when a search first
-/// needs them, and released a minute after the last search that used them.
+/// It works only while the model is installed and opened; otherwise `rerank(_:query:in:)`
+/// gives `nil` and the first stage's order stands. The model's file holds one function for
+/// each length of input (`RerankerModel.inputLengths`), and a pair runs on the function with
+/// the shortest input that holds it, on the Neural Engine. The model runs through Core AI
+/// (`RerankerRuntime`), whose functions share the weights in memory: the tokenizer and all
+/// the functions take about 1.4 GB while loaded. The file is opened in the background as soon
+/// as the model is set: the first opening on a Mac specializes the model for it, for minutes,
+/// and no search waits for that. The functions are loaded when a search first needs them, and
+/// released a minute after the last search that used them.
 actor Reranker {
     private let model: RerankerModel
+    private let runtime: any RerankerRuntime
+    /// How long a search waits for the model's file to be opened before it keeps its own order.
+    /// An opening that specializes the model goes on in the background.
+    private let openingLimit: Duration
+    private let idleInterval: Duration
     private var directory: URL?
-    private var tokenizer: RerankerTokenizer?
-    /// The prompt's tokens before and after a pair's, and the token that fills an input out.
-    private var prompt: (prefix: [Int32], suffix: [Int32], padding: Int32)?
-    /// The opening of the model's file, specialized for this Mac, kept while loaded so that
-    /// searches that start meanwhile wait for the same opening.
-    private var opening: Task<AIModel, any Error>?
-    /// The functions loaded, by the length of their input.
-    private var functions: [Int: InferenceFunction] = [:]
-    /// The first opening of a newly installed model, which specializes it for this Mac. It runs
-    /// in the background as soon as the model is set; later openings take a moment.
-    private var specialization: Task<Void, Never>?
+    /// Counts the models set, so that an opening or a load of an earlier one changes nothing.
+    private var generation = 0
+    /// The opening of the model's file under way, which every search that needs it shares.
+    private var opening: Task<any RerankerProgram, any Error>?
+    /// The model's file, opened.
+    private var program: (any RerankerProgram)?
+    /// The tokenizer and the functions, while loaded.
+    private var loaded: Loaded?
     private var useCount = 0
-    private static let idleInterval: Duration = .seconds(60)
     private let logger = Logger(subsystem: "Search", category: "Reranker")
     private static let signposter = OSSignposter(subsystem: "Search", category: .pointsOfInterest)
 
-    init(model: RerankerModel) {
-        self.model = model
+    /// What one search judges with, held by it to its end whatever happens to the model meanwhile.
+    struct Loaded: Sendable {
+        let tokenizer: RerankerTokenizer
+        /// The prompt's tokens before and after a pair's, and the token that fills an input out.
+        let prompt: (prefix: [Int32], suffix: [Int32], padding: Int32)
+        /// By the length of their input.
+        let functions: [Int: any RerankerFunction]
     }
 
-    /// Starts using the model installed in `directory`, or stops when it is `nil`.
+    init(model: RerankerModel, runtime: any RerankerRuntime = CoreAIRerankerRuntime(), openingLimit: Duration = .seconds(10), idleInterval: Duration = .seconds(60)) {
+        self.model = model
+        self.runtime = runtime
+        self.openingLimit = openingLimit
+        self.idleInterval = idleInterval
+    }
+
+    /// Starts using the model installed in `directory`, or stops when it is `nil`. Its file is
+    /// opened at once, in the background.
     func setModel(directory: URL?) {
+        generation += 1
+        opening?.cancel()
+        opening = nil
+        program = nil
+        loaded = nil
         self.directory = directory
-        release()
-        specialization = directory.map { directory in
-            Task(priority: .utility) {
-                let started = ContinuousClock.now
-                do {
-                    _ = try await AIModel(contentsOf: RerankerModel.modelURL(in: directory), options: Self.specializationOptions)
-                    logger.info("Opened the reranking model in \(ContinuousClock.now - started)")
-                } catch {
-                    logger.error("Could not open the reranking model: \(error.localizedDescription)")
-                }
-                self.finishSpecialization(of: directory)
-            }
+        if directory != nil { _ = startOpening() }
+    }
+
+    /// Whether the model's file is open, so that a search judges without waiting for it.
+    var isOpen: Bool { program != nil }
+
+    /// The opening under way, or a new one. Its end is recorded for the model it was started for.
+    private func startOpening() -> Task<any RerankerProgram, any Error>? {
+        if let opening { return opening }
+        guard let directory else { return nil }
+        let runtime = runtime, url = RerankerModel.modelURL(in: directory), generation = generation
+        let started = ContinuousClock.now
+        let opening = Task(priority: .utility) { try await runtime.open(url) }
+        self.opening = opening
+        Task { [weak self] in
+            let result = await opening.result
+            await self?.opened(result, generation: generation, after: ContinuousClock.now - started)
+        }
+        return opening
+    }
+
+    private func opened(_ result: Result<any RerankerProgram, any Error>, generation: Int, after duration: Duration) {
+        guard generation == self.generation else { return }
+        opening = nil
+        switch result {
+        case .success(let program):
+            self.program = program
+            useCount += 1
+            scheduleRelease(after: useCount)
+            logger.info("Opened the reranking model in \(duration)")
+        case .failure(let error):
+            // The next search that needs the model starts another opening.
+            logger.error("Could not open the reranking model: \(error.localizedDescription)")
         }
     }
 
-    private func finishSpecialization(of directory: URL) {
-        if self.directory == directory { specialization = nil }
-    }
-
-    /// The Neural Engine: the GPU is not offered, as for the embedding model (`Lessons.md`,
-    /// "Tests and tools").
-    private static var specializationOptions: SpecializationOptions { SpecializationOptions(preferredComputeUnitKind: .neuralEngine) }
-
-    /// Whether the model is installed and ready to judge without a wait of minutes: false
-    /// while a newly installed model is specialized for this Mac.
-    var isReady: Bool { directory != nil && specialization == nil }
-
     /// Loads the tokenizer and every function, so that the search that follows does not
-    /// wait for them; it takes about a second. Nothing while a newly installed model is
-    /// specialized for this Mac (`isReady`).
+    /// wait for them; it takes about a second. Nothing while the file is being opened.
     func prepare() async {
-        guard isReady else { return }
+        guard program != nil else { return }
         do {
-            try await load()
+            _ = try await load(waitingAtMost: nil)
         } catch {
             logger.error("Could not load the reranking model: \(error.localizedDescription)")
         }
     }
 
-    /// The results of a search in the order the model gives them (`RerankedOrder`), or
-    /// `nil` when the model is not installed or could not be loaded.
+    /// The results of a search in the order the model gives them (`RerankedOrder`), or `nil`
+    /// when the model is not installed, is not opened in time, or fails: the search then keeps
+    /// its own order.
     /// - Throws: `CancellationError` when the task is cancelled, which a newer query does;
-    ///   the model stops between two pairs.
+    ///   the model stops between two pairs. A library that cannot be read throws its error.
     func rerank(_ results: [SearchResult], query: String, in library: Library) async throws -> [SearchResult]? {
         guard directory != nil else { return nil }
         let signpost = Self.signposter.beginInterval("Rerank")
@@ -100,62 +129,72 @@ actor Reranker {
         for extra in crossEntriesByEntry.values { neededEntries.formUnion(extra) }
         let documents = try await library.entryTexts(identifiers: Array(neededEntries))
         let entryMap = Dictionary(uniqueKeysWithValues: documents.map { ($0.id, $0) })
-        var texts: [Int64: String] = [:]
+        var judged: [Document] = []
         for entry in entries {
             if let extra = crossEntriesByEntry[entry] {
                 let parts = extra.compactMap { entryMap[$0] }
                 if var first = parts.first {
                     first.passage = parts.compactMap(\.passage).joined(separator: "\n")
-                    texts[entry] = first.words
+                    judged.append(Document(entry: entry, text: first.words, prefersCompact: true))
                 }
             } else if let text = entryMap[entry]?.words {
-                texts[entry] = text
+                judged.append(Document(entry: entry, text: text, prefersCompact: false))
             }
         }
         try Task.checkCancellation()
+        guard let probabilities = try await probabilities(of: judged, query: query) else { return nil }
+        return RerankedOrder.order(results, probabilities: probabilities)
+    }
+
+    /// One text to judge: an entry's, or several entries' joined (`prefersCompact`).
+    struct Document: Sendable {
+        let entry: Int64
+        let text: String
+        let prefersCompact: Bool
+    }
+
+    /// The probability that each document answers `query`, or `nil` when the model is not
+    /// installed, is not opened in time, or fails. A score that is not a number leaves its
+    /// document unjudged.
+    /// - Throws: `CancellationError` only.
+    func probabilities(of documents: [Document], query: String) async throws -> [Int64: Float]? {
         do {
-            try await load()
+            guard let loaded = try await load(waitingAtMost: openingLimit) else { return nil }
+            let overhead = loaded.tokenizer.encode(RerankerModel.body(query: query, document: "")).count
+            var probabilities: [Int64: Float] = [:]
+            for document in documents {
+                try Task.checkCancellation()
+                let probability = try await Self.probability(
+                    query: query, document: document.text, preferCompact: document.prefersCompact, overhead: overhead, in: loaded
+                )
+                if probability.isFinite { probabilities[document.entry] = probability }
+            }
+            return probabilities
         } catch {
-            logger.error("Could not load the reranking model: \(error.localizedDescription)")
+            if error is CancellationError || Task.isCancelled { throw CancellationError() }
+            logger.error("The reranking model failed: \(error.localizedDescription)")
             return nil
         }
-        let overhead = tokenizer?.encode(RerankerModel.body(query: query, document: "")).count
-        var probabilities: [Int64: Float] = [:]
-        for entry in entries {
-            guard let text = texts[entry] else { continue }
-            try Task.checkCancellation()
-            probabilities[entry] = try await probability(query: query, document: text, preferCompact: crossEntriesByEntry[entry] != nil, overhead: overhead)
-        }
-        return RerankedOrder.order(results, probabilities: probabilities)
     }
 
     /// The probability that `document` answers `query`, as the model's publisher scores it:
     /// the prompt cut at the model's longest input, and the model's log-odds of "yes"
-    /// against "no" at its last token.
+    /// against "no" at its last token. Waits for the model's file however long it takes.
     func probability(query: String, document: String) async throws -> Float {
-        try await load()
-        return try await probability(query: query, document: document, preferCompact: false, overhead: nil)
+        guard let loaded = try await load(waitingAtMost: nil) else { throw CocoaError(.fileNoSuchFile) }
+        return try await Self.probability(query: query, document: document, preferCompact: false, overhead: nil, in: loaded)
     }
 
-    private func probability(query: String, document: String, preferCompact: Bool, overhead: Int?) async throws -> Float {
-        let tokens = try tokens(query: query, document: document, preferCompact: preferCompact, overhead: overhead)
-        guard let length = model.inputLengths.sorted().first(where: { $0 >= tokens.count }), let prompt, let function = functions[length] else {
+    private static func probability(query: String, document: String, preferCompact: Bool, overhead: Int?, in loaded: Loaded) async throws -> Float {
+        let tokens = try tokens(query: query, document: document, preferCompact: preferCompact, overhead: overhead, in: loaded)
+        guard let length = loaded.functions.keys.sorted().first(where: { $0 >= tokens.count }), let function = loaded.functions[length] else {
             throw CocoaError(.featureUnsupported)
         }
-        var identifiers = [Int32](repeating: prompt.padding, count: length)
+        var identifiers = [Int32](repeating: loaded.prompt.padding, count: length)
         identifiers.replaceSubrange(0..<tokens.count, with: tokens)
         var last = [Float16](repeating: 0, count: length)
         last[tokens.count - 1] = 1
-        var output = try await function.run(inputs: [
-            "ids": NDArray(scalars: identifiers, shape: [1, length]), "last": NDArray(scalars: last, shape: [1, length]),
-        ])
-        guard let score = output.remove("score")?.ndArray else { throw CocoaError(.featureUnsupported) }
-        // One number, which is always laid out contiguously.
-        let logOdds = switch score.scalarType {
-        case .float16: Float(score.view(as: Float16.self).contiguousElements![0])
-        case .float32: score.view(as: Float.self).contiguousElements![0]
-        default: throw CocoaError(.featureUnsupported)
-        }
+        let logOdds = try await function.logOdds(identifiers: identifiers, last: last)
         return 1 / (1 + exp(-logOdds))
     }
 
@@ -163,14 +202,15 @@ actor Reranker {
     /// encoded whole; longer documents use a query-biased excerpt (`RerankedOrder.focusedDocument`)
     /// so query matches beyond the input limit are preserved, falling back to the start when
     /// no query word appears literally.
-    func tokens(query: String, document: String) throws -> [Int32] {
-        try tokens(query: query, document: document, preferCompact: false, overhead: nil)
+    func tokens(query: String, document: String) async throws -> [Int32] {
+        guard let loaded = try await load(waitingAtMost: nil) else { throw CocoaError(.fileNoSuchFile) }
+        return try Self.tokens(query: query, document: document, preferCompact: false, overhead: nil, in: loaded)
     }
 
-    private func tokens(query: String, document: String, preferCompact: Bool, overhead: Int?) throws -> [Int32] {
-        try loadTokenizer()
-        let sortedLengths = model.inputLengths.sorted()
-        guard let tokenizer, let prompt, let longest = sortedLengths.last else { throw CocoaError(.featureUnsupported) }
+    private static func tokens(query: String, document: String, preferCompact: Bool, overhead: Int?, in loaded: Loaded) throws -> [Int32] {
+        let tokenizer = loaded.tokenizer, prompt = loaded.prompt
+        let sortedLengths = loaded.functions.keys.sorted()
+        guard let longest = sortedLengths.last else { throw CocoaError(.featureUnsupported) }
         let promptCount = prompt.prefix.count + prompt.suffix.count
         let maxBudget = longest - promptCount
         let compactLength = sortedLengths.count >= 2 ? sortedLengths[sortedLengths.count - 2] : longest
@@ -193,63 +233,66 @@ actor Reranker {
         return prompt.prefix + fallback.prefix(maxBudget) + prompt.suffix
     }
 
-    /// Loads the tokenizer and every function. Counts as a use.
-    private func load() async throws {
-        try loadTokenizer()
-        guard functions.count < model.inputLengths.count else { return }
-        // A newly installed model is opened once, by its specialization.
-        await specialization?.value
-        guard let directory else { throw CocoaError(.fileNoSuchFile) }
-        let started = ContinuousClock.now
-        let opening = opening ?? Task {
-            try await AIModel(contentsOf: RerankerModel.modelURL(in: directory), options: Self.specializationOptions)
-        }
-        self.opening = opening
-        let file: AIModel
-        do {
-            file = try await opening.value
-        } catch {
-            if self.opening == opening { self.opening = nil }
-            throw error
-        }
-        // The model was changed or released meanwhile, or a search that waited too has loaded the functions.
-        guard self.opening == opening, functions.count < model.inputLengths.count else { return }
-        for length in model.inputLengths where functions[length] == nil {
-            guard let function = try file.loadFunction(named: RerankerModel.functionName(forLength: length)) else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-            functions[length] = function
-        }
-        logger.info("Loaded the reranking model in \(ContinuousClock.now - started)")
-    }
-
-    /// Loads the tokenizer and the prompt's tokens. Counts as a use.
-    private func loadTokenizer() throws {
-        guard let directory else { throw CocoaError(.fileNoSuchFile) }
+    /// The tokenizer and every function, loaded now if they are not; `nil` when the model is not
+    /// installed, or its file is not opened within `limit`. Counts as a use. A release meanwhile
+    /// does not take them from the search that loaded them.
+    private func load(waitingAtMost limit: Duration?) async throws -> Loaded? {
         useCount += 1
         scheduleRelease(after: useCount)
-        guard tokenizer == nil else { return }
+        if let loaded { return loaded }
+        guard let directory else { return nil }
+        let generation = generation
+        let program: any RerankerProgram
+        if let opened = self.program {
+            program = opened
+        } else {
+            guard let opening = startOpening(), let opened = try await Self.value(of: opening, waitingAtMost: limit) else { return nil }
+            program = opened
+        }
+        let started = ContinuousClock.now
         let tokenizer = try RerankerTokenizer(contentsOf: RerankerModel.tokenizerURL(in: directory))
         guard let padding = tokenizer.specialToken(RerankerModel.paddingToken) else { throw CocoaError(.fileReadCorruptFile) }
-        prompt = (
-            tokenizer.encode(RerankerModel.promptPrefix, specialTokens: true), tokenizer.encode(RerankerModel.promptSuffix, specialTokens: true),
-            padding
+        var functions: [Int: any RerankerFunction] = [:]
+        for length in model.inputLengths { functions[length] = try program.function(forLength: length) }
+        let loaded = Loaded(
+            tokenizer: tokenizer,
+            prompt: (tokenizer.encode(RerankerModel.promptPrefix, specialTokens: true), tokenizer.encode(RerankerModel.promptSuffix, specialTokens: true), padding),
+            functions: functions
         )
-        self.tokenizer = tokenizer
+        // Kept only for the model still set; a search that loaded them meanwhile keeps its own.
+        if generation == self.generation, self.loaded == nil {
+            self.program = program
+            self.loaded = loaded
+            logger.info("Loaded the reranking model in \(ContinuousClock.now - started)")
+        }
+        return self.loaded ?? loaded
     }
 
+    /// The task's value, or `nil` when it has not ended within `limit`; the task goes on.
+    private static func value<Value: Sendable>(of task: Task<Value, any Error>, waitingAtMost limit: Duration?) async throws -> Value? {
+        guard let limit else { return try await task.value }
+        return try await withThrowingTaskGroup(of: Value?.self) { group in
+            group.addTask { try await task.value }
+            group.addTask {
+                try await Task.sleep(for: limit)
+                return nil
+            }
+            defer { group.cancelAll() }
+            return try await group.next() ?? nil
+        }
+    }
+
+    /// Lets the tokenizer, the functions and the opened file go; an opening under way goes on.
     private func release() {
-        functions = [:]
-        opening = nil
-        tokenizer = nil
-        prompt = nil
+        loaded = nil
+        program = nil
     }
 
     /// Releases the model unless it has been used again by the time the interval is over.
     private func scheduleRelease(after count: Int) {
         Task {
-            try? await Task.sleep(for: Self.idleInterval)
-            if useCount == count, tokenizer != nil {
+            try? await Task.sleep(for: idleInterval)
+            if useCount == count, loaded != nil || program != nil {
                 release()
                 logger.info("Released the reranking model")
             }

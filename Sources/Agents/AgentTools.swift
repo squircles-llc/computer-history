@@ -484,9 +484,7 @@ nonisolated struct AgentTools: Sendable {
         let found = try await SearchResults.find(
             query, using: chosen, in: library, semanticIndex: semanticIndex, pictureSearch: pictureSearch, limit: limit * 2
         )
-        // Like the panel, an answer does not wait the minutes a newly installed model takes to be specialized.
-        let ready = await reranker?.isReady == true
-        let ranked = try await found.reranked(by: ready ? reranker : nil, in: library)
+        let ranked = try await found.reranked(by: reranker, in: library)
         let matches = ranked ?? found
         let candidates = matches.ordered
         let (kept, own, hashes, texts) = try await library.read { library in

@@ -163,6 +163,13 @@ final class ModelStore {
                     lastError = .failed(description: error.localizedDescription)
                 }
                 state = .notDownloaded
+                // When the user stops the download of a new form of the model, the files of the
+                // form before, which this version cannot use, go too: nothing else would offer
+                // to delete them.
+                if error is CancellationError, !restartsAfterCancellation, preferences.stoppedModels.contains(package.identifier),
+                   !package.isInstalled(in: location) {
+                    try? FileManager.default.removeItem(at: package.directory(in: location))
+                }
                 if restartsAfterCancellation, error is CancellationError {
                     restartsAfterCancellation = false
                     start()

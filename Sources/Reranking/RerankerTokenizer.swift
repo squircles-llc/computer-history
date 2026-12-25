@@ -124,7 +124,7 @@ nonisolated struct RerankerTokenizer: Sendable {
     /// The character that stands for each byte in the vocabulary: the printable bytes of
     /// Latin-1 stand for themselves, and the others for the characters from U+0100 on, in
     /// order (the byte-level mapping of GPT-2's tokenizer).
-    private static let byteCharacters: [Character] = {
+    static let byteCharacters: [Character] = {
         let printable = Array(0x21...0x7E) + Array(0xA1...0xAC) + Array(0xAE...0xFF)
         var characters = [Character](repeating: " ", count: 256)
         var next = 0x100
