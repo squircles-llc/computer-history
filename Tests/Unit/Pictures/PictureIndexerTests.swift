@@ -335,4 +335,107 @@ import Testing
         // third are each encoded whole, and their region, blank on both, once.
         #expect(encoded.withLock { $0 } == 3)
     }
+
+    /// Three gray screens, each of its own level, sealed in one chunk whose frames wait for their pictures. The finder is told which it looks at.
+    private func threeScreens(
+        idleInterval: Duration = .seconds(5), finderWasLoaded: @escaping @Sendable () -> Void = {}, _ find: @escaping @Sendable (_ screen: Int) async throws -> [PixelBox]
+    ) async throws -> (library: Library, pictures: PictureIndexer) {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")), commitInterval: .zero)
+        let clock = TestClock()
+        let model = PictureModel.standard
+        try await library.preparePictures(for: Provenance(identifier: "pictures", digest: "a", processingVersion: 1), ranges: model.vectorRanges)
+        let text = TextIndexer(library: library, clock: clock, reader: TestReader())
+        let pipeline = CapturePipeline(library: library, indexer: text, seeds: try await library.identifierSeeds(), clock: clock) { _, _ in Task { .observed(nil) } }
+        for index in 0..<3 {
+            let buffer = TestImages.pixelBuffer(width: 1920, height: 1080) { context in
+                context.setFillColor(gray: 0.2 + 0.3 * CGFloat(index), alpha: 1)
+                context.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080))
+            }
+            pipeline.submit(CaptureSample(pixelBuffer: buffer, displayID: 1, date: start.addingTimeInterval(Double(index) * 2)))
+        }
+        await pipeline.seal()
+        await text.drain()
+        let loader = PictureEncoder.Loader(checkPlacement: { _ in }, renewFiles: { _ in }, loadFinder: { _ in
+            finderWasLoaded()
+            return { input in try await find(min(2, max(0, Int((Double(input.picture.bytes[1]) / 255 - 0.05) / 0.3)))) }
+        }) { _ in
+            { inputs in inputs.map { _ in [Float](repeating: 0.01, count: model.dimension) } }
+        }
+        let encoder = PictureEncoder(model: model, directory: TemporaryFolder.current, loader: loader, idleInterval: idleInterval)
+        return (library, PictureIndexer(library: library, encoder: encoder, clock: clock))
+    }
+
+    /// Two frames are with the finder at once and a third waits, and each frame gets the pictures found on it.
+    @Test(.timeLimit(.minutes(1))) func theFinderLooksAtTwoFramesTogether() async throws {
+        struct State {
+            var inWork = 0, most = 0
+        }
+        let state = Mutex(State())
+        let (library, pictures) = try await threeScreens { screen in
+            state.withLock { state in
+                state.inWork += 1
+                state.most = max(state.most, state.inWork)
+            }
+            // The first two are done only once both are in work, and a third has had time to come.
+            if screen < 2 {
+                while state.withLock({ $0.most }) < 2 { await Task.yield() }
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            state.withLock { $0.inWork -= 1 }
+            return [PixelBox(x: 480 * Double(screen), y: 108, width: 480, height: 216)]
+        }
+        #expect(await pictures.lookAtWaitingFrames())
+        #expect(try await library.pictureProgress() == (lookedAt: 3, total: 3))
+        #expect(state.withLock { $0.most } == 2)
+        try await library.commit()
+        let shown = try SQLiteDatabase.beside(library).query(
+            "SELECT frame.chunkIndex, framePicture.box FROM framePicture JOIN frame ON frame.id = framePicture.frameID ORDER BY frame.chunkIndex"
+        ) { ($0.integer(0), FramePicture.unpacked($0.data(1))) }.filter { $0.1.width < 1 }
+        #expect(shown.map(\.0) == [0, 1, 2])
+        #expect(shown.map { Int(($0.1.minX * 4).rounded()) } == [0, 1, 2])
+    }
+
+    /// The finder fails on the first frame while the second is with it: the third is not given to it any more. The first
+    /// waits for the next request, and the others are done in this one.
+    @Test(.timeLimit(.minutes(1))) func aFailureEndsTheReadingOfTheChunk() async throws {
+        let screens = Mutex([Int]())
+        let (library, pictures) = try await threeScreens { screen in
+            let isFirstLook = screens.withLock { screens in
+                screens.append(screen)
+                return screens.count <= 2
+            }
+            if isFirstLook {
+                while screens.withLock({ $0.count }) < 2 { await Task.yield() }
+                if screen == 0 { throw CocoaError(.featureUnsupported) }
+                // Had the second ended first, the third would have taken its place before the failure was known.
+                try await Task.sleep(for: .seconds(2))
+            }
+            return []
+        }
+        #expect(await !pictures.lookAtWaitingFrames())
+        #expect(screens.withLock { $0.sorted() } == [0, 1, 1, 2])
+        #expect(try await library.pictureProgress() == (lookedAt: 2, total: 3))
+        #expect(await pictures.lookAtWaitingFrames())
+        #expect(try await library.pictureProgress() == (lookedAt: 3, total: 3))
+    }
+
+    /// A finder that takes longer than a model stays loaded without use is not released, and loaded again, under its frames.
+    @Test(.timeLimit(.minutes(1))) func aModelInUseIsNotReleased() async throws {
+        let loads = Loads(), begun = Mutex(0)
+        let (library, pictures) = try await threeScreens(idleInterval: .milliseconds(20), finderWasLoaded: { loads.count.withLock { $0 += 1 } }) { screen in
+            // Each of the first two is done only once the next is in work, so the finder is in use without a break.
+            begun.withLock { $0 += 1 }
+            while begun.withLock({ $0 }) < min(screen + 2, 3) { try await Task.sleep(for: .milliseconds(5)) }
+            try await Task.sleep(for: .milliseconds(200))
+            return []
+        }
+        #expect(await pictures.lookAtWaitingFrames())
+        #expect(try await library.pictureProgress() == (lookedAt: 3, total: 3))
+        #expect(loads.count.withLock { $0 } == 1)
+    }
+
+    /// How many times the finder was loaded.
+    private final class Loads: Sendable {
+        let count = Mutex(0)
+    }
 }

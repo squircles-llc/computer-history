@@ -9,7 +9,7 @@ import Foundation
 /// installed files are exactly those published. New files are a new release, whose address and
 /// files are written here.
 nonisolated enum ModelRelease {
-    static let address = URL(string: "https://github.com/squircles-llc/computer-history/releases/download/models-2026-12-25/")!
+    static let address = URL(string: "https://github.com/squircles-llc/computer-history/releases/download/models-2026-12-25b/")!
 
     /// EmbeddingGemma 2's text encoder and its tokenizer (`EmbeddingModel`).
     static let text = archive(
@@ -18,8 +18,8 @@ nonisolated enum ModelRelease {
     )
     /// SigLIP 2's encoders and tokenizer, and the picture finder (`PictureModel`).
     static let pictures = archive(
-        "siglip2-base-patch16-256.aar", byteCount: 802_101_725, unpackedByteCount: 863_729_428,
-        sha256: "77ba460abdacc9a7f358835881bec6ccbc65a18aa959f413190653524a949e77"
+        "siglip2-base-patch16-256.aar", byteCount: 802_595_526, unpackedByteCount: 863_485_763,
+        sha256: "44bf16ab5f3e5fa53b3ae787a3dfbe430456541f03012d1a279fa3edf7dad80e"
     )
     /// Cohere Transcribe 2 Nano with its word time heads, and the echo canceller (`TranscriptionModel`).
     static let transcription = archive(

@@ -41,14 +41,14 @@ nonisolated struct PictureModel: Sendable {
     private static let imageEncoderName = "ImageEncoder.mlmodelc"
     private static let textEncoderName = "TextEncoder.mlmodelc"
     private static let layoutFeaturesName = "LayoutFeatures.mlmodelc"
-    private static let layoutBoxesName = "LayoutBoxes.mlmodelc"
+    private static let layoutDecoderName = "LayoutDecoder.safetensors"
     private static let tokenizerName = "tokenizer.json"
 
     /// The models as files on disk.
     var package: ModelPackage {
         ModelPackage(
             identifier: identifier,
-            productNames: [Self.imageEncoderName, Self.textEncoderName, Self.layoutFeaturesName, Self.layoutBoxesName, Self.tokenizerName],
+            productNames: [Self.imageEncoderName, Self.textEncoderName, Self.layoutFeaturesName, Self.layoutDecoderName, Self.tokenizerName],
             archives: [ModelRelease.pictures]
         )
     }
@@ -59,7 +59,7 @@ nonisolated struct PictureModel: Sendable {
     /// the tokenizer make only the vectors of queries.
     func provenance(in directory: URL) async throws -> Provenance {
         try await Provenance.make(
-            identifier: identifier, products: [Self.imageEncoderName, Self.layoutFeaturesName, Self.layoutBoxesName], in: directory,
+            identifier: identifier, products: [Self.imageEncoderName, Self.layoutFeaturesName, Self.layoutDecoderName], in: directory,
             processingVersion: PictureEncoder.processingVersion
         )
     }
@@ -67,6 +67,6 @@ nonisolated struct PictureModel: Sendable {
     static func imageEncoderURL(in directory: URL) -> URL { directory.appending(path: imageEncoderName, directoryHint: .isDirectory) }
     static func textEncoderURL(in directory: URL) -> URL { directory.appending(path: textEncoderName, directoryHint: .isDirectory) }
     static func layoutFeaturesURL(in directory: URL) -> URL { directory.appending(path: layoutFeaturesName, directoryHint: .isDirectory) }
-    static func layoutBoxesURL(in directory: URL) -> URL { directory.appending(path: layoutBoxesName, directoryHint: .isDirectory) }
+    static func layoutDecoderURL(in directory: URL) -> URL { directory.appending(path: layoutDecoderName) }
     static func tokenizerURL(in directory: URL) -> URL { directory.appending(path: tokenizerName) }
 }

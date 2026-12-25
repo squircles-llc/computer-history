@@ -94,25 +94,13 @@ nonisolated enum Resampling {
             var most: Int
         }
         func taps(_ sourceCount: Int) -> Taps {
-            let scale = Double(sourceCount) / Double(size)
-            let filterScale = max(scale, 1)
-            let support = filterScale
-            let most = Int(support.rounded(.up)) * 2 + 1
+            let most = Int(max(Double(sourceCount) / Double(size), 1).rounded(.up)) * 2 + 1
             var result = Taps(start: [], count: [], weights: [Float](repeating: 0, count: size * most), most: most)
             for position in 0..<size {
-                let center = (Double(position) + 0.5) * scale
-                let start = max(0, Int(center - support + 0.5))
-                let end = min(sourceCount, Int(center + support + 0.5))
-                var values = [Double](repeating: 0, count: end - start)
-                var sum = 0.0
-                for tap in 0..<(end - start) {
-                    let distance = abs((Double(tap + start) - center + 0.5) / filterScale)
-                    values[tap] = distance < 1 ? 1 - distance : 0
-                    sum += values[tap]
-                }
-                for tap in 0..<(end - start) { result.weights[position * most + tap] = Float(values[tap] / sum) }
+                let (start, weights) = triangleWeights(at: position, of: size, over: sourceCount)
+                for (tap, weight) in weights.enumerated() { result.weights[position * most + tap] = Float(weight) }
                 result.start.append(start)
-                result.count.append(end - start)
+                result.count.append(weights.count)
             }
             return result
         }
@@ -169,6 +157,16 @@ nonisolated enum Resampling {
         return PixelImage(width: size, height: size, bytes: result)
     }
 
+    /// The source pixels that a pixel of the result reads along one side, from the first on, and the share of each.
+    static func triangleWeights(at position: Int, of size: Int, over sourceCount: Int) -> (start: Int, weights: [Double]) {
+        let scale = Double(sourceCount) / Double(size), support = max(scale, 1)
+        let center = (Double(position) + 0.5) * scale
+        let start = max(0, Int(center - support + 0.5)), end = min(sourceCount, Int(center + support + 0.5))
+        let weights = (start..<end).map { max(0, 1 - abs((Double($0) - center + 0.5) / support)) }
+        let sum = weights.reduce(0, +)
+        return (start, weights.map { $0 / sum })
+    }
+
     // MARK: Helpers
 
     @inline(__always) private static func float(_ pixel: SIMD4<UInt8>) -> SIMD4<Float> {
@@ -177,7 +175,7 @@ nonisolated enum Resampling {
 
     /// A pixel of whole values as bytes, each kept within 0...255, its fourth byte 255, and its first and third
     /// changed over when the values are blue first.
-    @inline(__always) private static func bytes(_ values: SIMD4<Float>, swapsEnds: Bool) -> SIMD4<UInt8> {
+    @inline(__always) static func bytes(_ values: SIMD4<Float>, swapsEnds: Bool) -> SIMD4<UInt8> {
         var pixel = simd_uchar_sat(simd_int(values))
         if swapsEnds { pixel = SIMD4(pixel.z, pixel.y, pixel.x, pixel.w) }
         pixel.w = 255

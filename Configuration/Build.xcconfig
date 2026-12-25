@@ -29,6 +29,9 @@ DEAD_CODE_STRIPPING = YES
 SWIFT_INCLUDE_PATHS = $(inherited) $(SRCROOT)/Packages/WordIndex/include $(SRCROOT)/Packages/VectorScan/include
 HEADER_SEARCH_PATHS = $(inherited) $(SRCROOT)/Packages/VectorScan/include
 
+// Accelerate's current interface to BLAS; the one it shows without this is deprecated.
+OTHER_SWIFT_FLAGS = $(inherited) -Xcc -DACCELERATE_NEW_LAPACK
+
 // No target declares App Intents, so the build step that extracts their metadata for
 // Shortcuts and Siri has nothing to read.
 LM_SKIP_METADATA_EXTRACTION = YES

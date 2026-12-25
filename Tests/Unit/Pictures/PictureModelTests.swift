@@ -1,5 +1,7 @@
-import CoreGraphics
+import AVFoundation
+import CryptoKit
 import Foundation
+import Synchronization
 import Testing
 @testable import App
 
@@ -56,10 +58,12 @@ struct PictureModelTests {
         for (offset, screen) in screens.enumerated() {
             let id = Int64(offset + 1)
             try await library.insert(FrameRecord(id: id, date: start.addingTimeInterval(Double(id)), chunkID: 1, chunkIndex: offset, windowSpanID: nil))
-            let cuts = try await encoder.cuts(of: screen)
+            let regions = try await encoder.regions(of: LayoutFinder.Input(screen))
+            let cuts = encoder.cuts(of: screen, in: regions)
             // The whole screen comes first, and the same screen gives the same cuts again.
             #expect(cuts.first?.box == CGRect(x: 0, y: 0, width: 1, height: 1))
-            #expect(try await encoder.cuts(of: screen).map(\.hash) == cuts.map(\.hash))
+            #expect(try await encoder.regions(of: LayoutFinder.Input(screen)) == regions)
+            #expect(encoder.cuts(of: screen, in: regions).map(\.hash) == cuts.map(\.hash))
             let vectors = try await encoder.vectors(for: cuts.map(\.input))
             #expect(vectors.count == cuts.count)
             for vector in vectors {
@@ -77,5 +81,65 @@ struct PictureModelTests {
         #expect((red.first?.cosine ?? 0) > (red.last?.cosine ?? 1) || red.count == 1)
         #expect(red.allSatisfy { $0.probability == model.probability(cosine: $0.cosine) })
         #expect(try await search.matches(for: "  ", limit: 100).isEmpty)
+    }
+
+    /// Looks at the frames of recordings as the app does and prints how long each recording takes; of each, writes the pictures of every frame, with the
+    /// vectors the image encoder gave, to compare one version with another.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["PICTURE_RECORDINGS"] != nil), .timeLimit(.minutes(60))) func thePicturesOfRecordings() async throws {
+        struct Shown: Encodable {
+            /// The frame's place in the recording, its pictures' places on the screen, and their hashes.
+            let frame: Int, boxes: [[Double]], hashes: [String]
+        }
+        struct Pictures: Encodable {
+            let seconds: Double, frames: [Shown], vectors: [String: [Float]]
+        }
+        @Sendable func name(_ hash: Data) -> String { hash.map { String(format: "%02x", $0) }.joined() }
+        let environment = ProcessInfo.processInfo.environment
+        let output = try #require(environment["PICTURE_RECORDINGS_OUTPUT"].map { URL(fileURLWithPath: $0) })
+        let model = PictureModel.standard
+        for path in environment["PICTURE_RECORDINGS", default: ""].split(separator: ":") {
+            let recording = URL(fileURLWithPath: String(path)), title = recording.deletingPathExtension().lastPathComponent
+            let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: title)))
+            let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+            try FileManager.default.copyItem(at: recording, to: library.location.chunkURL(relativePath: "1.mov"))
+            let track = try #require(try await AVURLAsset(url: recording).loadTracks(withMediaType: .video).first)
+            let size = try await track.load(.naturalSize), duration = try await track.load(.timeRange).duration
+            let frameCount = Int((duration.seconds * Double(ChunkRecord.frameRate)).rounded())
+            try await library.insert(ChunkRecord(id: 1, relativePath: "1.mov", displayID: 1, width: Int(size.width), height: Int(size.height), startDate: start))
+            for index in 0..<frameCount {
+                try await library.insert(FrameRecord(id: Int64(index + 1), date: start.addingTimeInterval(Double(index) * 2), chunkID: 1, chunkIndex: index, windowSpanID: nil))
+            }
+            try await library.sealChunk(id: 1, frameCount: frameCount, byteCount: 0)
+            try await library.preparePictures(for: try await model.provenance(in: directory), ranges: model.vectorRanges)
+            let vectors = Mutex([String: [Float]]())
+            let real = PictureEncoder.Loader.coreML
+            let loader = PictureEncoder.Loader(checkPlacement: real.checkPlacement, renewFiles: real.renewFiles, loadFinder: real.loadFinder) { directory in
+                let encode = try real.loadEncoder(directory)
+                return { inputs in
+                    let made = try encode(inputs)
+                    vectors.withLock { for (input, vector) in zip(inputs, made) { $0[name(Data(SHA256.hash(data: input.bytes).prefix(16)))] = vector } }
+                    return made
+                }
+            }
+            let pictures = PictureIndexer(library: library, encoder: PictureEncoder(model: model, directory: directory, loader: loader), clock: ContinuousClock())
+            let begin = ContinuousClock.now
+            // Its frames are done as those of a chunk just sealed, at background priority; nothing here waits on them, which would raise them.
+            pictures.chunkWasSealed(startingAt: start)
+            while try await library.pictureProgress().lookedAt < frameCount { try await Task.sleep(for: .milliseconds(100)) }
+            let seconds = (ContinuousClock.now - begin) / .seconds(1)
+            try await library.commit()
+            print("\(title): \(frameCount) frames, \(vectors.withLock { $0.count }) pictures encoded, \(seconds) s")
+            let rows = try SQLiteDatabase.beside(library).query(
+                """
+                SELECT frame.chunkIndex, framePicture.box, picture.hash FROM framePicture JOIN frame ON frame.id = framePicture.frameID
+                JOIN picture ON picture.id = framePicture.pictureID ORDER BY frame.chunkIndex
+                """
+            ) { ($0.integer(0), FramePicture.unpacked($0.data(1)), $0.data(2)) }
+            let frames = Dictionary(grouping: rows, by: \.0).sorted { $0.key < $1.key }.map { index, rows in
+                Shown(frame: Int(index), boxes: rows.map { [$0.1.minX, $0.1.minY, $0.1.width, $0.1.height] }, hashes: rows.map { name($0.2) })
+            }
+            let result = Pictures(seconds: seconds, frames: frames, vectors: vectors.withLock { $0 })
+            try JSONEncoder().encode(result).write(to: output.appending(path: title + ".json"))
+        }
     }
 }

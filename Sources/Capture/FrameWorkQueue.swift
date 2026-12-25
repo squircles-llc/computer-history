@@ -15,8 +15,8 @@ nonisolated struct FrameRetry: Sendable {
 
 /// The order in which a background indexer works on frames, and the priority it works at.
 ///
-/// One rule holds for every frame: one frame at a time, the newest first, at background
-/// priority, where the system runs work only when nothing else wants the processor and on its
+/// One rule holds for every frame: one piece of work at a time (a frame just captured, or a batch
+/// of those that wait), the newest first, at background priority, where the system runs work only when nothing else wants the processor and on its
 /// efficiency cores.
 ///
 /// A frame just captured is the newest there is, and its image is still in memory, so it is

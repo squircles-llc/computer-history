@@ -8,7 +8,7 @@ import Synchronization
 /// unit vectors, in the space where `PictureQueryEncoder` puts the text of queries.
 ///
 /// The finder and the image encoder each take about 180 MB while loaded, so only one of them
-/// is loaded at a time: using one releases the other. A model is loaded on first use and released
+/// is loaded at a time: using one releases the other, so work with one is over before the other is asked for. A model is loaded on first use and released
 /// soon after the last, so it stays for one reading of a batch of frames, not from one batch to the next.
 actor PictureEncoder {
     /// A part of a screen ready for the image encoder.
@@ -23,12 +23,12 @@ actor PictureEncoder {
         let hash: Data
     }
 
-    /// The finder: the pictures on a screen.
-    typealias Find = (PixelImage) throws -> [PixelBox]
+    /// The finder: the pictures on a screen. Calls can overlap.
+    typealias Find = @concurrent @Sendable (LayoutFinder.Input) async throws -> [PixelBox]
     /// The image encoder: one vector for each input.
     typealias Encode = ([PixelImage]) throws -> [[Float]]
 
-    /// The model loaded now. Only this actor makes predictions or releases it.
+    /// A model as it is loaded.
     private enum Loaded {
         case finder(Find)
         case encoder(Encode)
@@ -47,18 +47,18 @@ actor PictureEncoder {
 
     /// The version of the code that makes the stored pictures of a frame with the models'
     /// files: reading the frame's pixels (`PixelImage`), the finder's input and output
-    /// (`Resampling.cubic`, `LayoutFinder`), keeping boxes (`RegionList`), resizing the cuts
-    /// (`Resampling.triangle`), hashing them and the vectors (here), and storing them (`PictureIndexer`,
+    /// (`Resampling.cubic`, `LayoutFinder`, `LayoutDecoder`), keeping boxes (`RegionList`), resizing the cuts
+    /// (`QuarterScreen`, `Resampling.triangle`), hashing them and the vectors (here), and storing them (`PictureIndexer`,
     /// with `PictureModel.vectorRanges`). Raise it with any change there that changes a stored picture,
     /// its box or its vector: the pictures are kept under it (`Provenance`), and a new
     /// version makes them all again.
-    static let processingVersion = 5
-
-    private static let idleInterval: Duration = .seconds(5)
+    static let processingVersion = 6
 
     let model: PictureModel
     private let directory: URL
-    private var loaded: Loaded?
+    /// The model loaded now, and which load it came from. Only this actor loads and releases models.
+    private var loaded: (model: Loaded, identifier: Int)?
+    private var loadCount = 0
     private let loader: Loader
     /// Share the check, and keep the plan's verdict even when it rules the encoder out.
     private var encoderPlacement: Task<Void, any Error>?
@@ -67,40 +67,41 @@ actor PictureEncoder {
     /// see it without waiting on an actor that may be making a prediction.
     private nonisolated let rejected = Atomic(false)
     nonisolated var isSupported: Bool { !rejected.load(ordering: .relaxed) }
+    private let idleInterval: Duration
+    /// How many uses of a model have begun and not ended, and how many have ended.
+    private var usesInWork = 0
     private var useCount = 0
     private let logger = Logger(subsystem: "Pictures", category: "PictureEncoder")
 
     /// - Parameters:
     ///   - directory: The folder of the installed models.
     ///   - loader: Checks placement and opens the models.
-    init(model: PictureModel, directory: URL, loader: Loader) {
+    ///   - idleInterval: How long a model stays loaded after its last use.
+    init(model: PictureModel, directory: URL, loader: Loader, idleInterval: Duration = .seconds(5)) {
         self.model = model
         self.directory = directory
         self.loader = loader
+        self.idleInterval = idleInterval
     }
 
-    /// The whole screen and each picture found on it, the largest first.
-    func cuts(of screen: PixelImage) async throws -> [Cut] {
-        cuts(of: screen, in: try await regions(of: screen))
-    }
-
-    /// The regions of the pictures on a screen, from the finder.
-    func regions(of screen: PixelImage) async throws -> [PixelRegion] {
-        let find = try await finder()
-        do {
-            return RegionList.regions(from: try find(screen), screenWidth: screen.width, screenHeight: screen.height)
-        } catch {
-            loaded = nil
-            throw error
-        }
+    /// The regions of the pictures on a screen, the largest first, from the finder. Screens asked for together are looked at together.
+    func regions(of screen: LayoutFinder.Input) async throws -> [PixelRegion] {
+        let boxes = try await use { if case .finder(let find) = $0 { find } else { nil } } load: { .finder(try $0.loadFinder($1)) } _: { try await $0(screen) }
+        return RegionList.regions(from: boxes, screenWidth: screen.screenWidth, screenHeight: screen.screenHeight)
     }
 
     /// The whole screen and the given regions of it, ready for the image encoder. No model is run.
     nonisolated func cuts(of screen: PixelImage, in regions: [PixelRegion]) -> [Cut] {
         let whole = PixelRegion(x: 0, y: 0, width: screen.width, height: screen.height)
         let width = CGFloat(screen.width), height = CGFloat(screen.height)
+        // Large parts are cut from one small copy of the screen, small ones from the screen itself.
+        let quarter = QuarterScreen.serves(whole, side: model.side) ? QuarterScreen(screen) : nil
         return ([(whole, whole)] + regions.map { ($0, RegionList.cut(for: $0, screenWidth: screen.width, screenHeight: screen.height)) }).map { region, part in
-            let input = Resampling.triangle(screen, x: part.x, y: part.y, width: part.width, height: part.height, to: model.side)
+            let input = if let quarter, QuarterScreen.serves(part, side: model.side) {
+                quarter.triangle(part, to: model.side)
+            } else {
+                Resampling.triangle(screen, x: part.x, y: part.y, width: part.width, height: part.height, to: model.side)
+            }
             return Cut(
                 box: CGRect(x: CGFloat(region.x) / width, y: CGFloat(region.y) / height, width: CGFloat(region.width) / width, height: CGFloat(region.height) / height),
                 input: input, hash: Data(SHA256.hash(data: input.bytes).prefix(16))
@@ -111,13 +112,7 @@ actor PictureEncoder {
     /// One vector for each input, in one call to the model.
     func vectors(for inputs: [PixelImage]) async throws -> [[Float]] {
         guard !inputs.isEmpty else { return [] }
-        let encode = try await imageEncoder()
-        do {
-            return try encode(inputs)
-        } catch {
-            loaded = nil
-            throw error
-        }
+        return try await use { if case .encoder(let encode) = $0 { encode } else { nil } } load: { .encoder(try $0.loadEncoder($1)) } _: { try $0(inputs) }
     }
 
     /// The pixels as the image encoder takes them: planes of red, green and blue, each
@@ -147,36 +142,49 @@ actor PictureEncoder {
         return vector
     }
 
-    private func finder() async throws -> Find {
-        try await use { if case .finder(let find) = $0 { find } else { nil } } load: { .finder(try $0.loadFinder($1)) }
+    /// Works with the model `pick` finds among the loaded ones, loaded by `load` in place of the other when it is not. A model
+    /// whose work failed is not used again. A model stays loaded while any work with one goes on, and for `idleInterval` after the last.
+    private func use<Model, Result>(
+        _ pick: (Loaded) -> Model?, load: (Loader, URL) throws -> Loaded, _ work: (Model) async throws -> Result
+    ) async throws -> Result {
+        usesInWork += 1
+        defer {
+            usesInWork -= 1
+            releaseWhenIdle()
+        }
+        if loaded.flatMap({ pick($0.model) }) == nil {
+            try await ensurePlacement()
+            // No model is loaded for a pass that was given up during the wait.
+            try Task.checkCancellation()
+            // Another use may have loaded it while this one waited.
+            if loaded.flatMap({ pick($0.model) }) == nil {
+                loaded = nil
+                loadCount += 1
+                loaded = (try load(loader, directory), loadCount)
+                logger.info("Loaded a picture model")
+            }
+        }
+        guard let loaded, let model = pick(loaded.model) else { preconditionFailure() }
+        do {
+            return try await work(model)
+        } catch {
+            // Another use that failed with the same model may have been followed by a new one.
+            if self.loaded?.identifier == loaded.identifier { self.loaded = nil }
+            throw error
+        }
     }
 
-    private func imageEncoder() async throws -> Encode {
-        try await use { if case .encoder(let encode) = $0 { encode } else { nil } } load: { .encoder(try $0.loadEncoder($1)) }
-    }
-
-    /// The model `pick` finds among the loaded ones, loaded by `load` in place of the other when it is not.
-    private func use<Model>(_ pick: (Loaded) -> Model?, load: (Loader, URL) throws -> Loaded) async throws -> Model {
+    private func releaseWhenIdle() {
         useCount += 1
         let count = useCount
         Task {
-            try? await Task.sleep(for: Self.idleInterval)
-            if useCount == count { loaded = nil }
+            try? await Task.sleep(for: idleInterval)
+            if usesInWork == 0, useCount == count { loaded = nil }
         }
-        if let loaded, let model = pick(loaded) { return model }
-        try await ensurePlacement()
-        // Another use may have loaded it while this one waited.
-        if let loaded, let model = pick(loaded) { return model }
-        loaded = nil
-        let model = try load(loader, directory)
-        loaded = model
-        logger.info("Loaded a picture model")
-        guard let picked = pick(model) else { preconditionFailure() }
-        return picked
     }
 
     private static func loadFinder(in directory: URL) throws -> Find {
-        try LayoutFinder(features: PictureModel.layoutFeaturesURL(in: directory), boxes: PictureModel.layoutBoxesURL(in: directory)).pictures(in:)
+        try LayoutFinder(features: PictureModel.layoutFeaturesURL(in: directory), decoder: PictureModel.layoutDecoderURL(in: directory)).pictures(in:)
     }
 
     private static func loadEncoder(in directory: URL) throws -> Encode {

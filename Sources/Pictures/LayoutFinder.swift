@@ -1,6 +1,7 @@
 import CoreML
 import CoreVideo
 import Foundation
+import Synchronization
 
 /// PP-DocLayoutV4, a detector of the parts of a page, as the finder of pictures on a screen. Of its classes, the four that
 /// are pictures are kept: chart, footer_image, header_image and image.
@@ -8,13 +9,16 @@ import Foundation
 /// The model takes the screen made square at 800 × 800 (`Resampling.cubic`), its values divided by 255, and gives 300
 /// queries, each with a score for every class and a box. The steps around the model are its published processor's.
 ///
-/// It is converted in two parts. The first, in 16 bits on the Neural Engine, does all the work for each place on the
-/// screen: the backbone, the hybrid encoder, the first scores and boxes of every place, and the values the decoder
-/// samples. The second, in 32 bits on the CPU, chooses the 300 queries and runs the decoder. On the Neural Engine, or
-/// on the CPU in 16 bits, the second part moves some boxes; on the GPU the model holds about 450 MB while it runs.
-/// The first part writes its results, about 50 MB, into buffers in shared memory that the second part reads: the
-/// same buffers each time, so that nothing is copied between the two, and both parts hold about 180 MB in all, the Neural Engine's memory included.
-nonisolated struct LayoutFinder {
+/// It runs in two parts. The first, a Core ML model in 16 bits on the Neural Engine, does all the work for each place on
+/// the screen: the backbone, the hybrid encoder, the first scores and boxes of every place, and the values the decoder
+/// samples. The second, in 32 bits on the processor, chooses the 300 queries and runs the decoder (`LayoutDecoder`). On the
+/// Neural Engine, or on the processor in 16 bits, the second part moves some boxes; on the GPU the model holds about 450 MB while it runs.
+///
+/// Several screens can be looked at together, each at a seat of its own: the buffers in shared memory that the first part writes its
+/// results into, about 48 MB, and the second reads them from, and the second's own memory. A seat is made when none is free.
+///
+/// Unchecked: `MLModel` is not marked as sendable, and only its asynchronous prediction, which Core ML lets overlap, is called here.
+nonisolated final class LayoutFinder: @unchecked Sendable {
     /// The model's classes in the order of its scores.
     static let classNames = [
         "abstract", "algorithm", "aside_text", "chart", "content", "display_formula", "doc_title", "figure_title", "footer",
@@ -27,20 +31,44 @@ nonisolated struct LayoutFinder {
     /// The side of the square input.
     static let side = 800
 
-    private let features: MLModel
-    private let boxes: MLModel
-    /// The first part's outputs, written in place.
-    private let handOver: MLPredictionOptions
+    /// What the finder takes of a screen: the picture made square, and the size of the screen itself.
+    struct Input: Sendable {
+        let picture: PixelImage
+        let screenWidth: Int
+        let screenHeight: Int
 
-    init(features featuresURL: URL, boxes boxesURL: URL) throws {
-        let neuralEngine = MLModelConfiguration()
-        neuralEngine.computeUnits = .cpuAndNeuralEngine
-        features = try MLModel(contentsOf: featuresURL, configuration: neuralEngine)
-        let cpu = MLModelConfiguration()
-        cpu.computeUnits = .cpuOnly
-        boxes = try MLModel(contentsOf: boxesURL, configuration: cpu)
-        handOver = MLPredictionOptions()
+        init(_ screen: PixelImage) {
+            picture = Resampling.cubic(screen, width: LayoutFinder.side, height: LayoutFinder.side)
+            screenWidth = screen.width
+            screenHeight = screen.height
+        }
+    }
+
+    /// The memory of one screen in work. Unchecked: a seat is out of `free` while a screen is looked at with it, so one call at a time has it.
+    private struct Seat: @unchecked Sendable {
+        /// The first part's outputs, written in place.
+        let handOver: MLPredictionOptions
+        let decoder: LayoutDecoder
+    }
+
+    private let features: MLModel
+    private let weights: ModelWeights
+    private let free = Mutex<[Seat]>([])
+
+    init(features featuresURL: URL, decoder weightsURL: URL) throws {
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = .cpuAndNeuralEngine
+        features = try MLModel(contentsOf: featuresURL, configuration: configuration)
+        weights = try ModelWeights(contentsOf: weightsURL)
+        // Files that do not fit are found here, not at the first screen.
+        let seat = try makeSeat()
+        free.withLock { $0.append(seat) }
+    }
+
+    private func makeSeat() throws -> Seat {
+        let handOver = MLPredictionOptions()
         handOver.outputBackings = try features.modelDescription.outputDescriptionsByName.mapValues { try Self.sharedArray($0) }
+        return Seat(handOver: handOver, decoder: try LayoutDecoder(weights: weights))
     }
 
     /// A 16-bit array in a buffer the Neural Engine and the CPU both use as it is: rows of the last dimension's length.
@@ -55,17 +83,15 @@ nonisolated struct LayoutFinder {
         return MLMultiArray(pixelBuffer: buffer, shape: shape)
     }
 
-    /// The pictures on a screen, in its pixels.
-    func pictures(in screen: PixelImage) throws -> [PixelBox] {
-        let input = try Self.input(Resampling.cubic(screen, width: Self.side, height: Self.side))
-        let maps = try features.prediction(
-            from: MLDictionaryFeatureProvider(dictionary: ["pixel_values": MLFeatureValue(multiArray: input)]), options: handOver
-        )
-        let output = try boxes.prediction(from: maps)
-        guard let logits = output.featureValue(for: "logits")?.multiArrayValue, let boxes = output.featureValue(for: "boxes")?.multiArrayValue else {
-            throw CocoaError(.featureUnsupported)
-        }
-        return Self.pictures(logits: try Self.rows(of: logits), boxes: try Self.rows(of: boxes), screenWidth: screen.width, screenHeight: screen.height)
+    /// The pictures on a screen, in its pixels. Calls can overlap.
+    @concurrent func pictures(in screen: Input) async throws -> [PixelBox] {
+        let seat = try free.withLock { $0.popLast() } ?? makeSeat()
+        defer { free.withLock { $0.append(seat) } }
+        let input = try MLDictionaryFeatureProvider(dictionary: ["pixel_values": MLFeatureValue(multiArray: try Self.input(screen.picture))])
+        // The asynchronous call is the one that Core ML lets overlap with others on one model.
+        let maps = try await features.prediction(from: input, options: seat.handOver)
+        let output = try seat.decoder.run(on: maps)
+        return Self.pictures(logits: output.logits, boxes: output.boxes, screenWidth: screen.screenWidth, screenHeight: screen.screenHeight)
     }
 
     /// The boxes of the queries whose score for a picture class reaches the threshold, once for each query, in screen pixels.
@@ -98,22 +124,5 @@ nonisolated struct LayoutFinder {
             }
         }
         return array
-    }
-
-    /// An output of shape 1 × queries × values as one row of values for each query, whatever the output's strides.
-    private static func rows(of array: MLMultiArray) throws -> [[Float]] {
-        guard array.shape.count == 3 else { throw CocoaError(.featureUnsupported) }
-        let count = array.shape[1].intValue, length = array.shape[2].intValue
-        let rowStride = array.strides[1].intValue, valueStride = array.strides[2].intValue
-        func read<Scalar: MLShapedArrayScalar>(_ type: Scalar.Type, _ value: (Scalar) -> Float) -> [[Float]] {
-            array.withUnsafeBufferPointer(ofType: type) { values in
-                (0..<count).map { row in (0..<length).map { value(values[row * rowStride + $0 * valueStride]) } }
-            }
-        }
-        switch array.dataType {
-        case .float16: return read(Float16.self) { Float($0) }
-        case .float32: return read(Float.self) { $0 }
-        default: throw CocoaError(.featureUnsupported)
-        }
     }
 }

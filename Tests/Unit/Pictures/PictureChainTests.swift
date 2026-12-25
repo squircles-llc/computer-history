@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreML
 import CoreVideo
 import Foundation
 import Testing
@@ -48,6 +49,155 @@ struct PictureChainTests {
         #expect(square.width == 800 && square.height == 800 && Array(square.bytes[0..<3]) == [10, 20, 30])
     }
 
+    /// A large part cut from the copy of a quarter is the part cut from the screen, to within what the rounding between
+    /// that cut's two passes and the blocks at its edges change, also where the screen or the part ends inside a block.
+    @Test func aLargePartIsCutFromTheCopyOfAQuarterAsFromTheScreen() throws {
+        let screen = image(width: 1031, height: 643) { column, row in
+            (UInt8(column * 255 / 1031), UInt8(row * 255 / 643), UInt8((column / 40 + row / 40) % 2 * 200))
+        }
+        let quarter = QuarterScreen(screen)
+        for part in [PixelRegion(x: 0, y: 0, width: 1031, height: 643), PixelRegion(x: 131, y: 57, width: 899, height: 583)] {
+            #expect(QuarterScreen.serves(part, side: 64))
+            let direct = Resampling.triangle(screen, x: part.x, y: part.y, width: part.width, height: part.height, to: 64).bytes
+            let copied = quarter.triangle(part, to: 64).bytes
+            let differences = zip(direct, copied).map { abs(Int($0) - Int($1)) }
+            #expect(differences.max()! <= 12)
+            #expect(Double(differences.reduce(0, +)) / Double(differences.count) < 1)
+        }
+        // A frame held blue first, with bytes after each row, gives the same cut.
+        let rowLength = 1031 * 4 + 20
+        var held = Data(repeating: 99, count: rowLength * 643)
+        for row in 0..<643 {
+            for column in 0..<1031 {
+                let from = (row * 1031 + column) * 4, to = row * rowLength + column * 4
+                (held[to], held[to + 1], held[to + 2]) = (screen.bytes[from + 2], screen.bytes[from + 1], screen.bytes[from])
+            }
+        }
+        let whole = PixelRegion(x: 0, y: 0, width: 1031, height: 643)
+        let frame = try frame(width: 1031, height: 643, bytesPerRow: rowLength, bytes: held)
+        #expect(frame.order == .blueFirst && frame.bytesPerRow > 1031 * 4)
+        #expect(QuarterScreen(frame).triangle(whole, to: 64).bytes == quarter.triangle(whole, to: 64).bytes)
+        // A part of one color keeps it.
+        let gray = image(width: 1030, height: 640) { _, _ in (200, 100, 50) }
+        let cut = QuarterScreen(gray).triangle(PixelRegion(x: 5, y: 3, width: 1025, height: 637), to: 64)
+        #expect(stride(from: 0, to: cut.bytes.count, by: 4).allSatisfy { Array(cut.bytes[$0..<$0 + 4]) == [200, 100, 50, 255] })
+        #expect(!QuarterScreen.serves(PixelRegion(x: 0, y: 0, width: 511, height: 640), side: 64))
+    }
+
+    /// The decoder's queries are the 300 places with the best score for any class, the first and the last class too; of equal ones, the earlier.
+    @Test func theDecoderBeginsAtThePlacesWithTheBestScores() throws {
+        let scores = try MLMultiArray(shape: [1, 13_125, 25], dataType: .float16)
+        scores.withUnsafeMutableBufferPointer(ofType: Float16.self) { values, strides in
+            for index in values.indices { values[index] = -8 }
+            for query in 0..<298 { values[(13_000 - query * 40) * strides[1] + query % 25] = Float16(300 - query) / 100 }
+        }
+        let best = try LayoutDecoder.bestPlaces(scores)
+        #expect(best.prefix(298) == (0..<298).map { 13_000 - $0 * 40 }[...])
+        #expect(best.suffix(2) == [0, 1])
+        scores.withUnsafeMutableBufferPointer(ofType: Float16.self) { values, _ in for index in values.indices { values[index] = .nan } }
+        #expect(throws: CocoaError.self) { try LayoutDecoder.bestPlaces(scores) }
+    }
+
+    /// The decoder with made-up weights and inputs gives what the publisher's own code gives with them (transformers 5.27.1 in PyTorch).
+    @Test func theDecoderFollowsThePublishedArithmetic() throws {
+        /// 2,003 values from −1 to 1 over and over, from a place that the name decides.
+        func values(_ name: String) -> [Float] {
+            let seed = name.utf8.reduce(0) { $0 + Int($1) } * 31 % 2003
+            return (0..<2003).map { Float(Double(($0 * 7919 + seed) % 2003) / 1001 - 1) }
+        }
+        func linear(_ name: String, _ inputs: Int, _ outputs: Int) -> [(String, [Int])] { [(name + ".weight", [outputs, inputs]), (name + ".bias", [outputs])] }
+        func norm(_ name: String) -> [(String, [Int])] { [(name + ".weight", [256]), (name + ".bias", [256])] }
+        var tensors = linear("query_pos_head.layers.0", 10, 512) + linear("query_pos_head.layers.1", 512, 256) + linear("class_embed.5", 256, 25)
+        for index in 0..<6 {
+            let layer = "layers.\(index)."
+            for name in ["q_proj", "k_proj", "v_proj", "out_proj"] { tensors += linear(layer + "self_attn." + name, 256, 256) }
+            tensors += linear(layer + "encoder_attn.sampling_offsets", 256, 192) + linear(layer + "encoder_attn.attention_weights", 256, 96)
+            tensors += linear(layer + "encoder_attn.output_proj", 256, 256) + linear(layer + "fc1", 256, 1024) + linear(layer + "fc2", 1024, 256)
+            tensors += norm(layer + "self_attn_layer_norm") + norm(layer + "encoder_attn_layer_norm") + norm(layer + "final_layer_norm")
+            tensors += linear("bbox_embed.\(index).layers.0", 256, 256) + linear("bbox_embed.\(index).layers.1", 256, 256) + linear("bbox_embed.\(index).layers.2", 256, 10)
+        }
+        var header: [String: [String: Any]] = [:], body = Data()
+        for (name, shape) in tensors {
+            let period = values(name).map { $0 * 0.06 }.withUnsafeBytes { Data($0) }
+            let byteCount = shape.reduce(4, *), start = body.count
+            for _ in 0..<byteCount / period.count { body.append(period) }
+            body.append(period.prefix(byteCount % period.count))
+            header[name] = ["dtype": "F32", "shape": shape, "data_offsets": [start, body.count]]
+        }
+        var json = try JSONSerialization.data(withJSONObject: header)
+        json.append(Data(repeating: UInt8(ascii: " "), count: (8 - json.count % 8) % 8))
+        let url = FileManager.default.temporaryDirectory.appending(path: "LayoutDecoder-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try (withUnsafeBytes(of: UInt64(json.count)) { Data($0) } + json + body).write(to: url)
+
+        func map(_ name: String, _ width: Int) throws -> MLMultiArray {
+            let array = try MLMultiArray(shape: [1, 13_125, NSNumber(value: width)], dataType: .float16)
+            let period = values(name).map { Float16($0) }
+            array.withUnsafeMutableBufferPointer(ofType: Float16.self) { target, _ in
+                for start in stride(from: 0, to: target.count, by: period.count) {
+                    _ = UnsafeMutableBufferPointer(rebasing: target[start..<min(start + period.count, target.count)]).update(from: period)
+                }
+            }
+            return array
+        }
+        let scores = try MLMultiArray(shape: [1, 13_125, 25], dataType: .float16)
+        scores.withUnsafeMutableBufferPointer(ofType: Float16.self) { values, _ in
+            values.update(repeating: -8)
+            for query in 0..<300 { values[(13_000 - query * 40) * 25 + query % 25] = Float16(Float(300 - query) / 100) }
+        }
+        var maps: [String: Any] = ["m0": try map("m0", 256), "m1": scores, "m2": try map("m2", 10)]
+        for index in 3..<9 { maps["m\(index)"] = try map("m\(index)", 256) }
+        let output = try LayoutDecoder(weights: ModelWeights(contentsOf: url)).run(on: MLDictionaryFeatureProvider(dictionary: maps))
+        #expect(output.logits.count == 300 && output.boxes.count == 300)
+        let expected: [(query: Int, logits: [Float], box: [Float])] = [
+            (0, [0.1243, 0.00806, -0.08645, -0.14513], [0.52239, 0.5224, 0.5768, 0.64757, 0.56768, 0.44352, 0.32518, 0.28007, 0.26616, 0.26175]),
+            (1, [0.12455, 0.01022, -0.08599, -0.14629], [0.31723, 0.31725, 0.81064, 0.85233, 0.80491, 0.71468, 0.60217, 0.55009, 0.53265, 0.52692]),
+            (150, [0.12434, 0.00847, -0.0864, -0.14558], [0.43339, 0.43336, 0.48795, 0.56233, 0.47872, 0.35797, 0.25201, 0.21391, 0.65234, 0.64718]),
+            (299, [0.12406, 0.00687, -0.08629, -0.14369], [0.55728, 0.55736, 0.61078, 0.679, 0.60191, 0.47856, 0.35679, 0.30934, 0.2946, 0.2898]),
+        ]
+        for (query, logits, box) in expected {
+            #expect(zip(output.logits[query], logits).allSatisfy { abs($0 - $1) < 0.0001 }, "\(output.logits[query])")
+            #expect(zip(output.boxes[query], box).allSatisfy { abs($0 - $1) < 0.0001 }, "\(output.boxes[query])")
+        }
+    }
+
+    @Test func weightsAreReadFromTheirPlacesInTheFile() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "ModelWeights-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: url) }
+        func write(_ header: String) throws {
+            let header = header.padding(toLength: (header.utf8.count + 7) / 8 * 8, withPad: " ", startingAt: 0)
+            var file = withUnsafeBytes(of: UInt64(header.utf8.count)) { Data($0) }
+            file.append(Data(header.utf8))
+            for value in [Float(1), 2, 3, 4, 5, 6, 7] { withUnsafeBytes(of: value) { file.append(contentsOf: $0) } }
+            try file.write(to: url)
+        }
+        try write(#"{"a":{"dtype":"F32","shape":[2,3],"data_offsets":[0,24]},"b":{"dtype":"F32","shape":[1],"data_offsets":[24,28]},"long":{"dtype":"F32","shape":[2],"data_offsets":[24,32]}}"#)
+        let weights = try ModelWeights(contentsOf: url)
+        #expect(Array(UnsafeBufferPointer(start: try weights.values("a", shape: [2, 3]), count: 6)) == [1, 2, 3, 4, 5, 6])
+        #expect(try weights.values("b", shape: [1]).pointee == 7)
+        // Another shape, a tensor that is not there, and one past the end of the file.
+        #expect(throws: CocoaError.self) { try weights.values("a", shape: [3, 2]) }
+        #expect(throws: CocoaError.self) { try weights.values("c", shape: [1]) }
+        #expect(throws: CocoaError.self) { try weights.values("long", shape: [2]) }
+        try Data(repeating: 255, count: 40).write(to: url)
+        #expect(throws: CocoaError.self) { try ModelWeights(contentsOf: url) }
+    }
+
+    /// A frame as the system holds it, of pixels given blue first, with bytes after each row.
+    private func frame(width: Int, height: Int, bytesPerRow: Int, bytes: Data) throws -> PixelImage {
+        try bytes.withUnsafeBytes { bytes in
+            var made: CVPixelBuffer?
+            CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, [kCVPixelBufferBytesPerRowAlignmentKey: 64] as CFDictionary, &made)
+            nonisolated(unsafe) let buffer = try #require(made)
+            CVPixelBufferLockBaseAddress(buffer, [])
+            let base = try #require(CVPixelBufferGetBaseAddress(buffer)), rowLength = CVPixelBufferGetBytesPerRow(buffer)
+            memset(base, 99, rowLength * height)
+            for row in 0..<height { memcpy(base + row * rowLength, bytes.baseAddress! + row * bytesPerRow, width * 4) }
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            return try PixelImage(CVReadOnlyPixelBuffer(unsafeBuffer: buffer))
+        }
+    }
+
     /// A frame is read where the system holds it: blue first, and with bytes after each row when the system keeps
     /// some. Resized, it gives the picture that the same pixels give red first with nothing between the rows.
     @Test func aFrameHeldBlueFirstResizesToTheSamePicture() throws {
@@ -63,17 +213,7 @@ struct PictureChainTests {
                 held.replaceSubrange((row * bytesPerRow + column * 4)..<(row * bytesPerRow + column * 4 + 4), with: [blue, green, red, 255])
             }
         }
-        let frame = try held.withUnsafeMutableBytes { held in
-            var made: CVPixelBuffer?
-            CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, [kCVPixelBufferBytesPerRowAlignmentKey: 64] as CFDictionary, &made)
-            nonisolated(unsafe) let buffer = try #require(made)
-            CVPixelBufferLockBaseAddress(buffer, [])
-            let base = try #require(CVPixelBufferGetBaseAddress(buffer)), rowLength = CVPixelBufferGetBytesPerRow(buffer)
-            memset(base, 99, rowLength * height)
-            for row in 0..<height { memcpy(base + row * rowLength, held.baseAddress! + row * bytesPerRow, width * 4) }
-            CVPixelBufferUnlockBaseAddress(buffer, [])
-            return try PixelImage(CVReadOnlyPixelBuffer(unsafeBuffer: buffer))
-        }
+        let frame = try frame(width: width, height: height, bytesPerRow: bytesPerRow, bytes: Data(held))
         #expect(frame.order == .blueFirst && frame.bytesPerRow > width * 4)
         #expect(Resampling.cubic(frame, width: 80, height: 80).bytes == Resampling.cubic(redFirst, width: 80, height: 80).bytes)
         #expect(Resampling.cubic(frame, width: 400, height: 200).bytes == Resampling.cubic(redFirst, width: 400, height: 200).bytes)

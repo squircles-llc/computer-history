@@ -16,3 +16,8 @@ TEST_HOST[config=Debug] = $(BUILT_PRODUCTS_DIR)/Computer History Debug.app/Conte
 SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated
 // Made when the test bundle is loaded, before any test: it keeps every window off the screen.
 INFOPLIST_KEY_NSPrincipalClass = Tests.WindowsStayOffScreen
+
+// A Release build of the tests is for measuring the app's code. The optimizer has nothing to
+// gain in the tests themselves, and the compiler of Xcode 27.3 crashes on some of them.
+SWIFT_OPTIMIZATION_LEVEL[config=Release] = -Onone
+SWIFT_COMPILATION_MODE[config=Release] = singlefile
