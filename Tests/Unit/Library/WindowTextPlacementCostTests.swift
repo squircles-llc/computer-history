@@ -6,10 +6,12 @@ import Testing
 /// Measures what searches found by meaning cost on a library shaped like a real one: many
 /// short visits to pages whose windows held their text, some visits of hundreds of readings
 /// and a few of thousands of pictures. Runs only when `TEST_RUNNER_PLACEMENT_MEASUREMENT_RUNS`
-/// says how many searches to measure. Each search is timed first, after the library is opened
-/// again, and then warm, `TEST_RUNNER_PLACEMENT_MEASUREMENT_REPEATS` times (4 when not given).
-/// It prints the median, the 95th percentile and the slowest of each, in milliseconds, with
-/// the pages of the database each search asked for and read from the file.
+/// says how many times to open the library. After each opening one search is timed first;
+/// then, `TEST_RUNNER_PLACEMENT_MEASUREMENT_REPEATS` times (4 when not given), another search
+/// is timed warm and the same search again, as when it is typed again. It prints how long the
+/// word index took to take in the library's text, and the median, the 95th percentile and the
+/// slowest of each kind of search, in milliseconds, with the pages of the database each search
+/// asked for and read from the file.
 @Suite(.temporaryFolder, .enabled(if: ProcessInfo.processInfo.environment["PLACEMENT_MEASUREMENT_RUNS"] != nil))
 struct WindowTextPlacementCostTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -83,30 +85,40 @@ struct WindowTextPlacementCostTests {
         }
         try await library.commit()
         let windowEntries = try await library.entryTexts(after: 0, upTo: .max, limit: 1_000_000).filter { $0.passage?.hasPrefix("StaticText") == true }.map(\.id)
-        // The word index takes in the new text at the first search; that is not what is measured.
-        _ = try await library.search(SearchQuery(text: "warm up"), related: { @concurrent _, _ in [] })
         print("PLACEMENT built \(frameID) pictures, \(windowEntries.count) passages of window text in \(ContinuousClock.now - building)")
+        // The word index takes in the new text at the first search; it is timed apart.
+        let indexing = ContinuousClock.now
+        _ = try await library.search(SearchQuery(text: "warm up"), related: { @concurrent _, _ in [] })
+        print("PLACEMENT indexed in \(ContinuousClock.now - indexing)")
 
         var first: [(Double, Int, Int)] = []
         var warm: [(Double, Int, Int)] = []
-        for run in 0..<runs {
-            // A hundred passages of window text found by meaning, and a query no text holds.
+        var again: [(Double, Int, Int)] = []
+        // A hundred passages of window text found by meaning, and a query no text holds.
+        func search(_ text: String) -> (query: SearchQuery, related: [RelatedEntry]) {
             let related = (0..<100).map { place in
                 RelatedEntry(entryID: windowEntries.randomElement(using: &random)!, score: 0.9 - Float(place) * 0.004)
             }
-            let query = SearchQuery(text: "how was that page about zq\(run)")
+            return (SearchQuery(text: text), related)
+        }
+        func measure(_ search: (query: SearchQuery, related: [RelatedEntry])) async throws -> (Double, Int, Int) {
+            let pages = await library.readPageCounts()
+            let began = ContinuousClock.now
+            _ = try await library.search(search.query, related: { @concurrent _, _ in search.related })
+            let took = ContinuousClock.now - began
+            let after = await library.readPageCounts()
+            let milliseconds = Double(took.components.attoseconds) / 1e15 + Double(took.components.seconds) * 1000
+            return (milliseconds, after.asked - pages.asked, after.fromFile - pages.fromFile)
+        }
+        for run in 0..<runs {
             try await library.close()
             library = try Library(location: location)
-            for round in 0...repeats {
-                let pages = await library.readPageCounts()
-                let began = ContinuousClock.now
-                let results = try await library.search(query, related: { @concurrent _, _ in related })
-                let took = ContinuousClock.now - began
-                let after = await library.readPageCounts()
-                let milliseconds = Double(took.components.attoseconds) / 1e15 + Double(took.components.seconds) * 1000
-                let sample = (milliseconds, after.asked - pages.asked, after.fromFile - pages.fromFile)
-                if round == 0 { first.append(sample) } else { warm.append(sample) }
-                if round == 0 { print("PLACEMENT run \(run): first \(String(format: "%.1f", milliseconds)) ms, \(sample.1) pages, \(results.count) results") }
+            first.append(try await measure(search("how was that page about zq\(run)")))
+            print("PLACEMENT run \(run): first \(String(format: "%.1f", first.last!.0)) ms, \(first.last!.1) pages")
+            for round in 0..<repeats {
+                let next = search("how was that page about zq\(run) \(round)")
+                warm.append(try await measure(next))
+                again.append(try await measure(next))
             }
         }
         func line(_ name: String, _ samples: [(Double, Int, Int)]) -> String {
@@ -119,6 +131,7 @@ struct WindowTextPlacementCostTests {
         }
         print(line("first", first))
         print(line("warm", warm))
+        print(line("again", again))
         try await library.close()
     }
 }

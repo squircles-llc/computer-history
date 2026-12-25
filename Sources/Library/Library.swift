@@ -68,6 +68,8 @@ actor Library {
     /// After a failure let the reader or background indexing retry, without accumulating IDs
     /// or trying the same failing deletion on each recording commit.
     private var needsTextRecovery = false
+    /// The words of readings that searches placed results by lately (`picturesShowing`).
+    private var readingWords = ReadingWords()
     private let logger = Logger(subsystem: "Library", category: "Library")
     /// How long after its first change a transaction of gathered changes is committed; `nil`
     /// to leave every commit to the caller of `commit()`.
@@ -5964,48 +5966,64 @@ actor Library {
     ) throws -> [Int: Int64] {
         let readings = Set(asked.flatMap { $0.pictures.flatMap { [$0.reading] + ($0.seenReading.map { [$0] } ?? []) } })
         guard !readings.isEmpty else { return [:] }
-        let shown = try database.query(
+        let hashes = try database.query(
+            "SELECT reading.id, reading.hash FROM json_each(?1) AS asked JOIN reading ON reading.id = asked.value",
+            [Self.jsonArray(Array(readings))]
+        ) { (reading: $0.integer(0), hash: $0.data(1)) }
+        var wordsOfReading: [Int64: [UInt64]] = [:]
+        var unknown: [Int64: Data] = [:]
+        for (reading, hash) in hashes {
+            if let words = readingWords.words(ofReading: hash) { wordsOfReading[reading] = words } else { unknown[reading] = hash }
+        }
+        let shown = unknown.isEmpty ? [] : try database.query(
             """
             SELECT use.readingID, use.passageID FROM json_each(?1) AS asked
             JOIN readingPassage AS use ON use.readingID = asked.value
             WHERE use.part = ?2
             """,
-            [Self.jsonArray(Array(readings)), TextReading.Part.frontWindow.rawValue]
+            [Self.jsonArray(Array(unknown.keys)), TextReading.Part.frontWindow.rawValue]
         ) { (reading: $0.integer(0), passage: $0.integer(1)) }
         let texts = try passageTexts(Set(shown.map(\.passage) + asked.map(\.passageID)))
-        let passagesOfReading = Dictionary(grouping: shown, by: \.reading).mapValues { $0.map(\.passage) }
-        // Each passage is split once: the readings of a visit share some of them, and the
-        // moments of one visit share all of its readings.
+        // Each passage is split once: the readings of a visit share some of them.
         var wordsOfPassage: [Int64: [UInt64]] = [:]
-        func words(ofPassage passage: Int64) -> [UInt64] {
-            if let words = wordsOfPassage[passage] { return words }
-            let words = texts[passage].map(WordIndex.words(of:)) ?? []
-            wordsOfPassage[passage] = words
-            return words
+        for passage in Set(shown.map(\.passage)) { wordsOfPassage[passage] = texts[passage].map(WordIndex.words(of:)) ?? [] }
+        for (reading, uses) in Dictionary(grouping: shown, by: \.reading) {
+            let words = Array(Set(uses.flatMap { wordsOfPassage[$0.passage] ?? [] })).sorted()
+            wordsOfReading[reading] = words
+            if let hash = unknown[reading] { readingWords.hold(words, ofReading: hash) }
+        }
+        for (reading, hash) in unknown where wordsOfReading[reading] == nil {
+            wordsOfReading[reading] = []
+            readingWords.hold([], ofReading: hash)
         }
         var found: [Int: Int64] = [:]
         for moment in asked {
             try Task.checkCancellation()
             // In a fixed order, so that each picture's score is summed the same way at every
             // launch, whose last bits decide between pictures whose scores tie.
-            let query = words(ofPassage: moment.passageID).sorted()
+            let query = (texts[moment.passageID].map(WordIndex.words(of:)) ?? []).sorted()
             guard !query.isEmpty else { continue }
-            let placeOfWord = Dictionary(uniqueKeysWithValues: query.enumerated().map { ($1, $0) })
             let visit = Array(Set(moment.pictures.map(\.reading) + moment.pictures.compactMap(\.seenReading)))
-            // The passage's words each picture shows, by their place in `query`.
+            // The passage's words each picture shows, by their place in `query`: both lists are
+            // sorted, so one walk along the two finds them.
             var held: [Int64: [Int]] = [:]
             var counts = [Int](repeating: 0, count: query.count)
-            var shows = [Bool](repeating: false, count: query.count)
             for reading in visit {
-                for passage in passagesOfReading[reading] ?? [] {
-                    for word in words(ofPassage: passage) {
-                        if let place = placeOfWord[word] { shows[place] = true }
+                let words = wordsOfReading[reading] ?? []
+                var places: [Int] = []
+                var place = 0
+                var other = 0
+                while place < query.count, other < words.count {
+                    if query[place] == words[other] {
+                        places.append(place)
+                        counts[place] += 1
+                        place += 1
+                        other += 1
+                    } else if query[place] < words[other] {
+                        place += 1
+                    } else {
+                        other += 1
                     }
-                }
-                let places = shows.indices.filter { shows[$0] }
-                for place in places {
-                    counts[place] += 1
-                    shows[place] = false
                 }
                 held[reading] = places
             }
