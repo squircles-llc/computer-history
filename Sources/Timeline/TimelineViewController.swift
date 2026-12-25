@@ -420,9 +420,14 @@ final class TimelineViewController: NSViewController {
         // The info names the apps of what macOS reported once their names are known.
         appCatalogObserver = NotificationCenter.default.addObserver(
             forName: AppCatalog.didChangeNotification, object: AppCatalog.shared, queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] notification in
+            let changed = Set(notification.userInfo?[AppCatalog.bundleIDsKey] as? [String] ?? [])
             MainActor.assumeIsolated {
-                guard let self, self.infoPopover.isShown, let date = self.infoReadings.latest else { return }
+                guard let self else { return }
+                // VoiceOver says the app in front by its name.
+                self.updateStripAccessibility()
+                guard self.infoPopover.isShown, let date = self.infoReadings.latest else { return }
+                (self.infoPopover.contentViewController as? MomentInfoViewController)?.appsDidChange(changed)
                 self.infoRequests.request(date)
             }
         }

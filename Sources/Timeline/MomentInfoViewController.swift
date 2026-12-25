@@ -193,6 +193,17 @@ final class MomentInfoViewController: NSViewController {
         }
     }
 
+    /// The look of these apps (lower-case bundle identifiers) changed: the header and the
+    /// other windows draw it again. Their names are in `details`, which a new description
+    /// brings.
+    func appsDidChange(_ changed: Set<String>) {
+        guard isViewLoaded else { return }
+        if let bundleID = details.header.bundleID, changed.contains(bundleID.lowercased()) { header.redraw() }
+        if details.otherWindows.contains(where: { changed.contains($0.bundleID.lowercased()) }) {
+            groupViews[.windows]?.show(rows: rows(of: .windows), make: makeRow, again: true)
+        }
+    }
+
     /// Every text of a moment that can be read in full.
     private static func fullTexts(of details: MomentDescription) -> [MomentDescription.FullText] {
         [details.headline?.whole].compactMap { $0 } + details.quotes.map(\.whole) + details.actions.map(\.whole)
@@ -877,6 +888,13 @@ private final class MomentHeaderView: NSStackView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     /// - Parameter siteIcon: The icon of the site the window showed, when one is held.
+    /// Draws the shown header again, as for an app icon known late.
+    func redraw() {
+        guard let header = shown else { return }
+        shown = nil
+        show(header, siteIcon: shownSiteIcon)
+    }
+
     func show(_ header: MomentDescription.Header, siteIcon: Data?) {
         if siteIcon != shownSiteIcon || shown == nil {
             shownSiteIcon = siteIcon
@@ -1540,8 +1558,9 @@ private final class GroupView: NSStackView {
         addArrangedSubview(contents)
     }
 
-    /// Shows the group's rows.
-    func show(rows: [MomentInfoViewController.Row], make: (MomentInfoViewController.Row) -> NSView) {
+    /// Shows the group's rows; `again` makes each row anew, as for an app icon known late.
+    func show(rows: [MomentInfoViewController.Row], make: (MomentInfoViewController.Row) -> NSView, again: Bool = false) {
+        if again { list.show([], make: make) }
         list.show(rows, make: make)
     }
 

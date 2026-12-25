@@ -779,6 +779,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     /// typed after them and the insertion point kept.
     /// - Parameter changed: The apps that changed, by bundle identifier in lower case.
     private func appsDidChange(_ changed: Set<String>) {
+        // The apps offered are found by their names, so a name known late is offered by it.
+        catalog.apps = catalog.apps.map { app in
+            changed.contains(app.bundleID.lowercased()) ? (app.bundleID, appName(app.bundleID)) : app
+        }
         let shown = tokens.contains { token in
             switch token {
             case .app(let bundleID, _): changed.contains(bundleID.lowercased())
