@@ -9,7 +9,7 @@ import Foundation
 /// installed files are exactly those published. New files are a new release, whose address and
 /// files are written here.
 nonisolated enum ModelRelease {
-    static let address = URL(string: "https://github.com/squircles-llc/computer-history/releases/download/models-2026-12-24/")!
+    static let address = URL(string: "https://github.com/squircles-llc/computer-history/releases/download/models-2026-12-25/")!
 
     /// EmbeddingGemma 2's text encoder and its tokenizer (`EmbeddingModel`).
     static let text = archive(
@@ -28,8 +28,8 @@ nonisolated enum ModelRelease {
     )
     /// Qwen3-Reranker 0.6B and its tokenizer (`RerankerModel`).
     static let ranking = archive(
-        "qwen3-reranker-0.6b.aar", byteCount: 928_609_560, unpackedByteCount: 1_214_085_601,
-        sha256: "14e27ac95ea1f295863669886c36aa479b142ccd29703ad89e63be74b59e3a35"
+        "qwen3-reranker-0.6b.aar", byteCount: 938_712_856, unpackedByteCount: 1_231_494_121,
+        sha256: "29faa1399ae1a95e1ac44a72329621ffafff166a076bbef515595099b9e6f89d"
     )
 
     private static func archive(_ name: String, byteCount: Int64, unpackedByteCount: Int64, sha256: String) -> ModelPackage.Archive {
