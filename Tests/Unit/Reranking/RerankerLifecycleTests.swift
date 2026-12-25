@@ -416,6 +416,29 @@ import Testing
         #expect(standIn.loads.withLock { $0 } == 2 * model.inputLengths.count)
     }
 
+    @Test(.timeLimit(.minutes(1))) func aHeldModelIsLoadedAtOnceAndKeptUntilLetGo() async throws {
+        let standIn = StandIn(record: Record()), clock = Clock()
+        let reranker = Reranker(model: model, runtime: standIn, now: clock.now, sleep: clock.sleep)
+        await reranker.setModel(directory: try modelFolder())
+        await reranker.waitForSpecialization()
+        await reranker.hold()
+        #expect(standIn.loads.withLock { $0 } == model.inputLengths.count)
+        // Held for longer than the interval, with a search in between: never released.
+        clock.advance(by: Reranker.idleInterval * 2)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(try await reranker.probabilities(of: documents, query: "flight")?.count == 2)
+        clock.advance(by: Reranker.idleInterval * 2)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(try await reranker.probabilities(of: documents, query: "flight")?.count == 2)
+        #expect(standIn.loads.withLock { $0 } == model.inputLengths.count)
+        // Let go, it is released once the interval has passed.
+        await reranker.letGo()
+        clock.advance(by: Reranker.idleInterval)
+        try await standIn.waitForRelease()
+        #expect(try await reranker.probabilities(of: documents, query: "flight")?.count == 2)
+        #expect(standIn.loads.withLock { $0 } == 2 * model.inputLengths.count)
+    }
+
     @Test(arguments: [Float.infinity, -.infinity])
     func anInfiniteScoreLeavesItsDocumentUnjudged(_ logOdds: Float) async throws {
         let record = Record()

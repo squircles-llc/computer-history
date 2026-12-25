@@ -19,19 +19,43 @@ actor PictureSearch {
     /// Whether the models are installed, without which nothing is found.
     var canSearch: Bool { encoder != nil }
 
-    /// Starts using installed models, or stops when `encoder` is `nil`.
-    func setEncoder(_ encoder: PictureQueryEncoder?) {
-        self.encoder = encoder
-    }
+    /// Whether the model for queries is kept loaded, while search is open.
+    private var holdsModel = false
 
-    /// Loads the model for queries, so that the first query typed does not wait for it.
-    func prepare() async {
-        guard let encoder else { return }
+    /// Starts using installed models, or stops when `encoder` is `nil`. Models set while the
+    /// model for queries is held are held too.
+    func setEncoder(_ encoder: PictureQueryEncoder?) async {
+        let previous = self.encoder
+        self.encoder = encoder
+        guard holdsModel else { return }
+        await previous?.letGo()
+        // While the old model was let go, search may have closed or another encoder come: a hold
+        // now would be one that nothing lets go.
+        guard holdsModel, let encoder, self.encoder === encoder else { return }
         do {
-            try await encoder.prepare()
+            try await encoder.hold()
         } catch {
             logger.error("Could not prepare picture search: \(error.localizedDescription)")
         }
+    }
+
+    /// Loads the model for queries, so that the first query typed does not wait for it, and
+    /// keeps it loaded until `letGoOfModel()`, however long no query comes.
+    func holdModel() async {
+        guard !holdsModel else { return }
+        holdsModel = true
+        do {
+            try await encoder?.hold()
+        } catch {
+            logger.error("Could not prepare picture search: \(error.localizedDescription)")
+        }
+    }
+
+    /// Lets the model for queries go a minute after its last use.
+    func letGoOfModel() async {
+        guard holdsModel else { return }
+        holdsModel = false
+        await encoder?.letGo()
     }
 
     /// The pictures most like what `text` describes, best first, each with where it was seen.

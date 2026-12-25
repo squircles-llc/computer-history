@@ -16,10 +16,10 @@ nonisolated struct EmbeddedBatch: Sendable {
 /// and the functions share the model's weights in the file, but not in memory: each one loaded
 /// holds the weights again (measured on the Neural Engine: about 0.2 GB for one, 0.7 GB for
 /// all four). So one function is loaded at a time, on first use or ahead of it by
-/// `prepareForQueries()`, and a text of another length replaces it, which takes about as long
+/// `holdForQueries()`, and a text of another length replaces it, which takes about as long
 /// as running tens of texts. Many texts are therefore given together
 /// (`embed(passages:shouldStop:)`) and run in the order of their lengths. The tokenizer and the
-/// function are released after a minute without any use.
+/// function are released after a minute without any use, and not while they are held.
 ///
 /// A text is run by the function with the shortest input that holds it.
 ///
@@ -57,6 +57,8 @@ actor TextEmbedder {
     /// The function in use and the length of its input.
     private var loaded: (length: Int, function: Function)?
     private var useCount = 0
+    /// How many holders keep the model loaded however long it is not used.
+    private var holds = 0
     private let logger = Logger(subsystem: "Embedding", category: "TextEmbedder")
 
     /// - Parameters:
@@ -75,10 +77,19 @@ actor TextEmbedder {
     private var capacity: Int { inputLengths[inputLengths.count - 1] - 2 }
 
     /// Loads the tokenizer and the function that a query runs now, so that the next query
-    /// does not wait for them. Counts as a use.
-    func prepareForQueries() throws {
+    /// does not wait for them, and keeps them until `letGo()`. The hold counts even when the
+    /// load fails, so that each hold is let go once.
+    func holdForQueries() throws {
+        holds += 1
         _ = try use()
         _ = try function(forLength: inputLengths[0])
+    }
+
+    /// Ends one `holdForQueries()`: the model is released a minute after its last use, as
+    /// when it was never held.
+    func letGo() {
+        holds = max(0, holds - 1)
+        scheduleRelease(after: useCount)
     }
 
     /// The vector of a query. A query longer than the model reads at once is read as far as
@@ -266,7 +277,7 @@ actor TextEmbedder {
     private func scheduleRelease(after count: Int) {
         Task {
             try? await Task.sleep(for: Self.idleInterval)
-            if useCount == count {
+            if useCount == count, holds == 0 {
                 loaded = nil
                 tokenizer = nil
             }

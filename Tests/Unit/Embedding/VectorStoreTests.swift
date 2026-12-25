@@ -430,6 +430,42 @@ struct VectorStoreTests {
         #expect(try VectorStore(directory: folder, format: .signedBytes, dimension: 64).count == 0)
     }
 
+    /// A check in parts finds what the whole check finds, lets the store be searched and added
+    /// to between its parts, and begins again when rows were removed meanwhile.
+    @Test func aCheckInPartsLetsTheStoreBeUsedBetweenThem() throws {
+        let folder = makeFolder()
+        var generator = Generator(state: 0x9E37_79B9_7F4A_7C15)
+        let vectors = (1...30).map { (identifier: Int64($0), vector: VectorStore.quantized(unitVector(dimension: 64, using: &generator))) }
+        do {
+            let store = try VectorStore(directory: folder, format: .signedBytes, dimension: 64)
+            try store.append(vectors)
+            try store.synchronize()
+        }
+        let file = try FileHandle(forWritingTo: folder.appending(path: "vectors"))
+        try file.seek(toOffset: 64 * 11 + 20)
+        try file.write(contentsOf: Data(repeating: 5, count: 10))
+        try file.close()
+        let store = try VectorStore(directory: folder, format: .signedBytes, dimension: 64)
+
+        var verification = try store.beginVerification()
+        #expect(!store.verify(&verification, rowCount: 8))
+        // Between parts: a search, and rows added, which the check leaves alone.
+        let query = vectors[3].vector.map { Float(Int8(bitPattern: $0)) / 127 }
+        #expect(store.nearest(to: query, limit: 1).first?.identifier == 4)
+        try store.append([(31, VectorStore.quantized(unitVector(dimension: 64, using: &generator)))])
+        while !store.verify(&verification, rowCount: 8) {}
+        #expect(try store.endVerification(verification) == 1)
+        #expect(store.count == 30 && !store.storedIdentifiers.contains(12) && store.storedIdentifiers.contains(31))
+
+        // Rows removed between parts move rows into places already checked: it begins again.
+        verification = try store.beginVerification()
+        #expect(!store.verify(&verification, rowCount: 8))
+        try store.remove(identifiers: [1])
+        while !store.verify(&verification, rowCount: 8) {}
+        #expect(try store.endVerification(verification) == nil)
+        #expect(try store.verify() == 0)
+    }
+
     @Test func aTornWriteCostsOnlyTheVectorsItTouched() throws {
         let folder = makeFolder()
         var generator = Generator(state: 0xD1B5_4A32_D192_ED03)

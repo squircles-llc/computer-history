@@ -131,10 +131,10 @@ struct WindowTextPlacementCostTests {
         func pictureSearch() -> PictureSearch? {
             pictureDirectory.map { PictureSearch(library: library, encoder: PictureQueryEncoder(model: pictureModel, directory: $0)) }
         }
-        // The model is loaded before searches, as the app loads it.
+        // The models are loaded before searches, as the app loads them when search opens.
         _ = try await queryEmbedder?.embed(query: "warm up")
         var pictures = pictureSearch()
-        await pictures?.prepare()
+        await pictures?.holdModel()
         func measure(_ search: (query: SearchQuery, related: [RelatedEntry])) async throws -> (Double, Int, Int) {
             let pages = await library.readPageCounts()
             let began = ContinuousClock.now
@@ -159,7 +159,7 @@ struct WindowTextPlacementCostTests {
             try await library.close()
             library = try Library(location: location)
             pictures = pictureSearch()
-            await pictures?.prepare()
+            await pictures?.holdModel()
             first.append(try await measure(search("how was that page about zq\(run)")))
             print("PLACEMENT run \(run): first \(String(format: "%.1f", first.last!.0)) ms, \(first.last!.1) pages")
             for round in 0..<repeats {

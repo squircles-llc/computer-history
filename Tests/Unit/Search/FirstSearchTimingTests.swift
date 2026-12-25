@@ -149,9 +149,9 @@ import Testing
                 timing.rows.append("| (\(Int(pause)) s without a search) | | | |")
             }
             let text = round == "First" ? Self.queries[0] : round == "Second" ? Self.queries[1] : Self.queries[2]
-            await timing.time("\(round): load the text model for queries") { await parts.semanticIndex.prepareForQueries() }
-            await timing.time("\(round): load the picture model for queries") { await parts.pictureSearch.prepare() }
-            await timing.time("\(round): load the ranking model") { await parts.reranker.prepare() }
+            await timing.time("\(round): load the text model for queries") { await parts.semanticIndex.holdModelForQueries() }
+            await timing.time("\(round): load the picture model for queries") { await parts.pictureSearch.holdModel() }
+            await timing.time("\(round): load the ranking model") { await parts.reranker.hold() }
             let query = SearchQuery(text: text)
             let chosen = try await timing.time("\(round): choose the words (spelling)") {
                 try await library.queryForSearch(query, spelling: parts.spelling, asTyped: false, withPictures: true)
@@ -163,15 +163,19 @@ import Testing
                 try await SearchResults.find(query, using: chosen, in: library, semanticIndex: parts.semanticIndex, pictureSearch: parts.pictureSearch)
             }
             _ = try await timing.time("\(round): second stage") { try await found.reranked(by: parts.reranker, in: library) }
+            // The panel closes.
+            await parts.semanticIndex.letGoOfModelForQueries()
+            await parts.pictureSearch.letGoOfModel()
+            await parts.reranker.letGo()
         }
         try timing.write(title: "Each step alone")
     }
 
     /// The search panel's own order of events: the app launches and indexes at background
-    /// priority, the panel opens some seconds later and loads the models for queries, the
-    /// first key loads the ranking model, and the search starts once typing pauses. The times
-    /// are from the start of the search, which is what the person waits for. Then later
-    /// searches, and one after a pause without searches, when the models were let go.
+    /// priority, the panel opens some seconds later and loads the models, and the search
+    /// starts once typing pauses. The times are from the start of the search, which is what
+    /// the person waits for. Then later searches, a search after the panel was closed for a
+    /// while, and one after it was left open for as long without a search.
     @Test(.enabled(if: isEnabled), .timeLimit(.minutes(30))) func searchesAsThePanelRunsThem() async throws {
         var timing = Timing()
         let parts = try await Self.open(timing: &timing)
@@ -202,15 +206,23 @@ import Testing
         }
         defer { busy?.cancel() }
 
-        func openThePanelAndSearch(_ text: String, name: String) async throws {
-            // `SearchPanelView.focusQuery()`.
-            Task(priority: .userInitiated) { await parts.semanticIndex.prepareForQueries() }
-            Task(priority: .userInitiated) { await parts.pictureSearch.prepare() }
+        // `SearchPanelView.focusQuery()` and `willClose()`.
+        func openThePanel() {
+            Task(priority: .userInitiated) { await parts.semanticIndex.holdModelForQueries() }
+            Task(priority: .userInitiated) { await parts.pictureSearch.holdModel() }
+            Task(priority: .userInitiated) { await parts.reranker.hold() }
             Task(priority: .utility) { await parts.semanticIndex.indexRecent() }
             Task(priority: .userInitiated) { try? await library.indexWords() }
-            // The first key comes a moment after the panel opens and loads the ranking model; typing goes on for a second.
+        }
+        func closeThePanel() {
+            Task(priority: .userInitiated) { await parts.semanticIndex.letGoOfModelForQueries() }
+            Task(priority: .userInitiated) { await parts.pictureSearch.letGoOfModel() }
+            Task(priority: .userInitiated) { await parts.reranker.letGo() }
+        }
+        // `SearchPanelView.queryDidChange(debounced:)`: the first key a moment after the panel opens, typing for a second,
+        // then the search once typing pauses.
+        func typeAndSearch(_ text: String, name: String) async throws {
             try await Task.sleep(for: .milliseconds(300))
-            Task(priority: .userInitiated) { await parts.reranker.prepare() }
             try await Task.sleep(for: .milliseconds(900))
             try await Task(priority: .userInitiated) { [timing] in
                 var timing = timing
@@ -220,16 +232,22 @@ import Testing
         }
 
         try await Task.sleep(until: opened + .seconds(launchWait))
-        try await openThePanelAndSearch(Self.queries[0], name: "First search, \(Int(launchWait)) s after launch")
+        openThePanel()
+        try await typeAndSearch(Self.queries[0], name: "First search, \(Int(launchWait)) s after launch")
         for (index, text) in Self.queries[1...3].enumerated() {
             try await Task.sleep(for: .seconds(2))
-            try await openThePanelAndSearch(text, name: "Search \(index + 2)")
+            try await typeAndSearch(text, name: "Search \(index + 2)")
         }
+        closeThePanel()
         let pause = Double(Self.environment["FIRST_SEARCH_PAUSE"] ?? "") ?? 70
         try await Task.sleep(for: .seconds(pause))
-        try await openThePanelAndSearch(Self.queries[4], name: "After \(Int(pause)) s without a search")
+        openThePanel()
+        try await typeAndSearch(Self.queries[4], name: "Panel opened after \(Int(pause)) s closed")
         try await Task.sleep(for: .seconds(2))
-        try await openThePanelAndSearch(Self.queries[5], name: "The search after it")
+        try await typeAndSearch(Self.queries[5], name: "The search after it")
+        try await Task.sleep(for: .seconds(pause))
+        try await typeAndSearch(Self.queries[6], name: "Panel left open \(Int(pause)) s without a search")
+        closeThePanel()
         busy?.cancel()
         let looked = try await busy?.value
         try timing.write(title: "As the panel runs them" + (looked.map { ", with the picture models looking at \($0) screens meanwhile" } ?? ""))

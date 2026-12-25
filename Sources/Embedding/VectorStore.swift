@@ -183,6 +183,8 @@ nonisolated final class VectorStore {
     private var present: IdentifierSet?
     /// Rows whose checksum did not hold when a search read them.
     private(set) var hasDamage = false
+    /// How many times rows were removed since the store was opened.
+    private var removals = 0
 
     var count: Int { state.count }
 
@@ -589,18 +591,50 @@ nonisolated final class VectorStore {
     /// - Returns: How many rows were removed.
     @discardableResult
     func verify() throws -> Int {
-        try finishTruncating()
-        struct Row: Hashable {
+        var verification = try beginVerification()
+        while !verify(&verification, rowCount: .max) {}
+        return try endVerification(verification) ?? 0
+    }
+
+    /// A check of every row as `verify()` makes it, in parts, so that the store can be searched
+    /// and added to between them: the rows there are at its beginning are checked.
+    struct Verification {
+        fileprivate struct Row: Hashable {
             let identifier: Int64
             let checksum: UInt32
         }
-        var seen = Set<Row>(minimumCapacity: count)
-        let unsound = (0..<count).filter {
-            !isIntact(row: $0) || !seen.insert(Row(identifier: identifier(ofRow: $0), checksum: storedChecksum(ofRow: $0))).inserted
+        fileprivate var seen: Set<Row>
+        fileprivate var unsound: [Int] = []
+        fileprivate var checked = 0
+        fileprivate let rowCount: Int
+        fileprivate let removals: Int
+    }
+
+    func beginVerification() throws -> Verification {
+        try finishTruncating()
+        return Verification(seen: Set(minimumCapacity: count), rowCount: count, removals: removals)
+    }
+
+    /// Checks up to `rowCount` more rows. Returns whether every row has been checked.
+    func verify(_ verification: inout Verification, rowCount: Int) -> Bool {
+        let end = verification.checked + min(rowCount, verification.rowCount - verification.checked)
+        for row in verification.checked..<end where !isIntact(row: row)
+            || !verification.seen.insert(.init(identifier: identifier(ofRow: row), checksum: storedChecksum(ofRow: row))).inserted {
+            verification.unsound.append(row)
         }
-        try remove(rows: unsound)
+        verification.checked = end
+        return end == verification.rowCount
+    }
+
+    /// Removes the rows the check found unsound. Returns how many, or `nil` when rows were
+    /// removed since the check began, which moved rows into places already checked: the check
+    /// must begin again.
+    func endVerification(_ verification: Verification) throws -> Int? {
+        precondition(verification.checked == verification.rowCount)
+        guard verification.removals == removals else { return nil }
+        try remove(rows: verification.unsound)
         hasDamage = false
-        return unsound.count
+        return verification.unsound.count
     }
 
     /// Brings a store found in the middle of a change back to rows that are all whole.
@@ -623,6 +657,7 @@ nonisolated final class VectorStore {
     private func remove(rows: [Int]) throws {
         let going = Set(rows.filter { $0 < count })
         guard !going.isEmpty else { return }
+        removals += 1
         state.isChanging = true
         try writeState()
         let remaining = count - going.count

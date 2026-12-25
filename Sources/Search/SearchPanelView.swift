@@ -644,10 +644,12 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     func focusQuery() {
         window?.makeFirstResponder(field)
         loadCatalog()
-        // The models for queries are loaded before a query is typed, so that the first search
-        // does not wait for them.
-        Task(priority: .userInitiated) { [semanticIndex] in await semanticIndex.prepareForQueries() }
-        Task(priority: .userInitiated) { [pictureSearch] in await pictureSearch.prepare() }
+        // The models for queries and the ranking model are loaded before a query is typed, so
+        // that the first search does not wait for them, and kept while the panel is open,
+        // however long it is before a search.
+        Task(priority: .userInitiated) { [semanticIndex] in await semanticIndex.holdModelForQueries() }
+        Task(priority: .userInitiated) { [pictureSearch] in await pictureSearch.holdModel() }
+        Task(priority: .userInitiated) { [reranker] in await reranker.hold() }
         // Whatever was recorded since the last pass should be findable by the time a query is typed.
         Task(priority: .utility) { [semanticIndex] in await semanticIndex.indexRecent() }
         Task(priority: .userInitiated) { [library] in try? await library.indexWords() }
@@ -659,6 +661,10 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
     func willClose() {
         collectionView.cancelPress()
         recentIndexing.end()
+        // The models go a minute after the last search.
+        Task(priority: .userInitiated) { [semanticIndex] in await semanticIndex.letGoOfModelForQueries() }
+        Task(priority: .userInitiated) { [pictureSearch] in await pictureSearch.letGoOfModel() }
+        Task(priority: .userInitiated) { [reranker] in await reranker.letGo() }
     }
 
     /// Runs the current query again, after something it may match has changed.
@@ -945,9 +951,6 @@ final class SearchPanelView: NSView, NSTextFieldDelegate, NSCollectionViewDataSo
         searchTask?.cancel()
         let query = query
         setSearching(!query.isEmpty)
-        // The reranking model is loaded by the first search that needs it, while typing
-        // pauses and the first stage runs.
-        if query.canBeReranked { Task(priority: .userInitiated) { [reranker] in await reranker.prepare() } }
         searchTask = Task {
             if debounced { try? await clock.sleep(for: .milliseconds(200)) }
             guard !Task.isCancelled else { return }

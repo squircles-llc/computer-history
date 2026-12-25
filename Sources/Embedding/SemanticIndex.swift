@@ -31,6 +31,9 @@ actor SemanticIndex {
     private static let recentBatchSize = 32
     private static let waitingBatchSize = 2048
     static let identifierPageSize = 100_000
+    /// How many rows are checked against their checksums between two chances for a search:
+    /// about 25 MB of vectors, some tens of milliseconds when they are read from the disk.
+    static let verificationPart = 32_768
 
     private let library: Library
     /// Makes the vectors of entries, in the background, on the Neural Engine, where many
@@ -57,6 +60,9 @@ actor SemanticIndex {
     /// models: 0.1 to 0.85 s a query on a busy Mac, against about 65 ms on the processor at
     /// any load. A query has an embedder of its own, so it never waits for an entry.
     private var queryEmbedder: TextEmbedder?
+    /// Whether the model for queries is kept loaded, while search is open: a model set
+    /// meanwhile is held too.
+    private var holdsQueryModel = false
     private var store: VectorStore?
     /// Oldest first, so completing a batch removes entries from the end.
     private var waiting: [Int64] = []
@@ -73,6 +79,8 @@ actor SemanticIndex {
     private var checkedRemovals = 0
     /// Whether every row was checked against its checksum since the store was opened.
     private var isVerified = false
+    /// The check of every vector in work.
+    private var verification: Task<Void, any Error>?
     /// The pass of `indexRecent` in work.
     private var recentPass: Task<Void, Never>?
     private var isIndexingWaiting = false
@@ -118,7 +126,9 @@ actor SemanticIndex {
             store = try VectorStore(directory: folder, format: .signedBytes, dimension: EmbeddingModel.dimension)
             let embedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .cpuAndNeuralEngine)
             entryEmbedder = { await embedder.embed(passages: $0, goesFirst: $1, shouldStop: $2) }
-            queryEmbedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .cpuOnly)
+            let queryEmbedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .cpuOnly)
+            self.queryEmbedder = queryEmbedder
+            if holdsQueryModel { try? await queryEmbedder.holdForQueries() }
         } catch {
             logger.error("Could not open the vectors: \(String(describing: error))")
         }
@@ -155,15 +165,27 @@ actor SemanticIndex {
         recent = []
         compared = nil
         isVerified = false
+        // A check of the retired generation stops at its next part.
+        verification = nil
     }
 
-    /// Loads the model for queries, so that the first query typed does not wait for it.
-    func prepareForQueries() async {
+    /// Loads the model for queries, so that the first query typed does not wait for it, and
+    /// keeps it loaded until `letGoOfModelForQueries()`, however long no query comes.
+    func holdModelForQueries() async {
+        guard !holdsQueryModel else { return }
+        holdsQueryModel = true
         do {
-            try await queryEmbedder?.prepareForQueries()
+            try await queryEmbedder?.holdForQueries()
         } catch {
             logger.error("Could not load the model for queries: \(error.localizedDescription)")
         }
+    }
+
+    /// Lets the model for queries go a minute after its last use.
+    func letGoOfModelForQueries() async {
+        guard holdsQueryModel else { return }
+        holdsQueryModel = false
+        await queryEmbedder?.letGo()
     }
 
     /// The entries closest in meaning to `text`, best first. Nothing is left out by how
@@ -353,10 +375,11 @@ actor SemanticIndex {
     private func compare(_ store: VectorStore, generation: Int) async throws {
         guard self.generation == generation else { throw CancellationError() }
         if !isVerified || store.hasDamage {
-            let removed = try store.verify()
-            if removed > 0 { logger.error("Removed \(removed) vectors that were not what was written.") }
-            isVerified = true
-            compared = nil
+            // One check at a time, which every comparison that comes meanwhile waits for.
+            let check = verification ?? Task { try await verify(store, generation: generation) }
+            verification = check
+            defer { if verification == check { verification = nil } }
+            try await check.value
         }
         let marks = try await library.entryMarks()
         guard self.generation == generation else { throw CancellationError() }
@@ -388,6 +411,24 @@ actor SemanticIndex {
         }
         compared = marks
         checkedRemovals = marks.removalCount
+    }
+
+    /// Checks every vector against its checksum, in parts, letting searches in between: the
+    /// whole check reads every vector, which takes seconds on a large store whose pages are
+    /// not in memory, as after a launch.
+    private func verify(_ store: VectorStore, generation: Int) async throws {
+        var removed: Int?
+        while removed == nil {
+            var verification = try store.beginVerification()
+            while !store.verify(&verification, rowCount: Self.verificationPart) {
+                await Task.yield()
+                guard self.generation == generation else { throw CancellationError() }
+            }
+            removed = try store.endVerification(verification)
+        }
+        if let removed, removed > 0 { logger.error("Removed \(removed) vectors that were not what was written.") }
+        isVerified = true
+        compared = nil
     }
 
     /// What each of two ascending lists holds that the other does not.

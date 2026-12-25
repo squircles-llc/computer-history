@@ -13,8 +13,9 @@ import Synchronization
 /// Core AI (`RerankerRuntime`), whose functions share the weights in memory: the tokenizer and
 /// all the functions take about 1.4 GB while loaded. Core AI specializes a model for the Mac
 /// once, for minutes, and keeps the result: that runs in the background as soon as the model is
-/// set, and no search waits for it. The functions are loaded from what Core AI kept when a
-/// search first needs them, and released a minute after the last search that used them.
+/// set, and no search waits for it. The functions are loaded from what Core AI kept when
+/// search opens (`hold()`) or a search first needs them, kept while search is open, and
+/// released a minute after the last search that used them once it is not.
 /// Searches judge one at a time, so that two never hold the Neural Engine's memory twice.
 actor Reranker {
     private let model: RerankerModel
@@ -34,6 +35,8 @@ actor Reranker {
     /// The tokenizer and the functions, while loaded.
     private var loaded: Loaded?
     private var useCount = 0
+    /// Whether search is open: the model is not released while it is.
+    private var isHeld = false
     /// The searches judging now: the model is not released under them.
     private var judging = 0
     /// The end of the last search's turn to judge.
@@ -133,13 +136,23 @@ actor Reranker {
     }
 
     /// Loads the tokenizer and every function, so that the search that follows does not
-    /// wait for them; it takes about a second.
-    func prepare() async {
+    /// wait for them (about two seconds from what Core AI kept), and keeps them until
+    /// `letGo()`, however long no search comes.
+    func hold() async {
+        isHeld = true
         do {
             _ = try await load()
         } catch {
             logger.error("Could not load the reranking model: \(error.localizedDescription)")
         }
+    }
+
+    /// Lets the model go a minute after the last search that used it.
+    func letGo() {
+        guard isHeld else { return }
+        isHeld = false
+        useCount += 1
+        scheduleRelease(after: useCount)
     }
 
     /// The results of a search in the order the model gives them (`RerankedOrder`), or `nil`
@@ -369,7 +382,7 @@ actor Reranker {
         let deadline = now() + Self.idleInterval
         Task {
             try? await sleep(deadline)
-            if useCount == count, judging == 0, loaded != nil {
+            if useCount == count, judging == 0, !isHeld, loaded != nil {
                 release()
                 logger.info("Released the reranking model")
             }
