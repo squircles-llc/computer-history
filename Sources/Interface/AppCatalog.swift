@@ -84,8 +84,9 @@ final class AppCatalog {
         }
     }
 
-    /// An app as the system shows it, installed or on another device.
-    struct SystemApplication {
+    /// An app as the system shows it, installed or on another device. Made on a thread of
+    /// its own and handed to the main actor once; its icon is not drawn or changed on the way.
+    nonisolated struct SystemApplication: @unchecked Sendable {
         let name: String
         let icon: NSImage
         /// The icon's default look (`DefaultAppIcon`), when it can be had.
@@ -94,10 +95,12 @@ final class AppCatalog {
 
     /// Where the catalog learns about apps.
     nonisolated struct Sources: Sendable {
-        /// An app installed on this Mac.
-        var installed: @MainActor @Sendable (String) -> SystemApplication?
+        /// An app installed on this Mac. Called on a thread of its own: it reads the app's
+        /// bundle, which can wait without end (`SystemCallThreads`).
+        var installed: @Sendable (String) -> SystemApplication?
         /// An app the system registers on this Mac for one of the user's other devices.
-        var otherDevices: @MainActor @Sendable (String) -> SystemApplication?
+        /// Called on a thread of its own, as `installed` is.
+        var otherDevices: @Sendable (String) -> SystemApplication?
         /// Apple's lookup, keeping what it says in the library; `nil` to ask no one.
         var store: @MainActor @Sendable (Library) -> AppStoreLookup?
         /// Every app installed on this Mac that a user opens, in any folder and on any
@@ -108,8 +111,8 @@ final class AppCatalog {
         /// The app in a bundle; `nil` for a bundle without a bundle identifier.
         var applicationAt: @Sendable (URL) -> Application?
         /// The icon of an app installed or on another device, as the system shows it, drawn
-        /// in a style; `nil` for an app the system does not know. Called away from the main
-        /// thread.
+        /// in a style; `nil` for an app the system does not know. Called on a thread of its
+        /// own, as `installed` is.
         var systemIcon: @Sendable (String, IconStyle) -> CGImage?
 
         /// Nothing is known of any app but what the library holds.
@@ -168,13 +171,13 @@ final class AppCatalog {
             return Application(bundleID: bundleID, name: shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown)
         }
 
-        @MainActor private static func systemApplication(at url: URL, name: String) -> SystemApplication {
+        private static func systemApplication(at url: URL, name: String) -> SystemApplication {
             let icon = NSWorkspace.shared.icon(forFile: url.path)
             return SystemApplication(name: name, icon: icon, defaultIcon: DefaultAppIcon.image(ofApplicationAt: url, side: savedIconSide))
         }
 
         /// The name of an installed app as the system shows it.
-        @MainActor private static func installedName(of url: URL) -> String {
+        private static func installedName(of url: URL) -> String {
             let bundle = Bundle(url: url)
             return Self.name(
                 localized: bundle?.localizedInfoDictionary?["CFBundleDisplayName"] as? String,
@@ -229,7 +232,7 @@ final class AppCatalog {
     private static let neutralComponents = OKLCHColor(lightness: timelineLightness, chroma: 0, hue: 0).sRGB
 
     /// The side of a saved icon in pixels: twice the largest size icons are shown at here.
-    private static let savedIconSide = 128
+    private nonisolated static let savedIconSide = 128
 
     /// The size icons not from the system are given, in points, as the system gives its own.
     private static let iconSize = NSSize(width: 32, height: 32)
@@ -254,6 +257,16 @@ final class AppCatalog {
     /// What reads apps and their icons from the system waits on the system's services, so it
     /// runs on a thread of its own ("Calls that wait" in `Architecture.md`).
     private static let systemThread = QueueTaskExecutor(label: "Interface.AppCatalog")
+    /// What reads an app's bundle (its name, its icon) can wait without end, for a volume
+    /// that waits for the user's answer: each such call on a thread of its own, and none on
+    /// the main thread, so neither the interface nor the other apps wait for it.
+    private static let bundleCalls = SystemCallThreads(label: "Interface.AppCatalog", width: 4, patience: .seconds(5))
+    /// The system's look up of each app not answered yet, by bundle identifier in lower case.
+    private var lookingUp: [String: Task<Void, Never>] = [:]
+    /// Apps whose look changed since `didChangeNotification` was last posted, in lower case.
+    private var changed: Set<String> = []
+    /// The posting of `didChangeNotification` for `changed`, while it waits.
+    private var announcing: Task<Void, Never>?
     /// Looks already worked out, by bundle identifier in lower case, kept for the life of the process.
     private var looks: [String: Look] = [:]
     /// Looks saved in the library, by bundle identifier in lower case.
@@ -295,7 +308,10 @@ final class AppCatalog {
         generation += 1
         let generation = generation
         let old = Array(recordedIdentifiers.values)
-        for task in [reload, restoring, drawing, saving, asking] { task?.cancel() }
+        for task in [reload, restoring, drawing, saving, asking, announcing] + Array(lookingUp.values) { task?.cancel() }
+        lookingUp = [:]
+        changed = []
+        announcing = nil
         restoring = nil
         drawing = nil
         resumeIconWaiters()
@@ -345,6 +361,10 @@ final class AppCatalog {
                 await Task.yield()
                 guard !Task.isCancelled else { return }
             }
+            while let task = lookingUp.values.first {
+                await task.value
+                guard !Task.isCancelled else { return }
+            }
             restoring = nil
             askStore()
         }
@@ -353,7 +373,7 @@ final class AppCatalog {
     /// Returns once the work begun apart from the lookups has ended, and the work it began:
     /// the look up after a restore, asking Apple's lookup, saving looks and drawing icons.
     func settled() async {
-        while let task = reload ?? restoring ?? asking ?? saving ?? drawing { await task.value }
+        while let task = reload ?? restoring ?? lookingUp.values.first ?? asking ?? saving ?? drawing ?? announcing { await task.value }
     }
 
     /// The app's name: never empty, the bundle identifier when nothing else is known.
@@ -376,45 +396,107 @@ final class AppCatalog {
             }
             return look
         }
-        let fallback = ApplicationAppearance.displayName(recordedNames[key])
-            ?? ApplicationAppearance.displayName(store[key]?.listing?.name) ?? bundleID
-        var look: Look
-        if let application = sources.installed(bundleID) ?? sources.otherDevices(bundleID) {
-            let defaultIcon = application.defaultIcon ?? Self.cgImage(of: application.icon)
-            look = Look(
-                name: ApplicationAppearance.displayName(application.name) ?? fallback,
-                icon: application.icon, defaultIcon: defaultIcon,
-                components: defaultIcon.flatMap(Self.representativeColor(of:)) ?? Self.neutralComponents
-            )
-            // The library keeps this look for later and decides whether it is new; the
-            // copy loaded from it has done its part.
-            saved[key] = nil
-            unsaved.append(key)
-            saveUnsavedLooks()
-        } else if let appearance = saved[key], let icon = NSImage(data: appearance.icon) {
+        // The system is asked apart: reading an app's bundle can wait without end. Until it
+        // answers, the app is shown as the library last saw it, or by its name and the
+        // generic app icon.
+        let look = libraryLook(for: bundleID)
+        looks[key] = look
+        lookUpInSystem(bundleID)
+        return look
+    }
+
+    /// The fallback name of an app: as its windows were recorded, as Apple's lookup lists it,
+    /// or its bundle identifier.
+    private func fallbackName(for bundleID: String) -> String {
+        let key = bundleID.lowercased()
+        return ApplicationAppearance.displayName(recordedNames[key]) ?? ApplicationAppearance.displayName(store[key]?.listing?.name) ?? bundleID
+    }
+
+    /// The app as the library knows it: its saved look, else what Apple's lookup said, else
+    /// its name with the generic app icon.
+    private func libraryLook(for bundleID: String) -> Look {
+        let key = bundleID.lowercased()
+        let fallback = fallbackName(for: bundleID)
+        if let appearance = saved[key], let icon = NSImage(data: appearance.icon) {
             icon.size = Self.iconSize
-            look = Look(
+            var look = Look(
                 name: ApplicationAppearance.displayName(appearance.name) ?? fallback, icon: icon,
                 components: (appearance.red, appearance.green, appearance.blue)
             )
             look.picture = (icon.representations.first as? NSBitmapImageRep)?.cgImage
-        } else {
-            let listing = store[key]?.listing
-            let artwork = listing?.artwork.flatMap { Self.iconImage(fromArtwork: $0, side: Self.savedIconSide) }
-            let icon = artwork.map { NSImage(cgImage: $0, size: Self.iconSize) } ?? NSWorkspace.shared.icon(for: .applicationBundle)
-            look = Look(
-                name: fallback, icon: icon,
-                components: artwork.flatMap(Self.representativeColor(of:)) ?? Self.neutralComponents
-            )
-            look.picture = artwork
-            if let record = store[key], record.storefront == storeLookup?.storefront, record.expiryDate >= Date() {
-                look.askStoreAfter = record.expiryDate
-            } else {
-                ask(about: key)
+            return look
+        }
+        let listing = store[key]?.listing
+        let artwork = listing?.artwork.flatMap { Self.iconImage(fromArtwork: $0, side: Self.savedIconSide) }
+        let icon = artwork.map { NSImage(cgImage: $0, size: Self.iconSize) } ?? NSWorkspace.shared.icon(for: .applicationBundle)
+        var look = Look(name: fallback, icon: icon, components: artwork.flatMap(Self.representativeColor(of:)) ?? Self.neutralComponents)
+        look.picture = artwork
+        return look
+    }
+
+    /// Asks the system about the app on a thread of its own, unless it is being asked, and
+    /// shows the app as the system does once it answers.
+    private func lookUpInSystem(_ bundleID: String) {
+        let key = bundleID.lowercased()
+        guard lookingUp[key] == nil else { return }
+        let installed = sources.installed, otherDevices = sources.otherDevices
+        let generation = generation
+        let late: @MainActor @Sendable (SystemApplication?) -> Void = { [weak self] application in
+            guard let self, self.generation == generation, let application else { return }
+            self.show(application, for: bundleID)
+        }
+        lookingUp[key] = Task {
+            let answer = await Self.bundleCalls.run(key, group: key, late: late) { installed(bundleID) ?? otherDevices(bundleID) }
+            guard !Task.isCancelled, self.generation == generation else { return }
+            lookingUp[key] = nil
+            if let application = answer ?? nil {
+                show(application, for: bundleID)
+            } else if saved[key] == nil {
+                // Neither the system nor the library knows the app (or the system has not
+                // answered yet): Apple's lookup may.
+                if let record = store[key], record.storefront == storeLookup?.storefront, record.expiryDate >= Date() {
+                    looks[key]?.askStoreAfter = record.expiryDate
+                } else {
+                    ask(about: key)
+                }
             }
         }
-        looks[key] = look
-        return look
+    }
+
+    /// Shows the app as the system does from now on, has the library keep that look, and
+    /// has its icons drawn again.
+    private func show(_ application: SystemApplication, for bundleID: String) {
+        let key = bundleID.lowercased()
+        let defaultIcon = application.defaultIcon ?? Self.cgImage(of: application.icon)
+        looks[key] = Look(
+            name: ApplicationAppearance.displayName(application.name) ?? fallbackName(for: bundleID),
+            icon: application.icon, defaultIcon: defaultIcon,
+            components: defaultIcon.flatMap(Self.representativeColor(of:)) ?? Self.neutralComponents
+        )
+        // The library keeps this look for later and decides whether it is new; the copy
+        // loaded from it has done its part.
+        saved[key] = nil
+        unsaved.append(key)
+        saveUnsavedLooks()
+        let redrawn = drawnIcons.keys.filter { $0.bundleID == key }
+        for drawn in redrawn { drawnIcons[drawn] = nil }
+        for drawn in redrawn { drawIcons(for: [bundleID], style: drawn.style) }
+        announceChange(of: key)
+    }
+
+    /// Posts `didChangeNotification` for the apps whose look changed, all together once the
+    /// answers that came in the same turn are in.
+    private func announceChange(of key: String) {
+        changed.insert(key)
+        guard announcing == nil else { return }
+        announcing = Task {
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            let keys = Array(changed)
+            changed = []
+            announcing = nil
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: self, userInfo: [Self.bundleIDsKey: keys])
+        }
     }
 
     // MARK: - Lists of apps and drawn icons
@@ -516,7 +598,16 @@ final class AppCatalog {
     /// of its look, or the generic app icon.
     private func drawIcon(of bundleID: String, style: IconStyle) async -> CGImage? {
         let systemIcon = sources.systemIcon
-        if let image = await Self.onSystemThread({ systemIcon(bundleID, style) }) { return image }
+        let key = DrawnIconKey(bundleID: bundleID.lowercased(), style: style)
+        let generation = generation
+        // An icon that comes after the patience replaces the one drawn without it.
+        let late: @MainActor @Sendable (CGImage?) -> Void = { [weak self] image in
+            guard let self, self.generation == generation, let image else { return }
+            self.drawnIcons[key] = NSImage(cgImage: image, size: NSSize(width: style.points, height: style.points))
+            NotificationCenter.default.post(name: Self.didDrawIconNotification, object: self, userInfo: [Self.bundleIDKey: bundleID, Self.styleKey: style])
+        }
+        let call = "\(key.bundleID) \(style.pixels) \(style.appearance.rawValue)"
+        if let image = await Self.bundleCalls.run(call, group: key.bundleID, late: late, { systemIcon(bundleID, style) }) ?? nil { return image }
         let picture = look(for: bundleID).picture
         return await Self.onSystemThread {
             if let picture { return Self.draw(picture, in: style) }

@@ -277,8 +277,13 @@ final class ActivityController {
     private nonisolated static func record(_ kind: String, from notification: Notification, with recorder: ActivityRecorder) {
         guard let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               let bundleID = application.bundleIdentifier else { return }
-        let version = application.bundleURL.flatMap { Bundle(url: $0) }?
-            .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        // Read on a thread of its own: this runs on the main thread, and the bundle can be on
+        // a volume that waits for the user's answer.
+        let version = application.bundleURL.flatMap { url in
+            SystemCallThreads.bundleReads.runWaiting("version \(url.path)", group: bundleID.lowercased()) {
+                Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            } ?? nil
+        }
         recorder.record(
             event: kind, identifier: bundleID,
             value: ApplicationValue(name: application.localizedName ?? "", version: version), bundleID: bundleID

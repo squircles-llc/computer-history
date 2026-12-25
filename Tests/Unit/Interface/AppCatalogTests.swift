@@ -1,4 +1,5 @@
 import AppKit
+import Synchronization
 import Testing
 @testable import App
 
@@ -109,10 +110,12 @@ import Testing
                         "com.example.unrecorded": try systemApplication("Unrecorded", red: 0, green: 1, blue: 0)],
             otherDevices: ["com.example.phone": try systemApplication("Phone", red: 0, green: 0, blue: 1)]
         ))
+        // The system is asked apart; the names come once it answers.
+        _ = catalog.name(for: "com.example.unrecorded")
+        await catalog.settled()
         #expect(catalog.name(for: "com.example.phone") == "Phone")
         #expect(catalog.name(for: "com.example.unrecorded") == "Unrecorded")
 
-        await catalog.settled()
         let saved = try await library.applicationAppearances()
         #expect(Set(saved.keys) == ["com.example.installed", "com.example.Phone"])
         #expect(saved["com.example.Phone"]?.name == "Phone")
@@ -228,5 +231,68 @@ import Testing
         try deletion.requireComplete()
         #expect(try await library.applicationAppearances().isEmpty)
         #expect(try await library.storeApplications().isEmpty)
+    }
+    /// The system's look up of an app can wait without end, for a bundle on a volume that
+    /// waits for the user's answer. Nothing waits for it: the catalog restores, shows the app
+    /// as the library knows it, draws its icon, and shows the other apps as the system does;
+    /// the app is asked once, and shown as the system does when the answer comes at last.
+    @Test(.timeLimit(.minutes(1))) func anAppTheSystemNeverAnswersAboutHoldsNothingUp() async throws {
+        let library = try await makeLibrary(windows: ["com.example.stuck", "com.example.installed"])
+        let gate = Gate()
+        defer { gate.open() }
+        let installed = try systemApplication("Installed", red: 1, green: 0, blue: 0)
+        let stuck = try systemApplication("Stuck", red: 0, green: 1, blue: 0)
+        let catalog = AppCatalog()
+        let start = ContinuousClock.now
+        await catalog.restore(from: library, sources: AppCatalog.Sources(
+            installed: { bundleID in
+                guard bundleID.lowercased() == "com.example.stuck" else { return bundleID.lowercased() == "com.example.installed" ? installed : nil }
+                gate.wait()
+                return stuck
+            },
+            otherDevices: { _ in nil }, store: { _ in nil }, installedApplications: { [] }, runningApplications: { [] }, applicationAt: { _ in nil },
+            systemIcon: { bundleID, _ in
+                guard bundleID.lowercased() == "com.example.stuck" else { return nil }
+                gate.wait()
+                return nil
+            }
+        ))
+        #expect(catalog.name(for: "com.example.stuck") == "Recorded com.example.stuck")
+        #expect(catalog.icon(for: "com.example.stuck").representations.count > 1)
+        #expect(ContinuousClock.now - start < .seconds(2))
+
+        let style = AppCatalog.IconStyle(points: 16, scale: 2, appearance: .aqua)
+        await catalog.iconsDrawn(for: ["com.example.stuck"], style: style, within: .seconds(30))
+        #expect(catalog.drawnIcon(for: "com.example.stuck", style: style) != nil)
+        await catalog.settled()
+        #expect(catalog.name(for: "com.example.installed") == "Installed")
+        #expect(catalog.name(for: "com.example.stuck") == "Recorded com.example.stuck")
+        // Asked once for its look and once for its icon, however often it was shown.
+        #expect(gate.waiting == 2)
+
+        // Once the system answers, the app is shown as it shows it.
+        let announced = NotificationCenter.default.notifications(named: AppCatalog.didChangeNotification, object: catalog).map {
+            $0.userInfo?[AppCatalog.bundleIDsKey] as? [String] ?? []
+        }
+        var iterator = announced.makeAsyncIterator()
+        gate.open()
+        #expect(await iterator.next() == ["com.example.stuck"])
+        #expect(catalog.name(for: "com.example.stuck") == "Stuck")
+    }
+
+    /// Holds the system's calls until opened, counting those it holds.
+    private nonisolated final class Gate: Sendable {
+        private let opened = DispatchSemaphore(value: 0)
+        private let count = Mutex(0)
+
+        var waiting: Int { count.withLock { $0 } }
+
+        func wait() {
+            count.withLock { $0 += 1 }
+            opened.wait()
+            opened.signal()
+        }
+
+        func open() { opened.signal() }
     }
 }

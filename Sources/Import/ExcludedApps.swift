@@ -67,8 +67,12 @@ nonisolated struct ExcludedApps: Sendable, Equatable {
 
     /// The identifiers that the bundle of the app installed on this Mac declares for it on
     /// other platforms; none when it is not installed.
+    /// The bundle can be on a volume that waits for the user's answer, and this is asked as
+    /// capture starts: an app that does not answer in time is taken without counterparts.
     static func counterparts(of bundleID: String) -> [String] {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return [] }
-        return Bundle(url: url)?.object(forInfoDictionaryKey: "LSCounterpartIdentifiers") as? [String] ?? []
+        SystemCallThreads.bundleReads.runWaiting("counterparts \(bundleID)", group: bundleID.lowercased()) {
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return [String]() }
+            return Bundle(url: url)?.object(forInfoDictionaryKey: "LSCounterpartIdentifiers") as? [String] ?? []
+        } ?? []
     }
 }

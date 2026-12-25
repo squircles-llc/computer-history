@@ -48,6 +48,6 @@ nonisolated enum ResponsibleApp {
         let contents = macOS.deletingLastPathComponent()
         let bundle = contents.deletingLastPathComponent()
         guard macOS.lastPathComponent == "MacOS", contents.lastPathComponent == "Contents", bundle.pathExtension == "app" else { return nil }
-        return Bundle(url: bundle)?.bundleIdentifier
+        return SystemCallThreads.bundleReads.runWaiting("identifier \(bundle.path)", group: bundle.path) { Bundle(url: bundle)?.bundleIdentifier } ?? nil
     }
 }
