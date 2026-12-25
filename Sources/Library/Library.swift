@@ -5272,6 +5272,19 @@ actor Library {
             lastShown.entries.raise(entry, to: Recency.key(lastShown.readings[reading], atPosition: position))
         }
 
+        /// Takes out a reading that is shown nowhere. Its time goes too: it can be shown again,
+        /// at an earlier time, and a time that is added only rises.
+        mutating func remove(reading: Int64) {
+            readings.remove(reading)
+            lastShown.readings.set(reading, to: Recency.Key())
+        }
+
+        /// Takes out an entry that no reading among these shows, with its time.
+        mutating func remove(entry: Int64) {
+            entries.remove(entry)
+            lastShown.entries.set(entry, to: Recency.Key())
+        }
+
         func scope(in windows: WindowCondition = WindowCondition(), periods: [DateInterval]? = nil, withPictures: Bool) -> SearchScope {
             SearchScope(
                 windows: windows, periods: periods, readings: readings, entries: entries, pictures: withPictures ? pictures : nil, lastShown: lastShown
@@ -5421,7 +5434,7 @@ actor Library {
                 OR EXISTS (SELECT 1 FROM span INDEXED BY span_reading WHERE json_extract(span.value, '$.reading') = asked.value)
             """)
         let gone = changed.readings.subtracting(shown).filter(text.readings.contains)
-        for reading in gone { text.readings.remove(reading) }
+        for reading in gone { text.remove(reading: reading) }
         let shownPictures = try identifiers(changed.pictures, where: """
             EXISTS (SELECT 1 FROM framePicture JOIN frame ON frame.id = framePicture.frameID WHERE framePicture.pictureID = asked.value)
             """)
@@ -5454,7 +5467,7 @@ actor Library {
             \(uses.joined(separator: " OR "))
                 OR EXISTS (SELECT 1 FROM entry WHERE entry.id = asked.value AND entry.passageID IS NULL AND readingIsInScope(entry.descriptionID))
             """)
-        for entry in doubted { if kept.contains(entry) { text.entries.insert(entry) } else { text.entries.remove(entry) } }
+        for entry in doubted { if kept.contains(entry) { text.entries.insert(entry) } else { text.remove(entry: entry) } }
         try correctRecency(of: &text, losing: changed.readings, doubted: doubted)
     }
 
