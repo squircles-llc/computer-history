@@ -5,13 +5,13 @@ import os
 /// The identifiers that installed apps declare for themselves on other platforms
 /// (`LSCounterpartIdentifiers`), which exclusions take in with the app.
 ///
-/// They are read from the app's bundle, which can wait without end on a volume that waits for
-/// the user's answer, and they are asked for as capture starts. So the read is bounded
-/// (`SystemCallThreads`), and the last answer about each app is kept where it outlasts the
-/// process: an app that does not answer in time is taken with what it last declared, and an
-/// exclusion never loses an app's counterparts because its bundle was slow. An answer that
-/// changes what is known bumps `revision` and posts `didChangeNotification` on the main
-/// thread, so the recorders take the exclusions in again while they run.
+/// They are read from the app's bundle, which can wait without end on a volume that does not
+/// answer, and they are asked for as capture starts. So the read is bounded (`SystemCallThreads`),
+/// and the last answer about each app is kept where it outlasts the process: an app that does not
+/// answer in time is taken with what it last declared, and an exclusion never loses an app's
+/// counterparts because its bundle was slow. An answer that changes what is known bumps `revision`
+/// and posts `didChangeNotification` on the main thread, so the recorders take the exclusions in
+/// again while they run.
 nonisolated final class AppCounterparts: Sendable {
     static let shared = AppCounterparts(defaults: .standard, read: { bundleID in
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID), let bundle = Bundle(url: url) else { return nil }

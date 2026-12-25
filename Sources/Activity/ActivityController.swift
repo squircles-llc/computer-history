@@ -276,9 +276,9 @@ final class ActivityController {
         observers.append((center, center.addObserver(forName: name, object: object, queue: .main, using: handler)))
     }
 
-    /// Where apps' launches and quits are recorded, one at a time in the order they came:
-    /// each reads the app's version from its bundle, which can wait on a volume that waits for
-    /// the user's answer, so none is read on the main thread.
+    /// Where apps' launches and quits are recorded, one at a time in the order they came: each
+    /// reads the app's version from its bundle, which can wait on a volume that does not answer, so
+    /// none is read on the main thread.
     private nonisolated static let applicationEvents = DispatchQueue(label: "Activity.ApplicationEvents", qos: .utility)
 
     private nonisolated static func record(_ kind: String, from notification: Notification, with recorder: ActivityRecorder) {

@@ -38,7 +38,7 @@ nonisolated enum ResponsibleApp {
     static func of(_ processID: pid_t) -> App {
         let responsibleID = responsible.map { $0(processID) }.flatMap { $0 > 0 ? $0 : nil } ?? processID
         // Launch Services knows a running app's identifier without reading its bundle, which
-        // can wait without end on a volume that waits for the user's answer.
+        // can wait without end on a volume that does not answer.
         let bundleID = NSRunningApplication(processIdentifier: responsibleID)?.bundleIdentifier
             ?? ProcessInfo.executablePath(of: responsibleID).flatMap(appBundleID(ofExecutable:))
         return App(processID: responsibleID, bundleID: bundleID)

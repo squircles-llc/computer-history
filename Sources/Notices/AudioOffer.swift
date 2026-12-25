@@ -319,9 +319,9 @@ extension AudioOffer.System {
             app: { bundleID in
                 guard let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first(where: { $0.activationPolicy != .prohibited }),
                       let url = running.bundleURL, !url.path.hasPrefix("/System/Library/") else { return nil }
-                // Nothing here reads the bundle, which can wait without end on a volume that
-                // waits for the user's answer: the name is Launch Services', and the icon is the
-                // catalog's, which reads the system's apart and has the library's until then.
+                // Nothing here reads the bundle, which can wait without end on a volume that does
+                // not answer: the name is Launch Services', and the icon is the catalog's, which
+                // reads the system's apart and has the library's until then.
                 return AudioOffer.App(
                     bundleID: bundleID, name: running.localizedName ?? url.deletingPathExtension().lastPathComponent,
                     icon: AppCatalog.shared.icon(for: bundleID)

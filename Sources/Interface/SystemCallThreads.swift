@@ -5,9 +5,9 @@ import os
 /// Runs calls into the system that may never return, each on a thread of its own.
 ///
 /// Asking Launch Services or the icon services about an app reads its bundle, and a bundle on
-/// a volume that waits for a question only the user answers (a removable or network volume the
-/// app may not open yet) holds the call until it is answered, which can be never. Such a call
-/// is made on none of the shared threads ("Calls that wait" in `Architecture.md`) and on no
+/// a volume that does not answer (a removable or network volume whose access the system
+/// checks) holds the call until it answers, which can be an hour or never. Such a call is
+/// made on none of the shared threads ("Calls that wait" in `Architecture.md`) and on no
 /// thread that other calls wait behind: each has a thread of its own, and at most `width` of
 /// them are given time at once.
 ///
@@ -137,7 +137,8 @@ nonisolated final class SystemCallThreads: Sendable {
                 guard call.waiters.removeValue(forKey: id) != nil else { return (false, false, false) }
                 if let late { call.late.append { late($0 as! Value) } }
                 guard !call.isOverdue else { return (true, false, false) }
-                // Counted as overdue before the caller goes on, so its group is not asked again at once.
+                // Counted as overdue before the caller goes on, so its group is not asked again at
+                // once.
                 call.isOverdue = true
                 state.overdue[call.group, default: 0] += 1
                 defer { call.holdsPlace = false }

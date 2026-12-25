@@ -257,10 +257,10 @@ import Testing
         #expect(try await library.applicationAppearances().isEmpty)
         #expect(try await library.storeApplications().isEmpty)
     }
-    /// The system's look up of an app can wait without end, for a bundle on a volume that
-    /// waits for the user's answer. Nothing waits for it: the catalog restores, shows the app
-    /// as the library knows it, draws its icon, and shows the other apps as the system does;
-    /// the app is asked once, and shown as the system does when the answer comes at last.
+    /// The system's look up of an app can wait without end, for a bundle on a volume that does not
+    /// answer. Nothing waits for it: the catalog restores, shows the app as the library knows it,
+    /// draws its icon, and shows the other apps as the system does; the app is asked once, and
+    /// shown as the system does when the answer comes at last.
     @Test(.timeLimit(.minutes(1))) func anAppTheSystemNeverAnswersAboutHoldsNothingUp() async throws {
         let library = try await makeLibrary(windows: ["com.example.stuck", "com.example.installed"])
         let gate = Gate()

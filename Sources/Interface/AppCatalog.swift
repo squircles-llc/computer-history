@@ -255,15 +255,16 @@ final class AppCatalog {
     private var iconsToDraw: [(key: DrawnIconKey, bundleID: String)] = []
     /// The drawing of the icons to draw, while there are any.
     private var drawing: Task<Void, Never>?
-    /// Who waits for icons to be drawn (`iconsDrawn(for:style:within:)`), with the icons each waits for.
+    /// Who waits for icons to be drawn (`iconsDrawn(for:style:within:)`), with the icons each waits
+    /// for.
     private var iconWaiters: [(id: UUID, keys: Set<DrawnIconKey>, continuation: CheckedContinuation<Void, Never>)] = []
     /// What reads apps and their icons from the system waits on the system's services, so it
     /// runs on a thread of its own ("Calls that wait" in `Architecture.md`).
     private static let systemThread = QueueTaskExecutor(label: "Interface.AppCatalog")
-    /// What reads an app's bundle (its name, its icon) can wait without end, for a volume
-    /// that waits for the user's answer: each such call on a thread of its own, and none on
-    /// the main thread, so neither the interface nor the other apps wait for it.
-    /// Each catalog has its own, so one catalog's calls never wait behind another's.
+    /// What reads an app's bundle (its name, its icon) can wait without end, for a volume that does
+    /// not answer: each such call on a thread of its own, and none on the main thread, so neither
+    /// the interface nor the other apps wait for it. Each catalog has its own, so one catalog's
+    /// calls never wait behind another's.
     private let bundleCalls: SystemCallThreads
     /// Whether an app asked about for the first time is waited for (`installedOnly()`).
     private let waitsForSystem: Bool

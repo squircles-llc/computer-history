@@ -2,8 +2,8 @@ import AppKit
 import Testing
 @testable import App
 
-/// The system never answers about an app, as for a bundle on a volume that waits for the
-/// user's answer: the app still starts, records the screen, and opens the timeline.
+/// The system never answers about an app, as for a bundle on a volume that does not answer: the app
+/// still starts, records the screen, and opens the timeline.
 @MainActor @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct HangingSystemTests {
     @Test func startCaptureAndTheTimelineGoOnWhileTheSystemNeverAnswersAboutAnApp() async throws {
         let gate = DispatchSemaphore(value: 0)
