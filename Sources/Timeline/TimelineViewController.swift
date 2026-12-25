@@ -1987,21 +1987,45 @@ final class TimelineViewController: NSViewController {
     @objc private func showMoreMenu() {
         // The menu once stayed open after a tap on a touch screen and took no touch, key or
         // click (2026-12-24). These lines say, if it happens again, what the menu was opened
-        // from, which gestures were going on, what the menu's loop received and how long it ran.
+        // from, which touches were still down, which gestures were going on, what the menu's
+        // loop received and where, and how long it ran. A touch still down when the menu opens
+        // can become the menu's mouse, so that later taps arrive as drags at its place.
         let opened = ContinuousClock.now
-        Self.logger.notice("More menu: opened by event type \(NSApp.currentEvent?.type.rawValue ?? 0, privacy: .public); gestures going on: \(self.gesturesGoingOn(), privacy: .public)")
+        Self.logger.notice("More menu: opened by event type \(NSApp.currentEvent?.type.rawValue ?? 0, privacy: .public) \(NSApp.currentEvent.map { Self.pointer(of: $0) } ?? "", privacy: .public); gestures going on: \(self.gesturesGoingOn(), privacy: .public)")
         var received = 0
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .any) { event in
             received += 1
             // Enough to see what arrives, and never a stream.
             if received <= 40 {
-                Self.logger.notice("More menu: received event type \(event.type.rawValue, privacy: .public), \(received, privacy: .public) so far, after \((ContinuousClock.now - opened).formatted(.units(allowed: [.milliseconds])), privacy: .public)")
+                Self.logger.notice("More menu: received event type \(event.type.rawValue, privacy: .public) \(Self.pointer(of: event), privacy: .public), \(received, privacy: .public) so far, after \((ContinuousClock.now - opened).formatted(.units(allowed: [.milliseconds])), privacy: .public)")
             }
             return event
         }
         moreMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 6), in: moreButton)
         if let monitor { NSEvent.removeMonitor(monitor) }
         Self.logger.notice("More menu: closed after \((ContinuousClock.now - opened).formatted(.units(allowed: [.milliseconds])), privacy: .public), \(received, privacy: .public) events received")
+    }
+
+    /// Where an event points: for a touch event every touch the device still counts, with its
+    /// identity, phase and place in the window; for a mouse event its place and window.
+    private static func pointer(of event: NSEvent) -> String {
+        switch event.type {
+        case .directTouch, .gesture:
+            let touches = event.allTouches().map { touch in
+                let place = touch.type == .direct ? touch.location(in: nil) : touch.normalizedPosition
+                return "\(UInt(bitPattern: touch.identity.hash) % 10_000) \(touch.phase.rawValue) at \(Self.coordinate(place.x)),\(Self.coordinate(place.y))"
+            }
+            return "touches [\(touches.joined(separator: "; "))]"
+        case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged, .mouseMoved, .otherMouseDown, .otherMouseUp, .otherMouseDragged:
+            return "at \(Self.coordinate(event.locationInWindow.x)),\(Self.coordinate(event.locationInWindow.y)) in window \(event.windowNumber)"
+        default:
+            return ""
+        }
+    }
+
+    /// A coordinate in whole points, and never a stop on a value that is not a number.
+    private static func coordinate(_ value: CGFloat) -> String {
+        value.isFinite && abs(value) < 1_000_000_000 ? String(Int(value.rounded())) : "?"
     }
 
     /// The gesture recognizers of the window that are not waiting for a gesture, by kind and state.
