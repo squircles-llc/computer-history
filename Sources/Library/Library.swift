@@ -124,6 +124,8 @@ actor Library {
     private var filesBeingWritten: Set<String> = []
     /// Every chunk that is not sealed is here, waiting or set aside, or is being written.
     nonisolated let waitingChunks = Mutex(WaitingChunks())
+    /// The sealed chunks that could not be decoded for the indexers, which share it.
+    nonisolated let chunkDecoding = Mutex(ChunkDecodingFailures())
     /// The attempt to seal them that is under way.
     private var sealing: Task<Void, Never>?
     /// How long a finished movie or sound that could not be stored as such is not tried again.

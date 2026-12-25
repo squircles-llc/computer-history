@@ -72,6 +72,9 @@ nonisolated final class ChunkFrames {
         return nil
     }
 
+    /// Whether the decoder reads the file: it is not empty or gone.
+    var isDecoded: Bool { decoding != nil }
+
     /// The frames asked for that the file does not hold, once `next()` returned `nil`.
     var missing: [Int] { skipped + wanted[position...] }
 

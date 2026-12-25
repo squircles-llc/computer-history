@@ -24,55 +24,94 @@ import Testing
         #expect(try await library.framesAwaitingPictures(limit: 3).isEmpty)
     }
 
-    /// A chunk that cannot be opened for the moment keeps its frames waiting, and they are looked at once it opens again.
-    /// One whose movie stays unreadable is given up after a few attempts.
-    @Test(.timeLimit(.minutes(1)), arguments: [true, false]) func aChunkThatCannotBeOpenedIsTriedAgain(opensLater: Bool) async throws {
+    /// A library of three chunks whose frames wait for their pictures, and an indexer whose finder counts the frames it looks at.
+    private func waitingChunks() async throws -> (library: Library, pictures: PictureIndexer, clock: TestClock, finds: Finds) {
         let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")), retryInterval: .zero)
         let clock = TestClock()
         try await capture(in: library, clock: clock, pictures: nil)
         let model = PictureModel.standard
         try await library.preparePictures(for: Provenance(identifier: "pictures", digest: "a", processingVersion: 1), ranges: model.vectorRanges)
-        let finds = Mutex(0)
+        let finds = Finds()
         let loader = PictureEncoder.Loader(checkPlacement: { _ in }, renewFiles: { _ in }, loadFinder: { _ in
             { _ in
-                finds.withLock { $0 += 1 }
+                finds.count.withLock { $0 += 1 }
                 return []
             }
         }) { _ in { inputs in inputs.map { _ in [Float](repeating: 0.01, count: model.dimension) } } }
         let pictures = PictureIndexer(library: library, encoder: PictureEncoder(model: model, directory: TemporaryFolder.current, loader: loader), clock: clock)
-        let frame = try #require(try await library.moment(at: start, reach: 1).frame)
-        let path = library.location.chunkURL(relativePath: frame.reference.chunkRelativePath).path
-        if opensLater {
-            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
-        } else {
-            try Data(repeating: 0xA5, count: 4_096).write(to: URL(filePath: path))
-        }
+        return (library, pictures, clock, finds)
+    }
+
+    /// How many frames the finder looked at.
+    private final class Finds: Sendable {
+        let count = Mutex(0)
+    }
+
+    private func chunkPath(at date: Date, in library: Library) async throws -> (frame: Int64, path: String) {
+        let frame = try #require(try await library.moment(at: date, reach: 1).frame)
+        return (frame.reference.id, library.location.chunkURL(relativePath: frame.reference.chunkRelativePath).path)
+    }
+
+    /// A chunk that cannot be opened for the moment keeps its frames waiting, and they are looked at once it opens again.
+    @Test(.timeLimit(.minutes(1))) func aChunkThatCannotBeOpenedForTheMomentIsLookedAtLater() async throws {
+        let (library, pictures, _, finds) = try await waitingChunks()
+        let (frame, path) = try await chunkPath(at: start, in: library)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
         #expect(!(await pictures.lookAtWaitingFrames()))
-        #expect(finds.withLock { $0 } == 2)
-        #expect(try await library.framesAwaitingPictures(limit: 10).map(\.id) == [frame.reference.id])
-        if opensLater {
-            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
-            #expect(await pictures.lookAtWaitingFrames())
-            #expect(finds.withLock { $0 } == 3)
-        } else {
-            // Each attempt fails the same way; the third gives the frame up.
-            #expect(!(await pictures.lookAtWaitingFrames()))
-            #expect(await pictures.lookAtWaitingFrames())
-            #expect(finds.withLock { $0 } == 2)
-        }
-        #expect(try await library.framesAwaitingPictures(limit: 10).isEmpty)
+        #expect(finds.count.withLock { $0 } == 2)
+        #expect(try await library.framesAwaitingPictures(limit: 10).map(\.id) == [frame])
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+        #expect(await pictures.lookAtWaitingFrames())
+        #expect(finds.count.withLock { $0 } == 3)
         #expect(try await library.pictureProgress() == (lookedAt: 3, total: 3))
     }
 
+    /// While no chunk can be decoded, as when the decoder is away for a while, a failure says nothing about the chunk:
+    /// however long it lasts and however often the chunks are tried, no frame is given up.
+    @Test(.timeLimit(.minutes(1))) func noFrameIsGivenUpWhileNoChunkCanBeDecoded() async throws {
+        let (library, pictures, _, finds) = try await waitingChunks()
+        var paths: [String] = []
+        for index in 0..<3 { paths.append(try await chunkPath(at: start.addingTimeInterval(Double(index) * 2), in: library).path) }
+        for path in paths { try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path) }
+        defer { for path in paths { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) } }
+        for _ in 0..<6 {
+            #expect(!(await pictures.lookAtWaitingFrames()))
+            #expect(try await library.framesAwaitingPictures(limit: 10).count == 1)
+        }
+        #expect(try await library.framesAwaiting(since: start).pictures == 3)
+        for path in paths { try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
+        #expect(await pictures.lookAtWaitingFrames())
+        #expect(finds.count.withLock { $0 } == 3)
+        #expect(try await library.pictureProgress() == (lookedAt: 3, total: 3))
+    }
+
+    /// A damaged chunk among chunks that are decoded is given up after three attempts.
+    @Test(.timeLimit(.minutes(1))) func aDamagedChunkAmongGoodOnesIsGivenUp() async throws {
+        let (library, pictures, clock, finds) = try await waitingChunks()
+        let (frame, path) = try await chunkPath(at: start, in: library)
+        try Data(repeating: 0xA5, count: 4_096).write(to: URL(filePath: path))
+        #expect(!(await pictures.lookAtWaitingFrames()))
+        #expect(try await library.framesAwaitingPictures(limit: 10).map(\.id) == [frame])
+        // A new chunk is decoded before each attempt, newest first.
+        try await capture(["Page 3"], from: 3, in: library, clock: clock, pictures: nil)
+        #expect(!(await pictures.lookAtWaitingFrames()))
+        #expect(try await library.framesAwaitingPictures(limit: 10).map(\.id) == [frame])
+        try await capture(["Page 4"], from: 4, in: library, clock: clock, pictures: nil)
+        #expect(await pictures.lookAtWaitingFrames())
+        #expect(finds.count.withLock { $0 } == 4)
+        #expect(try await library.framesAwaitingPictures(limit: 10).isEmpty)
+        #expect(try await library.pictureProgress() == (lookedAt: 5, total: 5))
+    }
+
     /// Each page is a chunk of its own.
-    private func capture(_ pages: [String] = ["Page 0", "Page 1", "Page 2"], in library: Library, clock: TestClock, pictures: PictureIndexer?) async throws {
+    private func capture(_ pages: [String] = ["Page 0", "Page 1", "Page 2"], from first: Int = 0, in library: Library, clock: TestClock, pictures: PictureIndexer?) async throws {
         let text = TextIndexer(library: library, clock: clock, reader: TestReader())
         let pipeline = CapturePipeline(library: library, indexer: text, seeds: try await library.identifierSeeds()) { _ in nil }
         await pipeline.setPictureIndexer(pictures)
         for (index, page) in pages.enumerated() {
             let buffer = TestImages.pixelBuffer(lines: [page], width: 640, height: 360)
-            pipeline.submit(CaptureSample(pixelBuffer: buffer, displayID: 1, date: start.addingTimeInterval(Double(index) * 2)))
+            pipeline.submit(CaptureSample(pixelBuffer: buffer, displayID: 1, date: start.addingTimeInterval(Double(first + index) * 2)))
             await pipeline.seal()
             await pictures?.drain()
             await text.drain()

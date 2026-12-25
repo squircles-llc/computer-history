@@ -431,6 +431,29 @@ import Testing
         #expect(try await library.moment(at: later, reach: 1).frame?.textState == .read)
     }
 
+    /// While no movie can be decoded, as when the decoder is away for a while, a failure says nothing about the movie:
+    /// however long it lasts and however often the movies are tried, no frame is given up.
+    @Test(.timeLimit(.minutes(1))) func noFrameIsGivenUpWhileNoMovieCanBeDecoded() async throws {
+        let (library, _) = try await capture(2, reader: Reader(failures: []), retryInterval: .zero)
+        var paths: [String] = []
+        for index in 0..<2 {
+            let frame = try #require(try await library.moment(at: start.addingTimeInterval(Double(index) * 2), reach: 1).frame)
+            paths.append(library.location.chunkURL(relativePath: frame.reference.chunkRelativePath).path)
+        }
+        for path in paths { try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path) }
+        defer { for path in paths { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) } }
+        let reader = Reader(provenance: "replacement", failures: [])
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: reader)
+        for _ in 0..<6 { #expect(!(await indexer.readWaitingFrames())) }
+        #expect(await reader.readings == 0)
+        #expect(try await library.framesAwaitingText(limit: 10).count == 1)
+        #expect(try await library.framesAwaiting(since: start).text == 2)
+        for path in paths { try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
+        #expect(await indexer.readWaitingFrames())
+        #expect(await reader.readings == 2)
+        #expect(try await library.textProgress() == (read: 2, total: 2))
+    }
+
     @Test(.timeLimit(.minutes(1))) func anInterruptedRereadingPreservesTheEarlierText() async throws {
         let (library, _) = try await capture(1, reader: Reader(failures: []))
         let other = Reader(provenance: "replacement", failures: [Offline()])

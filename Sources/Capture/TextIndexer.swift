@@ -60,7 +60,6 @@ actor TextIndexer {
     private var latestReading: [CGDirectDisplayID: FrameText] = [:]
     private static let signposter = OSSignposter(subsystem: "Capture", category: .pointsOfInterest)
     private let logger = Logger(subsystem: "Capture", category: "TextIndexer")
-    private var decodingFailures = ChunkDecodingFailures()
 
     /// - Parameter reader: What reads the text: Vision's `TextRecognizer` in the app.
     init(
@@ -198,7 +197,7 @@ actor TextIndexer {
     /// - Returns: Whether it was given up; otherwise its frames wait for a later pass.
     private func giveUp(_ chunk: String, after error: any Error, frames frameIDs: [Int64]) async throws -> Bool {
         let lastSaved = await library.lastSaved
-        guard decodingFailures.failed(chunk, error, at: .now, lastSaved: lastSaved, pause: library.retryInterval) else {
+        guard library.chunkDecoding.withLock({ $0.failed(chunk, error, at: .now, lastSaved: lastSaved, pause: library.retryInterval) }) else {
             logger.error("Could not decode a stored chunk, whose frames' text is read again later: \(error.localizedDescription)")
             return false
         }
@@ -230,7 +229,7 @@ actor TextIndexer {
             waiting = waiting.prefix(saved.remaining).prefix { $0.frame.chunkIndex <= saved.lastIndex }
         }
         let items = Dictionary(uniqueKeysWithValues: waiting.map { ($0.frame.chunkIndex, $0) })
-        if decodingFailures.isPaused(chunk, at: .now) { return .skipped(waiting.map(\.frame.id)) }
+        if library.chunkDecoding.withLock({ $0.isPaused(chunk, at: .now) }) { return .skipped(waiting.map(\.frame.id)) }
         let frames: ChunkFrames
         do {
             frames = try await ChunkFrames(waiting.map(\.frame.chunkIndex), ofChunkAt: library.location.chunkURL(relativePath: chunk))
@@ -245,7 +244,7 @@ actor TextIndexer {
             let next: (index: Int, pixelBuffer: CVReadOnlyPixelBuffer)?
             do {
                 next = try await frames.next()
-                if next == nil { decodingFailures.succeeded(chunk) }
+                if next == nil { library.chunkDecoding.withLock { $0.succeeded(chunk, decoded: frames.isDecoded, at: .now) } }
             } catch {
                 if Task.isCancelled { return .continuing }
                 // Given up, the frames not decoded yet are unreadable with those the file does not hold.
