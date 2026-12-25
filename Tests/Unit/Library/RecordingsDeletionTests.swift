@@ -469,7 +469,9 @@ import Testing
         try await library.close()
         let earlier = start.addingTimeInterval(-3 * 86_400), later = start.addingTimeInterval(3 * 86_400)
         let inside = try unnamedFile(location.chunkRelativePath(id: 60, startDate: start), in: location, dated: start.addingTimeInterval(120))
-        let across = try unnamedFile(location.soundRelativePath(id: 61, startDate: earlier), in: location, sound: true, dated: start.addingTimeInterval(30))
+        // Begun before the period and changed last in it.
+        let across = try unnamedFile(location.soundRelativePath(id: 61, startDate: start), in: location, sound: true, dated: start.addingTimeInterval(30))
+        try FileManager.default.setAttributes([.creationDate: start.addingTimeInterval(-120)], ofItemAtPath: across.path)
         let before = try unnamedFile(location.chunkRelativePath(id: 62, startDate: earlier), in: location, dated: earlier)
         let after = try unnamedFile(location.chunkRelativePath(id: 63, startDate: later), in: location, dated: later)
         let others = try strangers(in: location)
