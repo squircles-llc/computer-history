@@ -102,6 +102,26 @@ struct AgentAccessTests {
         #expect(both["results"]?.array == first + rest)
         let limited = try await agent.search(["query": "cot report", "limit": 3])
         #expect(limited["results"]?.array == first + rest.prefix(2))
+        // The answer says when the limit left out more, and only then.
+        #expect(limited["cut"]?.string?.contains("limit of 3") == true)
+        #expect(both["cut"] == nil)
+        #expect(try await agent.search(["query": "cot report", "limit": 4])["cut"] == nil)
+    }
+
+    /// An answer that is cut by its size counts what the search found, and says when there is more.
+    @Test(.timeLimit(.minutes(1))) func anAnswerCutByItsSizeSaysHowManyMoreThereAre() async throws {
+        let (library, location) = try await makeLibrary()
+        for index in 1...40 {
+            let title = "\(index) " + String(repeating: "a long title \(index) ", count: 250)
+            try await record(Int64(index), in: library, minutes: Double(index) * 10, title: title, text: "harbor " + String(repeating: "x", count: index))
+        }
+        let agent = tools(library, location)
+        for (limit, begins) in [(30, "At least "), (100, "")] {
+            let answer = try await agent.search(["query": "harbor", "limit": .integer(Int64(limit))])
+            let given = try #require(answer["results"]?.array).count
+            #expect(given > 0 && given < 30)
+            #expect(answer["cut"]?.string?.hasPrefix("\(begins)\(min(limit, 40) - given) more results did not fit") == true, "\(answer["cut"]?.string ?? "")")
+        }
     }
 
     /// Neither the spelling that prevents a correction nor one that justifies

@@ -109,7 +109,7 @@ nonisolated enum AgentAnswerForm {
                 "conversation": text("The conversation's identifier."), "group": text("The group's name."), "end": text("When a call ended."),
             ], "The message or call, as the system recorded it."),
         ], required: ["time"]), "The best matches first within each search. A result found by both searches appears only once."),
-        "cut": text("Given when results did not fit in the answer: how many, and how to see others."),
+        "cut": text("Given when there are more results than the limit, or some did not fit in the answer, with how to see others."),
     ], required: ["results"])
 
     static let moment = object([

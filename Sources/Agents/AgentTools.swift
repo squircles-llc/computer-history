@@ -179,7 +179,7 @@ nonisolated struct AgentTools: Sendable {
                     "from": time,
                     "to": time,
                     "markers": ["type": "boolean", "description": "Only the moments the user added markers at."],
-                    "limit": ["type": "integer", "minimum": 1, "maximum": 100, "description": "At most this many results across both searches, 20 by default. If fewer fit, the answer says so (cut)."],
+                    "limit": ["type": "integer", "minimum": 1, "maximum": 100, "description": "At most this many results across both searches, 20 by default. If there are more, or fewer fit, the answer says so (cut)."],
                 ],
                 "additionalProperties": false,
             ],
@@ -486,11 +486,13 @@ nonisolated struct AgentTools: Sendable {
         let ranked = try await found.reranked(by: reranker, in: library)
         let matches = ranked ?? found
         let candidates = matches.ordered
-        let (kept, own, hashes, texts) = try await library.read { library in
-            let kept = try AgentGate().pass(candidates, limit: limit, in: library)
+        let (kept, isCut, own, hashes, texts) = try await library.read { library in
+            // One more than is given tells that there are more.
+            let passed = try AgentGate().pass(candidates, limit: limit + 1, in: library)
+            let (kept, isCut) = (Array(passed.prefix(limit)), passed.count > limit)
             let hashes = try library.passageHashes(identifiers: kept.compactMap(\.item.passageID))
             return (
-                kept, kept.contains { $0.item.interaction != nil } ? try library.ownHandles() : [], hashes,
+                kept, isCut, kept.contains { $0.item.interaction != nil } ? try library.ownHandles() : [], hashes,
                 Dictionary(uniqueKeysWithValues: try library.passages(identifiers: Array(hashes.keys)).map { ($0.id, $0.text) })
             )
         }
@@ -552,7 +554,9 @@ nonisolated struct AgentTools: Sendable {
         let count = given.count
         answer["results"] = .array(given)
         if count < results.count {
-            answer["cut"] = .string("\(results.count - count) more results did not fit in this answer. Those given are the best; to see others, ask for a part of the period, or for fewer apps or sites.")
+            answer["cut"] = .string("\(isCut ? "At least " : "")\(results.count - count) more results did not fit in this answer. Those given are the best; to see others, ask for a part of the period, or for fewer apps or sites.")
+        } else if isCut {
+            answer["cut"] = .string("There are more results than the limit of \(limit). Those given are the best; to see others, \(limit < 100 ? "give a higher limit, up to 100, or " : "")ask for a part of the period, or for fewer apps or sites.")
         }
         return .object(answer)
     }

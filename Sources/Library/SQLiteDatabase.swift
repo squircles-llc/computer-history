@@ -253,7 +253,7 @@ nonisolated final class SQLiteDatabase {
     /// Runs a statement that returns no rows.
     func run(_ sql: String, _ bindings: (any SQLiteBindable)?...) throws {
         let statement = try prepare(sql, bindings)
-        defer { sqlite3_reset(statement) }
+        defer { finish(statement) }
         let code = sqlite3_step(statement)
         guard code == SQLITE_DONE || code == SQLITE_ROW else { throw failure(code) }
     }
@@ -261,7 +261,7 @@ nonisolated final class SQLiteDatabase {
     /// Runs a query and maps each row.
     func query<T>(_ sql: String, _ bindings: [(any SQLiteBindable)?] = [], map: (SQLiteRow) -> T) throws -> [T] {
         let statement = try prepare(sql, bindings)
-        defer { sqlite3_reset(statement) }
+        defer { finish(statement) }
         var results: [T] = []
         while true {
             let code = sqlite3_step(statement)
@@ -387,12 +387,22 @@ nonisolated final class SQLiteDatabase {
             statement = prepared!
             preparedStatements[sql] = statement
         }
-        sqlite3_clear_bindings(statement)
         for (offset, binding) in bindings.enumerated() {
             let index = Int32(offset + 1)
-            try check(binding?.bind(to: statement, at: index) ?? sqlite3_bind_null(statement, index))
+            let code = binding?.bind(to: statement, at: index) ?? sqlite3_bind_null(statement, index)
+            guard code == SQLITE_OK else {
+                defer { sqlite3_clear_bindings(statement) }
+                throw failure(code)
+            }
         }
         return statement
+    }
+
+    /// Makes a statement ready for its next use. The values it was given go now: a statement
+    /// that is kept would hold a text in memory until then, also one that has been deleted.
+    private func finish(_ statement: OpaquePointer) {
+        sqlite3_reset(statement)
+        sqlite3_clear_bindings(statement)
     }
 
     #if DEBUG || TESTABLE_BUILD
@@ -401,6 +411,16 @@ nonisolated final class SQLiteDatabase {
     func forgetPreparedStatements() {
         for statement in preparedStatements.values { sqlite3_finalize(statement) }
         preparedStatements = [:]
+    }
+
+    /// The statements prepared and kept, each with the values it holds in place of its parameters.
+    func heldStatements() -> [String] {
+        preparedStatements.values.compactMap { statement in
+            sqlite3_expanded_sql(statement).map { text in
+                defer { sqlite3_free(text) }
+                return String(cString: text)
+            }
+        }
     }
 
     /// The statements this connection has prepared and kept, each with the plan SQLite chose
