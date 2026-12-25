@@ -5884,7 +5884,9 @@ actor Library {
     /// ranking (Robertson and Spärck Jones, 1976), which is BM25 with k1 = 0. The picture
     /// with the highest score is shown, the latest of those that tie, when it is higher than
     /// the score of the picture the moment already has; a visit none of whose pictures shows
-    /// more of the passage keeps it.
+    /// more of the passage keeps it. Only the first `placedByPassage` moments are placed so:
+    /// the text of every picture of a visit is split into words, which costs about a
+    /// millisecond for a visit of a hundred readings.
     private func screensShowing(
         _ terms: [String], rule: WordIndexRule, instead moments: [SearchMoment], periods: [DateInterval]?
     ) async throws -> [SearchMoment] {
@@ -5928,6 +5930,7 @@ actor Library {
             rule: .every, in: self
         )
         let byPassage = unplaced.compactMap { index, frameID -> (index: Int, passageID: Int64, seen: Int64)? in
+            guard index < Self.placedByPassage else { return nil }
             let moment = moments[index]
             guard let passageID = moment.passageID, moment.entryID.flatMap({ complete[$0] }) == nil else { return nil }
             return (index, passageID, frameID)
@@ -5966,36 +5969,45 @@ actor Library {
             SELECT use.readingID, use.passageID FROM json_each(?1) AS asked
             JOIN readingPassage AS use ON use.readingID = asked.value
             WHERE use.part = ?2
-            ORDER BY use.readingID, use.position
             """,
             [Self.jsonArray(Array(readings)), TextReading.Part.frontWindow.rawValue]
         ) { (reading: $0.integer(0), passage: $0.integer(1)) }
         let texts = try passageTexts(Set(shown.map(\.passage) + asked.map(\.passageID)))
-        var textOfReading: [Int64: String] = [:]
-        for use in shown {
-            guard let text = texts[use.passage] else { continue }
-            textOfReading[use.reading, default: ""] += text + "\n"
+        let passagesOfReading = Dictionary(grouping: shown, by: \.reading).mapValues { $0.map(\.passage) }
+        // Each passage is split once: the readings of a visit share some of them, and the
+        // moments of one visit share all of its readings.
+        var wordsOfPassage: [Int64: [UInt64]] = [:]
+        func words(ofPassage passage: Int64) -> [UInt64] {
+            if let words = wordsOfPassage[passage] { return words }
+            let words = texts[passage].map(WordIndex.words(of:)) ?? []
+            wordsOfPassage[passage] = words
+            return words
         }
-        var wordsOfReading: [Int64: Set<UInt64>] = [:]
         var found: [Int: Int64] = [:]
         for moment in asked {
             try Task.checkCancellation()
-            guard let passage = texts[moment.passageID] else { continue }
             // In a fixed order, so that each picture's score is summed the same way at every
-            // launch: a set's order changes from one process to the next, and so would the last
-            // bits of a sum, which decide between pictures whose scores tie.
-            let words = WordIndex.words(of: passage).sorted()
+            // launch, whose last bits decide between pictures whose scores tie.
+            let query = words(ofPassage: moment.passageID).sorted()
+            guard !query.isEmpty else { continue }
+            let placeOfWord = Dictionary(uniqueKeysWithValues: query.enumerated().map { ($1, $0) })
             let visit = Array(Set(moment.pictures.map(\.reading) + moment.pictures.compactMap(\.seenReading)))
-            guard !words.isEmpty else { continue }
-            // The passage's words each picture shows, by their place in `words`.
+            // The passage's words each picture shows, by their place in `query`.
             var held: [Int64: [Int]] = [:]
-            var counts = [Int](repeating: 0, count: words.count)
+            var counts = [Int](repeating: 0, count: query.count)
+            var shows = [Bool](repeating: false, count: query.count)
             for reading in visit {
-                if wordsOfReading[reading] == nil { wordsOfReading[reading] = WordIndex.words(of: textOfReading[reading] ?? "") }
-                let shownWords = wordsOfReading[reading] ?? []
-                let passageWords = words.indices.filter { shownWords.contains(words[$0]) }
-                held[reading] = passageWords
-                for word in passageWords { counts[word] += 1 }
+                for passage in passagesOfReading[reading] ?? [] {
+                    for word in words(ofPassage: passage) {
+                        if let place = placeOfWord[word] { shows[place] = true }
+                    }
+                }
+                let places = shows.indices.filter { shows[$0] }
+                for place in places {
+                    counts[place] += 1
+                    shows[place] = false
+                }
+                held[reading] = places
             }
             // A word shown in fewer pictures of the visit tells more about which shows the
             // passage: inverse document frequency over the visit's pictures (Robertson and
@@ -6698,6 +6710,10 @@ actor Library {
     /// How many each order brings into the merge: entries by words, entries by meaning
     /// and pictures alike.
     static let orderLength = 100
+    /// How many of the first moments found by text are shown where the passage that led to
+    /// them is (`screensShowing`): those whose results the ranking model judges, which are
+    /// the first an AI app is given and the first the search panel shows.
+    static let placedByPassage = RerankedOrder.resultDepth
     /// Gives the scope of a search once it is worked out (`nil` for the whole library).
     typealias Scope = @Sendable () async throws -> SearchScope?
     /// How many keys' rows can be read in a pass over a whole table for the cost of looking

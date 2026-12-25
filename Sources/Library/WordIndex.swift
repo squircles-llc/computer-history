@@ -414,9 +414,9 @@ actor WordIndex {
     }
 
     /// The words of a text as the index splits them, in lower case and folded to ASCII, each
-    /// once, as numbers (a hash of each word): what two texts have in common, by the index's
-    /// rules, without making a string of each word.
-    nonisolated static func words(of text: String) -> Set<UInt64> {
+    /// once, in the order they first appear, as numbers (a hash of each word): what two texts
+    /// have in common, by the index's rules, without making a string of each word.
+    nonisolated static func words(of text: String) -> [UInt64] {
         let bytes = Array(text.utf8)
         guard !bytes.isEmpty else { return [] }
         var capacity = bytes.count / 2 + 1
@@ -424,7 +424,7 @@ actor WordIndex {
             var written = [UInt64](repeating: 0, count: capacity)
             let count = word_index_words(bytes, bytes.count, &written, capacity)
             guard count >= 0 else { return [] }
-            if Int(count) <= capacity { return Set(written.prefix(Int(count))) }
+            if Int(count) <= capacity { return Array(written.prefix(Int(count))) }
             capacity = Int(count)
         }
     }
