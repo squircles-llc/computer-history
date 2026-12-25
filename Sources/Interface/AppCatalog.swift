@@ -249,8 +249,8 @@ final class AppCatalog {
     private var iconsToDraw: [(key: DrawnIconKey, bundleID: String)] = []
     /// The drawing of the icons to draw, while there are any.
     private var drawing: Task<Void, Never>?
-    /// Who waits for icons to be drawn (`iconsDrawn(for:style:)`), with the icons each waits for.
-    private var iconWaiters: [(keys: Set<DrawnIconKey>, continuation: CheckedContinuation<Void, Never>)] = []
+    /// Who waits for icons to be drawn (`iconsDrawn(for:style:within:)`), with the icons each waits for.
+    private var iconWaiters: [(id: UUID, keys: Set<DrawnIconKey>, continuation: CheckedContinuation<Void, Never>)] = []
     /// What reads apps and their icons from the system waits on the system's services, so it
     /// runs on a thread of its own ("Calls that wait" in `Architecture.md`).
     private static let systemThread = QueueTaskExecutor(label: "Interface.AppCatalog")
@@ -489,12 +489,20 @@ final class AppCatalog {
     }
 
     /// Has the icons of these apps drawn in `style` before every other icon waiting, and
-    /// returns once they are, or once nothing is left to draw.
-    func iconsDrawn(for bundleIDs: [String], style: IconStyle) async {
+    /// returns once they are, once nothing is left to draw, or after `limit`: the system's
+    /// icon services can be slow, for example just after the Mac starts up.
+    func iconsDrawn(for bundleIDs: [String], style: IconStyle, within limit: Duration) async {
         drawIcons(for: bundleIDs, style: style, first: true)
         let keys = Set(bundleIDs.map { DrawnIconKey(bundleID: $0.lowercased(), style: style) })
         guard drawing != nil, keys.contains(where: { drawnIcons[$0] == nil }) else { return }
-        await withCheckedContinuation { iconWaiters.append((keys, $0)) }
+        let id = UUID()
+        let timer = Task {
+            try? await Task.sleep(for: limit)
+            guard !Task.isCancelled, let index = iconWaiters.firstIndex(where: { $0.id == id }) else { return }
+            iconWaiters.remove(at: index).continuation.resume()
+        }
+        await withCheckedContinuation { iconWaiters.append((id, keys, $0)) }
+        timer.cancel()
     }
 
     private func resumeIconWaiters() {

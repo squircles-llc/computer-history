@@ -188,7 +188,7 @@ final class TimelineTrackView: NSView {
     /// the system has drawn it, has the view ask for a placeholder while it draws, and the
     /// system logs a fault for it.
     var catalog = AppCatalog.shared
-    private var iconObserver: NSObjectProtocol?
+    private var iconObserver: (any NSObjectProtocol)?
     private let iconHolder = NSView()
     /// The sessions laid out, in order.
     private var bars: [Bar] = []
@@ -358,11 +358,16 @@ final class TimelineTrackView: NSView {
         repeat {
             layoutContentIfNeeded()
             await barView.glassMade()
-            // The icons appear with their bars.
-            await catalog.iconsDrawn(for: iconViews.values.map(\.bundleID), style: iconStyle)
+            // The icons appear with their bars, unless the system is slow to give them: then
+            // each appears once it is drawn.
+            await catalog.iconsDrawn(for: iconViews.values.map(\.bundleID), style: iconStyle, within: Self.longestIconWait)
             showDrawnIcons()
         } while !isContentValid
     }
+
+    /// How long the bars wait for their icons. Drawing the icons of a screen's apps takes
+    /// about 50 ms in a new process and a few milliseconds after.
+    static let longestIconWait: Duration = .milliseconds(250)
 
     /// The style of the icons as the track is shown now.
     private var iconStyle: AppCatalog.IconStyle { AppCatalog.IconStyle(points: Self.iconSize, in: self) }

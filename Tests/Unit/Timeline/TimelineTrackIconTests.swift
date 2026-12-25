@@ -5,7 +5,8 @@ import Testing
 /// The icons on the timeline's bars are the ones the catalog draws away from the main
 /// thread. An icon of the system's own, given to an image view before the system has drawn
 /// it, has the view ask for a placeholder while it draws, and the system logs a fault.
-@MainActor @Suite(.temporaryFolder)
+/// One at a time: an icon held back holds the one thread the catalog draws on.
+@MainActor @Suite(.serialized, .temporaryFolder)
 struct TimelineTrackIconTests {
     private static let apps = ["com.apple.finder", "com.apple.Safari", "com.apple.mail", "com.apple.Notes", "com.apple.Terminal", "com.apple.dt.Xcode"]
 
@@ -21,7 +22,7 @@ struct TimelineTrackIconTests {
 
     /// A catalog in which each app is installed with an icon of its own color, which the
     /// system draws only through `systemIcon`.
-    private func makeCatalog(calls: Calls) async throws -> AppCatalog {
+    private func makeCatalog(calls: Calls, held: (bundleID: String, until: DispatchSemaphore)? = nil) async throws -> AppCatalog {
         var installed: [String: AppCatalog.SystemApplication] = [:]
         for bundleID in Self.apps {
             installed[bundleID.lowercased()] = AppCatalog.SystemApplication(
@@ -33,8 +34,9 @@ struct TimelineTrackIconTests {
         await catalog.restore(from: library, sources: AppCatalog.Sources(
             installed: { [installed] in installed[$0.lowercased()] }, otherDevices: { _ in nil }, store: { _ in nil },
             installedApplications: { [] }, runningApplications: { [] }, applicationAt: { _ in nil },
-            systemIcon: { _, style in
+            systemIcon: { bundleID, style in
                 calls.record()
+                if let held, bundleID.lowercased() == held.bundleID.lowercased() { held.until.wait() }
                 let side = style.pixels
                 guard let context = CGContext(
                     data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
@@ -110,7 +112,32 @@ struct TimelineTrackIconTests {
         #expect(icons.allSatisfy { $0.image == nil })
 
         let style = AppCatalog.IconStyle(points: TimelineTrackView.iconSize, in: track)
-        await catalog.iconsDrawn(for: Self.apps, style: style)
+        await catalog.iconsDrawn(for: Self.apps, style: style, within: .seconds(60))
         #expect(icons.allSatisfy { $0.image != nil })
+    }
+
+    @Test func theBarsAreMadeWithoutAnIconTheSystemIsSlowToGive() async throws {
+        let release = DispatchSemaphore(value: 0)
+        let slow = Self.apps[0]
+        let catalog = try await makeCatalog(calls: Calls(), held: (slow, release))
+        let (_, track, window) = makeStrip(catalog: catalog)
+        defer { window.close() }
+        var released = false
+        defer { if !released { release.signal() } }
+
+        let started = ContinuousClock.now
+        await track.barsMade()
+        #expect(ContinuousClock.now - started < .seconds(5))
+        let style = AppCatalog.IconStyle(points: TimelineTrackView.iconSize, in: track)
+        let slowIcons = iconViews(in: track).filter { $0.image == nil }
+        #expect(!slowIcons.isEmpty)
+        #expect(catalog.drawnIcon(for: slow, style: style) == nil)
+
+        // Once the system gives it, the icon appears.
+        release.signal()
+        released = true
+        await catalog.iconsDrawn(for: Self.apps, style: style, within: .seconds(60))
+        #expect(slowIcons.allSatisfy { $0.image != nil })
+        #expect(iconViews(in: track).allSatisfy { $0.image != nil })
     }
 }
