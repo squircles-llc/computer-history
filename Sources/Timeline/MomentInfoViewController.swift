@@ -888,13 +888,6 @@ private final class MomentHeaderView: NSStackView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     /// - Parameter siteIcon: The icon of the site the window showed, when one is held.
-    /// Draws the shown header again, as for an app icon known late.
-    func redraw() {
-        guard let header = shown else { return }
-        shown = nil
-        show(header, siteIcon: shownSiteIcon)
-    }
-
     func show(_ header: MomentDescription.Header, siteIcon: Data?) {
         if siteIcon != shownSiteIcon || shown == nil {
             shownSiteIcon = siteIcon
@@ -910,6 +903,13 @@ private final class MomentHeaderView: NSStackView {
             fill(header)
         }
         shown = header
+    }
+
+    /// Draws the shown header again, as for an app icon known late.
+    func redraw() {
+        guard let header = shown else { return }
+        shown = nil
+        show(header, siteIcon: shownSiteIcon)
     }
 
     private func fill(_ header: MomentDescription.Header) {

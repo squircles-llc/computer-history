@@ -1,3 +1,4 @@
+import Foundation
 /// What the activity log reads of the Mac. The app runs with `real(reader:)`; a
 /// test gives its own, so that nothing it makes reads other apps' windows or the user's input.
 struct ActivitySources {
@@ -16,6 +17,12 @@ struct ActivitySources {
 
     /// Installed variants that share the same exclusion on another platform.
     var counterparts: @Sendable (String) -> [String] = { _ in [] }
+
+    /// The version an app's bundle declares. Reading the bundle can wait without end on a
+    /// volume that does not answer.
+    var applicationVersion: @Sendable (URL) -> String? = { url in
+        Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    }
 
     /// The Mac itself, with other apps asked through `reader`.
     static func real(reader: AccessibilityReader) -> ActivitySources {

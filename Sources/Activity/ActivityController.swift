@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import Synchronization
 
 extension Notification.Name {
     /// Posted by `ActivityController` when what the log does changed other than by the
@@ -27,7 +28,7 @@ final class ActivityController {
         return span.identifier == Permission.screenRecording.identifier || span.identifier == ActivityRecorder.logIdentifier
     }
 
-    private nonisolated struct ApplicationValue: Encodable {
+    fileprivate nonisolated struct ApplicationValue: Encodable {
         let name: String
         let version: String?
     }
@@ -35,6 +36,8 @@ final class ActivityController {
     private let preferences: Preferences
     private let permissions: PermissionMonitor
     private let announcements: SystemAnnouncements
+    /// Where apps' launches and quits are recorded, away from the main thread.
+    private let applicationEvents: ApplicationEvents
     private let recorder: ActivityRecorder
     private let session: SessionStateSource
     private let windows: any StateSource
@@ -68,6 +71,7 @@ final class ActivityController {
         windows = sources.windows
         others = sources.others
         nowPlaying = NowPlayingSource(methods: sources.nowPlaying)
+        applicationEvents = ApplicationEvents(version: sources.applicationVersion)
         let readings = ReadingsRelay()
         recorder = ActivityRecorder(
             library: library,
@@ -132,6 +136,7 @@ final class ActivityController {
 
     /// Begins the log and starts listening for the system's announcements.
     func start() {
+        applicationEvents.open()
         readMainThread()
         applyPreferences(starting: true)
         // Events are handled one after another in the order they came.
@@ -177,11 +182,11 @@ final class ActivityController {
         observe(workspace, NSWorkspace.didActivateApplicationNotification) { [recorder] _ in
             recorder.refresh(announcing: [SpanRecord.windowKind])
         }
-        observe(workspace, NSWorkspace.didLaunchApplicationNotification) { [recorder] notification in
-            Self.record(Self.applicationLaunchedKind, from: notification, with: recorder)
+        observe(workspace, NSWorkspace.didLaunchApplicationNotification) { [recorder, applicationEvents] notification in
+            applicationEvents.record(Self.applicationLaunchedKind, from: notification, with: recorder)
         }
-        observe(workspace, NSWorkspace.didTerminateApplicationNotification) { [recorder] notification in
-            Self.record(Self.applicationQuitKind, from: notification, with: recorder)
+        observe(workspace, NSWorkspace.didTerminateApplicationNotification) { [recorder, applicationEvents] notification in
+            applicationEvents.record(Self.applicationQuitKind, from: notification, with: recorder)
         }
         // A permission given or taken away ends or begins its span of "not available" at
         // once. The listener for input is set up again, since key events reach a listener
@@ -223,6 +228,7 @@ final class ActivityController {
     /// A handler can submit an event after awaiting its context. End the run of typing
     /// behind all earlier handlers first, then wait for the writes they submitted.
     func settle() async {
+        await applicationEvents.recorded()
         await input.endTyping().value
         await recorder.drain()
         await importer.settle()
@@ -231,12 +237,16 @@ final class ActivityController {
     /// Writes and commits what the log holds, also changes that were lost with their
     /// transaction, before records of apps are deleted. Returns whether all of it is committed.
     func save() async -> Bool {
+        await applicationEvents.recorded()
         await input.endTyping().value
         return await recorder.save()
     }
 
     /// Ends every open span, before quitting or deleting data.
     func shutDown() async {
+        // A launch or quit announced from here on would come after the spans end.
+        applicationEvents.close()
+        await applicationEvents.recorded()
         inputSource.stop()
         await input.endTyping().value
         await recorder.stop()
@@ -275,29 +285,47 @@ final class ActivityController {
     ) {
         observers.append((center, center.addObserver(forName: name, object: object, queue: .main, using: handler)))
     }
+}
 
-    /// Where apps' launches and quits are recorded, one at a time in the order they came: each
-    /// reads the app's version from its bundle, which can wait on a volume that does not answer, so
-    /// none is read on the main thread.
-    private nonisolated static let applicationEvents = DispatchQueue(label: "Activity.ApplicationEvents", qos: .utility)
+/// Records apps' launches and quits one at a time, in the order they came. Each reads the app's
+/// version from its bundle, which can wait on a volume that does not answer, so none is read
+/// on the main thread.
+private nonisolated final class ApplicationEvents: Sendable {
+    private let queue = DispatchQueue(label: "Activity.ApplicationEvents", qos: .utility)
+    private let version: @Sendable (URL) -> String?
+    /// Whether new launches and quits are taken: not after `close()`, until `open()`.
+    private let isOpen = Mutex(true)
 
-    private nonisolated static func record(_ kind: String, from notification: Notification, with recorder: ActivityRecorder) {
-        guard let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+    init(version: @escaping @Sendable (URL) -> String?) {
+        self.version = version
+    }
+
+    func open() { isOpen.withLock { $0 = true } }
+
+    func close() { isOpen.withLock { $0 = false } }
+
+    func record(_ kind: String, from notification: Notification, with recorder: ActivityRecorder) {
+        guard isOpen.withLock({ $0 }),
+              let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               let bundleID = application.bundleIdentifier else { return }
         // The event is of the moment it was announced, under the choices in force then.
         let date = Date()
         let choices = recorder.configuration
         let name = application.localizedName ?? ""
         let url = application.bundleURL
-        applicationEvents.async {
-            let version = url.flatMap { url in
-                SystemCallThreads.bundleReads.runWaiting("version \(url.path)", group: bundleID.lowercased()) {
-                    Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-                } ?? nil
+        let version = version
+        queue.async {
+            let value = url.flatMap { url in
+                SystemCallThreads.bundleReads.runWaiting("version \(url.path)", group: bundleID.lowercased()) { version(url) } ?? nil
             }
             recorder.record(
-                event: kind, identifier: bundleID, value: ApplicationValue(name: name, version: version), bundleID: bundleID, at: date, under: choices
+                event: kind, identifier: bundleID, value: ActivityController.ApplicationValue(name: name, version: value), bundleID: bundleID, at: date, under: choices
             )
         }
+    }
+
+    /// Returns once every launch and quit taken before it is handed to the recorder.
+    func recorded() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in queue.async { done.resume() } }
     }
 }
