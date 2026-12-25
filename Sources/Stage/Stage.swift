@@ -366,6 +366,7 @@ final class Stage {
     hover <x> <y>         move over a point
     scroll <dx> <dy> [<x> <y>]  scroll by points: the front window, or the scroll view at a point
     swipe <x1> <y1> <x2> <y2>   one finger on a touch screen, from a point to another; takes a quarter of a second
+    tap <x> <y>           one finger on a touch screen, down and up at once, as a remote desktop app taps
     pinch <x> <y> <from> <to>   two fingers on a touch screen around a point, from a distance apart to another
     key <name>            escape, return, tab, space, delete, left, right, up, down or one character; prefix cmd+, shift+, option+, control+
     type <text>           insert text where the insertion point is
@@ -480,6 +481,10 @@ final class Stage {
             guard numbers.count == 4, let start = screenPoint(numbers[0], numbers[1]), let end = screenPoint(numbers[2], numbers[3]) else { return "swipe <x1> <y1> <x2> <y2>" }
             guard let window = window(at: start) else { return "no window there" }
             return StageTouch.swipe(in: window, from: window.convertPoint(fromScreen: start), to: window.convertPoint(fromScreen: end))
+        case "tap":
+            guard numbers.count == 2, let point = screenPoint(numbers[0], numbers[1]) else { return "tap <x> <y>" }
+            guard let window = window(at: point) else { return "no window there" }
+            return StageTouch.tap(in: window, at: window.convertPoint(fromScreen: point))
         case "pinch":
             guard numbers.count == 4, let center = screenPoint(numbers[0], numbers[1]) else { return "pinch <x> <y> <from> <to>" }
             guard let window = window(at: center) else { return "no window there" }

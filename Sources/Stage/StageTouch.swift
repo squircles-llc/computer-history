@@ -29,6 +29,11 @@ enum StageTouch {
         play(in: window) { progress in [NSPoint(x: start.x + (end.x - start.x) * progress, y: start.y + (end.y - start.y) * progress)] }
     }
 
+    /// One finger down at a point and up a frame later, as a remote desktop app sends a tap.
+    static func tap(in window: NSWindow, at point: NSPoint) -> String {
+        play(in: window, steps: 0) { _ in [point] }
+    }
+
     /// Two fingers side by side around a point of the window, from one distance apart to another.
     static func pinch(in window: NSWindow, around center: NSPoint, from start: Double, to end: Double) -> String {
         play(in: window) { progress in
@@ -38,12 +43,12 @@ enum StageTouch {
     }
 
     /// Sends a gesture one frame at a time: the fingers come down, move and lift.
-    private static func play(in window: NSWindow, fingers: @escaping (Double) -> [NSPoint]) -> String {
+    private static func play(in window: NSWindow, steps: Int = stepCount, fingers: @escaping (Double) -> [NSPoint]) -> String {
         guard let functions = Functions(), Device(surface: window.frame.size) != nil else { return "no way to make a touch on this Mac" }
-        for step in 0...stepCount + 1 {
+        for step in 0...steps + 1 {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(step) * stepInterval) {
-                let phase: Phase = step == 0 ? .down : step > stepCount ? .up : .moved
-                functions.send(fingers(min(Double(step) / Double(stepCount), 1)), phase, to: window)
+                let phase: Phase = step == 0 ? .down : step > steps ? .up : .moved
+                functions.send(fingers(steps == 0 ? 1 : min(Double(step) / Double(steps), 1)), phase, to: window)
             }
         }
         return "ok"
