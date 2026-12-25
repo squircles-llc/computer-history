@@ -12,6 +12,13 @@ import Testing
 /// word index took to take in the library's text, and the median, the 95th percentile and the
 /// slowest of each kind of search, in milliseconds, with the pages of the database each search
 /// asked for and read from the file.
+///
+/// With `TEST_RUNNER_PICTURE_MODEL_DIRECTORY` naming the folder of installed picture models,
+/// each picture shows its screen and two of three images of its visit, each a picture with a
+/// vector, and each search asks the picture model as the app does; it prints how long that
+/// takes alone. With `TEST_RUNNER_EMBEDDING_MODEL_DIRECTORY` naming the folder of an installed
+/// text model, each search makes the query's vector with it, as the app does, before the
+/// passages found by meaning are given.
 @Suite(.temporaryFolder, .enabled(if: ProcessInfo.processInfo.environment["PLACEMENT_MEASUREMENT_RUNS"] != nil))
 struct WindowTextPlacementCostTests {
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -47,6 +54,19 @@ struct WindowTextPlacementCostTests {
         var random = Seeded(state: 20_261_225)
         let vocabulary = (0..<20_000).map { "w\(String($0, radix: 36))" }
         let device = try await library.deviceID(identifier: "test-device", model: "Test")
+        let environment = ProcessInfo.processInfo.environment
+        let pictureModel = PictureModel.standard
+        let pictureDirectory = environment["PICTURE_MODEL_DIRECTORY"].map { URL(fileURLWithPath: $0) }
+        if let pictureDirectory {
+            try await library.preparePictures(for: try await pictureModel.provenance(in: pictureDirectory), ranges: pictureModel.vectorRanges)
+        }
+        func picture(_ name: String) -> FramePicture {
+            var generator = Seeded(state: name.utf8.reduce(0xcbf2_9ce4_8422_2325) { ($0 ^ UInt64($1)) &* 0x0100_0000_01b3 })
+            var vector = (0..<pictureModel.dimension).map { _ in Float.random(in: -1...1, using: &generator) }
+            let length = vector.reduce(0) { $0 + $1 * $1 }.squareRoot()
+            vector = vector.map { $0 / length }
+            return FramePicture(hash: Data(name.utf8), vector: pictureModel.vectorRanges.coded(vector), box: CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.3))
+        }
         var date = start
         var frameID: Int64 = 0
         var chunkID: Int64 = 0
@@ -74,6 +94,10 @@ struct WindowTextPlacementCostTests {
                 }
                 try await library.insert(FrameRecord(id: frameID, date: visitStart.addingTimeInterval(Double(index) * 2 + 1), chunkID: chunkID, chunkIndex: index, windowSpanID: windowID))
                 _ = try await library.setReading(FrameContent(lines: lines).partitioned(byFrontWindow: wholeWindow).reading, forFrame: frameID)
+                if pictureDirectory != nil {
+                    let images = [0, 1, 2].shuffled(using: &random).prefix(2).map { picture("image \(number) \($0)") }
+                    try await library.setPictures([picture("screen \(number) \(top)")] + images, forFrame: frameID)
+                }
             }
             try await library.sealChunk(id: chunkID, frameCount: visit.pictures, byteCount: 0)
             try await library.insert(SpanRecord(
@@ -101,10 +125,31 @@ struct WindowTextPlacementCostTests {
             }
             return (SearchQuery(text: text), related)
         }
+        let queryEmbedder = environment["EMBEDDING_MODEL_DIRECTORY"].map {
+            TextEmbedder(directory: URL(fileURLWithPath: $0), inputLengths: EmbeddingModel.standard.inputLengths, computeUnits: .cpuOnly)
+        }
+        func pictureSearch() -> PictureSearch? {
+            pictureDirectory.map { PictureSearch(library: library, encoder: PictureQueryEncoder(model: pictureModel, directory: $0)) }
+        }
+        // The model is loaded before searches, as the app loads it.
+        _ = try await queryEmbedder?.embed(query: "warm up")
+        var pictures = pictureSearch()
+        await pictures?.prepare()
         func measure(_ search: (query: SearchQuery, related: [RelatedEntry])) async throws -> (Double, Int, Int) {
             let pages = await library.readPageCounts()
             let began = ContinuousClock.now
-            _ = try await library.search(search.query, related: { @concurrent _, _ in search.related })
+            let text = search.query.text
+            let found: (@concurrent @Sendable (Int, @escaping Library.Scope) async throws -> [PictureMatch])? = pictures.map { pictures in
+                { @concurrent @Sendable limit, scope in try await pictures.matches(for: text, in: scope, limit: limit) }
+            }
+            _ = try await library.search(
+                search.query,
+                related: { @concurrent _, _ in
+                    _ = try await queryEmbedder?.embed(query: text)
+                    return search.related
+                },
+                pictures: found
+            )
             let took = ContinuousClock.now - began
             let after = await library.readPageCounts()
             let milliseconds = Double(took.components.attoseconds) / 1e15 + Double(took.components.seconds) * 1000
@@ -113,6 +158,8 @@ struct WindowTextPlacementCostTests {
         for run in 0..<runs {
             try await library.close()
             library = try Library(location: location)
+            pictures = pictureSearch()
+            await pictures?.prepare()
             first.append(try await measure(search("how was that page about zq\(run)")))
             print("PLACEMENT run \(run): first \(String(format: "%.1f", first.last!.0)) ms, \(first.last!.1) pages")
             for round in 0..<repeats {
@@ -132,6 +179,16 @@ struct WindowTextPlacementCostTests {
         print(line("first", first))
         print(line("warm", warm))
         print(line("again", again))
+        if let pictures {
+            var alone: [(Double, Int, Int)] = []
+            for round in 0..<20 {
+                let began = ContinuousClock.now
+                _ = try await pictures.matches(for: "how was that page about zq\(round)", limit: Library.orderLength)
+                let took = ContinuousClock.now - began
+                alone.append((Double(took.components.attoseconds) / 1e15 + Double(took.components.seconds) * 1000, 0, 0))
+            }
+            print(line("pictures alone", alone))
+        }
         try await library.close()
     }
 }
