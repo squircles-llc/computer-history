@@ -22,6 +22,12 @@ nonisolated protocol StateSource: Sendable {
     /// excluded app.
     func setExcludedApps(_ apps: ExcludedApps)
 
+    /// Reads now what only the main thread may read, for a source that has such a state.
+    /// Called when the log starts and when the system announced a change of such a state,
+    /// before the log is told of it.
+    @MainActor func readMainThread()
+
+    /// Every picture waits for this, so it never waits for the main thread, which can hang.
     func read() async -> [StateReading]
 
     /// Begins listening, for a source that hears of changes as they happen: it calls
@@ -39,6 +45,8 @@ nonisolated extension StateSource {
     var recordingSwitch: RecordingSwitch? { nil }
 
     func setExcludedApps(_ apps: ExcludedApps) {}
+
+    @MainActor func readMainThread() {}
 
     func startListening(announcing announce: @escaping @Sendable (Set<String>) -> Void) {}
 

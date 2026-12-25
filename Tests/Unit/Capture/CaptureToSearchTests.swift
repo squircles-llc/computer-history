@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import App
 
@@ -51,6 +52,49 @@ import Testing
         #expect(statistics.byteCount > 0)
         let frame = try #require(try await library.frame(at: start.addingTimeInterval(2.5)))
         #expect(frame.id == result.frame?.id)
+    }
+
+    /// Each picture waits for the activity log to have read what it was asked to before, and
+    /// the log reads the displays, the keyboard layout and the appearance, which belong to the
+    /// main thread. The main thread is held here for as long as the pictures are stored, which
+    /// holds up every other test that needs it, so this runs only with the live-system tests.
+    @Test(.timeLimit(.minutes(1)), .liveSystem) func picturesAreStoredWhileTheMainThreadHangs() async throws {
+        let (library, _) = try makeLibrary()
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: TestReader())
+        let system = SystemStateSource()
+        await system.readMainThread()
+        let activity = ActivityRecorder(
+            library: library, sources: [system], device: DeviceIdentity(identifier: "TEST", model: "Test1,1"), clock: TestClock()
+        ) { false }
+        activity.start()
+        await activity.drain()
+        let pipeline = CapturePipeline(
+            library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: TestClock(),
+            frontWindow: { date, display in activity.frontWindow(system, on: display, at: date) }
+        )
+        let mayGoOn = DispatchSemaphore(value: 0), hasEnded = Mutex(false)
+        await withCheckedContinuation { isHeld in
+            DispatchQueue.main.async {
+                isHeld.resume()
+                // Were a picture to wait for the main thread, the hold would end by itself.
+                _ = mayGoOn.wait(timeout: .now() + 10)
+                hasEnded.withLock { $0 = true }
+            }
+        }
+        let start = Date()
+        for index in 0..<3 {
+            activity.refresh()
+            pipeline.submit(CaptureSample(
+                pixelBuffer: TestImages.pixelBuffer(lines: ["Page \(index)"]), displayID: 1, date: start.addingTimeInterval(Double(index) * 2)
+            ))
+            await pipeline.seal()
+        }
+        #expect(hasEnded.withLock { !$0 })
+        let stored = try await library.frames(from: start, to: start.addingTimeInterval(5))
+        #expect(stored.map { $0.date.timeIntervalSince(start).rounded() } == [0, 2, 4])
+        mayGoOn.signal()
+        await indexer.drain()
+        await activity.stop()
     }
 
     @Test(.timeLimit(.minutes(1))) func lookingBackLeavesNewerMoviesOpen() async throws {

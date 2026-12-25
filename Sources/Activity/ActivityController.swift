@@ -38,6 +38,8 @@ final class ActivityController {
     private let recorder: ActivityRecorder
     private let session: SessionStateSource
     private let windows: any StateSource
+    /// Those of the log's sources with a state that only the main thread may read.
+    private let others: [any StateSource]
     private let nowPlaying: NowPlayingSource
     private let input: InputEventRecorder
     private let inputSource: any InputEventSource
@@ -64,6 +66,7 @@ final class ActivityController {
         self.announcements = announcements
         session = sources.session
         windows = sources.windows
+        others = sources.others
         nowPlaying = NowPlayingSource(methods: sources.nowPlaying)
         let readings = ReadingsRelay()
         recorder = ActivityRecorder(
@@ -108,6 +111,10 @@ final class ActivityController {
         return (status.isRunning && preferences.isRecordingEnabled, status.displaysAreAsleep)
     }
 
+    private func readMainThread() {
+        for source in others { source.readMainThread() }
+    }
+
     /// Has the log read every source now.
     func readNow() {
         recorder.refresh()
@@ -125,6 +132,7 @@ final class ActivityController {
 
     /// Begins the log and starts listening for the system's announcements.
     func start() {
+        readMainThread()
         applyPreferences(starting: true)
         // Events are handled one after another in the order they came.
         inputSource.start { [input] event, date in
@@ -154,10 +162,12 @@ final class ActivityController {
                 recorder.refresh(announcing: [SessionStateSource.screenLockedKind])
             }
         }
-        observe(distributed, Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)) { [recorder] _ in
+        observe(distributed, Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)) { [weak self, recorder] _ in
+            MainActor.assumeIsolated { self?.readMainThread() }
             recorder.refresh(announcing: [SystemStateSource.inputSourceKind])
         }
-        observe(announcements.application, NSApplication.didChangeScreenParametersNotification) { [recorder] _ in
+        observe(announcements.application, NSApplication.didChangeScreenParametersNotification) { [weak self, recorder] _ in
+            MainActor.assumeIsolated { self?.readMainThread() }
             recorder.refresh(announcing: [SystemStateSource.displayKind])
         }
         // An app that comes to the front does not end the typing: each typed key is

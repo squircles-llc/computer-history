@@ -206,7 +206,9 @@ nonisolated final class NowPlayingSource: StateSource {
         helper?.stop()
         logger.error("Now playing: \(method.rawValue, privacy: .public) given up (\(reason, privacy: .public)); now \(next?.rawValue ?? "none", privacy: .public)")
         announce?(kinds)
-        NotificationCenter.default.post(name: Self.methodDidChange, object: self)
+        // Who hears of it does so on the main thread, and a post from here would wait for that,
+        // with the log and every picture after it.
+        Task { @MainActor in NotificationCenter.default.post(name: Self.methodDidChange, object: self) }
     }
 
     private func startHelperIfDue() {

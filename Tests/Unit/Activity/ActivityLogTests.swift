@@ -686,7 +686,9 @@ import Testing
             let readings = await source.read()
             #expect(readings.allSatisfy { source.kinds.contains($0.kind) })
         }
-        let system = await SystemStateSource().read()
+        let source = SystemStateSource()
+        await source.readMainThread()
+        let system = await source.read()
         #expect(system.contains { $0.kind == SystemStateSource.systemKind })
         #expect(system.contains { $0.kind == SystemStateSource.powerKind })
         #expect(!DeviceIdentity.current.identifier.isEmpty)
