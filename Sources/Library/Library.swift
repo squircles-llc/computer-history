@@ -1440,6 +1440,32 @@ actor Library {
         INSERT INTO textReader (provenance) SELECT value FROM property WHERE name = 'textProvenance';
         UPDATE frame SET textReaderID = (SELECT id FROM textReader) WHERE textState = 1;
         """),
+        // The documents whose windows went or changed, so that the index of words gives
+        // their entries again with the names of only the apps whose windows are left
+        // (`EntryText.applications`). A document that goes takes its note with it. A note
+        // made again takes a higher number, so that the index acknowledges only the notes it
+        // read (`finishedApplicationChanges(through:)`).
+        Migration("documentApplicationChanges", sql: """
+        CREATE TABLE documentApplicationChange (
+            id INTEGER PRIMARY KEY,
+            readingID INTEGER NOT NULL UNIQUE REFERENCES reading(id) ON DELETE CASCADE
+        );
+        CREATE TRIGGER span_windowDelete AFTER DELETE ON span
+        WHEN OLD.kind = '\(SpanRecord.windowKind)' AND json_extract(OLD.value, '$.reading') IS NOT NULL BEGIN
+            INSERT OR REPLACE INTO documentApplicationChange (readingID)
+            SELECT id FROM reading WHERE id = json_extract(OLD.value, '$.reading');
+        END;
+        CREATE TRIGGER span_windowUpdate AFTER UPDATE OF kind, value ON span
+        WHEN OLD.kind = '\(SpanRecord.windowKind)' AND json_extract(OLD.value, '$.reading') IS NOT NULL AND (
+            NEW.kind IS NOT OLD.kind
+            OR json_extract(NEW.value, '$.reading') IS NOT json_extract(OLD.value, '$.reading')
+            OR json_extract(NEW.value, '$.applicationName') IS NOT json_extract(OLD.value, '$.applicationName')
+            OR json_extract(NEW.value, '$.bundleID') IS NOT json_extract(OLD.value, '$.bundleID')
+        ) BEGIN
+            INSERT OR REPLACE INTO documentApplicationChange (readingID)
+            SELECT id FROM reading WHERE id = json_extract(OLD.value, '$.reading');
+        END;
+        """),
     ]
 
     /// The SQL condition of the partial index `span_resolution`, word for word (migration
@@ -6758,6 +6784,30 @@ actor Library {
             """,
             [mark, newest]
         ) { $0.integer(0) }
+    }
+
+    /// The entries, up to `last`, of each document whose windows went or changed since the
+    /// index of words last acknowledged it, and the number of the newest note read; `nil` when
+    /// no document waits. An entry above `last` is given to the index later, with the names
+    /// as they are then.
+    func entriesOfDocumentsWithChangedApplications(upTo last: Int64) throws -> (entries: [Int64], through: Int64)? {
+        guard let through = try database.query("SELECT MAX(id) FROM documentApplicationChange", map: { $0.optionalInteger(0) }).first ?? nil else {
+            return nil
+        }
+        let entries = try database.query(
+            """
+            SELECT entry.id FROM documentApplicationChange AS changed CROSS JOIN entry ON entry.descriptionID = changed.readingID
+            WHERE changed.id <= ?1 AND entry.id <= ?2 ORDER BY entry.id
+            """,
+            [through, last]
+        ) { $0.integer(0) }
+        return (entries, through)
+    }
+
+    /// Acknowledges the notes up to `through`, once the index of words has committed their
+    /// entries again. A note made meanwhile has a higher number and stays.
+    func finishedApplicationChanges(through: Int64) throws {
+        try change { try database.run("DELETE FROM documentApplicationChange WHERE id <= ?", through) }
     }
 
     /// Each recorded name once, in order, and the identifiers of all apps that gave

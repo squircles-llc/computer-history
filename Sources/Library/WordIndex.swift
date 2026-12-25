@@ -530,7 +530,10 @@ actor WordIndex {
         // Read before the entries, so that a window recorded meanwhile is looked at next time.
         let newestWindow = try await library.newestSpan()
         let current = try await library.entryMarks()
-        if let engine, engine.marks == current, let mark = engine.windowMark {
+        // An entry holds the names of the apps whose windows showed its document. When some of
+        // those windows go, the entries of the document are given again with the names left.
+        let changed = try await library.entriesOfDocumentsWithChangedApplications(upTo: current.lastIdentifier)
+        if changed == nil, let engine, engine.marks == current, let mark = engine.windowMark {
             // Most new spans are not windows, and few windows show a document in a new app:
             // the mark then moves with the next commit, which nothing else needs now.
             if mark < newestWindow, try await library.entriesOfDocumentsShownInAnotherApplication(windowsAfter: mark, through: newestWindow).isEmpty {
@@ -570,9 +573,11 @@ actor WordIndex {
                 lastIdentifier = max(lastIdentifier, try await reconcile(engine, with: library, upTo: current.lastIdentifier))
             }
             try await addApplications(shownAfter: engine.windowMark ?? newestWindow, through: newestWindow, to: engine, from: library)
+            if let changed { try await addAgain(changed.entries, to: engine, from: library) }
             try await change(engine) { index in
                 guard word_index_commit(index) == 0 else { throw Failure() }
             }
+            if let changed { try await library.finishedApplicationChanges(through: changed.through) }
             // The app may have stopped after recordings were deleted and before their words
             // were out of the files. The files say so themselves, by the entries marked as
             // removed, so they are looked at once each time the index is opened. They do not say
@@ -635,20 +640,23 @@ actor WordIndex {
     /// the windows still to be looked at.
     private func addApplications(shownAfter mark: Int64, through newest: Int64, to engine: Engine, from library: Library) async throws {
         guard newest > mark else { return }
-        let stale = try await library.entriesOfDocumentsShownInAnotherApplication(windowsAfter: mark, through: newest)
-        if !stale.isEmpty {
-            let identifiers = stale.map(UInt64.init)
-            try await change(engine) { index in
-                guard word_index_remove(index, identifiers, identifiers.count) == 0 else { throw Failure() }
-            }
-            var added = 0
-            for start in stride(from: 0, to: stale.count, by: Self.batchSize) {
-                let entries = try await library.entryTexts(identifiers: Array(stale[start..<min(start + Self.batchSize, stale.count)]))
-                _ = try await add(entries, to: engine, countingFrom: &added)
-            }
-        }
+        try await addAgain(try await library.entriesOfDocumentsShownInAnotherApplication(windowsAfter: mark, through: newest), to: engine, from: library)
         try await engine.use { word_index_set_mark($0, newest) }
         engine.windowMark = newest
+    }
+
+    /// Removes entries and adds those the library still has, with their words as they are now.
+    private func addAgain(_ stale: [Int64], to engine: Engine, from library: Library) async throws {
+        guard !stale.isEmpty else { return }
+        let identifiers = stale.map(UInt64.init)
+        try await change(engine) { index in
+            guard word_index_remove(index, identifiers, identifiers.count) == 0 else { throw Failure() }
+        }
+        var added = 0
+        for start in stride(from: 0, to: stale.count, by: Self.batchSize) {
+            let entries = try await library.entryTexts(identifiers: Array(stale[start..<min(start + Self.batchSize, stale.count)]))
+            _ = try await add(entries, to: engine, countingFrom: &added)
+        }
     }
 
     /// The index compares bytes. The comparisons in `ExcludedApps` also accept
