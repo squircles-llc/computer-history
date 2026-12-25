@@ -267,19 +267,29 @@ impl Tokenizer for Words {
         // The words are those of the text as `searchable` writes it, and so are their places.
         let text = &*searchable(text);
         let mut tokens = Vec::new();
-        let mut start = None;
-        for (place, character) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
-            match (start, character.is_whitespace()) {
-                (None, false) => start = Some(place),
-                (Some(from), true) => {
-                    joined(&mut tokens, text, from, place);
-                    runs(&mut tokens, text, from, place);
-                    start = None;
-                }
-                _ => {}
-            }
-        }
+        split(text, &mut |start, end| {
+            let position = tokens.len();
+            tokens.push(Token { offset_from: start, offset_to: end, position, text: text[start..end].to_owned(), position_length: 1 });
+        });
         WordStream { tokens, next: 0 }
+    }
+}
+
+/// The words of text that `searchable` wrote, in order, each given to `word` by its start and
+/// end, without making a string of any: indexing keeps each word, and comparing two texts'
+/// words only needs a number for each.
+fn split(text: &str, word: &mut impl FnMut(usize, usize)) {
+    let mut start = None;
+    for (place, character) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+        match (start, character.is_whitespace()) {
+            (None, false) => start = Some(place),
+            (Some(from), true) => {
+                joined(word, text, from, place);
+                runs(word, text, from, place);
+                start = None;
+            }
+            _ => {}
+        }
     }
 }
 
@@ -344,13 +354,19 @@ fn folded(c: char) -> Option<char> {
 /// Whether a character belongs to a word: a letter, a digit, or a mark that rests on one,
 /// such as a Devanagari virama or an accent that has no letter composed with it.
 fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || unicode_normalization::char::is_combining_mark(c)
+    c.is_alphanumeric() || is_mark(c)
+}
+
+/// Whether a character is a combining mark; none is in ASCII, which most words are, and the
+/// table is not read for them.
+fn is_mark(c: char) -> bool {
+    !c.is_ascii() && unicode_normalization::char::is_combining_mark(c)
 }
 
 /// Text between spaces whose words are joined by other characters: the whole of it, without
 /// what stands before its first word and after its last, unless it holds Chinese, Japanese
 /// or Korean, whose sentences have no spaces, or is longer than a word may be.
-fn joined(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
+fn joined(word: &mut impl FnMut(usize, usize), text: &str, start: usize, end: usize) {
     let chunk = &text[start..end];
     let Some(first) = chunk.find(is_word) else { return };
     let last = chunk.rfind(is_word).map_or(chunk.len(), |place| place + chunk[place..].chars().next().map_or(1, char::len_utf8));
@@ -358,16 +374,16 @@ fn joined(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
     if core.chars().all(is_word) || core.chars().any(is_east_asian) || core.chars().count() > LONGEST_WORD {
         return;
     }
-    push(tokens, text, start + first, start + last);
+    word(start + first, start + last);
 }
 
 /// The runs of letters and digits between `start` and `end`, each as words.
-fn runs(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
+fn runs(word: &mut impl FnMut(usize, usize), text: &str, start: usize, end: usize) {
     // The start of the run being read, and whether it is East Asian.
     let mut run: Option<(usize, bool)> = None;
     for (place, character) in text[start..end].char_indices().map(|(place, c)| (start + place, c)).chain(std::iter::once((end, ' '))) {
         // A mark stays with the word it rests on, of whichever script.
-        let kind = if unicode_normalization::char::is_combining_mark(character) {
+        let kind = if is_mark(character) {
             run.map(|(_, east_asian)| east_asian).or(Some(false))
         } else {
             character.is_alphanumeric().then(|| is_east_asian(character))
@@ -375,9 +391,9 @@ fn runs(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
         if let Some((from, east_asian)) = run {
             if kind != Some(east_asian) {
                 if east_asian {
-                    pairs(tokens, text, from, place);
+                    pairs(word, text, from, place);
                 } else {
-                    pieces(tokens, text, from, place);
+                    pieces(word, text, from, place);
                 }
                 run = None;
             }
@@ -388,56 +404,63 @@ fn runs(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
     }
 }
 
-fn push(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
-    let position = tokens.len();
-    tokens.push(Token { offset_from: start, offset_to: end, position, text: text[start..end].to_owned(), position_length: 1 });
-}
-
 /// A run of Chinese, Japanese or Korean characters: every pair of neighbours.
-fn pairs(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
-    let mut places: Vec<usize> = text[start..end].char_indices().map(|(place, _)| start + place).collect();
-    places.push(end);
-    if places.len() == 2 {
-        push(tokens, text, start, end);
+fn pairs(word: &mut impl FnMut(usize, usize), text: &str, start: usize, end: usize) {
+    let mut places = text[start..end].char_indices().map(|(place, _)| start + place).chain(std::iter::once(end));
+    let (Some(mut first), Some(mut second)) = (places.next(), places.next()) else { return };
+    let mut alone = true;
+    for third in places {
+        word(first, third);
+        alone = false;
+        (first, second) = (second, third);
     }
-    for window in places.windows(3) {
-        push(tokens, text, window[0], window[2]);
+    if alone {
+        word(first, second);
     }
 }
 
 /// A run of letters and digits in other scripts: the word in pieces of at most
 /// `LONGEST_WORD` characters, each followed by its parts.
-fn pieces(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
-    let mut places: Vec<usize> = text[start..end].char_indices().map(|(place, _)| start + place).step_by(LONGEST_WORD).collect();
-    places.push(end);
-    for piece in places.windows(2) {
-        push(tokens, text, piece[0], piece[1]);
-        parts(tokens, text, piece[0], piece[1]);
+fn pieces(word: &mut impl FnMut(usize, usize), text: &str, start: usize, end: usize) {
+    let mut places = text[start..end].char_indices().map(|(place, _)| start + place).step_by(LONGEST_WORD).chain(std::iter::once(end));
+    let Some(mut from) = places.next() else { return };
+    for to in places {
+        word(from, to);
+        parts(word, text, from, to);
+        from = to;
     }
 }
 
 /// The parts of a word joined by a change of case (`camelCase`, `HTTPServer`) or between
 /// letters and digits (`utf8`), when it has more than one.
-fn parts(tokens: &mut Vec<Token>, text: &str, start: usize, end: usize) {
-    let characters: Vec<(usize, char)> = text[start..end].char_indices().map(|(place, c)| (start + place, c)).collect();
-    let mut cuts = vec![start];
-    for index in 1..characters.len() {
-        let (before, here) = (characters[index - 1].1, characters[index].1);
-        let after = characters.get(index + 1).map(|(_, c)| *c);
-        let lower_to_upper = before.is_lowercase() && here.is_uppercase();
-        let upper_to_word = before.is_uppercase() && here.is_uppercase() && after.is_some_and(char::is_lowercase);
-        let mark = unicode_normalization::char::is_combining_mark(before) || unicode_normalization::char::is_combining_mark(here);
-        let letter_to_digit = !mark && before.is_alphabetic() != here.is_alphabetic();
-        if lower_to_upper || upper_to_word || letter_to_digit {
-            cuts.push(characters[index].0);
-        }
-    }
-    if cuts.len() == 1 {
+fn parts(word: &mut impl FnMut(usize, usize), text: &str, start: usize, end: usize) {
+    // The places where a part starts, after the first. A word with none gives no parts, and
+    // most words have none, so they are found once to know and once to give.
+    let cuts = || {
+        let mut characters = text[start..end].char_indices().map(move |(place, c)| (start + place, c)).peekable();
+        let mut before = characters.next().map(|(_, c)| c);
+        std::iter::from_fn(move || {
+            while let Some((place, here)) = characters.next() {
+                let previous = before.replace(here)?;
+                let after = characters.peek().map(|(_, c)| *c);
+                let lower_to_upper = previous.is_lowercase() && here.is_uppercase();
+                let upper_to_word = previous.is_uppercase() && here.is_uppercase() && after.is_some_and(char::is_lowercase);
+                let mark = is_mark(previous) || is_mark(here);
+                let letter_to_digit = !mark && previous.is_alphabetic() != here.is_alphabetic();
+                if lower_to_upper || upper_to_word || letter_to_digit {
+                    return Some(place);
+                }
+            }
+            None
+        })
+    };
+    if cuts().next().is_none() {
         return;
     }
-    cuts.push(end);
-    for part in cuts.windows(2) {
-        push(tokens, text, part[0], part[1]);
+    let mut from = start;
+    for to in cuts().chain(std::iter::once(end)) {
+        word(from, to);
+        from = to;
     }
 }
 
@@ -2103,18 +2126,54 @@ pub unsafe extern "C" fn word_index_holding(
 /// The words of a text as the index splits them, in lower case and folded to ASCII as its
 /// prefixes are, each once, in the order they first come, each as a hash of its UTF-8 bytes.
 fn distinct_words(text: &str) -> Vec<u64> {
-    let mut analyzer = TextAnalyzer::builder(Words).filter(LowerCaser).filter(AsciiFoldingFilter).build();
-    let mut stream = analyzer.token_stream(text);
-    let mut seen = HashSet::new();
+    // FNV-1a: the same word gives the same number in every call and every process.
+    let fnv = |bytes: &mut dyn Iterator<Item = u8>| bytes.fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
+    let text = &*searchable(text);
+    // A word in ASCII is lowered here as `LowerCaser` lowers it, and has nothing to fold; any
+    // other goes through the filters themselves.
+    let mut folding: Option<TextAnalyzer> = None;
+    // The numbers are hashes already: a set of them needs no other hash.
+    let mut seen: HashSet<u64, std::hash::BuildHasherDefault<Unhashed>> = HashSet::default();
     let mut words = Vec::new();
-    while let Some(token) = stream.next() {
-        // FNV-1a: the same word gives the same number in every call and every process.
-        let hash = token.text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
+    split(text, &mut |start, end| {
+        let word = &text[start..end];
+        let hash = if word.is_ascii() {
+            fnv(&mut word.bytes().map(|byte| byte.to_ascii_lowercase()))
+        } else {
+            let folding = folding.get_or_insert_with(|| TextAnalyzer::builder(RawTokenizer::default()).filter(LowerCaser).filter(AsciiFoldingFilter).build());
+            let mut stream = folding.token_stream(word);
+            let mut hash = None;
+            while let Some(token) = stream.next() {
+                hash = Some(fnv(&mut token.text.bytes()));
+            }
+            let Some(hash) = hash else { return };
+            hash
+        };
         if seen.insert(hash) {
             words.push(hash);
         }
-    }
+    });
     words
+}
+
+/// Hashes a number that is a hash already: as itself.
+#[derive(Default)]
+struct Unhashed(u64);
+
+impl std::hash::Hasher for Unhashed {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = (self.0 << 8) | u64::from(*byte);
+        }
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = value;
+    }
 }
 
 /// # Safety
