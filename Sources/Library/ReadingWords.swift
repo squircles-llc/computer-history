@@ -2,10 +2,11 @@ import Foundation
 
 /// The words of the front window of readings that searches looked at lately, each as the
 /// sorted numbers `WordIndex.words` gives, by the reading's hash. A reading's hash names its
-/// passages and their parts, so the words under a hash never change: nothing has to be taken
-/// out when a reading is deleted, and an identifier given again to another reading has
-/// another hash. Searches typed a letter at a time come back to the same visits, whose
-/// readings are then not split into words again.
+/// passages and their parts, so the words under a hash never change, and an identifier given
+/// again to another reading has another hash: what is held is never wrong. It is emptied
+/// whenever readings are deleted all the same, because the numbers of common words can be
+/// guessed, and deleted text is not kept in memory. Searches typed a letter at a time come
+/// back to the same visits, whose readings are then not split into words again.
 ///
 /// It holds at most `budget` bytes of numbers and keys, and forgets the readings used least
 /// recently.
@@ -42,6 +43,9 @@ nonisolated struct ReadingWords {
             bytes -= Self.cost(of: entry.words)
         }
     }
+
+    /// Whether no reading's words are held.
+    var isEmpty: Bool { entries.isEmpty }
 
     private static func cost(of words: [UInt64]) -> Int { words.count * MemoryLayout<UInt64>.size + entryCost }
 }

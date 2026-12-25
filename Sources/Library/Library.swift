@@ -9447,6 +9447,11 @@ actor Library {
     }
 
     #if DEBUG || TESTABLE_BUILD
+    /// Whether the words of any reading are kept between searches (`ReadingWords`).
+    func holdsReadingWords() -> Bool {
+        !readingWords.isEmpty
+    }
+
     /// Lets go of the statements prepared so far, such as those of the migrations.
     func forgetPreparedStatements() {
         database.forgetPreparedStatements()
@@ -11268,6 +11273,8 @@ actor Library {
         if !readings.isEmpty || descriptionsRemoved {
             try hashes.readings.rowsWereDeleted()
             try entryUses.readingsWereDeleted()
+            // The words of deleted readings are not kept in memory either.
+            readingWords = ReadingWords()
         }
         if !passages.isEmpty { try hashes.passages.rowsWereDeleted() }
     }

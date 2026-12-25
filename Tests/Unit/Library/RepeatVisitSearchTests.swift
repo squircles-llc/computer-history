@@ -167,6 +167,19 @@ import Testing
         try await library.close()
     }
 
+    /// The words of the readings a described search placed its result by are kept between
+    /// searches, and let go when the readings are deleted.
+    @Test func theWordsOfDeletedReadingsAreNotKept() async throws {
+        let library = try await makeLibrary()
+        let mooring = try await recordEncyclopedia(first: mooringLines, last: referenceLines, in: library)
+        _ = try #require(try await described(mooring, in: library))
+        #expect(await library.holdsReadingWords())
+        let deletion = await library.deleteRecordings(ofApps: ["com.example.browser"])
+        #expect(deletion.isComplete)
+        #expect(await !library.holdsReadingWords())
+        try await library.close()
+    }
+
     /// No picture of the visit shows a word of the section a described search matches: the
     /// result is shown at the visit's last picture.
     @Test func aDescribedMatchNoPictureShowsStaysAtTheVisitsLastPicture() async throws {
