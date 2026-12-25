@@ -75,7 +75,7 @@ final class TimelineTrackView: NSView {
     var onSelectOffset: ((TimeInterval) -> Void)?
 
     private static let barHeight: CGFloat = 8
-    private static let iconSize: CGFloat = 22
+    static let iconSize: CGFloat = 22
     static let dragThreshold: CGFloat = 3
     private static let tickWidth: CGFloat = 1.5
     private static let minorTickHeight: CGFloat = 4
@@ -183,8 +183,12 @@ final class TimelineTrackView: NSView {
     /// one tick to another.
     private var settlingEnd: TimeInterval = 0
     private let barView = TimelineBarGlass(barHeight: TimelineTrackView.barHeight)
-    /// Where the bars' colors and the icons come from.
+    /// Where the bars' colors and the icons come from. The icons are the ones it has drawn
+    /// away from the main thread: an icon of the system's own, given to an image view before
+    /// the system has drawn it, has the view ask for a placeholder while it draws, and the
+    /// system logs a fault for it.
     var catalog = AppCatalog.shared
+    private var iconObserver: NSObjectProtocol?
     private let iconHolder = NSView()
     /// The sessions laid out, in order.
     private var bars: [Bar] = []
@@ -206,6 +210,17 @@ final class TimelineTrackView: NSView {
         for subview in [scaleClip, raisedView, barView, iconHolder] { content.addSubview(subview) }
         content.wantsLayer = true
         addSubview(content)
+        iconObserver = NotificationCenter.default.addObserver(forName: AppCatalog.didDrawIconNotification, object: nil, queue: nil) {
+            [weak self] notification in
+            guard let bundleID = notification.userInfo?[AppCatalog.bundleIDKey] as? String,
+                  let style = notification.userInfo?[AppCatalog.styleKey] as? AppCatalog.IconStyle else { return }
+            let catalog = (notification.object as AnyObject?).map(ObjectIdentifier.init)
+            MainActor.assumeIsolated { self?.iconDrawn(for: bundleID, style: style, by: catalog) }
+        }
+    }
+
+    isolated deinit {
+        if let iconObserver { NotificationCenter.default.removeObserver(iconObserver) }
     }
 
     @available(*, unavailable)
@@ -343,7 +358,42 @@ final class TimelineTrackView: NSView {
         repeat {
             layoutContentIfNeeded()
             await barView.glassMade()
+            // The icons appear with their bars.
+            await catalog.iconsDrawn(for: iconViews.values.map(\.bundleID), style: iconStyle)
+            showDrawnIcons()
         } while !isContentValid
+    }
+
+    /// The style of the icons as the track is shown now.
+    private var iconStyle: AppCatalog.IconStyle { AppCatalog.IconStyle(points: Self.iconSize, in: self) }
+
+    private func iconDrawn(for bundleID: String, style: AppCatalog.IconStyle, by drawer: ObjectIdentifier?) {
+        guard drawer == ObjectIdentifier(catalog), style == iconStyle else { return }
+        for icon in iconViews.values where icon.bundleID.lowercased() == bundleID.lowercased() {
+            icon.view.image = catalog.drawnIcon(for: icon.bundleID, style: style)
+        }
+    }
+
+    /// Gives each icon view its app's icon as drawn in the track's style now, and has the
+    /// icons not yet drawn drawn first.
+    private func showDrawnIcons() {
+        let style = iconStyle
+        var missing: [String] = []
+        for icon in iconViews.values {
+            icon.view.image = catalog.drawnIcon(for: icon.bundleID, style: style)
+            if icon.view.image == nil { missing.append(icon.bundleID) }
+        }
+        if !missing.isEmpty { catalog.drawIcons(for: missing, style: style, first: true) }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        showDrawnIcons()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        showDrawnIcons()
     }
 
     /// Lays the content out around the scroll position, and, while the drawing glides, around
@@ -477,13 +527,26 @@ final class TimelineTrackView: NSView {
             guard bar.hasIcon, iconViews[bar.span.id] == nil else { continue }
             addIcon(for: bar.span)
         }
+        let style = iconStyle
+        // The content reaches a quarter of the view beyond it on either side, so the icons of
+        // the sessions there are drawn before they scroll into view; in the other
+        // appearance too, which the controls take from the brightness under them.
+        let ahead = bars.map(\.span.bundleID)
+        catalog.drawIcons(for: ahead, style: style)
+        catalog.drawIcons(for: ahead, style: AppCatalog.IconStyle(
+            points: style.points, scale: style.scale, appearance: style.appearance == .darkAqua ? .aqua : .darkAqua
+        ))
     }
 
+    /// Shows the icon of a span's app once the catalog has drawn it; an icon not yet drawn
+    /// is drawn before the others waiting, and shown when it is.
     private func addIcon(for span: TimelineLayout.Span) {
         let view = spareIconViews.popLast() ?? makeIconView()
         iconViews[span.id] = (view, span.bundleID)
-        view.image = catalog.icon(for: span.bundleID)
+        let style = iconStyle
+        view.image = catalog.drawnIcon(for: span.bundleID, style: style)
         view.isHidden = false
+        if view.image == nil { catalog.drawIcons(for: [span.bundleID], style: style, first: true) }
     }
 
     private func makeIconView() -> NSImageView {

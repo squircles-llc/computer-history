@@ -249,6 +249,8 @@ final class AppCatalog {
     private var iconsToDraw: [(key: DrawnIconKey, bundleID: String)] = []
     /// The drawing of the icons to draw, while there are any.
     private var drawing: Task<Void, Never>?
+    /// Who waits for icons to be drawn (`iconsDrawn(for:style:)`), with the icons each waits for.
+    private var iconWaiters: [(keys: Set<DrawnIconKey>, continuation: CheckedContinuation<Void, Never>)] = []
     /// What reads apps and their icons from the system waits on the system's services, so it
     /// runs on a thread of its own ("Calls that wait" in `Architecture.md`).
     private static let systemThread = QueueTaskExecutor(label: "Interface.AppCatalog")
@@ -296,6 +298,7 @@ final class AppCatalog {
         for task in [reload, restoring, drawing, saving, asking] { task?.cancel() }
         restoring = nil
         drawing = nil
+        resumeIconWaiters()
         saving = nil
         asking = nil
         storeLookup = nil
@@ -478,9 +481,27 @@ final class AppCatalog {
                 NotificationCenter.default.post(
                     name: Self.didDrawIconNotification, object: self, userInfo: [Self.bundleIDKey: bundleID, Self.styleKey: key.style]
                 )
+                resumeIconWaiters()
             }
             drawing = nil
+            resumeIconWaiters()
         }
+    }
+
+    /// Has the icons of these apps drawn in `style` before every other icon waiting, and
+    /// returns once they are, or once nothing is left to draw.
+    func iconsDrawn(for bundleIDs: [String], style: IconStyle) async {
+        drawIcons(for: bundleIDs, style: style, first: true)
+        let keys = Set(bundleIDs.map { DrawnIconKey(bundleID: $0.lowercased(), style: style) })
+        guard drawing != nil, keys.contains(where: { drawnIcons[$0] == nil }) else { return }
+        await withCheckedContinuation { iconWaiters.append((keys, $0)) }
+    }
+
+    private func resumeIconWaiters() {
+        let isDone = { (keys: Set<DrawnIconKey>) in self.drawing == nil || keys.allSatisfy { self.drawnIcons[$0] != nil } }
+        let done = iconWaiters.filter { isDone($0.keys) }
+        iconWaiters.removeAll { isDone($0.keys) }
+        for waiter in done { waiter.continuation.resume() }
     }
 
     /// The icon as the system shows it; for an app the system does not know, the picture
