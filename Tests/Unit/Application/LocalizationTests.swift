@@ -182,7 +182,7 @@ struct LocalizationTests {
         ]
         // A bare argument label stands after a call's parenthesis or comma, never after a dot
         // (`case .title:`) or as a queue's or a thread's name.
-        let words = ["title:", "label:", "subtitle:"].map { #"(?<![\w.])(?<!Queue\()(?<!Executor\()(?<!Input\()"# + NSRegularExpression.escapedPattern(for: $0) }
+        let words = ["title:", "label:", "subtitle:"].map { #"(?<![\w.])(?<!Queue\()(?<!Executor\()(?<!Input\()(?<!Threads\()"# + NSRegularExpression.escapedPattern(for: $0) }
         let pattern = try NSRegularExpression(
             pattern: "(" + (calls.map { NSRegularExpression.escapedPattern(for: $0) } + words).joined(separator: "|") + #")\s*"[^"]"#
         )
