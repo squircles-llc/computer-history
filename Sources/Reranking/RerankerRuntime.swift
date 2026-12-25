@@ -3,9 +3,13 @@ import Foundation
 
 /// What runs the reranking model's file: Core AI in the app, a stand-in in tests.
 nonisolated protocol RerankerRuntime: Sendable {
-    /// Opens the model's file. The first opening on a Mac specializes the model for it, which
-    /// takes minutes; later openings take a moment.
-    func open(_ url: URL) async throws -> any RerankerProgram
+    /// The model's file as already specialized for this Mac, or `nil` when it is not; at once.
+    func specialized(_ url: URL) throws -> (any RerankerProgram)?
+    /// Specializes the model's file for this Mac, which takes minutes, and keeps the result
+    /// for `specialized(_:)`.
+    func specialize(_ url: URL) async throws -> any RerankerProgram
+    /// Forgets what was specialized from the file.
+    func forget(_ url: URL) throws
 }
 
 /// A model's file, opened.
@@ -24,8 +28,18 @@ nonisolated protocol RerankerFunction: Sendable {
 /// The model through Core AI, on the Neural Engine. The GPU is not offered, as for the
 /// embedding model (`Lessons.md`, "Tests and tools").
 nonisolated struct CoreAIRerankerRuntime: RerankerRuntime {
-    func open(_ url: URL) async throws -> any RerankerProgram {
-        Program(file: try await AIModel(contentsOf: url, options: SpecializationOptions(preferredComputeUnitKind: .neuralEngine)))
+    private static let options = SpecializationOptions(preferredComputeUnitKind: .neuralEngine)
+
+    func specialized(_ url: URL) throws -> (any RerankerProgram)? {
+        try AIModelCache.default.model(for: url, options: Self.options).map(Program.init)
+    }
+
+    func specialize(_ url: URL) async throws -> any RerankerProgram {
+        Program(file: try await AIModel.specialize(contentsOf: url, options: Self.options))
+    }
+
+    func forget(_ url: URL) throws {
+        try AIModelCache.default.deleteEntries(for: url)
     }
 
     private struct Program: RerankerProgram {
