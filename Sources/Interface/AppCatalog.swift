@@ -262,7 +262,8 @@ final class AppCatalog {
     /// What reads an app's bundle (its name, its icon) can wait without end, for a volume
     /// that waits for the user's answer: each such call on a thread of its own, and none on
     /// the main thread, so neither the interface nor the other apps wait for it.
-    private static let bundleCalls = SystemCallThreads(label: "Interface.AppCatalog", width: 4, patience: .seconds(5))
+    /// Each catalog has its own, so one catalog's calls never wait behind another's.
+    private let bundleCalls = SystemCallThreads(label: "Interface.AppCatalog", width: 8, patience: .seconds(5))
     /// The system's look up of each app not answered yet, by bundle identifier in lower case.
     private var lookingUp: [String: Task<Void, Never>] = [:]
     /// Apps whose look changed since `didChangeNotification` was last posted, in lower case.
@@ -449,7 +450,7 @@ final class AppCatalog {
             self.show(application, for: bundleID)
         }
         lookingUp[key] = Task {
-            let answer = await Self.bundleCalls.run(key, group: key, late: late) { installed(bundleID) ?? otherDevices(bundleID) }
+            let answer = await bundleCalls.run(key, group: key, late: late) { installed(bundleID) ?? otherDevices(bundleID) }
             guard !Task.isCancelled, self.generation == generation else { return }
             lookingUp[key] = nil
             if let application = answer ?? nil {
@@ -612,7 +613,7 @@ final class AppCatalog {
             NotificationCenter.default.post(name: Self.didDrawIconNotification, object: self, userInfo: [Self.bundleIDKey: bundleID, Self.styleKey: style])
         }
         let call = "\(key.bundleID) \(style.pixels) \(style.appearance.rawValue)"
-        if let image = await Self.bundleCalls.run(call, group: key.bundleID, late: late, { systemIcon(bundleID, style) }) ?? nil { return image }
+        if let image = await bundleCalls.run(call, group: key.bundleID, late: late, { systemIcon(bundleID, style) }) ?? nil { return image }
         let picture = look(for: bundleID).picture
         return await Self.onSystemThread {
             if let picture { return Self.draw(picture, in: style) }

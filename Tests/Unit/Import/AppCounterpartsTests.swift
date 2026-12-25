@@ -39,18 +39,19 @@ import Testing
     }
 
     /// The recorders ask about the same apps as capture starts: they share one read and its answer.
-    @Test(.timeLimit(.minutes(1))) func callersAtOnceShareOneRead() async throws {
+    @Test(.timeLimit(.minutes(1))) func callersAtOnceShareOneRead() throws {
         let asked = Mutex(0)
         let counterparts = AppCounterparts(defaults: try defaults(), read: { _ in
             asked.withLock { $0 += 1 }
             Thread.sleep(forTimeInterval: 0.4)
             return ["com.example.phone"]
         }, patience: .seconds(5))
-        let answers = await withTaskGroup(of: [String].self) { group in
-            for _ in 0 ..< 3 { group.addTask { counterparts.counterparts(of: "com.example.app") } }
-            return await group.reduce(into: []) { $0.append($1) }
+        let answers = Mutex<[[String]]>([])
+        DispatchQueue.concurrentPerform(iterations: 3) { _ in
+            let answer = counterparts.counterparts(of: "com.example.app")
+            answers.withLock { $0.append(answer) }
         }
-        #expect(answers == Array(repeating: ["com.example.phone"], count: 3))
+        #expect(answers.withLock { $0 } == Array(repeating: ["com.example.phone"], count: 3))
         #expect(asked.withLock { $0 } == 1)
     }
 
