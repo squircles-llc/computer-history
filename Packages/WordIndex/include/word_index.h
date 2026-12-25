@@ -193,8 +193,8 @@ int64_t word_index_lines(
     const uint8_t *_Nonnull text, size_t text_length, WordIndexRule rule, size_t edit, uint32_t *_Nonnull lines, size_t capacity);
 
 // Writes the words of a UTF-8 text as the index splits them, in lower case and folded to
-// ASCII, each once, in the order they first come, separated by line feeds. Returns the
-// length of what there is to write; when that is more than `capacity`, none is written.
-int64_t word_index_words(const uint8_t *_Nonnull text, size_t text_length, uint8_t *_Nonnull words, size_t capacity);
+// ASCII, each once, in the order they first come, each as a 64-bit FNV-1a hash of its
+// UTF-8 bytes. Returns how many there are; when that is more than `capacity`, none is written.
+int64_t word_index_words(const uint8_t *_Nonnull text, size_t text_length, uint64_t *_Nonnull words, size_t capacity);
 
 #endif

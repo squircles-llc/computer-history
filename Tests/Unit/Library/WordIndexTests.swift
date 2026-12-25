@@ -1155,9 +1155,10 @@ struct WordIndexTests {
     /// The words of a text as the index splits them: each once, in lower case, folded to
     /// ASCII, and a name by its parts.
     @Test func aTextsWordsAreSplitAsTheIndexSplitsThem() {
-        let words = WordIndex.words(of: "Café cafe\nbom_sniffing, Zeppelin!")
-        #expect(words.isSuperset(of: ["cafe", "bom", "sniffing", "zeppelin"]), "\(words)")
-        #expect(!words.contains("café") && !words.contains("Zeppelin"), "\(words)")
+        let words = WordIndex.words(of: "Café cafe\nbom_sniffing, Zeppelin! zeppelin")
+        #expect(words.isSuperset(of: WordIndex.words(of: "cafe bom sniffing zeppelin")), "\(words)")
+        #expect(WordIndex.words(of: "CAFÉ") == WordIndex.words(of: "cafe"))
+        #expect(WordIndex.words(of: "harbor").isDisjoint(with: WordIndex.words(of: "harbour")))
         #expect(WordIndex.words(of: "").isEmpty)
     }
 

@@ -5872,14 +5872,15 @@ actor Library {
     /// times, up to `orderLength` readings.
     ///
     /// The latest picture whose recognized text holds every word stands first. Where none
-    /// does, as for a moment found by meaning, the passage that led to the moment is the
-    /// query, and the pictures are ranked by the passage's words that the text of their front
-    /// window holds, split and folded as the index does (`WordIndex.words`), each word weighed by its
+    /// does, a moment whose passage holds every word stays where it is. For any other, as one
+    /// found by meaning, the passage that led to the moment is the query, and
+    /// the pictures are ranked by the passage's words that the text of their front window
+    /// holds, split and folded as the index does (`WordIndex.words`), each word weighed by its
     /// inverse document frequency over the pictures of the visit: a binary independence
-    /// ranking (Robertson and Spärck Jones, 1976), which is BM25 with k1 = 0.
-    /// The picture with the highest score is shown, the latest of those that tie, when it is
-    /// higher than the score of the picture the moment already has; a visit none of whose
-    /// pictures shows more of the passage keeps it.
+    /// ranking (Robertson and Spärck Jones, 1976), which is BM25 with k1 = 0. The picture
+    /// with the highest score is shown, the latest of those that tie, when it is higher than
+    /// the score of the picture the moment already has; a visit none of whose pictures shows
+    /// more of the passage keeps it.
     private func screensShowing(
         _ terms: [String], rule: WordIndexRule, instead moments: [SearchMoment], periods: [DateInterval]?
     ) async throws -> [SearchMoment] {
@@ -5913,13 +5914,19 @@ actor Library {
             byWords[picture.seen] = picture.frame
         }
         var better: [Int: Int64] = [:]
-        var byPassage: [(index: Int, passageID: Int64, seen: Int64)] = []
         for (index, frameID) in away {
-            if let frame = byWords[frameID] {
-                better[index] = frame
-            } else if let passageID = moments[index].passageID {
-                byPassage.append((index, passageID, frameID))
-            }
+            if let frame = byWords[frameID] { better[index] = frame }
+        }
+        // A passage that holds every word is a match by words, which stays where it is.
+        let unplaced = away.filter { better[$0.0] == nil && moments[$0.0].passageID != nil }
+        let complete = try await wordIndex.entries(
+            holding: terms.joined(separator: " "), asPrefix: true, among: Array(Set(unplaced.compactMap { moments[$0.0].entryID })),
+            rule: .every, in: self
+        )
+        let byPassage = unplaced.compactMap { index, frameID -> (index: Int, passageID: Int64, seen: Int64)? in
+            let moment = moments[index]
+            guard let passageID = moment.passageID, moment.entryID.flatMap({ complete[$0] }) == nil else { return nil }
+            return (index, passageID, frameID)
         }
         if !byPassage.isEmpty {
             let visits = Dictionary(grouping: pictures, by: \.seen)
@@ -5965,7 +5972,7 @@ actor Library {
             guard let text = texts[use.passage] else { continue }
             textOfReading[use.reading, default: ""] += text + "\n"
         }
-        var wordsOfReading: [Int64: Set<String>] = [:]
+        var wordsOfReading: [Int64: Set<UInt64>] = [:]
         var found: [Int: Int64] = [:]
         for moment in asked {
             try Task.checkCancellation()
