@@ -384,6 +384,13 @@ actor TextIndexer {
             } else if error is TextRecognizer.PictureFailed {
                 logger.error("Could not make a picture of the regions to read")
                 outcome = .stop
+            } else if error is CancellationError {
+                // The reader's request was cancelled while this task was not: no fault of the
+                // frame or the reader. As after a failure, the reader is made ready again first.
+                logger.notice("A text request was cancelled. The reader is made ready again before the next frame.")
+                readerPrepared = false
+                queue.modelFailed()
+                outcome = .skip
             } else {
                 readerFailed(error, preparing: false)
                 outcome = .skip

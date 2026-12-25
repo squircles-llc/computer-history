@@ -9656,7 +9656,10 @@ actor Library {
             try await removeEntryVectors()
             await finished(.index)
         } catch {
-            logger.error("Could not take deleted entries out of the search indexes: \(String(describing: error))")
+            // An index given up has logged why; the deletion only notes that it is not done.
+            if !(error is WordIndex.GivenUp) {
+                logger.error("Could not take deleted entries out of the search indexes: \(String(describing: error))")
+            }
             result.note(.searchIndexNotUpdated)
         }
         do {
