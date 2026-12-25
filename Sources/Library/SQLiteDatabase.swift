@@ -242,6 +242,15 @@ nonisolated final class SQLiteDatabase {
         return Int(current)
     }
 
+    /// How many pages the connection has asked its cache for since it was opened, and how
+    /// many of them the cache did not hold and were read from the file.
+    var readPageCounts: (asked: Int, fromFile: Int) {
+        var (hits, misses, highest): (Int32, Int32, Int32) = (0, 0, 0)
+        sqlite3_db_status(handle, SQLITE_DBSTATUS_CACHE_HIT, &hits, &highest, 0)
+        sqlite3_db_status(handle, SQLITE_DBSTATUS_CACHE_MISS, &misses, &highest, 0)
+        return (Int(hits) + Int(misses), Int(misses))
+    }
+
     /// The identifier of the row that the last INSERT made.
     var lastInsertedRowID: Int64 { sqlite3_last_insert_rowid(handle) }
 

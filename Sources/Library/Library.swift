@@ -2142,6 +2142,10 @@ actor Library {
     /// How many pages the library has written to its log of writes since it was opened.
     func writtenPageCount() -> Int { database.writtenPageCount }
 
+    /// How many pages the library has asked its cache for since it was opened, and how many
+    /// of them were read from the file.
+    func readPageCounts() -> (asked: Int, fromFile: Int) { database.readPageCounts }
+
     // MARK: Committing
 
     /// When a change is committed.
