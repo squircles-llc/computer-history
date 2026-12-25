@@ -79,10 +79,20 @@ import Testing
             lock.withLock { specialized.contains(url) } ? self : nil
         }
 
+        /// Whether a specialization's result is kept, as Core AI may not when the disk is full.
+        let keeps = Mutex(true)
+        /// Whether what was kept fails to load.
+        let damaged = Mutex(false)
+
         func specialize(_ url: URL) async throws -> any RerankerProgram {
             try await record.specialize(url)
-            lock.withLock { _ = specialized.insert(url) }
+            if keeps.withLock({ $0 }) { lock.withLock { _ = specialized.insert(url) } }
             return self
+        }
+
+        /// As macOS purges Core AI's cache.
+        func purge() {
+            lock.withLock { specialized.removeAll() }
         }
 
         func forget(_ url: URL) throws {
@@ -95,6 +105,7 @@ import Testing
         var forgottenURLs: Set<URL> { lock.withLock { forgotten } }
 
         func function(forLength length: Int) throws -> any RerankerFunction {
+            if damaged.withLock({ $0 }) { throw CocoaError(.fileReadCorruptFile) }
             loads.withLock { $0 += 1 }
             return self
         }
@@ -152,16 +163,83 @@ import Testing
         #expect(await record.specializations == 1)
     }
 
-    @Test func aFailedSpecializationIsTriedAgainOnlyAfterAWait() async throws {
-        let record = Record()
-        await record.set(failsSpecializations: 1)
-        let reranker = Reranker(model: model, runtime: StandIn(record: record))
+    /// A clock that moves only when a test moves it.
+    final class Clock: Sendable {
+        private let instant = Mutex(ContinuousClock.now)
+        func now() -> ContinuousClock.Instant { instant.withLock { $0 } }
+        func advance(by duration: Duration) { instant.withLock { $0 += duration } }
+    }
+
+    /// Searches until one has started a specialization, or none does.
+    private func search(_ reranker: Reranker) async throws -> [Int64: Float]? {
+        let found = try await reranker.probabilities(of: documents, query: "flight")
+        await reranker.waitForSpecialization()
+        return found
+    }
+
+    @Test func aFailedSpecializationIsTriedAgainAfterAMinuteThenTwiceAsLongEachTime() async throws {
+        let record = Record(), clock = Clock()
+        await record.set(failsSpecializations: 3)
+        let reranker = Reranker(model: model, runtime: StandIn(record: record), now: clock.now)
         await reranker.setModel(directory: try modelFolder())
         await reranker.waitForSpecialization()
-        #expect(try await reranker.probabilities(of: documents, query: "flight") == nil)
-        #expect(try await reranker.probabilities(of: documents, query: "flight") == nil)
-        #expect(await !reranker.isSpecializing)
+        for (failures, wait) in [(1, 60), (2, 120), (3, 240)] {
+            #expect(await record.specializations == failures)
+            clock.advance(by: .seconds(wait - 1))
+            #expect(try await search(reranker) == nil)
+            #expect(await record.specializations == failures, "not before \(wait) s")
+            clock.advance(by: .seconds(1))
+            _ = try await search(reranker)
+        }
+        // The fourth try succeeded.
+        #expect(await record.specializations == 4)
+        #expect(try await search(reranker)?.count == 2)
+    }
+
+    @Test func aSpecializationCoreAIDidNotKeepCountsAsAFailure() async throws {
+        let record = Record(), clock = Clock(), standIn = StandIn(record: record)
+        standIn.keeps.withLock { $0 = false }
+        let reranker = Reranker(model: model, runtime: standIn, now: clock.now)
+        await reranker.setModel(directory: try modelFolder())
+        await reranker.waitForSpecialization()
+        #expect(try await search(reranker) == nil)
         #expect(await record.specializations == 1)
+        standIn.keeps.withLock { $0 = true }
+        clock.advance(by: .seconds(60))
+        #expect(try await search(reranker) == nil)
+        #expect(await record.specializations == 2)
+        #expect(try await search(reranker)?.count == 2)
+    }
+
+    @Test func aModelPurgedWhileTheAppRunsIsSpecializedAgain() async throws {
+        let record = Record(), standIn = StandIn(record: record)
+        let reranker = Reranker(model: model, runtime: standIn, idleInterval: .milliseconds(10))
+        await reranker.setModel(directory: try modelFolder())
+        await reranker.waitForSpecialization()
+        #expect(try await search(reranker)?.count == 2)
+        // Released, then purged.
+        try await Task.sleep(for: .milliseconds(100))
+        standIn.purge()
+        #expect(try await search(reranker) == nil)
+        #expect(await record.specializations == 2)
+        #expect(try await search(reranker)?.count == 2)
+    }
+
+    @Test func aDamagedCacheEntryIsForgottenAndSpecializedAgainAfterAWait() async throws {
+        let record = Record(), clock = Clock(), standIn = StandIn(record: record), directory = try modelFolder()
+        let reranker = Reranker(model: model, runtime: standIn, now: clock.now)
+        await reranker.setModel(directory: directory)
+        await reranker.waitForSpecialization()
+        standIn.damaged.withLock { $0 = true }
+        #expect(try await search(reranker) == nil)
+        #expect(standIn.forgottenURLs == [RerankerModel.modelURL(in: directory)])
+        standIn.damaged.withLock { $0 = false }
+        #expect(try await search(reranker) == nil)
+        #expect(await record.specializations == 1)
+        clock.advance(by: .seconds(60))
+        #expect(try await search(reranker) == nil)
+        #expect(await record.specializations == 2)
+        #expect(try await search(reranker)?.count == 2)
     }
 
     @Test func aSpecializationOfAnEarlierModelIsCancelledAndCountsForNothing() async throws {
@@ -187,7 +265,8 @@ import Testing
         let reranker = Reranker(model: model, runtime: standIn)
         await reranker.setModel(directory: directory)
         await reranker.waitForSpecialization()
-        await reranker.deleteModel()
+        reranker.forgetSpecialized(in: directory)
+        await reranker.setModel(directory: nil)
         #expect(standIn.forgottenURLs == [RerankerModel.modelURL(in: directory)])
         #expect(try await reranker.probabilities(of: documents, query: "flight") == nil)
     }
@@ -200,7 +279,7 @@ import Testing
         await record.set(runGate: gate)
         let search = Task { try await reranker.probabilities(of: documents, query: "flight") }
         while await record.runs < 1 { try await Task.sleep(for: .milliseconds(5)) }
-        await reranker.deleteModel()
+        await reranker.setModel(directory: nil)
         await gate.open()
         #expect(try await search.value?.count == 2)
         #expect(try await reranker.probabilities(of: documents, query: "flight") == nil)
@@ -261,8 +340,14 @@ import Testing
         waiting.cancel()
         // Cancelled while the first still runs.
         await #expect(throws: CancellationError.self) { try await waiting.value }
+        // A third search after it waits for the first alone, and then runs.
+        let third = Task { try await reranker.probabilities(of: documents, query: "bread") }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await record.runs == 1)
         await gate.open()
         #expect(try await first.value?.count == 2)
+        #expect(try await third.value?.count == 2)
+        #expect(await record.mostRunning == 1)
     }
 
     @Test func theModelIsReleasedAMinuteAfterTheLastSearchEnds() async throws {

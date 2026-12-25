@@ -20,6 +20,8 @@ actor Reranker {
     private let model: RerankerModel
     private let runtime: any RerankerRuntime
     private let idleInterval: Duration
+    /// The time, which tests set.
+    private let now: @Sendable () -> ContinuousClock.Instant
     private var directory: URL?
     /// Counts the models set, so that the end of an earlier model's specialization changes nothing.
     private var generation = 0
@@ -46,10 +48,14 @@ actor Reranker {
         let functions: [Int: any RerankerFunction]
     }
 
-    init(model: RerankerModel, runtime: any RerankerRuntime = CoreAIRerankerRuntime(), idleInterval: Duration = .seconds(60)) {
+    init(
+        model: RerankerModel, runtime: any RerankerRuntime = CoreAIRerankerRuntime(), idleInterval: Duration = .seconds(60),
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    ) {
         self.model = model
         self.runtime = runtime
         self.idleInterval = idleInterval
+        self.now = now
     }
 
     /// Starts using the model installed in `directory`, or stops when it is `nil`. When it is
@@ -64,14 +70,11 @@ actor Reranker {
         if directory != nil, (try? specialized()) == nil { startSpecialization() }
     }
 
-    /// Stops using the model, and lets Core AI forget what it specialized from it.
-    func deleteModel() {
-        let directory = directory
-        setModel(directory: nil)
-        if let directory {
-            do { try runtime.forget(RerankerModel.modelURL(in: directory)) } catch {
-                logger.error("Could not remove the specialized reranking model: \(error.localizedDescription)")
-            }
+    /// Lets Core AI forget what it specialized from the model in `directory`; before the
+    /// model's files are deleted, as Core AI's cache finds its entries by them.
+    nonisolated func forgetSpecialized(in directory: URL) {
+        do { try runtime.forget(RerankerModel.modelURL(in: directory)) } catch {
+            Logger(subsystem: "Search", category: "Reranker").error("Could not remove the specialized reranking model: \(error.localizedDescription)")
         }
     }
 
@@ -86,12 +89,12 @@ actor Reranker {
 
     private func startSpecialization() {
         guard specialization == nil, let directory else { return }
-        if let retry, ContinuousClock.now < retry.after { return }
+        if let retry, now() < retry.after { return }
         let runtime = runtime, url = RerankerModel.modelURL(in: directory), generation = generation
-        let started = ContinuousClock.now
-        specialization = Task(priority: .utility) { [weak self] in
+        let started = now()
+        specialization = Task(priority: .utility) { [weak self, now] in
             let result = await Result { try await runtime.specialize(url) }
-            await self?.specialized(result, generation: generation, after: ContinuousClock.now - started)
+            await self?.specialized(result, generation: generation, after: now() - started)
         }
     }
 
@@ -100,15 +103,25 @@ actor Reranker {
         specialization = nil
         switch result {
         case .success:
-            retry = nil
-            logger.info("Specialized the reranking model in \(duration)")
+            // Core AI may not have kept it, as when the disk is nearly full.
+            if (try? specialized()) != nil {
+                retry = nil
+                logger.info("Specialized the reranking model in \(duration)")
+            } else {
+                failed(because: "Core AI did not keep it")
+            }
         case .failure(let error):
-            // Tried again by a later search: after a minute, then twice as long each time, up to a day.
-            let failures = (retry?.failures ?? 0) + 1
-            let wait = min(Duration.seconds(60 * (1 << min(failures - 1, 11))), .seconds(86_400))
-            retry = (ContinuousClock.now + wait, failures)
-            logger.error("Could not specialize the reranking model: \(error.localizedDescription)")
+            failed(because: error.localizedDescription)
         }
+    }
+
+    /// Specializing is tried again by a later search: after a minute, then twice as long each
+    /// time, up to a day.
+    private func failed(because reason: String) {
+        let failures = (retry?.failures ?? 0) + 1
+        let wait = min(Duration.seconds(60 * (1 << min(failures - 1, 11))), .seconds(86_400))
+        retry = (now() + wait, failures)
+        logger.error("Could not specialize the reranking model: \(reason)")
     }
 
     /// Waits for the specialization under way, however it ends.
@@ -295,18 +308,27 @@ actor Reranker {
         useCount += 1
         scheduleRelease(after: useCount)
         if let loaded { return loaded }
-        guard let directory else { return nil }
-        guard let program = try specialized() else {
-            startSpecialization()
-            return nil
-        }
-        let started = ContinuousClock.now
+        guard let directory, specialization == nil else { return nil }
+        let started = now()
         let tokenizer = try RerankerTokenizer(contentsOf: RerankerModel.tokenizerURL(in: directory))
         guard let padding = tokenizer.specialToken(RerankerModel.paddingToken) else { throw CocoaError(.fileReadCorruptFile) }
         var functions: [Int: any RerankerFunction] = [:]
-        for length in model.inputLengths {
-            try Task.checkCancellation()
-            functions[length] = try program.function(forLength: length)
+        do {
+            // Missing when Core AI has not specialized the model yet or has purged it.
+            guard let program = try specialized() else {
+                startSpecialization()
+                return nil
+            }
+            for length in model.inputLengths {
+                try Task.checkCancellation()
+                functions[length] = try program.function(forLength: length)
+            }
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            // What Core AI kept is damaged: it is specialized again, under the same waits.
+            forgetSpecialized(in: directory)
+            failed(because: "what was specialized could not be loaded: \(error.localizedDescription)")
+            return nil
         }
         let loaded = Loaded(
             tokenizer: tokenizer,
@@ -314,7 +336,7 @@ actor Reranker {
             functions: functions
         )
         self.loaded = loaded
-        logger.info("Loaded the reranking model in \(ContinuousClock.now - started)")
+        logger.info("Loaded the reranking model in \(self.now() - started)")
         return loaded
     }
 

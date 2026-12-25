@@ -27,6 +27,7 @@ final class ModelStore {
     private let preferences: Preferences
     private let onInstalled: (URL) async -> Void
     private let onDeleted: () async -> Void
+    private let beforeDeleting: (URL) -> Void
     /// The last of the calls to `onInstalled` and `onDeleted`.
     private var lastCall: Task<Void, Never>?
     private var downloadTask: Task<Void, Never>?
@@ -52,10 +53,11 @@ final class ModelStore {
     ///   - onInstalled: Called with the model's folder when the model is there: at once for
     ///     one that is installed already, and after a download.
     ///   - onDeleted: Called after the model was deleted.
+    ///   - beforeDeleting: Called with the model's folder just before its files are deleted.
     ///   The calls are made one after another, in the order of what they tell.
     init(
         package: ModelPackage, location: LibraryLocation, conditions: ModelDownloader.Conditions, preferences: Preferences,
-        onInstalled: @escaping (URL) async -> Void, onDeleted: @escaping () async -> Void
+        onInstalled: @escaping (URL) async -> Void, onDeleted: @escaping () async -> Void, beforeDeleting: @escaping (URL) -> Void = { _ in }
     ) {
         self.package = package
         self.location = location
@@ -63,6 +65,7 @@ final class ModelStore {
         self.preferences = preferences
         self.onInstalled = onInstalled
         self.onDeleted = onDeleted
+        self.beforeDeleting = beforeDeleting
         if package.isInstalled(in: location) {
             state = .installed
             call { await onInstalled(package.directory(in: location)) }
@@ -102,6 +105,7 @@ final class ModelStore {
         guard state == .installed else { return }
         preferences.stoppedModels.insert(package.identifier)
         let directory = package.directory(in: location)
+        beforeDeleting(directory)
         try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.removeItem(at: directory.appendingPathExtension("download"))
         state = .notDownloaded

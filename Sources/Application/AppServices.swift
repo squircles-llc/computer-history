@@ -215,7 +215,8 @@ final class AppServices {
         rerankerModel = ModelStore(
             package: RerankerModel.standard.package, location: library.location, conditions: system.modelDownloads, preferences: preferences,
             onInstalled: { await reranker.setModel(directory: $0) },
-            onDeleted: { await reranker.deleteModel() }
+            onDeleted: { await reranker.setModel(directory: nil) },
+            beforeDeleting: { reranker.forgetSpecialized(in: $0) }
         )
         agents = AgentServer(protocolHandler: AgentProtocol(tools: AgentTools(
             library: library, spelling: system.spelling, people: people, semanticIndex: semanticIndex, pictureSearch: pictureSearch, reranker: reranker, imageProvider: imageProvider,
