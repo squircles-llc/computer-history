@@ -218,11 +218,14 @@ actor Reranker {
                 let probability = try await Self.probability(
                     query: query, document: document.text, preferCompact: document.prefersCompact, overhead: overhead, in: loaded
                 )
-                if probability.isFinite { probabilities[document.entry] = probability }
+                if let probability { probabilities[document.entry] = probability }
             }
+            try Task.checkCancellation()
             return probabilities.isEmpty && !documents.isEmpty ? nil : probabilities
         } catch {
             if Task.isCancelled { throw CancellationError() }
+            // Loaded again by the next search, not held broken.
+            loaded = nil
             logger.error("The reranking model failed: \(error.localizedDescription)")
             return nil
         }
@@ -249,10 +252,13 @@ actor Reranker {
     /// against "no" at its last token. Waits for the model's specialization however long it takes.
     func probability(query: String, document: String) async throws -> Float {
         guard let loaded = try await loadWaitingForSpecialization() else { throw CocoaError(.fileNoSuchFile) }
-        return try await Self.probability(query: query, document: document, preferCompact: false, overhead: nil, in: loaded)
+        guard let probability = try await Self.probability(query: query, document: document, preferCompact: false, overhead: nil, in: loaded) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return probability
     }
 
-    private static func probability(query: String, document: String, preferCompact: Bool, overhead: Int?, in loaded: Loaded) async throws -> Float {
+    private static func probability(query: String, document: String, preferCompact: Bool, overhead: Int?, in loaded: Loaded) async throws -> Float? {
         let tokens = try tokens(query: query, document: document, preferCompact: preferCompact, overhead: overhead, in: loaded)
         guard let length = loaded.functions.keys.sorted().first(where: { $0 >= tokens.count }), let function = loaded.functions[length] else {
             throw CocoaError(.featureUnsupported)
@@ -262,6 +268,8 @@ actor Reranker {
         var last = [Float16](repeating: 0, count: length)
         last[tokens.count - 1] = 1
         let logOdds = try await function.logOdds(identifiers: identifiers, last: last)
+        // A score that is not a finite number leaves the document unjudged.
+        guard logOdds.isFinite else { return nil }
         return 1 / (1 + exp(-logOdds))
     }
 

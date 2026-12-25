@@ -369,6 +369,28 @@ import Testing
         #expect(standIn.loads.withLock { $0 } == 2 * model.inputLengths.count)
     }
 
+    @Test(arguments: [Float.infinity, -.infinity])
+    func anInfiniteScoreLeavesItsDocumentUnjudged(_ logOdds: Float) async throws {
+        let record = Record()
+        let reranker = Reranker(model: model, runtime: StandIn(record: record))
+        await reranker.setModel(directory: try modelFolder())
+        await reranker.waitForSpecialization()
+        await record.set(logOdds: logOdds)
+        #expect(try await reranker.probabilities(of: documents, query: "flight") == nil)
+    }
+
+    @Test func aModelThatFailedIsLoadedAgainByTheNextSearch() async throws {
+        let record = Record(), standIn = StandIn(record: record)
+        let reranker = Reranker(model: model, runtime: standIn)
+        await reranker.setModel(directory: try modelFolder())
+        await reranker.waitForSpecialization()
+        await record.set(failsRuns: true)
+        #expect(try await reranker.probabilities(of: documents, query: "flight") == nil)
+        await record.set()
+        #expect(try await reranker.probabilities(of: documents, query: "flight")?.count == 2)
+        #expect(standIn.loads.withLock { $0 } == 2 * model.inputLengths.count)
+    }
+
     @Test func aScoreThatIsNotANumberLeavesItsDocumentUnjudged() async throws {
         let record = Record()
         let reranker = Reranker(model: model, runtime: StandIn(record: record))

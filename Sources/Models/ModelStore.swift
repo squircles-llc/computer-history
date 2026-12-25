@@ -97,6 +97,8 @@ final class ModelStore {
     /// Stops the download. What has arrived stays, and the next download goes on from there.
     func cancelDownload() {
         preferences.stoppedModels.insert(package.identifier)
+        // A resume just before does not start the download again.
+        restartsAfterCancellation = false
         downloadTask?.cancel()
     }
 
@@ -171,7 +173,7 @@ final class ModelStore {
                 // form before, which this version cannot use, go too: nothing else would offer
                 // to delete them.
                 if error is CancellationError, !restartsAfterCancellation, preferences.stoppedModels.contains(package.identifier),
-                   !package.isInstalled(in: location) {
+                   package.holdsEarlierForm(in: location) {
                     try? FileManager.default.removeItem(at: package.directory(in: location))
                 }
                 if restartsAfterCancellation, error is CancellationError {

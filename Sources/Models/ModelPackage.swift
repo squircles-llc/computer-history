@@ -25,6 +25,9 @@ nonisolated struct ModelPackage: Sendable {
     /// The names in the model's folder that make it complete.
     let productNames: [String]
     let archives: [Archive]
+    /// What an earlier form of the model, which this version cannot use, has in its folder
+    /// in place of `productNames`.
+    var earlierProductNames: [String] = []
 
     /// The bytes downloaded for the model.
     var byteCount: Int64 { archives.reduce(0) { $0 + $1.byteCount } }
@@ -34,6 +37,12 @@ nonisolated struct ModelPackage: Sendable {
     /// The folder an installed model lives in, under the library's folder.
     func directory(in location: LibraryLocation) -> URL {
         location.directory.appending(path: "Models/\(identifier)", directoryHint: .isDirectory)
+    }
+
+    /// Whether the folder holds an earlier form of the model, and not this one.
+    func holdsEarlierForm(in location: LibraryLocation) -> Bool {
+        let directory = directory(in: location)
+        return !isInstalled(in: location) && earlierProductNames.contains { FileManager.default.fileExists(atPath: directory.appending(path: $0).path) }
     }
 
     func isInstalled(in location: LibraryLocation) -> Bool {

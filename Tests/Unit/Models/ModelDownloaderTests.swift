@@ -441,6 +441,46 @@ nonisolated struct ModelDownloaderTests {
         #expect(scene.archiveRequests().count == 1)
     }
 
+    @Test @MainActor func aDownloadResumedThenStoppedAtOnceStaysStopped() async throws {
+        let scene = try await Scene()
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ModelDownloaderTests-\(UUID().uuidString)")))
+        let store = ModelStore(
+            package: scene.package(), location: scene.location, conditions: .test(network: .constrained), preferences: preferences,
+            onInstalled: { _ in }, onDeleted: {}
+        )
+        let done = Task { await store.downloadAutomatically() }
+        while store.state != .waiting(0, .constrainedNetwork) { try await Task.sleep(for: .milliseconds(10)) }
+        store.resume()
+        store.cancelDownload()
+        await done.value
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(store.state == .notDownloaded)
+        #expect(scene.archiveRequests().isEmpty)
+    }
+
+    @Test @MainActor func stoppingADownloadDeletesOnlyAnEarlierFormOfTheModel() async throws {
+        for earlier in [true, false] {
+            let scene = try await Scene()
+            var package = scene.package()
+            package.earlierProductNames = ["Model.mlpackage"]
+            let directory = package.directory(in: scene.location)
+            // A model of an earlier form, or one whose download stopped before all its products came.
+            let file = directory.appending(path: earlier ? "Model.mlpackage/weights.bin" : "tokenizer.json")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("old".utf8).write(to: file)
+            let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ModelDownloaderTests-\(UUID().uuidString)")))
+            let store = ModelStore(
+                package: package, location: scene.location, conditions: .test(network: .constrained), preferences: preferences,
+                onInstalled: { _ in }, onDeleted: {}
+            )
+            let done = Task { await store.downloadAutomatically() }
+            while store.state != .waiting(0, .constrainedNetwork) { try await Task.sleep(for: .milliseconds(10)) }
+            store.cancelDownload()
+            await done.value
+            #expect(FileManager.default.fileExists(atPath: file.path) == !earlier)
+        }
+    }
+
     @Test func aServersHeadersAreRead() {
         #expect(ModelFileTransfer.firstByte(ofRange: "bytes 100-199/200") == 100)
         #expect(ModelFileTransfer.firstByte(ofRange: nil) == nil)

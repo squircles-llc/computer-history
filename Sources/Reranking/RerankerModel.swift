@@ -55,7 +55,8 @@ nonisolated struct RerankerModel: Sendable {
 
     /// The model as files on disk.
     var package: ModelPackage {
-        ModelPackage(identifier: identifier, productNames: [Self.modelName, Self.tokenizerName], archives: [ModelRelease.ranking])
+        // Versions before Core AI installed the model compiled for Core ML.
+        ModelPackage(identifier: identifier, productNames: [Self.modelName, Self.tokenizerName], archives: [ModelRelease.ranking], earlierProductNames: ["Model.mlmodelc"])
     }
 
     static func modelURL(in directory: URL) -> URL {
