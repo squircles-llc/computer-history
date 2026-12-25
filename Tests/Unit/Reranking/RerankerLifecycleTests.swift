@@ -67,7 +67,7 @@ import Testing
 
     /// Core AI's cache is looked up at once, so the stand-in keeps what was specialized where
     /// a synchronous lookup can read it.
-    final class StandIn: RerankerRuntime, RerankerProgram, RerankerFunction, @unchecked Sendable {
+    final class StandIn: RerankerRuntime, RerankerProgram, @unchecked Sendable {
         let record: Record
         private let lock = NSLock()
         private var specialized: Set<URL> = []
@@ -107,13 +107,32 @@ import Testing
         func function(forLength length: Int) throws -> any RerankerFunction {
             if damaged.withLock({ $0 }) { throw CocoaError(.fileReadCorruptFile) }
             loads.withLock { $0 += 1 }
-            return self
+            held.withLock { $0 += 1 }
+            return Function(program: self)
         }
 
         let loads = Mutex(0)
+        /// The functions that something still holds.
+        let held = Mutex(0)
+
+        /// Waits until nothing holds a function: the model has been released, however late
+        /// a busy Mac does that. A test that waits here has a time limit, which a model never
+        /// released exceeds.
+        func waitForRelease() async throws {
+            while held.withLock({ $0 }) > 0 { try await Task.sleep(for: .milliseconds(5)) }
+        }
+    }
+
+    /// A loaded function, which tells its program when it goes.
+    final class Function: RerankerFunction {
+        private let program: StandIn
+
+        init(program: StandIn) { self.program = program }
+
+        deinit { program.held.withLock { $0 -= 1 } }
 
         func logOdds(identifiers: [Int32], last: [Float16]) async throws -> Float {
-            try await record.run()
+            try await program.record.run()
         }
     }
 
@@ -211,14 +230,13 @@ import Testing
         #expect(try await search(reranker)?.count == 2)
     }
 
-    @Test func aModelPurgedWhileTheAppRunsIsSpecializedAgain() async throws {
+    @Test(.timeLimit(.minutes(1))) func aModelPurgedWhileTheAppRunsIsSpecializedAgain() async throws {
         let record = Record(), standIn = StandIn(record: record)
         let reranker = Reranker(model: model, runtime: standIn, idleInterval: .milliseconds(10))
         await reranker.setModel(directory: try modelFolder())
         await reranker.waitForSpecialization()
         #expect(try await search(reranker)?.count == 2)
-        // Released, then purged.
-        try await Task.sleep(for: .milliseconds(100))
+        try await standIn.waitForRelease()
         standIn.purge()
         #expect(try await search(reranker) == nil)
         #expect(await record.specializations == 2)
@@ -350,23 +368,32 @@ import Testing
         #expect(await record.mostRunning == 1)
     }
 
-    @Test func theModelIsReleasedAMinuteAfterTheLastSearchEnds() async throws {
-        let record = Record(), gate = Gate()
-        let standIn = StandIn(record: record)
-        let reranker = Reranker(model: model, runtime: standIn, idleInterval: .milliseconds(100))
-        await reranker.setModel(directory: try modelFolder())
-        await reranker.waitForSpecialization()
-        await record.set(runGate: gate)
-        let search = Task { try await reranker.probabilities(of: documents, query: "flight") }
-        // The search runs longer than the interval and still holds the model at its end.
-        try await Task.sleep(for: .milliseconds(250))
-        await gate.open()
-        _ = try await search.value
-        #expect(try await reranker.probabilities(of: documents, query: "flight")?.count == 2)
-        #expect(standIn.loads.withLock { $0 } == model.inputLengths.count)
-        try await Task.sleep(for: .milliseconds(400))
-        #expect(try await reranker.probabilities(of: documents, query: "flight")?.count == 2)
-        #expect(standIn.loads.withLock { $0 } == 2 * model.inputLengths.count)
+    @Test(.timeLimit(.minutes(1))) func theModelIsReleasedAMinuteAfterTheLastSearchEnds() async throws {
+        let interval = Duration.milliseconds(100)
+        while true {
+            let record = Record(), gate = Gate()
+            let standIn = StandIn(record: record)
+            let reranker = Reranker(model: model, runtime: standIn, idleInterval: interval)
+            await reranker.setModel(directory: try modelFolder())
+            await reranker.waitForSpecialization()
+            await record.set(runGate: gate)
+            let search = Task { try await reranker.probabilities(of: documents, query: "flight") }
+            // The search runs longer than the interval and still holds the model at its end.
+            while await record.runs < 1 { try await Task.sleep(for: .milliseconds(5)) }
+            try await Task.sleep(for: interval * 2)
+            let end = ContinuousClock.now
+            await gate.open()
+            _ = try await search.value
+            #expect(try await reranker.probabilities(of: documents, query: "flight")?.count == 2)
+            // On a busy Mac the second search can come after the interval, when the model may
+            // rightly be gone. That says nothing, so it is tried again.
+            guard ContinuousClock.now - end < interval else { continue }
+            #expect(standIn.loads.withLock { $0 } == model.inputLengths.count)
+            try await standIn.waitForRelease()
+            #expect(try await reranker.probabilities(of: documents, query: "flight")?.count == 2)
+            #expect(standIn.loads.withLock { $0 } == 2 * model.inputLengths.count)
+            return
+        }
     }
 
     @Test(arguments: [Float.infinity, -.infinity])
