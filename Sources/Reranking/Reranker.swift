@@ -126,12 +126,12 @@ actor Reranker {
             "ids": NDArray(scalars: identifiers, shape: [1, length]), "last": NDArray(scalars: last, shape: [1, length]),
         ])
         guard let score = output.remove("score")?.ndArray else { throw CocoaError(.featureUnsupported) }
+        // One number, which is always laid out contiguously.
         let logOdds = switch score.scalarType {
-        case .float16: score.view(as: Float16.self).contiguousElements.flatMap { $0.first }.map(Float.init)
-        case .float32: score.view(as: Float.self).contiguousElements?.first
-        default: nil as Float?
+        case .float16: Float(score.view(as: Float16.self).contiguousElements![0])
+        case .float32: score.view(as: Float.self).contiguousElements![0]
+        default: throw CocoaError(.featureUnsupported)
         }
-        guard let logOdds else { throw CocoaError(.featureUnsupported) }
         return 1 / (1 + exp(-logOdds))
     }
 
