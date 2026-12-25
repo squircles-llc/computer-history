@@ -29,6 +29,8 @@ nonisolated final class SystemCallThreads: Sendable {
         var holdsPlace = false
         var waiters: [UUID: (Any) -> Void] = [:]
         var late: [(Any) -> Void] = []
+        /// The answer, once the call returned: a caller can come to wait after it.
+        var answer: Any?
 
         init(group: String) {
             self.group = group
@@ -122,7 +124,14 @@ nonisolated final class SystemCallThreads: Sendable {
         on call: Call, key: String, late: (@Sendable (Value) -> Void)?, resume: @escaping @Sendable (Value?) -> Void
     ) {
         let id = UUID()
-        state.withLock { _ in call.waiters[id] = { resume($0 as? Value) } }
+        let answer = state.withLock { _ -> Any? in
+            if call.answer == nil { call.waiters[id] = { resume($0 as? Value) } }
+            return call.answer
+        }
+        if let answer {
+            resume(answer as? Value)
+            return
+        }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + patience.timeInterval) {
             let (givenUp, first, place) = self.state.withLock { state -> (Bool, Bool, Bool) in
                 guard call.waiters.removeValue(forKey: id) != nil else { return (false, false, false) }
@@ -150,6 +159,7 @@ nonisolated final class SystemCallThreads: Sendable {
             let value = work()
             let (waiters, late, place) = self.state.withLock { state in
                 state.calls[key] = nil
+                call.answer = .some(value as Any)
                 if call.isOverdue, let count = state.overdue[call.group] { state.overdue[call.group] = count > 1 ? count - 1 : nil }
                 defer {
                     call.waiters = [:]

@@ -14,8 +14,8 @@ import os
 /// thread, so the recorders take the exclusions in again while they run.
 nonisolated final class AppCounterparts: Sendable {
     static let shared = AppCounterparts(defaults: .standard, read: { bundleID in
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return [] }
-        return Bundle(url: url)?.object(forInfoDictionaryKey: "LSCounterpartIdentifiers") as? [String] ?? []
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID), let bundle = Bundle(url: url) else { return nil }
+        return bundle.object(forInfoDictionaryKey: "LSCounterpartIdentifiers") as? [String] ?? []
     })
 
     nonisolated static let didChangeNotification = Notification.Name("AppCounterpartsDidChange")
@@ -23,7 +23,7 @@ nonisolated final class AppCounterparts: Sendable {
     private static let defaultsKey = "AppCounterparts"
 
     private nonisolated(unsafe) let defaults: UserDefaults
-    private let read: @Sendable (String) -> [String]
+    private let read: @Sendable (String) -> [String]?
     private let calls: SystemCallThreads
     /// The last answer about each app, by bundle identifier in lower case.
     private let known: Mutex<[String: [String]]>
@@ -31,28 +31,32 @@ nonisolated final class AppCounterparts: Sendable {
 
     /// - Parameters:
     ///   - defaults: Where the answers are kept between launches.
-    ///   - read: Reads an app's counterparts from its bundle; it can wait without end.
-    init(defaults: UserDefaults, read: @escaping @Sendable (String) -> [String], patience: Duration = .milliseconds(500)) {
+    ///   - read: Reads an app's counterparts from its bundle, `nil` when the bundle is not to be
+    ///     had (the app is gone, or on a volume that is away); it can wait without end.
+    init(defaults: UserDefaults, read: @escaping @Sendable (String) -> [String]?, patience: Duration = .milliseconds(500)) {
         self.defaults = defaults
         self.read = read
         calls = SystemCallThreads(label: "App counterparts", width: .max, patience: patience)
         known = Mutex(defaults.dictionary(forKey: Self.defaultsKey) as? [String: [String]] ?? [:])
     }
 
-    /// Bumped by every answer that changes what is known.
+    /// Bumped by every answer that is announced.
     var revision: Int { changes.load(ordering: .relaxed) }
 
     /// The app's counterparts as its bundle declares them, or as it last declared them when
-    /// it does not answer in time.
+    /// it does not answer in time or its bundle is not to be had.
     func counterparts(of bundleID: String) -> [String] {
         let key = bundleID.lowercased()
         let read = read
-        let answer = calls.runWaiting(key, group: key, late: { [weak self] in self?.learn($0, about: key) }) { read(bundleID) }
-        if let answer {
-            learn(answer, about: key)
+        let answer = calls.runWaiting(key, group: key, late: { [weak self] in if let late = $0 { self?.learn(late, about: key, isLate: true) } }) { read(bundleID) }
+        if let answer = answer ?? nil {
+            learn(answer, about: key, isLate: false)
             return answer
         }
-        guard let last = known.withLock({ $0[key] }) else {
+        let last = known.withLock { $0[key] }
+        // The bundle is not to be had, and never was.
+        if answer != nil { return last ?? [] }
+        guard let last else {
             Logger(subsystem: "Import", category: "AppCounterparts").error(
                 "No answer about the counterparts of \(bundleID, privacy: .public), and none known: excluded without them until it answers"
             )
@@ -61,12 +65,15 @@ nonisolated final class AppCounterparts: Sendable {
         return last
     }
 
-    private func learn(_ counterparts: [String], about key: String) {
+    /// Keeps an answer, and announces it when someone may have gone on with another: with the
+    /// one known before, or with none because this one is late.
+    private func learn(_ counterparts: [String], about key: String, isLate: Bool) {
         let isNew = known.withLock { known in
-            guard known[key] != counterparts else { return false }
+            let last = known[key]
+            guard last != counterparts else { return false }
             known[key] = counterparts
             defaults.set(known, forKey: Self.defaultsKey)
-            return true
+            return last != nil || (isLate && !counterparts.isEmpty)
         }
         guard isNew else { return }
         changes.add(1, ordering: .relaxed)

@@ -55,6 +55,18 @@ import Testing
         #expect(asked.withLock { $0 } == 1)
     }
 
+    /// An app whose bundle is not to be had, as on a volume that is away, keeps the
+    /// counterparts it last declared; the first answer in time is announced to no one.
+    @Test func anAppThatIsAwayKeepsItsKnownCounterparts() throws {
+        let store = try defaults()
+        let first = AppCounterparts(defaults: store, read: { _ in ["com.example.phone"] })
+        #expect(first.counterparts(of: "com.example.app") == ["com.example.phone"])
+        #expect(first.revision == 0)
+        let away = AppCounterparts(defaults: store, read: { _ in nil })
+        #expect(away.counterparts(of: "com.example.app") == ["com.example.phone"])
+        #expect(away.counterparts(of: "com.example.other").isEmpty)
+    }
+
     /// An app that has never answered is excluded without counterparts until it does.
     @Test(.timeLimit(.minutes(1))) func anAppNeverAnsweredHasNone() throws {
         let release = DispatchSemaphore(value: 0)

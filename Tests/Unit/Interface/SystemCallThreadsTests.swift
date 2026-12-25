@@ -21,6 +21,24 @@ import Testing
         #expect(asked.withLock { $0 } == 1)
     }
 
+    /// An answer that comes before its caller waits for it is not lost, and its app is not
+    /// taken for one that does not answer.
+    @Test(.timeLimit(.minutes(1))) func anAnswerBeforeTheWaitIsNotLost() async {
+        let calls = SystemCallThreads(label: "Test", width: 4, patience: .seconds(5))
+        let start = ContinuousClock.now
+        for round in 0..<500 {
+            async let first = calls.run("a", group: "a") { round }
+            async let second = Task.detached { calls.runWaiting("a", group: "a") { round } }.value
+            let answers = await [first, second]
+            #expect(answers == [round, round])
+        }
+        let missing: String?? = await calls.run("b", group: "b") { nil }
+        #expect(missing == .some(nil))
+        let missingWaiting: String?? = calls.runWaiting("b", group: "b") { nil }
+        #expect(missingWaiting == .some(nil))
+        #expect(ContinuousClock.now - start < .seconds(30))
+    }
+
     /// A call that never returns holds its callers up for the patience, once: while it is
     /// overdue its app is not asked again, and every caller that went on without it is handed
     /// the answer when it comes. Other apps are asked meanwhile.
