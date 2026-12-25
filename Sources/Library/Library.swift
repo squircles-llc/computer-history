@@ -5981,7 +5981,10 @@ actor Library {
         for moment in asked {
             try Task.checkCancellation()
             guard let passage = texts[moment.passageID] else { continue }
-            let words = Array(WordIndex.words(of: passage))
+            // In a fixed order, so that each picture's score is summed the same way at every
+            // launch: a set's order changes from one process to the next, and so would the last
+            // bits of a sum, which decide between pictures whose scores tie.
+            let words = WordIndex.words(of: passage).sorted()
             let visit = Array(Set(moment.pictures.map(\.reading) + moment.pictures.compactMap(\.seenReading)))
             guard !words.isEmpty else { continue }
             // The passage's words each picture shows, by their place in `words`.
