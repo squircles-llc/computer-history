@@ -289,9 +289,9 @@ import Testing
         try await reopened.close()
     }
 
-    /// A file that no row names is only listed at opening, while the log of writes is being
-    /// read; the next deletion removes it, and none that is being written.
-    @Test func aFileThatNoRowNamesAtOpeningGoesWithTheNextDeletion() async throws {
+    /// A file that no row names and no list holds stays through every pass of deletions, and
+    /// so does one being written.
+    @Test func aFileThatNoRowNamesAtOpeningStaysThroughDeletions() async throws {
         let (library, _, _) = try await make()
         let location = library.location
         try await library.close()
@@ -299,13 +299,8 @@ import Testing
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let lost = folder.appending(path: "lost.mov")
         try Data([3]).write(to: lost)
-        let reader = try SQLiteDatabase(url: location.databaseURL)
-        try reader.execute("BEGIN; SELECT id FROM chunk")
-        let writer = try SQLiteDatabase(url: location.databaseURL)
-        try writer.execute("UPDATE chunk SET byteCount = 42")
         let reopened = try Library(location: location)
         #expect(FileManager.default.fileExists(atPath: lost.path))
-        try reader.execute("ROLLBACK")
         let path = location.chunkRelativePath(id: 2, startDate: start)
         try await reopened.insert(ChunkRecord(id: 2, relativePath: path, displayID: 1, width: 128, height: 128, startDate: start))
         let movie = try await ChunkWriter(url: location.chunkURL(relativePath: path), width: 128, height: 128)
@@ -313,35 +308,117 @@ import Testing
         let sound = try await reopened.beginSound(.system, at: start)
         let audio = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
         try await audio.append([Float](repeating: 0.25, count: SoundTrack.sampleRate * 2))
+        _ = await reopened.runDeletions([])
         try await reopened.purge(before: .distantPast).requireComplete()
-        #expect(!FileManager.default.fileExists(atPath: lost.path))
+        #expect(FileManager.default.fileExists(atPath: lost.path))
         let size = try await movie.finish()
         let audioSize = try await audio.finish()
         #expect(size > 0 && audioSize > 0)
         try await reopened.sealChunk(id: 2, frameCount: 1, byteCount: size)
         try await reopened.endSound(id: sound.id, at: start.addingTimeInterval(2), byteCount: audioSize)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        #expect(try database.query("SELECT COUNT(*) FROM fileToRemove") { $0.integer(0) } == [0])
         try await reopened.close()
     }
 
-    @Test func openingListsOnlyUnreferencedMoviesAndSoundsEvenWithoutAList() async throws {
+    @Test func openingKeepsMoviesAndSoundsThatNoRowNamesAndRemovesEmptyFolders() async throws {
         let (library, movie, audio) = try await make()
         let location = library.location
         try await library.close()
         let lost = [location.chunkURL(relativePath: "lost.mov"), audio.deletingLastPathComponent().appending(path: "lost.m4a")]
         let other = location.directory.appending(path: "keep.mov")
-        // A day's folder whose last movie went, and one that still holds a movie.
+        // A day's folder whose last movie went, and one that holds a movie no row names.
         let emptied = location.chunksDirectory.appending(path: "2026-01/05")
         let lostInDay = location.chunksDirectory.appending(path: "2026-01/06/lost.mov")
         try FileManager.default.createDirectory(at: emptied, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: lostInDay.deletingLastPathComponent(), withIntermediateDirectories: true)
         for file in lost + [other, lostInDay] { try Data([2]).write(to: file) }
         let reopened = try Library(location: location)
+        _ = await reopened.runDeletions([])
         try await reopened.purge(before: .distantPast).requireComplete()
-        for file in lost + [lostInDay] { #expect(!FileManager.default.fileExists(atPath: file.path)) }
-        for file in [movie, audio, other] { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        for file in lost + [lostInDay, movie, audio, other] { #expect(FileManager.default.fileExists(atPath: file.path)) }
         // Folders found with no file go; the folders of files that stay are kept.
         #expect(!FileManager.default.fileExists(atPath: emptied.path))
-        #expect(FileManager.default.fileExists(atPath: audio.deletingLastPathComponent().path))
+        #expect(FileManager.default.fileExists(atPath: lostInDay.deletingLastPathComponent().path))
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        #expect(try database.query("SELECT COUNT(*) FROM fileToRemove") { $0.integer(0) } == [0])
+        try await reopened.close()
+    }
+
+    // MARK: A library put back from a backup
+
+    /// Copies the database's files of a closed library to `backup`, or back from it.
+    private func copyDatabase(from source: URL, to destination: URL) throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: destination, withIntermediateDirectories: true)
+        for suffix in ["", "-wal", "-shm"] {
+            let name = "Library.sqlite" + suffix
+            let target = destination.appending(path: name)
+            if manager.fileExists(atPath: target.path) { try manager.removeItem(at: target) }
+            let file = source.appending(path: name)
+            if manager.fileExists(atPath: file.path) { try manager.copyItem(at: file, to: target) }
+        }
+    }
+
+    /// Only the database is put back from a backup: the movie and sound recorded after it stay
+    /// through the opening, a pass with no cutoff, as at launch, and a pass of retention.
+    @Test func aDatabasePutBackAloneKeepsTheMoviesAndSoundsRecordedAfterTheBackup() async throws {
+        let (library, movie, audio) = try await make()
+        let location = library.location
+        try await library.close()
+        let backup = TemporaryFolder.current.appending(path: "Backup-\(UUID().uuidString)")
+        try copyDatabase(from: location.directory, to: backup)
+        let later = try Library(location: location)
+        let newer = try await recordLater(2, at: start.addingTimeInterval(3600), in: later)
+        try await later.close()
+        try copyDatabase(from: backup, to: location.directory)
+        let reopened = try Library(location: location)
+        _ = await reopened.runDeletions([])
+        try await reopened.purge(before: start.addingTimeInterval(-60)).requireComplete()
+        for file in newer + [movie, audio] { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        #expect(try await reopened.frame(id: 1) != nil)
+        #expect(try await reopened.frame(id: 2) == nil)
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        #expect(try database.query("SELECT COUNT(*) FROM fileToRemove") { $0.integer(0) } == [0])
+        try await reopened.close()
+    }
+
+    /// The whole folder is put back: it opens as it was, and retention deletes as before.
+    @Test func aWholeLibraryPutBackOpensAsItWas() async throws {
+        let (library, movie, audio) = try await make()
+        let location = library.location
+        let newer = try await recordLater(2, at: start.addingTimeInterval(3600), in: library)
+        try await library.close()
+        let backup = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Backup-\(UUID().uuidString)"))
+        try FileManager.default.copyItem(at: location.directory, to: backup.directory)
+        try FileManager.default.removeItem(at: location.directory)
+        try FileManager.default.copyItem(at: backup.directory, to: location.directory)
+        let reopened = try Library(location: location)
+        _ = await reopened.runDeletions([])
+        for file in newer + [movie, audio] { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        try await reopened.purge(before: start.addingTimeInterval(1800)).requireComplete()
+        for file in [movie, audio] { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+        for file in newer { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        #expect(try await reopened.frame(id: 1) == nil)
+        #expect(try await reopened.frame(id: 2) != nil)
+        try await reopened.close()
+    }
+
+    /// A deletion that stopped after its rows went still removes the files it listed, at the
+    /// first pass after the opening, also with no cutoff.
+    @Test func anInterruptedDeletionStillRemovesItsFiles() async throws {
+        let (library, movie, audio) = try await make()
+        let location = library.location
+        try await library.close()
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        try database.execute("DELETE FROM frame WHERE chunkID = 1; DELETE FROM chunk WHERE id = 1")
+        try database.run("INSERT INTO fileToRemove (path) VALUES (?)", location.pathInLibrary(ofChunk: "one.mov"))
+        let reopened = try Library(location: location)
+        #expect(FileManager.default.fileExists(atPath: movie.path))
+        _ = await reopened.runDeletions([])
+        #expect(!FileManager.default.fileExists(atPath: movie.path))
+        #expect(FileManager.default.fileExists(atPath: audio.path))
+        #expect(try database.query("SELECT COUNT(*) FROM fileToRemove") { $0.integer(0) } == [0])
         try await reopened.close()
     }
 

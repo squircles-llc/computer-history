@@ -259,17 +259,17 @@ actor Library {
             withUnsafeBytes(of: (key.number.bigEndian, key.row.bigEndian)) { call.answer(blob: $0) }
         }
         wordIndex = WordIndex(directory: location.wordIndexDirectory, duringMerge: duringWordIndexMerge)
-        // A file that no row names is listed to remove, as one that a deletion left; the next
-        // pass of deletions removes it. Nothing writes in the folders yet. When that fails, the
-        // files stay until a later opening finds them.
+        // Only a file that the library itself listed to remove (`fileToRemove`) is ever removed.
+        // A movie or sound that no row names and no list holds is kept where it is: a database
+        // put back from a backup without its movies and sounds names fewer files than the
+        // folders hold, and those files are the only copies of what was recorded after the
+        // backup. Empty folders go, while nothing writes in the folders yet.
         do {
             let named = Set(try Self.namedFiles(in: database, at: location).map { $0.lowercased() })
             let unnamed = RecordingFileRemoval(location: location).unnamedFiles(named: named)
-            try database.transaction { [database] in
-                for path in unnamed { try database.run("INSERT OR IGNORE INTO fileToRemove (path) VALUES (?)", path) }
-            }
+            if !unnamed.isEmpty { logger.notice("Kept \(unnamed.count) movies and sounds that no row names") }
         } catch {
-            logger.error("Could not list the files that no row names: \(String(describing: error))")
+            logger.error("Could not look for the files that no row names: \(String(describing: error))")
         }
         spansLeftOpen = try !database.query(
             "SELECT 1 FROM span INDEXED BY span_open WHERE endDate IS NULL AND NOT \(Self.importedSource) LIMIT 1", map: { _ in true }
