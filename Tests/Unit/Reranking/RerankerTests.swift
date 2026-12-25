@@ -126,15 +126,18 @@ struct RerankerTests {
         #expect(RerankedOrder.focusedDocument(document, for: "unrelated synonym", budget: 25, measure: words) == nil)
     }
 
-    @Test func onlyCloseMatchesFollowTheModelsOrderAlone() {
+    @Test func theModelsOrderIsCombinedWithTheSearchsOwn() {
         let results = (1...5 as ClosedRange<Int64>).map { id in
             result(id * 100, title: "W\(id)", entry: id * 10)
         }
-        // A small difference between two weak scores need not overturn a strong word match.
+        // A small difference between two scores does not overturn a strong word match, weak or close.
         let weak = RerankedOrder.order(results, probabilities: [10: 0.20, 20: 0.10, 30: 0.05, 40: 0.02, 50: 0.25])
         #expect(weak.first?.frame?.id == 100)
         let close = RerankedOrder.order(results, probabilities: [10: 0.65, 20: 0.10, 30: 0.05, 40: 0.02, 50: 0.95])
-        #expect(close.prefix(2).compactMap(\.frame?.id) == [500, 100])
+        #expect(close.prefix(2).compactMap(\.frame?.id) == [100, 500])
+        // Only the last is close: it stands first whatever the search's own order.
+        let one = RerankedOrder.order(results, probabilities: [10: 0.45, 20: 0.40, 30: 0.35, 40: 0.30, 50: 0.55])
+        #expect(one.prefix(2).compactMap(\.frame?.id) == [500, 100])
     }
 
     @Test func ofTwoCloseLookAlikesTheVisibleMomentLeads() {

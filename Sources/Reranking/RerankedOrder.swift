@@ -6,10 +6,10 @@ import Foundation
 /// prefer the one the user could see.
 ///
 /// The model reads only text. A result found by picture or with a confident picture
-/// match keeps its place while text results change order. Close text matches follow
-/// the model’s probability. For weaker matches, reciprocal rank fusion combines the
-/// two orders so a low probability alone cannot overturn a strong word match
-/// (Cormack et al., 2009). Unjudged text follows in its original order.
+/// match keeps its place while text results change order. Reciprocal rank fusion combines
+/// the model’s order with the first stage’s, so a small difference in probability cannot
+/// overturn a strong word match (Cormack et al., 2009). Unjudged text follows in its
+/// original order.
 ///
 /// Finally, the results whose leading moment either model judged close come first
 /// (`SearchResult.isJudgedClose`). Each moment keeps its probability.
@@ -188,9 +188,9 @@ nonisolated enum RerankedOrder {
             result.isFoundByPicture || isSure(result.picture) || result.others.contains { isSure($0.picture) }
         }
 
-        var judgedGroups: [(firstStageRank: Int, probability: Float, result: SearchResult)] = []
+        var judgedGroups: [(probability: Float, result: SearchResult)] = []
         var unjudgedGroups: [SearchResult] = []
-        for (firstStageRank, result) in judgedResults.filter({ !keepsPlace($0) }).enumerated() {
+        for result in judgedResults where !keepsPlace(result) {
             let all = flatten(result)
             guard all.contains(where: { $0.answerProbability != nil }) else {
                 unjudgedGroups.append(result)
@@ -214,27 +214,18 @@ nonisolated enum RerankedOrder {
             }.map(\.element)
             var lead = rankedMoments[0]
             lead.others = Array(rankedMoments.dropFirst())
-            judgedGroups.append((firstStageRank: firstStageRank, probability: lead.answerProbability ?? 0, result: lead))
+            judgedGroups.append((probability: lead.answerProbability ?? 0, result: lead))
         }
 
-        let closeGroups = judgedGroups.filter { $0.probability > decisionProbability }.sorted { a, b in
-            a.probability != b.probability ? a.probability > b.probability : a.firstStageRank < b.firstStageRank
-        }.map(\.result)
-        let otherJudged = judgedGroups.filter { $0.probability <= decisionProbability }
-        let otherRerankerOrder = otherJudged.indices.sorted { left, right in
-            let a = otherJudged[left], b = otherJudged[right]
-            return a.probability != b.probability ? a.probability > b.probability : a.firstStageRank < b.firstStageRank
+        let modelOrder = judgedGroups.indices.sorted { left, right in
+            let a = judgedGroups[left].probability, b = judgedGroups[right].probability
+            return a != b ? a > b : left < right
         }
-        var otherRerankerRank = [Int](repeating: 0, count: otherJudged.count)
-        for (position, index) in otherRerankerOrder.enumerated() { otherRerankerRank[index] = position }
-        let fusedOthers = otherRerankerOrder.sorted { left, right in
-            let leftVotes = Library.vote(at: otherRerankerRank[left]) + Library.vote(at: left)
-            let rightVotes = Library.vote(at: otherRerankerRank[right]) + Library.vote(at: right)
-            if leftVotes != rightVotes { return leftVotes > rightVotes }
-            return otherRerankerRank[left] < otherRerankerRank[right]
-        }.map { otherJudged[$0].result }
+        let fused = modelOrder.enumerated().map { rank, index in
+            (votes: Library.vote(at: rank) + Library.vote(at: index), rank: rank, result: judgedGroups[index].result)
+        }.sorted { $0.votes != $1.votes ? $0.votes > $1.votes : $0.rank < $1.rank }.map(\.result)
 
-        var textGroups = (closeGroups + fusedOthers + unjudgedGroups).makeIterator()
+        var textGroups = (fused + unjudgedGroups).makeIterator()
         var ordered: [SearchResult] = []
         for result in judgedResults {
             if keepsPlace(result) {
