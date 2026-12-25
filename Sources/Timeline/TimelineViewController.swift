@@ -1985,7 +1985,36 @@ final class TimelineViewController: NSViewController {
     // MARK: Moment actions
 
     @objc private func showMoreMenu() {
+        // The menu once stayed open after a tap on a touch screen and took no touch, key or
+        // click (2026-12-24). These lines say, if it happens again, what the menu was opened
+        // from, which gestures were going on, what the menu's loop received and how long it ran.
+        let opened = ContinuousClock.now
+        Self.logger.notice("More menu: opened by event type \(NSApp.currentEvent?.type.rawValue ?? 0, privacy: .public); gestures going on: \(self.gesturesGoingOn(), privacy: .public)")
+        var received = 0
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .any) { event in
+            received += 1
+            // Enough to see what arrives, and never a stream.
+            if received <= 40 {
+                Self.logger.notice("More menu: received event type \(event.type.rawValue, privacy: .public), \(received, privacy: .public) so far, after \((ContinuousClock.now - opened).formatted(.units(allowed: [.milliseconds])), privacy: .public)")
+            }
+            return event
+        }
         moreMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 6), in: moreButton)
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        Self.logger.notice("More menu: closed after \((ContinuousClock.now - opened).formatted(.units(allowed: [.milliseconds])), privacy: .public), \(received, privacy: .public) events received")
+    }
+
+    /// The gesture recognizers of the window that are not waiting for a gesture, by kind and state.
+    private func gesturesGoingOn() -> String {
+        var found: [String] = []
+        func visit(_ view: NSView) {
+            for recognizer in view.gestureRecognizers where recognizer.state != .possible {
+                found.append("\(type(of: recognizer)) \(recognizer.state.rawValue) on \(type(of: view))")
+            }
+            view.subviews.forEach(visit)
+        }
+        if let content = view.window?.contentView { visit(content) }
+        return found.isEmpty ? "none" : found.joined(separator: ", ")
     }
 
     /// Built when opened so checks and available actions follow the displayed moment.
