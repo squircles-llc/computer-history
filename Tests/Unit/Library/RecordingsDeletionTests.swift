@@ -295,10 +295,7 @@ import Testing
         let (library, _, _) = try await make()
         let location = library.location
         try await library.close()
-        let folder = location.chunkURL(relativePath: "lost/day")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let lost = folder.appending(path: "lost.mov")
-        try Data([3]).write(to: lost)
+        let lost = try unnamedFile(location.chunkRelativePath(id: 99, startDate: start), in: location)
         let reopened = try Library(location: location)
         #expect(FileManager.default.fileExists(atPath: lost.path))
         let path = location.chunkRelativePath(id: 2, startDate: start)
@@ -325,11 +322,14 @@ import Testing
         let (library, movie, audio) = try await make()
         let location = library.location
         try await library.close()
-        let lost = [location.chunkURL(relativePath: "lost.mov"), audio.deletingLastPathComponent().appending(path: "lost.m4a")]
+        let lost = [
+            try unnamedFile(location.chunkRelativePath(id: 98, startDate: start), in: location),
+            try unnamedFile(location.soundRelativePath(id: 98, startDate: start), in: location, sound: true),
+        ]
         let other = location.directory.appending(path: "keep.mov")
         // A day's folder whose last movie went, and one that holds a movie no row names.
         let emptied = location.chunksDirectory.appending(path: "2026-01/05")
-        let lostInDay = location.chunksDirectory.appending(path: "2026-01/06/lost.mov")
+        let lostInDay = location.chunksDirectory.appending(path: "2026-01/06/7-\(UUID().uuidString.lowercased()).mov")
         try FileManager.default.createDirectory(at: emptied, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: lostInDay.deletingLastPathComponent(), withIntermediateDirectories: true)
         for file in lost + [other, lostInDay] { try Data([2]).write(to: file) }
@@ -346,6 +346,38 @@ import Testing
     }
 
     // MARK: A library put back from a backup
+
+    /// Writes a movie, or with `sound` a sound, at `relativePath` that no row names, with its
+    /// creation and last change at `date` when one is given.
+    @discardableResult
+    private func unnamedFile(_ relativePath: String, in location: LibraryLocation, sound: Bool = false, dated date: Date? = nil) throws -> URL {
+        let url = sound ? location.soundURL(relativePath: relativePath) : location.chunkURL(relativePath: relativePath)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([4]).write(to: url)
+        if let date { try FileManager.default.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: url.path) }
+        return url
+    }
+
+    /// Files beside the recordings that the library did not make: another name, another kind,
+    /// a movie's name in the folder of sounds, a file outside the folders of recordings and a
+    /// link with a movie's name to a file outside.
+    private func strangers(in location: LibraryLocation) throws -> [URL] {
+        let manager = FileManager.default
+        let day = location.chunkURL(relativePath: "2026-01/06")
+        let soundDay = location.soundURL(relativePath: "2026-01/06")
+        for folder in [day, soundDay] { try manager.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let files = [
+            day.appending(path: "notes.txt"), day.appending(path: "7.mp4"), day.appending(path: "seven-\(UUID().uuidString.lowercased()).mov"),
+            soundDay.appending(path: "7-\(UUID().uuidString.lowercased()).mov"), location.directory.appending(path: "8.mov"),
+        ]
+        for file in files {
+            try Data([6]).write(to: file)
+            try manager.setAttributes([.creationDate: start, .modificationDate: start], ofItemAtPath: file.path)
+        }
+        let link = day.appending(path: "9-\(UUID().uuidString.lowercased()).mov")
+        try manager.createSymbolicLink(at: link, withDestinationURL: files[4])
+        return files + [link]
+    }
 
     /// Copies the database's files of a closed library to `backup`, or back from it.
     private func copyDatabase(from source: URL, to destination: URL) throws {
@@ -381,6 +413,113 @@ import Testing
         let database = try SQLiteDatabase(url: location.databaseURL)
         #expect(try database.query("SELECT COUNT(*) FROM fileToRemove") { $0.integer(0) } == [0])
         try await reopened.close()
+    }
+
+    /// Only the database is put back, and Delete All Recordings then deletes the movie and the
+    /// sound recorded after the backup with the others, and nothing that the library did not
+    /// make.
+    @Test func deleteAllAfterADatabasePutBackAloneDeletesTheNewerMoviesAndSoundsAndNoStranger() async throws {
+        let (library, movie, audio) = try await make()
+        let location = library.location
+        try await library.close()
+        let backup = TemporaryFolder.current.appending(path: "Backup-\(UUID().uuidString)")
+        try copyDatabase(from: location.directory, to: backup)
+        let later = try Library(location: location)
+        let newer = try await recordLater(2, at: start.addingTimeInterval(3600), in: later)
+        try await later.close()
+        try copyDatabase(from: backup, to: location.directory)
+        let others = try strangers(in: location)
+        let reopened = try Library(location: location)
+        try await reopened.deleteAll().requireComplete()
+        for file in newer + [movie, audio] { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+        for file in others { #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil || FileManager.default.fileExists(atPath: file.path), "\(file.lastPathComponent)") }
+        let database = try SQLiteDatabase(url: location.databaseURL)
+        #expect(try database.query("SELECT (SELECT COUNT(*) FROM deletion) + (SELECT COUNT(*) FROM fileToRemove)") { $0.integer(0) } == [0])
+        try await reopened.close()
+    }
+
+    /// Retention deletes a movie and a sound that no row names once they ended before the
+    /// period kept, by their folder's day and their dates, and keeps one that may be newer.
+    @Test func retentionDeletesUnnamedFilesThatEndedBeforeThePeriodKept() async throws {
+        let (library, _, _) = try await make()
+        let location = library.location
+        try await library.close()
+        let old = [
+            try unnamedFile(location.chunkRelativePath(id: 50, startDate: start), in: location, dated: start),
+            try unnamedFile(location.soundRelativePath(id: 50, startDate: start), in: location, sound: true, dated: start),
+        ]
+        let later = start.addingTimeInterval(10 * 86_400)
+        // Its dates are as new as the backup's copy left them, and its folder is old.
+        let copied = try unnamedFile(location.chunkRelativePath(id: 51, startDate: start), in: location)
+        let recent = try unnamedFile(location.chunkRelativePath(id: 52, startDate: later), in: location, dated: later)
+        let others = try strangers(in: location)
+        let reopened = try Library(location: location)
+        try await reopened.purge(before: start.addingTimeInterval(2 * 86_400)).requireComplete()
+        for file in old { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+        for file in [copied, recent] + others.dropLast() { #expect(FileManager.default.fileExists(atPath: file.path), "\(file.lastPathComponent)") }
+        try await reopened.close()
+    }
+
+    /// Deleting a period deletes a movie that no row names and that may reach into the period,
+    /// whole, and keeps those from other times and the strangers.
+    @Test func deletingAPeriodDeletesTheUnnamedFilesThatMayReachIntoIt() async throws {
+        let (library, _, _) = try await make()
+        let location = library.location
+        try await library.close()
+        let earlier = start.addingTimeInterval(-3 * 86_400), later = start.addingTimeInterval(3 * 86_400)
+        let inside = try unnamedFile(location.chunkRelativePath(id: 60, startDate: start), in: location, dated: start.addingTimeInterval(120))
+        let across = try unnamedFile(location.soundRelativePath(id: 61, startDate: earlier), in: location, sound: true, dated: start.addingTimeInterval(30))
+        let before = try unnamedFile(location.chunkRelativePath(id: 62, startDate: earlier), in: location, dated: earlier)
+        let after = try unnamedFile(location.chunkRelativePath(id: 63, startDate: later), in: location, dated: later)
+        let others = try strangers(in: location)
+        let reopened = try Library(location: location)
+        let id = try #require(try await reopened.requestDeletion(from: start.addingTimeInterval(-60), to: start.addingTimeInterval(600)))
+        try #require(try await reopened.runDeletions()[id]).requireComplete()
+        for file in [inside, across] { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+        for file in [before, after] + others.dropLast() { #expect(FileManager.default.fileExists(atPath: file.path), "\(file.lastPathComponent)") }
+        try await reopened.close()
+    }
+
+    /// Deleting an app's recordings keeps a movie and a sound that no row names, since what
+    /// they hold of the app cannot be known.
+    @Test func deletingAnAppsRecordingsKeepsTheUnnamedFiles() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+        let library = try Library(location: location)
+        let files = try await recordApp(in: library)
+        let unnamed = [
+            try unnamedFile(location.chunkRelativePath(id: 70, startDate: start), in: location, dated: start),
+            try unnamedFile(location.soundRelativePath(id: 70, startDate: start), in: location, sound: true, dated: start),
+        ]
+        try await library.deleteRecordings(ofApps: ["excluded"]).requireComplete()
+        for file in files { #expect(!FileManager.default.fileExists(atPath: file.path)) }
+        for file in unnamed { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        try await library.close()
+    }
+
+    /// The app is killed once a movie's and a sound's files are made, before anything else is
+    /// committed: the copy of the folder taken then names both files, and the next opening
+    /// keeps them as recordings.
+    @Test func aStopRightAfterAFileIsMadeLeavesItsRow() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+        let library = try Library(location: location)
+        let path = location.chunkRelativePath(id: 1, startDate: start)
+        try await library.insert(ChunkRecord(id: 1, relativePath: path, displayID: 1, width: 128, height: 128, startDate: start))
+        let movie = try await ChunkWriter(url: location.chunkURL(relativePath: path), width: 128, height: 128)
+        _ = try await movie.append(TestImages.pixelBuffer(width: 128, height: 128) { _ in })
+        let sound = try await library.beginSound(.system, at: start)
+        let audio = try await SoundFileWriter(url: location.soundURL(relativePath: sound.relativePath))
+        try await audio.append([Float](repeating: 0.25, count: SoundTrack.sampleRate))
+        let copy = LibraryLocation(directory: TemporaryFolder.current.appending(path: "RecordingsDeletion-\(UUID().uuidString)"))
+        try FileManager.default.copyItem(at: location.directory, to: copy.directory)
+        _ = try await movie.finish()
+        _ = try await audio.finish()
+        try await library.close()
+        let database = try SQLiteDatabase(url: copy.databaseURL)
+        #expect(try database.query("SELECT relativePath FROM chunk") { $0.text(0) } == [path])
+        #expect(try database.query("SELECT relativePath FROM soundFile") { $0.text(0) } == [sound.relativePath])
+        let files = [copy.chunkURL(relativePath: path), copy.soundURL(relativePath: sound.relativePath)]
+        for file in files { #expect(FileManager.default.fileExists(atPath: file.path)) }
+        #expect(try unnamedFiles(in: copy).isEmpty)
     }
 
     /// The whole folder is put back: it opens as it was, and retention deletes as before.

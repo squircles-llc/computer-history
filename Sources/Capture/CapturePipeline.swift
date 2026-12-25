@@ -257,7 +257,7 @@ actor CapturePipeline {
             id: id, relativePath: library.location.chunkRelativePath(id: id, startDate: sample.date),
             displayID: sample.displayID, width: width, height: height, startDate: sample.date, scale: sample.scale
         )
-        // A deferred launch sweep can run as soon as the writer creates its file.
+        // The row is on the disk before the file is made (`Library.insert`).
         try await library.insert(record)
         let writer: ChunkWriter
         do {

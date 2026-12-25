@@ -266,7 +266,7 @@ actor Library {
         // backup. Empty folders go, while nothing writes in the folders yet.
         do {
             let named = Set(try Self.namedFiles(in: database, at: location).map { $0.lowercased() })
-            let unnamed = RecordingFileRemoval(location: location).unnamedFiles(named: named)
+            let unnamed = RecordingFileRemoval(location: location).unnamedFiles(named: named, prune: true)
             if !unnamed.isEmpty { logger.notice("Kept \(unnamed.count) movies and sounds that no row names") }
         } catch {
             logger.error("Could not look for the files that no row names: \(String(describing: error))")
@@ -2362,14 +2362,16 @@ actor Library {
     }
 
     func insert(_ chunk: ChunkRecord) throws {
-        // The chunk's file is made next. Its row is committed first, so that a file is never
-        // without the row by which it is found again after the app stopped without notice.
+        // The chunk's file is made next. Its row is committed and on the disk first, so that a
+        // file is never without the row by which it is found again after the app or the Mac
+        // stopped without notice.
         try change {
             try database.run(
                 "INSERT INTO chunk (id, relativePath, displayID, width, height, startDate, scale) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 chunk.id, chunk.relativePath, Int64(chunk.displayID), chunk.width, chunk.height, chunk.startDate, chunk.scale
             )
         }
+        makeRowOfNewFileDurable()
     }
 
     /// The movie of a chunk is written to its end. Its frames can be read once the chunk is
@@ -7084,8 +7086,8 @@ actor Library {
         )
     }
 
-    /// Stores the row of a track's sound file that is about to be written, and returns it
-    /// with the place of its file.
+    /// Stores the row of a track's sound file that is about to be written, committed and on
+    /// the disk, and returns it with the place of its file.
     func beginSound(_ track: SoundTrack, at startDate: Date) throws -> SoundRecord {
         let sound = try change {
             try database.run("INSERT INTO soundFile (relativePath) VALUES ('')")
@@ -7099,6 +7101,7 @@ actor Library {
             let id = try database.query("SELECT last_insert_rowid()") { $0.integer(0) }.first ?? 0
             return SoundRecord(id: id, track: track, relativePath: relativePath, startDate: startDate)
         }
+        makeRowOfNewFileDurable()
         if track != .played {
             soundReach?.open[sound.id] = startDate
             recordingChanged(from: startDate)
@@ -9234,11 +9237,13 @@ actor Library {
             }
             pass.requests[request.id] = result
         }
+        var oldBefore: Date?
         if let cutoff {
             do {
                 // A sound that holds the boundary is cut there first, as a request cuts one at
                 // its moment. One still being recorded holds the boundary back instead.
                 let boundary = try retentionBoundary(before: cutoff)
+                oldBefore = boundary
                 let sounds = try database.query(
                     """
                     SELECT \(Self.soundColumns) FROM soundTime AS held CROSS JOIN sound ON sound.id = held.id CROSS JOIN soundFile ON soundFile.id = sound.fileID
@@ -9257,6 +9262,14 @@ actor Library {
             }
         }
         guard !isEnding else { return pass }
+        if !batch.isEmpty || oldBefore != nil {
+            do {
+                try listUnnamedFiles(for: batch, before: oldBefore)
+            } catch {
+                logger.error("Could not list the movies and sounds that no row names: \(String(describing: error))")
+                pass.old.note(.filesNotRemoved)
+            }
+        }
         await finishDeletion(rewriting: batch.isEmpty ? .old : .all, removeEntryVectors: removeEntryVectors, into: &pass.old)
         guard !isEnding else { return pass }
         for request in batch {
@@ -9686,6 +9699,48 @@ actor Library {
         justListed.append(path)
     }
 
+    /// Lists to remove the movies and sounds of the library's own names that no row names and
+    /// that a deletion asked for takes, as one that a row named would go. Such a file is kept
+    /// by the opening, since a database put back from a backup alone does not name the files
+    /// recorded after it, but a deletion the person asked for leaves none of what it covers.
+    /// It has no rows that say what it holds, so its time is that of its folders and its dates
+    /// (`RecordingFileRemoval.UnnamedFile`): Delete All takes every one from before its moment,
+    /// a stretch every one that may reach into it, since a file with no rows cannot be cut,
+    /// and the old recordings every one that ends before `boundary`. What a file holds of an
+    /// app cannot be known, so a deletion of apps keeps them all.
+    private func listUnnamedFiles(for batch: [DeletionRequest], before boundary: Date?) throws {
+        let named = Set(try Self.namedFiles(in: database, at: location).map { $0.lowercased() })
+        let unnamed = RecordingFileRemoval(location: location).unnamedFiles(named: named, prune: false)
+        guard !unnamed.isEmpty else { return }
+        var listed: [(path: String, deletion: Int64?)] = [], kept = 0
+        for file in unnamed {
+            let request = batch.first { request in
+                if request.clears { return file.earliest < request.moment }
+                guard let start = request.start, request.apps == nil else { return false }
+                return file.earliest < request.moment && file.latest > start
+            }
+            if let request {
+                listed.append((file.path, request.id))
+            } else if let boundary, file.latest < boundary {
+                listed.append((file.path, nil))
+            } else {
+                kept += 1
+            }
+        }
+        if kept > 0, batch.contains(where: { $0.apps != nil }) {
+            logger.notice("Kept \(kept) movies and sounds that no row names: what they hold of the apps cannot be known")
+        }
+        guard !listed.isEmpty else { return }
+        let running = runningDeletion
+        defer { runningDeletion = running }
+        try change {
+            for (path, deletion) in listed {
+                runningDeletion = deletion
+                try noteRemoval(ofFileAt: path)
+            }
+        }
+    }
+
     /// The paths of every movie and sound that a row names.
     private static func namedFiles(in database: SQLiteDatabase, at location: LibraryLocation) throws -> [String] {
         try database.query("SELECT relativePath FROM chunk") { location.pathInLibrary(ofChunk: $0.text(0)) }
@@ -9754,11 +9809,26 @@ actor Library {
     /// removal tries again.
     private func makeRemovalsDurable() throws {
         guard removalsNoted else { return }
+        try flushLogOfWrites()
+        removalsNoted = false
+    }
+
+    /// Puts the log of writes, and so every commit so far, on the disk itself.
+    private func flushLogOfWrites() throws {
         let log = Darwin.open(location.databaseURL.path + "-wal", O_RDONLY)
         guard log >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { Darwin.close(log) }
         guard fcntl(log, F_FULLFSYNC) == 0 || fsync(log) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        removalsNoted = false
+    }
+
+    /// Puts on the disk the commit of the row of a movie or sound that is made next. A file
+    /// that no row names is kept (a database put back from a backup alone names fewer files
+    /// than the folders hold), so a loss of power must not leave the file without its row.
+    /// When that fails the file is made all the same: what it records matters more.
+    private func makeRowOfNewFileDurable() {
+        do { try flushLogOfWrites() } catch {
+            logger.error("Could not put the row of a new file on the disk: \(String(describing: error))")
+        }
     }
 
     /// Whether the library holds anything that deleting the apps' recordings would delete.

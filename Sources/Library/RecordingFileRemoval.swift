@@ -53,22 +53,51 @@ nonisolated struct RecordingFileRemoval {
         }
     }
 
-    /// The regular files in the folders of recordings whose paths, in lower case, are not in
-    /// `named`. Empty folders go on the way. A directory entry can differ in case from its row
-    /// on a volume that ignores case.
-    func unnamedFiles(named: Set<String>) -> [String] {
+    /// A movie or sound of the library's own name that no row names.
+    struct UnnamedFile: Sendable, Equatable {
+        /// Its path in the library's folder.
+        let path: String
+        /// The day its folders name, `nil` when they name none.
+        let day: DateInterval?
+        let created: Date
+        let modified: Date
+
+        /// The latest time it can hold: the newer of its creation and its last change, which
+        /// come after what was written in it. One that says it is older than its day says
+        /// nothing true, and the end of the day stands for it.
+        var latest: Date {
+            let newer = max(created, modified)
+            guard let day, newer < day.start else { return newer }
+            return day.end
+        }
+
+        /// The earliest time it can hold: its creation when that falls in its day and before
+        /// `latest`, else the start of its day; with no day, `latest`.
+        var earliest: Date {
+            guard let day else { return latest }
+            return created >= day.start && created <= latest ? created : day.start
+        }
+    }
+
+    /// The movies and sounds of the library's own names (`LibraryLocation.isRecordingFile`)
+    /// whose paths, in lower case, are not in `named`. A directory entry can differ in case from
+    /// its row on a volume that ignores case. With `prune`, empty folders go on the way, which
+    /// only the opening does, before anything writes in the folders.
+    func unnamedFiles(named: Set<String>, prune: Bool) -> [UnnamedFile] {
         let root = open(location.directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         guard root >= 0 else {
             logger.error("Could not open the library's folder: \(String(describing: Self.currentError))")
             return []
         }
         defer { close(root) }
-        var unnamed: [String] = []
-        for name in roots { visit(name, at: name, in: root, named: named, into: &unnamed, prune: false) }
+        var unnamed: [UnnamedFile] = []
+        for name in roots { visit(name, at: name, in: root, named: named, into: &unnamed, prune: false, pruneBelow: prune) }
         return unnamed
     }
 
-    private func visit(_ name: String, at path: String, in parent: Int32, named: Set<String>, into unnamed: inout [String], prune: Bool) {
+    private func visit(
+        _ name: String, at path: String, in parent: Int32, named: Set<String>, into unnamed: inout [UnnamedFile], prune: Bool, pruneBelow: Bool
+    ) {
         let folder = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         guard folder >= 0 else {
             if errno != ENOENT && errno != ELOOP && errno != ENOTDIR { logger.error("Could not look in \(path): \(String(describing: Self.currentError))") }
@@ -93,9 +122,13 @@ nonisolated struct RecordingFileRemoval {
             do {
                 guard let info = try Self.information(child, in: folder) else { continue }
                 if info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) {
-                    visit(child, at: relative, in: folder, named: named, into: &unnamed, prune: true)
-                } else if info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), !named.contains(relative.lowercased()) {
-                    unnamed.append(relative)
+                    visit(child, at: relative, in: folder, named: named, into: &unnamed, prune: pruneBelow, pruneBelow: pruneBelow)
+                } else if info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), location.isRecordingFile(atPath: relative),
+                          !named.contains(relative.lowercased()) {
+                    unnamed.append(UnnamedFile(
+                        path: relative, day: location.dayOfRecordingFile(atPath: relative),
+                        created: Self.date(info.st_birthtimespec), modified: Self.date(info.st_mtimespec)
+                    ))
                 }
             } catch {
                 logger.error("Could not look at \(relative): \(String(describing: error))")
@@ -104,6 +137,10 @@ nonisolated struct RecordingFileRemoval {
         if prune, unlinkat(parent, name, AT_REMOVEDIR) != 0, errno != ENOTEMPTY, errno != ENOENT {
             logger.error("Could not remove the empty folder \(path): \(String(describing: Self.currentError))")
         }
+    }
+
+    private static func date(_ time: timespec) -> Date {
+        Date(timeIntervalSince1970: Double(time.tv_sec) + Double(time.tv_nsec) / 1_000_000_000)
     }
 
     private static var currentError: POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }

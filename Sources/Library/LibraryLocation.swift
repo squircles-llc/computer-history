@@ -1,4 +1,5 @@
 import Foundation
+import RegexBuilder
 
 /// Where the library keeps its database, its movie chunks and its sound files on disk.
 nonisolated struct LibraryLocation: Sendable {
@@ -89,5 +90,46 @@ nonisolated struct LibraryLocation: Sendable {
         let month = String(format: "%04d-%02d", components.year ?? 0, components.month ?? 0)
         let day = String(format: "%02d", components.day ?? 0)
         return "\(month)/\(day)/\(fileName(id: id, pathExtension: pathExtension))"
+    }
+
+    /// Whether `path`, in the library's folder, has a name the library gives its movies or its
+    /// sounds, in the folder of that kind: the row's number and a UUID, or the row's number
+    /// alone as earlier versions named them.
+    func isRecordingFile(atPath path: String) -> Bool {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count > 1, let name = parts.last else { return false }
+        let pathExtension: String
+        switch String(parts[0]) {
+        case chunksDirectory.lastPathComponent: pathExtension = "mov"
+        case soundsDirectory.lastPathComponent: pathExtension = "m4a"
+        default: return false
+        }
+        return name.wholeMatch(of: Self.recordingFileName(pathExtension: pathExtension)) != nil
+    }
+
+    private static func recordingFileName(pathExtension: String) -> Regex<Substring> {
+        let hex = CharacterClass.anyOf("0123456789abcdef")
+        return Regex {
+            OneOrMore(.digit)
+            Optionally {
+                "-"; Repeat(hex, count: 8); "-"; Repeat(hex, count: 4); "-"; Repeat(hex, count: 4); "-"; Repeat(hex, count: 4); "-"
+                Repeat(hex, count: 12)
+            }
+            "." + pathExtension
+        }.asciiOnlyDigits()
+    }
+
+    /// The day in which the file at `path` began, read from its folders as `relativePath`
+    /// writes them; `nil` when they do not name one.
+    func dayOfRecordingFile(atPath path: String) -> DateInterval? {
+        let parts = path.split(separator: "/")
+        guard parts.count >= 4 else { return nil }
+        let month = parts[parts.count - 3].split(separator: "-"), day = parts[parts.count - 2]
+        guard month.count == 2, month[0].count == 4, month[1].count == 2, day.count == 2,
+              let year = Int(month[0]), let monthNumber = Int(month[1]), let dayNumber = Int(day) else { return nil }
+        let calendar = Calendar(identifier: .gregorian)
+        let components = DateComponents(year: year, month: monthNumber, day: dayNumber)
+        guard components.isValidDate(in: calendar), let start = calendar.date(from: components) else { return nil }
+        return calendar.dateInterval(of: .day, for: start)
     }
 }
