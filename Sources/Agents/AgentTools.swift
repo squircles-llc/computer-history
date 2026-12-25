@@ -156,7 +156,7 @@ nonisolated struct AgentTools: Sendable {
             the window in front was titled with the name (in: windowTitle), or the text holds the words of the name (in: text). \
             nameIsShared says that the system gave the name with someone else's handle as well, so the name does not say which of them is meant. \
             An interaction has a moment and window only when this Mac recorded its moment. \
-            While the app's ranking model is installed, each result has judgedClose: whether a model judged it to answer the query. \
+            While the app's ranking model is installed and ready, each result has judgedClose: whether a model judged it to answer the query. Without judgedClose, the results are in the search's own order: the model is not installed, or was just installed and is being prepared for this Mac, which takes a few minutes. \
             Close matches come first within each search. There may be none.
             """,
             "inputSchema": [
@@ -484,7 +484,9 @@ nonisolated struct AgentTools: Sendable {
         let found = try await SearchResults.find(
             query, using: chosen, in: library, semanticIndex: semanticIndex, pictureSearch: pictureSearch, limit: limit * 2
         )
-        let ranked = try await found.reranked(by: reranker, in: library)
+        // Like the panel, an answer does not wait the minutes a newly installed model takes to be specialized.
+        let ready = await reranker?.isReady == true
+        let ranked = try await found.reranked(by: ready ? reranker : nil, in: library)
         let matches = ranked ?? found
         let candidates = matches.ordered
         let (kept, own, hashes, texts) = try await library.read { library in
