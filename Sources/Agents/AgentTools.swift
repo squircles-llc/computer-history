@@ -156,7 +156,7 @@ nonisolated struct AgentTools: Sendable {
             the window in front was titled with the name (in: windowTitle), or the text holds the words of the name (in: text). \
             nameIsShared says that the system gave the name with someone else's handle as well, so the name does not say which of them is meant. \
             An interaction has a moment and window only when this Mac recorded its moment. \
-            While the app's ranking model is installed and ready, each result has judgedClose: whether a model judged it to answer the query. Without judgedClose, the results are in the search's own order: the model is not installed, or was just installed and is being prepared for this Mac, which takes a few minutes. \
+            While the app's ranking model is installed and ready, each result has judgedClose: whether a model judged it to answer the query. Without judgedClose, the results are in the search's own order: searches of marks or apps alone are not judged, and no search is while the model is not installed, is being prepared for this Mac after its download (a few minutes), or fails. \
             Close matches come first within each search. There may be none.
             """,
             "inputSchema": [
@@ -481,9 +481,8 @@ nonisolated struct AgentTools: Sendable {
         }
         if namesNothing { return .object(answer) }
         let limit = Self.integer(arguments["limit"], default: 20, in: 1...100)
-        let found = try await SearchResults.find(
-            query, using: chosen, in: library, semanticIndex: semanticIndex, pictureSearch: pictureSearch, limit: limit * 2
-        )
+        // The panel's search, whatever the limit, so that an answer's first results are the panel's.
+        let found = try await SearchResults.find(query, using: chosen, in: library, semanticIndex: semanticIndex, pictureSearch: pictureSearch)
         let ranked = try await found.reranked(by: reranker, in: library)
         let matches = ranked ?? found
         let candidates = matches.ordered

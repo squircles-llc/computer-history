@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import Synchronization
 
 /// Judges search results with the reranking model: for each entry of text, the probability
 /// that it answers the query, and from those the order a search's results end in
@@ -26,6 +27,9 @@ actor Reranker {
     private var generation = 0
     /// The opening of the model's file under way, which every search that needs it shares.
     private var opening: Task<any RerankerProgram, any Error>?
+    /// When the opening under way began: one that has outlasted `openingLimit` is specializing
+    /// the model, and a search does not wait for it at all.
+    private var openingStarted: ContinuousClock.Instant?
     /// The model's file, opened.
     private var program: (any RerankerProgram)?
     /// The tokenizer and the functions, while loaded.
@@ -56,6 +60,7 @@ actor Reranker {
         generation += 1
         opening?.cancel()
         opening = nil
+        openingStarted = nil
         program = nil
         loaded = nil
         self.directory = directory
@@ -65,6 +70,12 @@ actor Reranker {
     /// Whether the model's file is open, so that a search judges without waiting for it.
     var isOpen: Bool { program != nil }
 
+    /// Waits for the opening under way, however it ends: after a download, the model is
+    /// shown as being installed until then.
+    func waitForOpening() async {
+        _ = await opening?.result
+    }
+
     /// The opening under way, or a new one. Its end is recorded for the model it was started for.
     private func startOpening() -> Task<any RerankerProgram, any Error>? {
         if let opening { return opening }
@@ -73,6 +84,7 @@ actor Reranker {
         let started = ContinuousClock.now
         let opening = Task(priority: .utility) { try await runtime.open(url) }
         self.opening = opening
+        openingStarted = started
         Task { [weak self] in
             let result = await opening.result
             await self?.opened(result, generation: generation, after: ContinuousClock.now - started)
@@ -83,6 +95,7 @@ actor Reranker {
     private func opened(_ result: Result<any RerankerProgram, any Error>, generation: Int, after duration: Duration) {
         guard generation == self.generation else { return }
         opening = nil
+        openingStarted = nil
         switch result {
         case .success(let program):
             self.program = program
@@ -162,6 +175,11 @@ actor Reranker {
             guard let loaded = try await load(waitingAtMost: openingLimit) else { return nil }
             let overhead = loaded.tokenizer.encode(RerankerModel.body(query: query, document: "")).count
             var probabilities: [Int64: Float] = [:]
+            // The model is kept for a minute from the end of the search, not from its start.
+            defer {
+                useCount += 1
+                scheduleRelease(after: useCount)
+            }
             for document in documents {
                 try Task.checkCancellation()
                 let probability = try await Self.probability(
@@ -246,7 +264,10 @@ actor Reranker {
         if let opened = self.program {
             program = opened
         } else {
-            guard let opening = startOpening(), let opened = try await Self.value(of: opening, waitingAtMost: limit) else { return nil }
+            // An opening that has already outlasted the limit is not waited for again.
+            let remaining = limit.map { limit in openingStarted.map { limit - (ContinuousClock.now - $0) } ?? limit }
+            if let remaining, remaining <= .zero { return nil }
+            guard let opening = startOpening(), let opened = try await Self.value(of: opening, waitingAtMost: remaining) else { return nil }
             program = opened
         }
         let started = ContinuousClock.now
@@ -268,17 +289,22 @@ actor Reranker {
         return self.loaded ?? loaded
     }
 
-    /// The task's value, or `nil` when it has not ended within `limit`; the task goes on.
+    /// The task's value, or `nil` when it has not ended within `limit`; the task goes on. A task
+    /// group would wait for its child that awaits the task, so the two waits race on their own.
     private static func value<Value: Sendable>(of task: Task<Value, any Error>, waitingAtMost limit: Duration?) async throws -> Value? {
         guard let limit else { return try await task.value }
-        return try await withThrowingTaskGroup(of: Value?.self) { group in
-            group.addTask { try await task.value }
-            group.addTask {
-                try await Task.sleep(for: limit)
-                return nil
+        let race = Race<Value?>()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                race.start(continuation)
+                Task { race.finish(await task.result.map { Optional($0) }) }
+                Task {
+                    try? await Task.sleep(for: limit)
+                    race.finish(.success(nil))
+                }
             }
-            defer { group.cancelAll() }
-            return try await group.next() ?? nil
+        } onCancel: {
+            race.finish(.failure(CancellationError()))
         }
     }
 
@@ -297,5 +323,29 @@ actor Reranker {
                 logger.info("Released the reranking model")
             }
         }
+    }
+}
+
+/// Resumes a continuation with the first of several results; the others are dropped.
+private nonisolated final class Race<Value: Sendable>: Sendable {
+    private let state = Mutex<(continuation: CheckedContinuation<Value, any Error>?, result: Result<Value, any Error>?)>((nil, nil))
+
+    func start(_ continuation: CheckedContinuation<Value, any Error>) {
+        let early = state.withLock { state -> Result<Value, any Error>? in
+            if let result = state.result { return result }
+            state.continuation = continuation
+            return nil
+        }
+        if let early { continuation.resume(with: early) }
+    }
+
+    func finish(_ result: Result<Value, any Error>) {
+        let continuation = state.withLock { state -> CheckedContinuation<Value, any Error>? in
+            if state.result != nil { return nil }
+            state.result = result
+            defer { state.continuation = nil }
+            return state.continuation
+        }
+        continuation?.resume(with: result)
     }
 }

@@ -214,7 +214,10 @@ final class AppServices {
         self.reranker = reranker
         rerankerModel = ModelStore(
             package: RerankerModel.standard.package, location: library.location, conditions: system.modelDownloads, preferences: preferences,
-            onInstalled: { await reranker.setModel(directory: $0) },
+            onInstalled: {
+                await reranker.setModel(directory: $0)
+                await reranker.waitForOpening()
+            },
             onDeleted: { await reranker.setModel(directory: nil) }
         )
         agents = AgentServer(protocolHandler: AgentProtocol(tools: AgentTools(

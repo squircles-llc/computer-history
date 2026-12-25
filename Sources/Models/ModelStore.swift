@@ -50,7 +50,8 @@ final class ModelStore {
     ///   - conditions: What the downloads read of the Mac: its disk and its network.
     ///   - preferences: Where the models the user stopped or deleted are remembered.
     ///   - onInstalled: Called with the model's folder when the model is there: at once for
-    ///     one that is installed already, and after a download.
+    ///     one that is installed already, and after a download, which shows as installing
+    ///     until the call returns.
     ///   - onDeleted: Called after the model was deleted.
     ///   The calls are made one after another, in the order of what they tell.
     init(
@@ -152,8 +153,10 @@ final class ModelStore {
                 try await downloader.install(package, in: location)
                 progress.cancel()
                 allowsLimitedNetwork = false
-                state = .installed
+                // Installing until whoever uses the model has it ready, which for some takes minutes.
+                state = .installing
                 await call { await self.onInstalled(package.directory(in: location)) }.value
+                state = .installed
             } catch {
                 progress.cancel()
                 if let error = error as? ModelDownloadError {

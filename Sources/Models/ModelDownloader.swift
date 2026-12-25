@@ -80,8 +80,9 @@ nonisolated final class ModelDownloader: Sendable {
     /// Why the download waits, while it does.
     var wait: Wait? { progress.withLock { $0.wait } }
 
-    /// Downloads `package` and installs it in its folder under `location`.
-    func install(_ package: ModelPackage, in location: LibraryLocation) async throws {
+    /// Downloads `package` and installs it in its folder under `location`. Off the caller's actor:
+    /// checking and unpacking a model's archives takes seconds.
+    @concurrent func install(_ package: ModelPackage, in location: LibraryLocation) async throws {
         let directory = package.directory(in: location)
         let staging = directory.appendingPathExtension("download")
         try await fetch(package, into: staging)
