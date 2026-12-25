@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import Synchronization
 
 /// Judges search results with the reranking model: for each entry of text, the probability
 /// that it answers the query, and from those the order a search's results end in
