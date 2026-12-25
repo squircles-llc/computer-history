@@ -2,29 +2,28 @@ import Foundation
 import OSLog
 
 /// The process that receives what is typed, as the window server knows it. It is told without
-/// asking any app, in less than a tenth of a millisecond, and names the process of a panel
+/// asking any app, in less than a millisecond, and names the process of a panel
 /// that has the keyboard while another app stays the active one, which `NSWorkspace` does not.
 /// No public function tells it.
 enum TypingProcess {
+    /// `nil` when no process receives the keys, as for a moment while the front app changes.
     static var current: pid_t? {
-        guard let functions else { return nil }
-        var serialNumber = functions.typing()
-        var process: pid_t = 0
-        guard serialNumber != 0, functions.process(&serialNumber, &process) == 0, process > 0 else { return nil }
+        guard let process = function?(), process > 0 else { return nil }
         return process
     }
 
-    /// Both take or give a `ProcessSerialNumber`, which has the size of a `UInt64`.
-    private typealias Typing = @convention(c) () -> UInt64
-    private typealias Process = @convention(c) (UnsafePointer<UInt64>, UnsafeMutablePointer<pid_t>) -> Int32
-
-    private static let functions: (typing: Typing, process: Process)? = {
+    /// It gives the process's identifier itself, not a `ProcessSerialNumber` as its neighbours
+    /// do, and always 0 in a process without a connection to the window server. This process
+    /// has none of its own accord, so one is made first, which takes about 60 ms, once.
+    private static let function: (@convention(c) () -> pid_t)? = {
         guard let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW),
-              let services = dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_NOW),
-              let typing = dlsym(skyLight, "SLPSGetTypingFocusProcess"), let process = dlsym(services, "GetProcessPID") else {
-            Logger(subsystem: "Accessibility", category: "TypingProcess").fault("SLPSGetTypingFocusProcess or GetProcessPID is missing.")
+              let connect = dlsym(skyLight, "SLSMainConnectionID"), let typing = dlsym(skyLight, "SLPSGetTypingFocusProcess") else {
+            Logger(subsystem: "Accessibility", category: "TypingProcess").fault("SLSMainConnectionID or SLPSGetTypingFocusProcess is missing.")
             return nil
         }
-        return (unsafeBitCast(typing, to: Typing.self), unsafeBitCast(process, to: Process.self))
+        if unsafeBitCast(connect, to: (@convention(c) () -> Int32).self)() == 0 {
+            Logger(subsystem: "Accessibility", category: "TypingProcess").error("The window server gave no connection.")
+        }
+        return unsafeBitCast(typing, to: (@convention(c) () -> pid_t).self)
     }()
 }

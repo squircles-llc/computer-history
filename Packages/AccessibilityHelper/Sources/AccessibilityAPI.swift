@@ -19,7 +19,11 @@ struct AccessibilityAPI: AccessibilityElements {
         focusedElement(of: AXUIElementCreateSystemWide())
     }
 
-    func typingProcess() -> pid_t? { TypingProcess.current }
+    func typingProcess() -> pid_t? {
+        let process = TypingProcess.current
+        if process == nil { Self.logger.notice("The system-wide element did not say who has the keyboard, and no app receives the keys.") }
+        return process
+    }
 
     func focusedElement(ofProcess process: pid_t) -> AccessibilityRead<AXUIElement> {
         let answer = focusedElement(of: AXUIElementCreateApplication(process))

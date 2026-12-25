@@ -95,6 +95,19 @@ struct AccessibilityInspectorTests {
         #expect(inspector().element(at: .zero) == .elementUnknown)
     }
 
+    /// The window server itself is asked here, since elements of a test's own cannot tell
+    /// whether its answer is read rightly. For a moment it may name no process.
+    @Test func theProcessThatReceivesTheKeysIsARunningOne() async throws {
+        var process = TypingProcess.current
+        for _ in 0..<50 where process == nil {
+            try await Task.sleep(for: .milliseconds(100))
+            process = TypingProcess.current
+        }
+        let found = try #require(process)
+        // A process of another user may not be signalled, but it is there.
+        #expect(kill(found, 0) == 0 || errno == EPERM)
+    }
+
     @Test func whatHasTheKeyboardIsToldWithItsSubrole() {
         let field = Element(process: 10, texts: [kAXRoleAttribute: "AXTextArea", kAXSelectedTextAttribute: "chosen"])
         // Without the question for it, neither the selection nor the role is read.
