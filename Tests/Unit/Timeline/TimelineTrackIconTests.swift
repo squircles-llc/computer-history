@@ -86,10 +86,15 @@ struct TimelineTrackIconTests {
         let (_, track, window) = makeStrip(catalog: catalog)
         defer { window.close() }
         await track.barsMade()
+        // The bars wait a quarter of a second for their icons. Among many tests the system can
+        // take longer, and each icon then appears once it is drawn.
+        let style = AppCatalog.IconStyle(points: TimelineTrackView.iconSize, in: track)
+        await catalog.settled()
+        await catalog.iconsDrawn(for: Self.apps, style: style, within: .seconds(30))
+        await track.barsMade()
 
         let icons = iconViews(in: track)
         #expect(icons.count >= Self.apps.count)
-        let style = AppCatalog.IconStyle(points: TimelineTrackView.iconSize, in: track)
         let drawn = Set(Self.apps.compactMap { catalog.drawnIcon(for: $0, style: style).map(ObjectIdentifier.init) })
         #expect(drawn.count == Self.apps.count)
         for icon in icons {
