@@ -10832,34 +10832,31 @@ actor Library {
     ) async throws -> (relativePath: String, byteCount: Int64) {
         let rewritten = location.chunkRelativePath(rewriting: relativePath, id: id)
         let rewrittenPath = location.pathInLibrary(ofChunk: rewritten)
-        // A deferred sweep must spare the new file until the row names it.
-        // After a crash the opening walk finds any unfinished replacement.
+        // The new file is listed to remove before it is made, so that a file no row comes to
+        // name goes even when the app stops while it is written. A sweep meanwhile spares it.
+        try change { try noteRemoval(ofFileAt: rewrittenPath) }
         filesBeingWritten.insert(rewrittenPath)
         defer { filesBeingWritten.remove(rewrittenPath) }
-        do {
-            // The actor is free while the file is written: capture and the indexers go on.
-            let byteCount = try await ChunkRewrite.write(
-                kept.map(\.index), ofChunkAt: location.chunkURL(relativePath: relativePath),
-                to: location.chunkURL(relativePath: rewritten), width: width, height: height
-            )
-            try change {
-                // A library closed meanwhile may have given its folder to another, which removed
-                // the new file as one that no row names.
-                guard !isClosed else { throw LibraryClosedError() }
-                try deletion()
-                for (index, frame) in kept.enumerated() where frame.index != index {
-                    try database.run("UPDATE frame SET chunkIndex = ? WHERE id = ?", index, frame.id)
-                }
-                try database.run(
-                    "UPDATE chunk SET relativePath = ?, frameCount = ?, byteCount = ? WHERE id = ?", rewritten, kept.count, byteCount, id
-                )
-                try noteRemoval(ofFileAt: location.pathInLibrary(ofChunk: relativePath))
+        // The actor is free while the file is written: capture and the indexers go on.
+        let byteCount = try await ChunkRewrite.write(
+            kept.map(\.index), ofChunkAt: location.chunkURL(relativePath: relativePath),
+            to: location.chunkURL(relativePath: rewritten), width: width, height: height
+        )
+        try change {
+            // A library closed meanwhile may have given its folder to another, which removed
+            // the new file as one that no row names.
+            guard !isClosed else { throw LibraryClosedError() }
+            try deletion()
+            for (index, frame) in kept.enumerated() where frame.index != index {
+                try database.run("UPDATE frame SET chunkIndex = ? WHERE id = ?", index, frame.id)
             }
-            return (rewritten, byteCount)
-        } catch {
-            if !isClosed { try change { try noteRemoval(ofFileAt: rewrittenPath) } }
-            throw error
+            try database.run(
+                "UPDATE chunk SET relativePath = ?, frameCount = ?, byteCount = ? WHERE id = ?", rewritten, kept.count, byteCount, id
+            )
+            try database.run("DELETE FROM fileToRemove WHERE path = ?", rewrittenPath)
+            try noteRemoval(ofFileAt: location.pathInLibrary(ofChunk: relativePath))
         }
+        return (rewritten, byteCount)
     }
 
     /// Notes, in a change that deletes frames, that text and pictures may be left that nothing
