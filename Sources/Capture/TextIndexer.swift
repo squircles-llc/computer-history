@@ -9,7 +9,9 @@ import OSLog
 /// go and stay without text for the time being: the library keeps them as not read, and they
 /// are read from their chunk once it is sealed. A frame whose
 /// reading failed or took too long is unfinished, and is read again after those. Frames read
-/// later are read a chunk at a time (`ChunkFrames`), the chunk of the newest first.
+/// later are read a chunk at a time (`ChunkFrames`), the chunk of the newest first. The frames of a
+/// chunk that cannot be decoded now wait, until it is taken for one that cannot be read
+/// (`ChunkDecodingFailures`).
 actor TextIndexer {
     private struct Job: Sendable {
         let frameID: Int64
@@ -58,6 +60,7 @@ actor TextIndexer {
     private var latestReading: [CGDirectDisplayID: FrameText] = [:]
     private static let signposter = OSSignposter(subsystem: "Capture", category: .pointsOfInterest)
     private let logger = Logger(subsystem: "Capture", category: "TextIndexer")
+    private var decodingFailures = ChunkDecodingFailures()
 
     /// - Parameter reader: What reads the text: Vision's `TextRecognizer` in the app.
     init(
@@ -191,6 +194,19 @@ actor TextIndexer {
         return outcome
     }
 
+    /// Notes that a chunk could not be decoded, and gives up `frameIDs` when it is taken for one that cannot be read.
+    /// - Returns: Whether it was given up; otherwise its frames wait for a later pass.
+    private func giveUp(_ chunk: String, after error: any Error, frames frameIDs: [Int64]) async throws -> Bool {
+        let lastSaved = await library.lastSaved
+        guard decodingFailures.failed(chunk, error, at: .now, lastSaved: lastSaved, pause: library.retryInterval) else {
+            logger.error("Could not decode a stored chunk, whose frames' text is read again later: \(error.localizedDescription)")
+            return false
+        }
+        logger.error("Could not decode a stored chunk, whose frames' text is given up on: \(error.localizedDescription)")
+        if !frameIDs.isEmpty { try await library.setTextState(.unreadable, forFrames: frameIDs, readFrom: chunk) }
+        return true
+    }
+
     private struct Interrupted: Sendable {
         let next: FrameReference
         let reading: FrameText
@@ -214,13 +230,13 @@ actor TextIndexer {
             waiting = waiting.prefix(saved.remaining).prefix { $0.frame.chunkIndex <= saved.lastIndex }
         }
         let items = Dictionary(uniqueKeysWithValues: waiting.map { ($0.frame.chunkIndex, $0) })
+        if decodingFailures.isPaused(chunk, at: .now) { return .skipped(waiting.map(\.frame.id)) }
         let frames: ChunkFrames
         do {
             frames = try await ChunkFrames(waiting.map(\.frame.chunkIndex), ofChunkAt: library.location.chunkURL(relativePath: chunk))
         } catch {
             if Task.isCancelled { return .continuing }
-            logger.error("Could not decode a stored chunk, whose frames' text is given up on: \(error.localizedDescription)")
-            try await library.setTextState(.unreadable, forFrames: waiting.map(\.frame.id), readFrom: chunk)
+            guard try await giveUp(chunk, after: error, frames: waiting.map(\.frame.id)) else { return .skipped(waiting.map(\.frame.id)) }
             return .continuing
         }
         // The frames of a chunk are of one display, in the order they were captured.
@@ -229,9 +245,13 @@ actor TextIndexer {
             let next: (index: Int, pixelBuffer: CVReadOnlyPixelBuffer)?
             do {
                 next = try await frames.next()
+                if next == nil { decodingFailures.succeeded(chunk) }
             } catch {
                 if Task.isCancelled { return .continuing }
-                logger.error("Could not decode a stored chunk, whose remaining frames' text is given up on: \(error.localizedDescription)")
+                // Given up, the frames not decoded yet are unreadable with those the file does not hold.
+                guard try await giveUp(chunk, after: error, frames: []) else {
+                    return .skipped(frames.missing.compactMap { items[$0]?.frame.id })
+                }
                 next = nil
             }
             guard let next, let item = items[next.index] else {
@@ -247,7 +267,7 @@ actor TextIndexer {
             let reading: FrameText
             switch try await recognize(next.pixelBuffer, frameID: item.frame.id, after: earlier, source: resumed ? .resumed : .stored) {
             case .read(let frame): reading = frame
-            case .skip: return .skipped(item.frame.id)
+            case .skip: return .skipped([item.frame.id])
             case .retryBatch: return .continuing
             case .stop: return .failed
             }

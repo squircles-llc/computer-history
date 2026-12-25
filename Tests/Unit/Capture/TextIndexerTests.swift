@@ -171,8 +171,10 @@ import Testing
 
     private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-    private func capture(_ count: Int, reader: Reader, clock: TestClock = TestClock()) async throws -> (Library, TextIndexer) {
-        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+    private func capture(
+        _ count: Int, reader: Reader, clock: TestClock = TestClock(), retryInterval: Duration = Library.standardRetryInterval
+    ) async throws -> (Library, TextIndexer) {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")), retryInterval: retryInterval)
         let indexer = TextIndexer(library: library, clock: clock, reader: reader)
         let pipeline = CapturePipeline(library: library, indexer: indexer, seeds: try await library.identifierSeeds()) { _ in nil }
         for index in 0..<count {
@@ -408,6 +410,25 @@ import Testing
         #expect(missing.text?.passages.map(\.text) == ["Recovered"])
         #expect(try await library.moment(at: start, reach: 1).frame?.textState == .read)
         #expect(await reader.readings == 1)
+    }
+
+    /// A movie that cannot be opened for the moment keeps its frames waiting, and they are read once it opens again.
+    @Test(.timeLimit(.minutes(1))) func aMovieThatCannotBeOpenedForTheMomentIsReadLater() async throws {
+        let (library, _) = try await capture(2, reader: Reader(failures: []), retryInterval: .zero)
+        let later = start.addingTimeInterval(2)
+        let frame = try #require(try await library.moment(at: later, reach: 1).frame)
+        let path = library.location.chunkURL(relativePath: frame.reference.chunkRelativePath).path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
+        let reader = Reader(provenance: "replacement", failures: [])
+        let indexer = TextIndexer(library: library, clock: TestClock(), reader: reader)
+        #expect(!(await indexer.readWaitingFrames()))
+        #expect(await reader.readings == 1)
+        #expect(try await library.moment(at: later, reach: 1).frame?.textState == .notRead)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+        #expect(await indexer.readWaitingFrames())
+        #expect(await reader.readings == 2)
+        #expect(try await library.moment(at: later, reach: 1).frame?.textState == .read)
     }
 
     @Test(.timeLimit(.minutes(1))) func anInterruptedRereadingPreservesTheEarlierText() async throws {

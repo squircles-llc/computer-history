@@ -57,8 +57,9 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
         case continuing
         /// A value to hand to the next batch of this run after a capture.
         case interrupted(any Sendable)
-        /// This frame failed. Leave it waiting for the next request and try the others.
-        case skipped(Int64)
+        /// These frames failed, such as those of a chunk that could not be decoded now. Leave
+        /// them waiting for the next request and try the others.
+        case skipped([Int64])
         /// No more frames to try.
         case finished
         /// The work failed for a reason that is not the frame's, such as a busy Neural
@@ -98,8 +99,8 @@ nonisolated final class FrameWorkQueue<Job: Sendable>: Sendable {
             case .interrupted(let value):
                 saved = OSAllocatedUnfairLock(initialState: value)
                 return nil
-            case .skipped(let id):
-                skipped.append(id)
+            case .skipped(let ids):
+                skipped.append(contentsOf: ids)
                 return nil
             case .finished: return skipped.isEmpty
             case .failed: return false

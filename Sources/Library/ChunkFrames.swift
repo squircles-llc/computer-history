@@ -29,9 +29,10 @@ nonisolated final class ChunkFrames {
     init(_ indexes: [Int], ofChunkAt url: URL) async throws {
         precondition(zip(indexes, indexes.dropFirst()).allSatisfy { $0 < $1 }, "The frames of a chunk are read in the order it holds them.")
         wanted = indexes
-        // A movie interrupted before its first fragment has no header or samples.
+        // A movie interrupted before its first fragment has no header or samples, and a movie
+        // that is gone holds nothing either: those are answers, not failures that can pass.
         // Report every requested frame as missing without starting a decoder.
-        guard try ChunkRecord.byteCount(at: url) > 0 else {
+        guard try Self.byteCount(at: url) > 0 else {
             decoding = nil
             return
         }
@@ -73,6 +74,15 @@ nonisolated final class ChunkFrames {
 
     /// The frames asked for that the file does not hold, once `next()` returned `nil`.
     var missing: [Int] { skipped + wanted[position...] }
+
+    /// The movie's size, 0 when there is no file.
+    private static func byteCount(at url: URL) throws -> Int64 {
+        do {
+            return try ChunkRecord.byteCount(at: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return 0
+        }
+    }
 
     private static func time(of index: Int) -> CMTime {
         CMTime(value: CMTimeValue(index), timescale: ChunkRecord.frameRate)

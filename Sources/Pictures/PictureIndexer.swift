@@ -8,9 +8,12 @@ import OSLog
 /// loaded for a pass and not for as long as the screen is recorded. A pass works like that of the
 /// text indexer, on a `FrameWorkQueue`: one frame at a time, the chunk of the newest first, at
 /// background priority. A frame whose pass failed or was given up stays not looked at, and is done later.
+/// So do the frames of a chunk that cannot be decoded now, until it is taken for one that cannot be read
+/// (`ChunkDecodingFailures`).
 actor PictureIndexer {
     private let library: Library
     private let encoder: PictureEncoder
+    private var decodingFailures = ChunkDecodingFailures()
     /// No frame is given to it as it is captured.
     private let queue: FrameWorkQueue<Never>
     private let logger = Logger(subsystem: "Pictures", category: "PictureIndexer")
@@ -82,15 +85,36 @@ actor PictureIndexer {
         let waiting = try await library.framesAwaitingPictures(limit: limit, since: batch.since, skipping: batch.skipped)
         guard let chunk = waiting.first?.chunkRelativePath else { return .finished }
         let ids = Dictionary(uniqueKeysWithValues: waiting.map { ($0.chunkIndex, $0.id) })
-        // The chunk is read twice: first for the finder alone, then for the image encoder alone,
-        // so that the two models are never loaded at once.
-        guard let found = try await findRegions(in: chunk, ids: ids, shouldStop: shouldStop) else { return .continuing }
-        if !found.looks.isEmpty, let stopped = try await encodeAndStore(found.looks, in: chunk, ids: ids, shouldStop: shouldStop) {
-            guard case .failed(let frame) = stopped else { return .continuing }
-            return isSupported ? .skipped(frame) : .finished
+        // A chunk that failed is passed over until its pause has passed; its frames wait.
+        if decodingFailures.isPaused(chunk, at: .now) { return .skipped(waiting.map(\.id)) }
+        do {
+            // The chunk is read twice: first for the finder alone, then for the image encoder alone,
+            // so that the two models are never loaded at once.
+            guard let found = try await findRegions(in: chunk, ids: ids, shouldStop: shouldStop) else { return .continuing }
+            if !found.looks.isEmpty, let stopped = try await encodeAndStore(found.looks, in: chunk, ids: ids, shouldStop: shouldStop) {
+                guard case .failed(let frame) = stopped else { return .continuing }
+                return isSupported ? .skipped([frame]) : .finished
+            }
+            if let failed = found.failed { return isSupported ? .skipped([failed]) : .finished }
+            return .continuing
+        } catch is ChunkNotDecodedNow {
+            return .skipped(waiting.map(\.id))
         }
-        if let failed = found.failed { return isSupported ? .skipped(failed) : .finished }
-        return .continuing
+    }
+
+    /// The chunk could not be decoded, and its frames wait for a later pass.
+    private struct ChunkNotDecodedNow: Error {}
+
+    /// Gives up the frames of a chunk that could not be decoded when it is taken for one that cannot be read,
+    /// and throws `ChunkNotDecodedNow` otherwise.
+    private func couldNotDecode(_ chunk: String, _ error: any Error, frames frameIDs: [Int64]) async throws {
+        let lastSaved = await library.lastSaved
+        guard decodingFailures.failed(chunk, error, at: .now, lastSaved: lastSaved, pause: library.retryInterval) else {
+            logger.error("Could not decode a stored chunk, whose frames' pictures are tried again later: \(error.localizedDescription)")
+            throw ChunkNotDecodedNow()
+        }
+        logger.error("Could not decode a stored chunk, whose frames' pictures are given up on: \(error.localizedDescription)")
+        if !frameIDs.isEmpty { try await library.setPictureState(.unreadable, forFrames: frameIDs, readFrom: chunk) }
     }
 
     /// What the second reading does with a frame.
@@ -107,7 +131,8 @@ actor PictureIndexer {
     /// from that frame's by less than the 16-bit arithmetic of the image encoder moves a vector. Frames that cannot
     /// be read are given up here.
     /// - Returns: The frames looked at, in the chunk's order, and the frame whose finder failed, where the reading
-    ///   stopped; `nil` when the chunk could not be read at all.
+    ///   stopped; `nil` when the chunk's frames were given up as it cannot be read. Throws `ChunkNotDecodedNow` when
+    ///   it cannot be decoded now.
     private func findRegions(in chunk: String, ids: [Int: Int64], shouldStop: @Sendable () -> Bool) async throws -> (looks: [(index: Int, look: Look)], failed: Int64?)? {
         guard let frames = try await openFrames(ids.keys.sorted(), of: chunk, ids: ids) else { return nil }
         var looks: [(index: Int, look: Look)] = []
@@ -179,8 +204,7 @@ actor PictureIndexer {
             return try await ChunkFrames(indexes, ofChunkAt: library.location.chunkURL(relativePath: chunk))
         } catch {
             if Task.isCancelled { return nil }
-            logger.error("Could not decode a stored chunk, whose frames' pictures are given up on: \(error.localizedDescription)")
-            try await library.setPictureState(.unreadable, forFrames: indexes.compactMap { ids[$0] }, readFrom: chunk)
+            try await couldNotDecode(chunk, error, frames: indexes.compactMap { ids[$0] })
             return nil
         }
     }
@@ -190,9 +214,11 @@ actor PictureIndexer {
         let next: (index: Int, pixelBuffer: CVReadOnlyPixelBuffer)?
         do {
             next = try await frames.next()
+            if next == nil { decodingFailures.succeeded(chunk) }
         } catch {
             if Task.isCancelled { throw CancellationError() }
-            logger.error("Could not decode a stored chunk, whose remaining frames' pictures are given up on: \(error.localizedDescription)")
+            // Given up, the frames not decoded yet are unreadable with those the file does not hold.
+            try await couldNotDecode(chunk, error, frames: [])
             next = nil
         }
         guard let next, let id = ids[next.index] else {
@@ -204,7 +230,7 @@ actor PictureIndexer {
 
     /// Why the second reading of a chunk ended before its last frame.
     private enum Stop {
-        /// It was asked to stop, or the chunk could not be read.
+        /// It was asked to stop, or the chunk's frames were given up as it cannot be read.
         case stopped
         /// The models or the library failed on this frame, which waits.
         case failed(Int64)

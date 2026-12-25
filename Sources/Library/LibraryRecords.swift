@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// The attempts to measure a finished file, a movie or a sound, that failed. They tell a file
-/// that cannot be read from a disk that fails.
+/// The attempts to measure or decode a finished file, a movie or a sound, that failed. They tell
+/// a file that cannot be read from a disk that fails.
 nonisolated struct MeasuringAttempts {
     private var unreadable: (count: Int, since: ContinuousClock.Instant)?
     private var last: ContinuousClock.Instant?
