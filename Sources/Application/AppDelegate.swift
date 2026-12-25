@@ -222,6 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.applyPreferences() }
         }
         applyPreferences()
+        OpenAtLogin.carry(preferences: preferences, system: services.settingsSystem)
         let library = services.library
         pauseReminder = PauseReminder(
             preferences: preferences, permissions: services.permissions, notices: notices,

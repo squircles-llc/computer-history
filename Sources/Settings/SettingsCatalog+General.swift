@@ -47,7 +47,7 @@ extension SettingsCatalog {
                     "general.login", s(.init("Open at Login", comment: "In Settings, General: a switch that opens the app when the user logs in.")), keywords: k(.init("startup, start, launch, boot, login items, autostart", comment: "Search words for the switch Open at Login in Settings: other words a user may type to find it. Write words of your language that people would search for, separated by commas; they need not be translations of these.")),
                     control: .toggle(isOn: system.opensAtLogin) { isOn, view in
                         do {
-                            try system.setOpensAtLogin(isOn)
+                            try OpenAtLogin.set(isOn, preferences: preferences, system: system)
                         } catch {
                             guard let window = view.window else { return }
                             Task { _ = await system.ask(NSAlert(error: error), window) }

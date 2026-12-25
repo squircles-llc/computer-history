@@ -116,6 +116,7 @@ final class Preferences {
         static let stoppedModels = "stoppedModels"
         static let suggestsAudioRecording = "suggestsAudioRecording"
         static let audioNotSuggestedBundleIDs = "audioNotSuggestedBundleIDs"
+        static let opensAtLoginMac = "opensAtLoginMac"
         /// Each setting that was stored under another name, with that name.
         static let formerNames = [
             ("isCaptureEnabled", isRecordingEnabled),
@@ -247,6 +248,14 @@ final class Preferences {
     var remindsWhenPaused: Bool {
         get { defaults.bool(forKey: Key.remindsWhenPaused) }
         set { set(newValue, for: Key.remindsWhenPaused) }
+    }
+
+    /// The hardware identifier of the Mac on which the app last opened at login, or `nil`
+    /// when it did not. Saved without notifying observers: the switch shows the system's
+    /// own state.
+    var opensAtLoginMac: String? {
+        get { defaults.string(forKey: Key.opensAtLoginMac) }
+        set { defaults.set(newValue, forKey: Key.opensAtLoginMac) }
     }
 
     // View state, saved without notifying observers.

@@ -47,7 +47,7 @@ extension SystemSources {
             textReader: TestReader(),
             readPictureText: { _ in nil },
             motion: .test,
-            settings: SettingsSystem(opensAtLogin: { false }, setOpensAtLogin: { _ in }),
+            settings: SettingsSystem(opensAtLogin: { false }, setOpensAtLogin: { _ in }, thisMac: { "test-mac" }),
             openSystemSettings: { _ in }
         )
     }

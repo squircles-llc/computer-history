@@ -11,6 +11,9 @@ struct SettingsSystem {
     /// Whether the app opens when the user logs in.
     var opensAtLogin: () -> Bool
     var setOpensAtLogin: (Bool) throws -> Void
+    /// The hardware identifier of this Mac, which tells it from the Mac a library or the
+    /// settings came from.
+    var thisMac: () -> String
     /// The Privacy & Security pane's own icon, in the system's current icon style.
     var privacyIcon: () -> NSImage? = { nil }
     /// How Settings asks before it does what can't be undone, and tells what went wrong.
@@ -27,6 +30,7 @@ struct SettingsSystem {
         SettingsSystem(
             opensAtLogin: { SMAppService.mainApp.status == .enabled },
             setOpensAtLogin: { if $0 { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } },
+            thisMac: { DeviceIdentity.current.identifier },
             privacyIcon: {
                 guard Bundle(path: SystemSettingsNames.privacyPath) != nil else {
                     Logger(subsystem: "Settings", category: "SettingsSystem").fault("The Privacy & Security pane is missing. Using the privacy symbol in Settings.")
