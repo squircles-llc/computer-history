@@ -276,19 +276,28 @@ final class ActivityController {
         observers.append((center, center.addObserver(forName: name, object: object, queue: .main, using: handler)))
     }
 
+    /// Where apps' launches and quits are recorded, one at a time in the order they came:
+    /// each reads the app's version from its bundle, which can wait on a volume that waits for
+    /// the user's answer, so none is read on the main thread.
+    private nonisolated static let applicationEvents = DispatchQueue(label: "Activity.ApplicationEvents", qos: .utility)
+
     private nonisolated static func record(_ kind: String, from notification: Notification, with recorder: ActivityRecorder) {
         guard let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               let bundleID = application.bundleIdentifier else { return }
-        // Read on a thread of its own: this runs on the main thread, and the bundle can be on
-        // a volume that waits for the user's answer.
-        let version = application.bundleURL.flatMap { url in
-            SystemCallThreads.bundleReads.runWaiting("version \(url.path)", group: bundleID.lowercased()) {
-                Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-            } ?? nil
+        // The event is of the moment it was announced, under the choices in force then.
+        let date = Date()
+        let choices = recorder.configuration
+        let name = application.localizedName ?? ""
+        let url = application.bundleURL
+        applicationEvents.async {
+            let version = url.flatMap { url in
+                SystemCallThreads.bundleReads.runWaiting("version \(url.path)", group: bundleID.lowercased()) {
+                    Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+                } ?? nil
+            }
+            recorder.record(
+                event: kind, identifier: bundleID, value: ApplicationValue(name: name, version: version), bundleID: bundleID, at: date, under: choices
+            )
         }
-        recorder.record(
-            event: kind, identifier: bundleID,
-            value: ApplicationValue(name: application.localizedName ?? "", version: version), bundleID: bundleID
-        )
     }
 }
