@@ -30,9 +30,10 @@ final class AppCatalog {
     static let shared = AppCatalog()
 
     /// For illustrations, resolve only the named local apps. Neither read nor save looks
-    /// in the library, and never ask another device or the App Store.
+    /// in the library, and never ask another device or the App Store. An illustration is
+    /// built once, so its apps are waited for, each for a moment at most.
     func installedOnly() -> AppCatalog {
-        let catalog = AppCatalog()
+        let catalog = AppCatalog(patience: .milliseconds(250), waitsForSystem: true)
         catalog.sources.installed = sources.installed
         return catalog
     }
@@ -263,7 +264,9 @@ final class AppCatalog {
     /// that waits for the user's answer: each such call on a thread of its own, and none on
     /// the main thread, so neither the interface nor the other apps wait for it.
     /// Each catalog has its own, so one catalog's calls never wait behind another's.
-    private let bundleCalls = SystemCallThreads(label: "Interface.AppCatalog", width: 8, patience: .seconds(5))
+    private let bundleCalls: SystemCallThreads
+    /// Whether an app asked about for the first time is waited for (`installedOnly()`).
+    private let waitsForSystem: Bool
     /// The system's look up of each app not answered yet, by bundle identifier in lower case.
     private var lookingUp: [String: Task<Void, Never>] = [:]
     /// Apps whose look changed since `didChangeNotification` was last posted, in lower case.
@@ -293,6 +296,11 @@ final class AppCatalog {
     /// The look up of every recorded app after a restore, while it goes on; the apps that
     /// Apple's lookup is to be asked about are asked about together once it ends.
     private var restoring: Task<Void, Never>?
+
+    init(patience: Duration = .seconds(5), waitsForSystem: Bool = false) {
+        bundleCalls = SystemCallThreads(label: "Interface.AppCatalog", width: 8, patience: patience)
+        self.waitsForSystem = waitsForSystem
+    }
 
     /// Loads what the library holds of apps and takes the sources to look apps up in from now on.
     func restore(from library: Library, sources: Sources) async {
@@ -405,8 +413,17 @@ final class AppCatalog {
         // generic app icon.
         let look = libraryLook(for: bundleID)
         looks[key] = look
-        lookUpInSystem(bundleID)
-        return look
+        guard waitsForSystem else {
+            lookUpInSystem(bundleID)
+            return look
+        }
+        let installed = sources.installed
+        let late: @Sendable (SystemApplication?) -> Void = { [weak self] application in
+            guard let application else { return }
+            Task { @MainActor in self?.show(application, for: bundleID) }
+        }
+        if let application = bundleCalls.runWaiting(key, group: key, late: late, { installed(bundleID) }) ?? nil { show(application, for: bundleID) }
+        return looks[key] ?? look
     }
 
     /// The fallback name of an app: as its windows were recorded, as Apple's lookup lists it,

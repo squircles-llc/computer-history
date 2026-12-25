@@ -93,7 +93,7 @@ extension SettingsCatalog {
                 ),
                 command,
             ])),
-        ] + storageGroups, refreshes: [(.permissionsDidChange, monitor), (.libraryDidFinishCleanup, services.library)], willAppear: { monitor.check() })
+        ] + storageGroups, refreshes: [(AppCatalog.didChangeNotification, apps), (.permissionsDidChange, monitor), (.libraryDidFinishCleanup, services.library)], willAppear: { monitor.check() })
     }
 
     private static let cinemaMode = LocalizedStringResource("settings.cinemaMode", defaultValue: "Cinema Mode", comment: "In Settings, General: the name under the picture of the timeline in Cinema Mode, where the recording stands above the controls in a dark room, and the name search shows for the choice. Use the name of the command Cinema Mode in the timeline’s More menu.")

@@ -99,6 +99,28 @@ import Testing
         #expect(await catalog.applications().isEmpty)
     }
 
+    /// An illustration is built once, so it has its apps' names at once, also from a slow
+    /// answer; an app that does not answer holds it up for a moment, once.
+    @Test(.timeLimit(.minutes(1))) func anIllustrationWaitsForItsAppsForAMoment() async throws {
+        let library = try await makeLibrary(windows: [], reported: [])
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let shown = try systemApplication("Installed", red: 1, green: 0, blue: 0)
+        var given = sources()
+        given.installed = { bundleID in
+            if bundleID == "com.example.stuck" { release.wait() } else { Thread.sleep(forTimeInterval: 0.02) }
+            return shown
+        }
+        let catalog = AppCatalog()
+        await catalog.restore(from: library, sources: given)
+        let illustration = catalog.installedOnly()
+        #expect(illustration.name(for: "com.example.installed") == "Installed")
+        let start = ContinuousClock.now
+        #expect(illustration.name(for: "com.example.stuck") == "com.example.stuck")
+        #expect(illustration.name(for: "com.example.stuck") == "com.example.stuck")
+        #expect(ContinuousClock.now - start < .seconds(2))
+    }
+
     /// An installed app and an app of another device are shown as the system shows them,
     /// and their look ends up in the library with their names, but only for apps that have
     /// records, in the letter case of the records.

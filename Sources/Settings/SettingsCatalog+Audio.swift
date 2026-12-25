@@ -77,7 +77,7 @@ extension SettingsCatalog {
                     content: .apps(list)
                 ),
             ],
-            refreshes: [(.permissionsDidChange, monitor)], willAppear: { monitor.check() }
+            refreshes: [(AppCatalog.didChangeNotification, apps), (.permissionsDidChange, monitor)], willAppear: { monitor.check() }
         )
     }
 }
