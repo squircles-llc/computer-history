@@ -51,11 +51,14 @@ nonisolated final class SystemCallThreads: Sendable {
     private let width: Int
     private let patience: Duration
     private let state = Mutex(State())
+    /// Where the patience of `run`'s callers is kept.
+    private let timers: DispatchQueue
 
     init(label: String, width: Int, patience: Duration) {
         self.label = label
         self.width = width
         self.patience = patience
+        timers = DispatchQueue(label: "\(label) patience", qos: .userInitiated)
     }
 
     /// The value of `work`, run on a thread of its own or shared with a caller that asked the
@@ -94,11 +97,18 @@ nonisolated final class SystemCallThreads: Sendable {
         if isNew { start(key, call: call, work) }
         let answer = Answer<Value>()
         let done = DispatchSemaphore(value: 0)
-        wait(on: call, key: key, late: late) { value in
+        let id = UUID()
+        if case .answered(let value) = register(id, on: call, resume: { (value: Value?) in
             answer.value.withLock { $0 = value }
             done.signal()
+        }) { return value }
+        // The calling thread ends its own wait: a timer could get no thread when every shared
+        // thread is held, and the caller would wait for as long as the call.
+        if done.wait(timeout: .now() + patience.timeInterval) == .timedOut {
+            if giveUp(id, on: call, key: key, late: late) { return nil }
+            // The answer came as the patience ended, and is being handed over.
+            done.wait()
         }
-        done.wait()
         return answer.value.withLock { $0 }
     }
 
@@ -124,37 +134,56 @@ nonisolated final class SystemCallThreads: Sendable {
         on call: Call, key: String, late: (@Sendable (Value) -> Void)?, resume: @escaping @Sendable (Value?) -> Void
     ) {
         let id = UUID()
+        if case .answered(let value) = register(id, on: call, resume: resume) {
+            resume(value)
+            return
+        }
+        // On a queue of its own, not a shared one: the shared threads may all be held by calls
+        // that wait, and the timer would then wait with them. At the caller's priority, as the
+        // caller is woken from here when no answer came.
+        timers.asyncAfter(deadline: .now() + patience.timeInterval, qos: DispatchQoS(qosClass: Self.callerPriority, relativePriority: 0), flags: .enforceQoS) {
+            if self.giveUp(id, on: call, key: key, late: late) { resume(nil) }
+        }
+    }
+
+    private enum Registration<Value> {
+        case answered(Value?)
+        case waiting
+    }
+
+    /// The answer if the call has returned; otherwise adds `resume` as a waiter named `id`.
+    private func register<Value: Sendable>(_ id: UUID, on call: Call, resume: @escaping @Sendable (Value?) -> Void) -> Registration<Value> {
         let answer = state.withLock { _ -> Any? in
             if call.answer == nil { call.waiters[id] = { resume($0 as? Value) } }
             return call.answer
         }
-        if let answer {
-            resume(answer as? Value)
-            return
+        // Tested apart from its value: the answer may itself be `nil`.
+        guard let answer else { return .waiting }
+        return .answered(answer as? Value)
+    }
+
+    /// Takes the waiter `id` off the call, which becomes overdue; `false` when the answer came
+    /// first, and the waiter has it.
+    private func giveUp<Value: Sendable>(_ id: UUID, on call: Call, key: String, late: (@Sendable (Value) -> Void)?) -> Bool {
+        let (givenUp, first, place) = state.withLock { state -> (Bool, Bool, Bool) in
+            guard call.waiters.removeValue(forKey: id) != nil else { return (false, false, false) }
+            if let late { call.late.append { late($0 as! Value) } }
+            guard !call.isOverdue else { return (true, false, false) }
+            // Counted as overdue before the caller goes on, so its group is not asked again at
+            // once.
+            call.isOverdue = true
+            state.overdue[call.group, default: 0] += 1
+            defer { call.holdsPlace = false }
+            return (true, true, call.holdsPlace)
         }
-        // The caller is woken from here when no answer came, so this runs at the caller's own
-        // priority: a waiting main thread is never woken by work of a lower one.
-        DispatchQueue.global(qos: Self.callerPriority).asyncAfter(deadline: .now() + patience.timeInterval) {
-            let (givenUp, first, place) = self.state.withLock { state -> (Bool, Bool, Bool) in
-                guard call.waiters.removeValue(forKey: id) != nil else { return (false, false, false) }
-                if let late { call.late.append { late($0 as! Value) } }
-                guard !call.isOverdue else { return (true, false, false) }
-                // Counted as overdue before the caller goes on, so its group is not asked again at
-                // once.
-                call.isOverdue = true
-                state.overdue[call.group, default: 0] += 1
-                defer { call.holdsPlace = false }
-                return (true, true, call.holdsPlace)
-            }
-            guard givenUp else { return }
-            if first {
-                Logger(subsystem: "Interface", category: "SystemCallThreads").error(
-                    "\(self.label, privacy: .public): no answer about \(key, privacy: .public) after \(self.patience, privacy: .public); going on without it"
-                )
-            }
-            if place { self.givePlaceBack() }
-            resume(nil)
+        guard givenUp else { return false }
+        if first {
+            Logger(subsystem: "Interface", category: "SystemCallThreads").error(
+                "\(self.label, privacy: .public): no answer about \(key, privacy: .public) after \(self.patience, privacy: .public); going on without it"
+            )
         }
+        if place { givePlaceBack() }
+        return true
     }
 
     private func start<Value: Sendable>(_ key: String, call: Call, _ work: @escaping @Sendable () -> Value) {
