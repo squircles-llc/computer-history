@@ -177,6 +177,18 @@ struct VectorStoreTests {
         #expect(store.nearest(to: query, limit: 400, keepingTies: true).map(\.identifier) == store.nearest(to: query, limit: 400).map(\.identifier))
     }
 
+    @Test(arguments: [false, true]) func asManyAreGivenAsAskedForBeyondTheFirstPassCount(byBits: Bool) throws {
+        var generator = Generator(state: 0x9E37_79B9_7F4A_7C15)
+        let dimension = 64
+        let store = try VectorStore(
+            directory: makeFolder(), format: .signedBytes, dimension: dimension, scanBudget: byBits ? 0 : 1 << 30, scanCandidateCount: 20, bitCandidateCount: 30
+        )
+        try store.append((1...600).map { (Int64($0), VectorStore.quantized(unitVector(dimension: dimension, using: &generator))) })
+        let query = unitVector(dimension: dimension, using: &generator)
+        #expect(store.nearest(to: query, limit: 300).count == 300)
+        #expect(Set(store.nearest(to: query, limit: 600).map(\.identifier)) == Set((1...600).map(Int64.init)))
+    }
+
     /// Numbers that are the same at every run.
     private struct Generator: RandomNumberGenerator {
         var state: UInt64

@@ -191,8 +191,8 @@ nonisolated final class VectorStore {
     /// - Parameters:
     ///   - ranges: The ranges that rows of `rangedBytes` are coded with, and only for them.
     ///   - scanBudget: The most bytes of vectors that a search reads through.
-    ///   - scanCandidateCount: How many things the scan of bytes passes on for the exact score.
-    ///   - bitCandidateCount: How many things the scan of bits passes on for the exact score.
+    ///   - scanCandidateCount: How many things the scan of bytes passes on for the exact score, or the limit when it asks for more.
+    ///   - bitCandidateCount: How many things the scan of bits passes on for the exact score, or the limit when it asks for more.
     ///   - rowsPerThread: How many rows a thread should have before another is started.
     init(
         directory: URL, format: Format, dimension: Int, ranges: VectorRanges? = nil, scanBudget: Int = 1 << 30, scanCandidateCount: Int = 200,
@@ -385,7 +385,8 @@ nonisolated final class VectorStore {
             }
         case .signedBytes:
             let candidates = allowed.withOptionalBuffer { allowed in
-                count * dimension <= scanBudget ? nearestByDot(to: query, allowed: allowed) : nearestByBits(to: query, allowed: allowed)
+                count * dimension <= scanBudget
+                    ? nearestByDot(to: query, limit: limit, allowed: allowed) : nearestByBits(to: query, limit: limit, allowed: allowed)
             }
             var floats = [Float](repeating: 0, count: dimension)
             for row in candidates {
@@ -469,10 +470,10 @@ nonisolated final class VectorStore {
         max(1, min(ProcessInfo.processInfo.activeProcessorCount, 8, count / rowsPerThread))
     }
 
-    private func nearestByDot(to query: [Float], allowed: UnsafePointer<UInt8>?) -> [Int] {
+    private func nearestByDot(to query: [Float], limit wanted: Int, allowed: UnsafePointer<UInt8>?) -> [Int] {
         let rounded = query.map { Int8(max(-127, min(127, ($0 * 127).rounded()))) }
         let threads = threadCount
-        let limit = rowCount(holdingNearest: scanCandidateCount)
+        let limit = rowCount(holdingNearest: max(scanCandidateCount, wanted))
         let indices = UnsafeMutablePointer<UInt32>.allocate(capacity: threads * limit)
         let scores = UnsafeMutablePointer<Int32>.allocate(capacity: threads * limit)
         let found = UnsafeMutablePointer<Int>.allocate(capacity: threads)
@@ -501,12 +502,12 @@ nonisolated final class VectorStore {
         return nearest.sorted { $0.score != $1.score ? $0.score > $1.score : $0.row < $1.row }.prefix(limit).map(\.row)
     }
 
-    private func nearestByBits(to query: [Float], allowed: UnsafePointer<UInt8>?) -> [Int] {
+    private func nearestByBits(to query: [Float], limit wanted: Int, allowed: UnsafePointer<UInt8>?) -> [Int] {
         var queryBits = [UInt64](repeating: 0, count: wordCount)
         for (index, value) in query.enumerated() where value > 0 { queryBits[index / 64] |= 1 << UInt64(index % 64) }
         let threads = threadCount
         let distances = UnsafeMutablePointer<UInt16>.allocate(capacity: count)
-        let limit = rowCount(holdingNearest: bitCandidateCount)
+        let limit = rowCount(holdingNearest: max(bitCandidateCount, wanted))
         let indices = UnsafeMutablePointer<UInt32>.allocate(capacity: limit)
         defer {
             distances.deallocate()
