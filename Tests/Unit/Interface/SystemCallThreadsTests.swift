@@ -21,6 +21,36 @@ import Testing
         #expect(asked.withLock { $0 } == 1)
     }
 
+    /// A caller that cannot wait for a task waits no longer than the patience when every shared
+    /// thread is held, as by calls that wait for volumes that do not answer: nothing it waits for
+    /// needs one of them.
+    @Test(.timeLimit(.minutes(1))) func aWaitingCallerGoesOnWhenTheSharedThreadsAreHeld() {
+        let calls = SystemCallThreads(label: "Test", width: 4, patience: .milliseconds(200))
+        let release = DispatchSemaphore(value: 0)
+        let holding = DispatchGroup()
+        // More than the system gives a priority's shared queue: some of these never start.
+        let count = 4 * 64 + ProcessInfo.processInfo.activeProcessorCount
+        for queue in [DispatchQueue.global(qos: .userInitiated), .global(qos: .userInteractive), .global(qos: .utility), .global()] {
+            for _ in 0..<(count / 4) { queue.async(group: holding) { release.wait() } }
+        }
+        // One more for the call that never returns.
+        defer { for _ in 0...count { release.signal() } }
+        Thread.sleep(forTimeInterval: 0.5)
+        let waited = Mutex<Duration?>(nil)
+        let done = DispatchSemaphore(value: 0)
+        let caller = Thread {
+            let start = ContinuousClock.now
+            _ = calls.runWaiting("stuck", group: "stuck") { () -> Int in release.wait(); return 1 }
+            waited.withLock { $0 = ContinuousClock.now - start }
+            done.signal()
+        }
+        caller.qualityOfService = .userInitiated
+        caller.start()
+        let finished = done.wait(timeout: .now() + 10) == .success
+        #expect(finished)
+        #expect((waited.withLock { $0 } ?? .seconds(60)) < .seconds(2))
+    }
+
     /// An answer that comes before its caller waits for it is not lost, and its app is not
     /// taken for one that does not answer.
     @Test(.timeLimit(.minutes(1))) func anAnswerBeforeTheWaitIsNotLost() async {

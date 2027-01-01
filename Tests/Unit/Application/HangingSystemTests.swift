@@ -36,14 +36,20 @@ import Testing
         // Capture asks about the excluded apps' counterparts as it starts.
         preferences.excludedBundleIDs = ["com.example.stuck"]
         let started = ContinuousClock.now
+        // Which step took the time, if the whole takes too long.
+        func step(_ name: String) { print("HangingSystemTests: \(name) after \(ContinuousClock.now - started)") }
 
         // As the app starts.
         let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        step("services made")
         let catalog = AppCatalog()
         await catalog.restore(from: library, sources: system.applications)
+        step("catalog restored")
         services.activity.start()
         await services.activity.settle()
+        step("activity settled")
         await services.capture.restart(after: .zero).value
+        step("capture started")
         #expect(services.capture.state == .capturing)
         await services.capture.sealForViewing()
         #expect(try await library.identifierSeeds().frame == 1)
@@ -62,7 +68,9 @@ import Testing
             window.close()
         }
         for track in Self.views(in: controller.view).compactMap({ $0 as? TimelineTrackView }) { track.catalog = catalog }
+        step("timeline made")
         await controller.prepare(on: nil, opening: .moment(now.addingTimeInterval(-90)))
+        step("timeline prepared")
         #expect(catalog.name(for: "com.example.stuck") == "Stuck")
         #expect(ContinuousClock.now - started < .seconds(15))
         try await library.close()
