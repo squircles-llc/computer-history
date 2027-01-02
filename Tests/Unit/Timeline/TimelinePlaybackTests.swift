@@ -268,6 +268,28 @@ import Testing
         #expect(overlay.strip.playheadOffset == paused)
     }
 
+    @Test(.timeLimit(.minutes(1))) func spacePressesTheFocusedButtonInsteadOfPlaying() async throws {
+        let overlay = try await makeOverlay()
+        defer { overlay.close() }
+        let pressed = Pressed()
+        let button = NSButton(title: "", target: pressed, action: #selector(Pressed.press))
+        button.bezelStyle = .glass
+        overlay.controller.view.addSubview(button)
+        #expect(overlay.window.makeFirstResponder(button))
+        let space = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: " ",
+            charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49
+        ))
+        #expect(overlay.controller.performKey(with: space))
+        #expect(pressed.count == 1)
+        #expect(!overlay.output.isStarted)
+    }
+
+    @MainActor private final class Pressed: NSObject {
+        private(set) var count = 0
+        @objc func press() { count += 1 }
+    }
+
     @Test(.timeLimit(.minutes(1))) func theOverlayStopsPlayingWhenItClosesAndOpensSilent() async throws {
         let overlay = try await makeOverlay()
         defer { overlay.close() }

@@ -1944,7 +1944,10 @@ final class TimelineViewController: NSViewController {
         // like the arrow keys of any scrolling view.
         case (123, []): nudgeTimeline(forward: false) // Left arrow
         case (124, []): nudgeTimeline(forward: true) // Right arrow
-        case (49, []): togglePlayback() // Space, as in every player
+        // Space presses the button that has the keyboard focus, as on every Mac, and otherwise
+        // plays and pauses, as in every player. A glass button leaves Space to the window.
+        case (49, []):
+            if let button = view.window?.firstResponder as? NSButton, button.isEnabled { button.performClick(nil) } else { togglePlayback() }
         default: return false
         }
         return true
