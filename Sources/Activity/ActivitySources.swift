@@ -16,7 +16,7 @@ struct ActivitySources {
     var inputContext: InputContext
 
     /// Installed variants that share the same exclusion on another platform.
-    var counterparts: @Sendable (String) -> [String] = { _ in [] }
+    var counterparts: @Sendable (String) -> [String]? = { _ in [] }
 
     /// The version an app's bundle declares. Reading the bundle can wait without end on a
     /// volume that does not answer.

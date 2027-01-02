@@ -1,10 +1,15 @@
 import AppKit
 
 /// A row of a list of Settings: a picture and a name, laid out as a row of a group is, and
-/// under the name, where one is given, what tells it from another of the same name.
+/// under the name, where one is given, what tells it from another of the same name. What is
+/// being done about it stands at the trailing edge, with a spinner.
 class SettingsListCellView: NSTableCellView {
     private let iconView = NSImageView()
     private let label = NSTextField(labelWithString: "")
+    private let spinner = NSProgressIndicator()
+    private let activityLabel = NSTextField(labelWithString: "")
+    private let activityStack = NSStackView()
+    private var activityGap: NSLayoutConstraint?
     private let separator = SettingsGroupView.makeSeparator()
     private let mark = SettingsFillView(fill: NSColor.selectedContentBackgroundColor.withAlphaComponent(0.3))
 
@@ -16,7 +21,14 @@ class SettingsListCellView: NSTableCellView {
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 2
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for view in [mark, iconView, label, separator] {
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        activityLabel.textColor = .secondaryLabelColor
+        activityStack.spacing = 6
+        activityStack.isHidden = true
+        for view in [activityLabel, spinner] { activityStack.addArrangedSubview(view) }
+        for view in [mark, iconView, label, activityStack, separator] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -32,7 +44,10 @@ class SettingsListCellView: NSTableCellView {
             separator.bottomAnchor.constraint(equalTo: bottomAnchor),
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
             label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -inset),
+            activityStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            activityStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
         ])
+        activityGap = label.trailingAnchor.constraint(lessThanOrEqualTo: activityStack.leadingAnchor, constant: -8)
         imageView = iconView
         textField = label
     }
@@ -61,6 +76,17 @@ class SettingsListCellView: NSTableCellView {
 
     /// What is shown under the name; `nil` when nothing is.
     private(set) var detail: String?
+
+    /// What is being done about it; `nil` for nothing.
+    var activity: String? {
+        didSet {
+            guard activity != oldValue else { return }
+            activityLabel.stringValue = activity ?? ""
+            activityStack.isHidden = activity == nil
+            activityGap?.isActive = activity != nil
+            if activity == nil { spinner.stopAnimation(nil) } else { spinner.startAnimation(nil) }
+        }
+    }
 
     var icon: NSImage? {
         get { iconView.image }

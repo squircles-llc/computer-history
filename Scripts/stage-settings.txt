@@ -27,6 +27,11 @@ shot excluded-empty
 apps excluded com.apple.Safari com.apple.MobileSMS com.example.unknown
 wait 1.5
 shot excluded
+# While what was recorded of an app is being deleted.
+apps deleting com.apple.Safari
+wait 1
+shot excluded-deleting
+apps deleting
 # The sheet that adds apps: opened, searching, several selected, and what it added selected in the list.
 press general.excludedApps.add
 wait 2.5
@@ -47,10 +52,16 @@ wait 1.5
 shot excluded-delete-offer
 press Keep
 wait 1
-alert pictureCleanup
+alert deletion pictureDataNotRemoved
 wait 1.5
 shot excluded-picture-cleanup
 press OK
+wait 1
+# The offer when some recordings are of unknown apps.
+alert excluded com.apple.Safari unknown
+wait 1.5
+shot excluded-delete-unknown
+press Keep
 wait 1
 press general.excludedApps.add
 wait 2

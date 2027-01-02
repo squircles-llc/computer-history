@@ -33,6 +33,9 @@ nonisolated struct RecordingsDeletion: Error, Sendable {
         case chunksBeingWritten
         case soundBeingRecorded
         case recordsNotDeleted
+        /// macOS has not said yet under which other identifiers one of the apps is known. The
+        /// request runs again when it has.
+        case appsNotIdentified
         case filesNotRemoved
         case spaceNotReclaimed
         case searchIndexNotUpdated

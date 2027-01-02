@@ -19,6 +19,15 @@ final class SettingsAppTable: NSObject, NSTableViewDataSource, NSTableViewDelega
     /// The parts of each app's name that a search matched, by bundle identifier, set heavier.
     private var matches: [String: [Range<String.Index>]] = [:]
 
+    /// What is being done about an app, by bundle identifier, shown in its row with a spinner.
+    var activities: [String: String] = [:] {
+        didSet {
+            for (row, app) in applications.enumerated() where activities[app.bundleID] != oldValue[app.bundleID] {
+                (tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? SettingsListCellView)?.activity = activities[app.bundleID]
+            }
+        }
+    }
+
     /// Replacing the rows can send selection changes for the old indexes. Only selections
     /// made after the new rows are in place are choices by the user.
     func show(_ apps: [AppCatalog.Application], selecting selected: Set<String>, matches: [String: [Range<String.Index>]] = [:]) {
@@ -127,6 +136,7 @@ final class SettingsAppTable: NSObject, NSTableViewDataSource, NSTableViewDelega
         let cell = tableView.makeView(withIdentifier: Self.cellIdentifier, owner: self) as? SettingsListCellView
             ?? SettingsListCellView(identifier: Self.cellIdentifier, iconPoints: Self.iconPoints)
         cell.show(name: application.name, detail: detail(of: application), matches: matches[application.bundleID] ?? [])
+        cell.activity = activities[application.bundleID]
         let style = iconStyle
         shownStyle = style
         cell.icon = style.flatMap { icons.drawnIcon(for: application.bundleID, style: $0) }

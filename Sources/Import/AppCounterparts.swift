@@ -9,9 +9,10 @@ import os
 /// answer, and they are asked for as capture starts. So the read is bounded (`SystemCallThreads`),
 /// and the last answer about each app is kept where it outlasts the process: an app that does not
 /// answer in time is taken with what it last declared, and an exclusion never loses an app's
-/// counterparts because its bundle was slow. An answer that changes what is known bumps `revision`
-/// and posts `didChangeNotification` on the main thread, so the recorders take the exclusions in
-/// again while they run.
+/// counterparts because its bundle was slow. An app that has not answered yet and never did is not
+/// one without counterparts: they are unknown until it answers. An answer that changes what is
+/// known bumps `revision` and posts `didChangeNotification` on the main thread, so the recorders
+/// take the exclusions in again while they run, and what waited for the answer goes on.
 nonisolated final class AppCounterparts: Sendable {
     static let shared = AppCounterparts(defaults: .standard, read: { bundleID in
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID), let bundle = Bundle(url: url) else { return nil }
@@ -25,9 +26,21 @@ nonisolated final class AppCounterparts: Sendable {
     private nonisolated(unsafe) let defaults: UserDefaults
     private let read: @Sendable (String) -> [String]?
     private let calls: SystemCallThreads
-    /// The last answer about each app, by bundle identifier in lower case.
-    private let known: Mutex<[String: [String]]>
-    private let changes = Atomic<Int>(0)
+    private struct State {
+        /// The last answer about each app, by bundle identifier in lower case.
+        var known: [String: [String]]
+        /// The apps whose bundle was last not to be had, and never was before. It is not kept
+        /// between launches: a volume that was away can be back.
+        var unavailable: Set<String> = []
+        /// The apps someone went on without an answer about, until one comes.
+        var unanswered: Set<String> = []
+        var revision = 0
+
+        /// What an app is taken to declare when it does not answer.
+        func last(_ key: String) -> [String]? { known[key] ?? (unavailable.contains(key) ? [] : nil) }
+    }
+
+    private let state: Mutex<State>
 
     /// - Parameters:
     ///   - defaults: Where the answers are kept between launches.
@@ -37,48 +50,61 @@ nonisolated final class AppCounterparts: Sendable {
         self.defaults = defaults
         self.read = read
         calls = SystemCallThreads(label: "App counterparts", width: .max, patience: patience)
-        known = Mutex(defaults.dictionary(forKey: Self.defaultsKey) as? [String: [String]] ?? [:])
+        state = Mutex(State(known: defaults.dictionary(forKey: Self.defaultsKey) as? [String: [String]] ?? [:]))
     }
 
-    /// Bumped by every answer that is announced.
-    var revision: Int { changes.load(ordering: .relaxed) }
+    /// Bumped by every answer that is announced, together with what is known.
+    var revision: Int { state.withLock { $0.revision } }
 
     /// The app's counterparts as its bundle declares them, or as it last declared them when
-    /// it does not answer in time or its bundle is not to be had.
-    func counterparts(of bundleID: String) -> [String] {
+    /// it does not answer in time or its bundle is not to be had; `nil` while it has not
+    /// answered and never did.
+    func counterparts(of bundleID: String) -> [String]? {
         let key = bundleID.lowercased()
         let read = read
-        let answer = calls.runWaiting(key, group: key, late: { [weak self] in if let late = $0 { self?.learn(late, about: key, isLate: true) } }) { read(bundleID) }
-        if let answer = answer ?? nil {
-            learn(answer, about: key, isLate: false)
-            return answer
+        if let answer = calls.runWaiting(key, group: key, late: { [weak self] in self?.learn($0, about: key) }, { read(bundleID) }) {
+            return learn(answer, about: key)
         }
-        let last = known.withLock { $0[key] }
-        // The bundle is not to be had, and never was.
-        if answer != nil { return last ?? [] }
-        guard let last else {
+        // The answer can come between the end of the wait and this.
+        let (last, isFirst) = state.withLock { state -> ([String]?, Bool) in
+            if let last = state.last(key) { return (last, false) }
+            return (nil, state.unanswered.insert(key).inserted)
+        }
+        if isFirst {
             Logger(subsystem: "Import", category: "AppCounterparts").error(
                 "No answer about the counterparts of \(bundleID, privacy: .public), and none known: excluded without them until it answers"
             )
-            return []
         }
         return last
     }
 
-    /// Keeps an answer, and announces it when someone may have gone on with another: with the
-    /// one known before, or with none because this one is late.
-    private func learn(_ counterparts: [String], about key: String, isLate: Bool) {
-        let isNew = known.withLock { known in
-            let last = known[key]
-            guard last != counterparts else { return false }
-            known[key] = counterparts
-            defaults.set(known, forKey: Self.defaultsKey)
-            return last != nil || (isLate && !counterparts.isEmpty)
+    /// Keeps an answer, `nil` when the bundle is not to be had, and announces it when someone may
+    /// have gone on with another or with none.
+    /// - Returns: What is known of the app now.
+    @discardableResult
+    private func learn(_ answer: [String]?, about key: String) -> [String] {
+        let (counterparts, isNews) = state.withLock { state in
+            let last = state.last(key)
+            if let answer {
+                state.unavailable.remove(key)
+                if state.known[key] != answer {
+                    state.known[key] = answer
+                    defaults.set(state.known, forKey: Self.defaultsKey)
+                }
+            } else if last == nil {
+                state.unavailable.insert(key)
+            }
+            let now = answer ?? last ?? []
+            let wasUnanswered = state.unanswered.remove(key) != nil
+            let isNews = wasUnanswered || (last != nil && last != now)
+            if isNews { state.revision += 1 }
+            return (now, isNews)
         }
-        guard isNew else { return }
-        changes.add(1, ordering: .relaxed)
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+        if isNews {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+            }
         }
+        return counterparts
     }
 }

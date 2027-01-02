@@ -43,7 +43,8 @@ final class Stage {
         var openAlert: (String) -> String
         /// Puts these apps, by bundle identifier, on the list of apps for which recording
         /// audio is not suggested, in place of the ones on it.
-        /// Sets a list of apps of Settings, `excluded` or `notsuggested`; false for another name.
+        /// Sets a list of apps of Settings, `excluded` or `notsuggested`, or the
+        /// excluded apps whose recordings show as being deleted, `deleting`; false for another name.
         var setApps: (String, Set<String>) -> Bool
         /// Has a model's store say it is in a state; false for a name that is none.
         var setModel: (String, String) -> Bool
@@ -348,12 +349,12 @@ final class Stage {
     marker                add a marker, or delete the one under the playhead, as the shortcut does
     settings [pane [row …]]  open Settings, at a pane or at rows of it, by their identifiers, as the menu points at the permissions a source needs
     menu [bar]            open the menu bar item's menu on the stage; `bar` presents it as the menu bar does, under the top left of the first window
-    alert <name>          open an alert: pause, offer <bundle identifier of a running app>, excluded <bundle identifier> (the offer to delete an excluded app's recordings, on Settings' window), pictureCleanup (a failed removal of picture data), or library <full|damaged|notPermitted|other> (the launch's alert, answered without effect)
+    alert <name>          open an alert: pause, offer <bundle identifier of a running app>, excluded <bundle identifier> [unknown] (the offer to delete an excluded app's recordings, on Settings' window; `unknown` asks about recordings of unknown apps too), deletion <problem> … (what a deletion left, by the names of `RecordingsDeletion.Problem`, on Settings' window), or library <full|damaged|notPermitted|other> (the launch's alert, answered without effect)
     recording <on|off>    turn the Recording switch on or off; the stage's recorders read nothing, so nothing is recorded
     source <name> <on|off>  turn a source's switch on or off: audio, screen, windowText, typedText, clipboard, nowPlaying or reportedActivity; nothing is recorded either way
     capture <start|save|full>  have screen capture stand failed as it would: not started, not saving, or the disk full
     sound <save|full|none>  have the sound recorder say that it cannot save, that the disk is full, or that it saves
-    apps <excluded|notsuggested> [<bundle identifier> …]  a list of apps of Settings: these apps, or none
+    apps <excluded|notsuggested|deleting> [<bundle identifier> …]  a list of apps of Settings, or the excluded apps whose recordings show as being deleted: these apps, or none
     model <search|pictures|ranking|transcription> <absent|failed|starting|downloading|paused|cellular|waiting|preparing|installed>  what a model's store says of it; nothing is downloaded or deleted
     readiness <checking|working|missing|done|library>  what Settings reads of the indexes: nothing counted, work left, models missing, nothing left, or the library's own counts
     recent <indexing|pictures|library>  what search reads of the frames of the last minutes: their text waits, only their pictures wait, or the library's own counts
@@ -521,7 +522,7 @@ final class Stage {
             return setPermission(rest)
         case "apps":
             let words = rest.split(separator: " ").map(String.init)
-            guard let list = words.first, actions?.setApps(list, Set(words.dropFirst())) == true else { return "apps <excluded|notsuggested> [<bundle identifier> …]" }
+            guard let list = words.first, actions?.setApps(list, Set(words.dropFirst())) == true else { return "apps <excluded|notsuggested|deleting> [<bundle identifier> …]" }
             return "ok"
         case "model":
             let words = rest.split(separator: " ").map(String.init)

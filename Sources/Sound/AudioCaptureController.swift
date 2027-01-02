@@ -81,7 +81,7 @@ final class AudioCaptureController {
     private var finishing: Task<Void, Never>?
     /// The run's sink for what this app played, while sound is recorded.
     private nonisolated let playedSink = Mutex<AudioDeviceInput.Sink?>(nil)
-    private let counterparts: @Sendable (String) -> [String]
+    private let counterparts: @Sendable (String) -> [String]?
     private var excludedBundleIDs: Set<String> = []
     private var excludedApps = ExcludedApps.none
     private var checkTask: Task<Void, Never>?
@@ -99,7 +99,7 @@ final class AudioCaptureController {
     ///   - onStatusChange: Receives the initial state and each change of what is recorded, or what cannot be.
     init(
         library: Library, preferences: Preferences, permissions: PermissionMonitor, sources: SoundSources, clock: any Clock<Duration>,
-        counterparts: @escaping @Sendable (String) -> [String] = { _ in [] }, settled: SettledSound = SettledSound(),
+        counterparts: @escaping @Sendable (String) -> [String]? = { _ in [] }, settled: SettledSound = SettledSound(),
         onSoundWritten: @escaping @Sendable (Int64) -> Void, onStatusChange: @escaping (SoundCaptureStatus) -> Void
     ) {
         self.preferences = preferences
@@ -126,6 +126,9 @@ final class AudioCaptureController {
         // A permission given or taken away changes what can be recorded.
         observers.append(center.addObserver(forName: .permissionsDidChange, object: permissions, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.permissionsDidChange() }
+        })
+        observers.append(center.addObserver(forName: ResponsibleApp.didIdentifyNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.processWasIdentified() }
         })
     }
 
@@ -286,6 +289,14 @@ final class AudioCaptureController {
             startTap()
             publishStatus()
         }
+    }
+
+    /// It became known which app a process works for, whose sound was no app's until then: it
+    /// goes to the app's track from now on, or to none when the app is excluded.
+    private func processWasIdentified() {
+        guard isRunning else { return }
+        reassign()
+        updateMicrophones()
     }
 
     /// Each source's processes now, in Core Audio's list (`assignment`).

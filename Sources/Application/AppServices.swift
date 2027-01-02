@@ -144,8 +144,12 @@ final class AppServices {
             capture.restart(after: .zero, in: round)
             audio?.synchronize()
         }
-        NotificationCenter.default.addObserver(forName: AppCounterparts.didChangeNotification, object: AppCounterparts.shared, queue: .main) { _ in
-            MainActor.assumeIsolated { apply(true) }
+        NotificationCenter.default.addObserver(forName: AppCounterparts.didChangeNotification, object: AppCounterparts.shared, queue: .main) { [playback] _ in
+            MainActor.assumeIsolated {
+                apply(true)
+                // Buffered playback can include the app under the identifier just learned.
+                playback.send(.sourceDidChange)
+            }
         }
         NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [playback] _ in
             MainActor.assumeIsolated {
@@ -247,6 +251,9 @@ final class AppServices {
                 player.send(.sourceDidChange)
             }
         )
+        NotificationCenter.default.addObserver(forName: AppCounterparts.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in await self?.runDeletionsOfAppsIdentified() }
+        }
     }
 
     /// What is recorded now, by every recorder. It changes with the preferences and is
@@ -331,10 +338,30 @@ final class AppServices {
         return task
     }
 
+    /// The apps whose recordings are being deleted, by the identifiers the user chose them by,
+    /// in lower case. Settings shows them so until all of it is gone.
+    private(set) var appsBeingDeleted: Set<String> = []
+
+    private func readAppsBeingDeleted() async {
+        do { setAppsBeingDeleted(try await library.appsBeingDeleted()) } catch {
+            Logger(subsystem: "Library", category: "Deletion").error("Could not read the apps being deleted: \(String(describing: error))")
+        }
+    }
+
+    /// Notes which apps' recordings are being deleted, and says so when it changed. The stage
+    /// sets them too.
+    func setAppsBeingDeleted(_ apps: Set<String>) {
+        let apps = apps.appIdentifiers
+        guard apps != appsBeingDeleted else { return }
+        appsBeingDeleted = apps
+        NotificationCenter.default.post(name: .appsBeingDeletedDidChange, object: self)
+    }
+
     /// Hands in a request to delete what was recorded of the apps until `moment`, when the user
-    /// confirmed it, and waits until it has run.
-    func deleteRecordings(ofApps apps: Set<String>, at moment: Date = Date()) async -> RecordingsDeletion {
-        await request { try await $0.requestDeletion(ofApps: apps, at: moment) }
+    /// confirmed it, and waits until it has run. With `takesUnnamedFiles`, the recordings that
+    /// nothing tells the apps of go too.
+    func deleteRecordings(ofApps apps: Set<String>, at moment: Date = Date(), takingUnnamedFiles takesUnnamedFiles: Bool = false) async -> RecordingsDeletion {
+        await request { try await $0.requestDeletion(ofApps: apps, at: moment, takingUnnamedFiles: takesUnnamedFiles) }
     }
 
     /// Hands in a request to delete all that was recorded from `start` up to `end`, when the
@@ -361,6 +388,13 @@ final class AppServices {
         }
     }
 
+    /// Runs the requests that waited until macOS said under which other identifiers their apps
+    /// are known.
+    func runDeletionsOfAppsIdentified() async {
+        guard !isQuitting, let pending = try? await library.pendingDeletions(), pending.contains(where: { $0.apps != nil && !$0.rowsGone }) else { return }
+        _ = await deletions.add { await self.runDeletions(before: nil) }.value
+    }
+
     /// - Parameter store: Stores the request and returns its number, `nil` when there is nothing to delete.
     private func request(_ store: (Library) async throws -> Int64?) async -> RecordingsDeletion {
         guard !isQuitting else { return RecordingsDeletion(problem: .notDeleted) }
@@ -372,6 +406,7 @@ final class AppServices {
             Logger(subsystem: "Library", category: "Deletion").error("Could not store a request to delete recordings: \(String(describing: error))")
             return RecordingsDeletion(problem: .notDeleted)
         }
+        await readAppsBeingDeleted()
         let pass = await deletions.add { await self.runDeletions(before: nil) }.value
         // No pass ran it when the requests could not be read: that is told with the problems
         // of the requests.
@@ -397,6 +432,7 @@ final class AppServices {
             Logger(subsystem: "Library", category: "Deletion").error("Could not read the requests to delete recordings: \(String(describing: error))")
             return nil
         }
+        await readAppsBeingDeleted()
         // A sound of an earlier run that is still open holds the states of all later time.
         await SoundRecorder.endSoundsLeftUnended(in: library)
         let clears = batch.contains { $0.clears && !$0.rowsGone }
@@ -425,6 +461,7 @@ final class AppServices {
         if pass.deleted != .zero {
             NotificationCenter.default.post(name: .libraryDidDeleteRecordings, object: library)
         }
+        await readAppsBeingDeleted()
         NotificationCenter.default.post(name: .libraryDidFinishCleanup, object: library)
         return pass
     }

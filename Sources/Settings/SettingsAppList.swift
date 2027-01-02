@@ -96,6 +96,7 @@ final class SettingsAppList: NSObject {
     func refresh() {
         let apps = chosen()
         if apps != table.applications { table.show(apps, selecting: Set(table.selection)) }
+        table.activities = Dictionary(uniqueKeysWithValues: apps.compactMap { app in list.activity(app.bundleID).map { (app.bundleID, $0) } })
         let count = table.applications.count
         height.constant = table.contentHeight
         tableView.isHidden = count == 0

@@ -56,6 +56,8 @@ actor Library {
     private let lock: LibraryLock
     private let wordIndex: WordIndex
     private let indexAfterDeletion: @Sendable (Library, WordIndexRewrites) async throws -> Void
+    /// The other identifiers of the apps whose recordings are deleted.
+    private let counterparts: AppCounterparts
     /// How many times entries were deleted since the library was opened, by which the
     /// indexes of entries tell that they hold entries that are gone.
     private var entryRemovalCount = 0
@@ -211,13 +213,15 @@ actor Library {
     ///   commit to the caller of `commit()`.
     /// - Parameter retryInterval: How long a chunk that could not be sealed, or a sound that
     ///   could not be ended, is not tried again.
+    /// - Parameter counterparts: The other identifiers of the apps whose recordings are deleted.
     init(
         location: LibraryLocation, device: DeviceIdentity = .current, commitInterval: Duration? = Library.standardCommitInterval,
-        retryInterval: Duration = Library.standardRetryInterval,
+        retryInterval: Duration = Library.standardRetryInterval, counterparts: AppCounterparts = .shared,
         indexAfterDeletion: @escaping @Sendable (Library, WordIndexRewrites) async throws -> Void = { try await $0.removeDeletedWords(rewriting: $1) },
         duringWordIndexMerge: (@Sendable (_ isHeld: Bool) async -> Void)? = nil
     ) throws {
         self.indexAfterDeletion = indexAfterDeletion
+        self.counterparts = counterparts
         self.location = location
         self.commitInterval = commitInterval
         self.retryInterval = retryInterval
@@ -279,7 +283,7 @@ actor Library {
         // backup. Empty folders go, while nothing writes in the folders yet.
         do {
             let named = Set(try Self.namedFiles(in: database, at: location).map { $0.lowercased() })
-            let unnamed = RecordingFileRemoval(location: location).unnamedFiles(named: named, prune: true)
+            let unnamed = RecordingFileRemoval(location: location).unnamedFiles(named: named, prune: true).files
             if !unnamed.isEmpty { logger.notice("Kept \(unnamed.count) movies and sounds that no row names") }
         } catch {
             logger.error("Could not look for the files that no row names: \(String(describing: error))")
@@ -9336,7 +9340,9 @@ actor Library {
     /// A request of the user's to delete recordings, kept as a row of `deletion` until it is done.
     struct DeletionRequest: Sendable, Equatable {
         let id: Int64
-        /// The apps' identifiers as a JSON array; `nil` for all recordings.
+        /// The apps as a JSON array of identifiers; `nil` for all recordings. What else they are
+        /// known as is worked out by each run (`identifiers(ofApps:)`), since macOS can be slow
+        /// to say it.
         let apps: String?
         /// Where the stretch begins whose recordings are deleted; `nil` for every recording
         /// before the moment.
@@ -9372,21 +9378,63 @@ actor Library {
         /// The problems as the row keeps them.
         let stored: String
 
+        /// Those to tell. What waits for macOS to identify an app goes on by itself, and shows
+        /// as being deleted until it is done (`appsBeingDeleted()`).
         var problems: [RecordingsDeletion.Problem] {
             stored.split(separator: ",").map { RecordingsDeletion.Problem(rawValue: String($0)) ?? .recordsNotDeleted }
+                .filter { $0 != .appsNotIdentified }
         }
     }
 
     /// Stores the user's request to delete what was recorded of the apps before `moment`, or of
     /// all recordings with `nil`. Nothing is deleted when it cannot be stored.
-    /// - Parameter bundleIDs: The apps, in any letter case.
+    /// - Parameters:
+    ///   - bundleIDs: The apps, in any letter case.
+    ///   - takesUnnamedFiles: Whether the movies and sounds from before the moment that no row
+    ///     names go too, which can hold something of the apps. They are listed with the request,
+    ///     so it takes those that were there when the user chose so.
     /// - Returns: Its number.
-    func requestDeletion(ofApps bundleIDs: Set<String>?, at moment: Date) throws -> Int64 {
+    func requestDeletion(ofApps bundleIDs: Set<String>?, at moment: Date, takingUnnamedFiles takesUnnamedFiles: Bool = false) throws -> Int64 {
         guard !isClosed else { throw LibraryClosedError() }
-        let apps = try bundleIDs.map(Self.identifiers(ofApps:))
+        let apps = try bundleIDs.map { String(decoding: try JSONEncoder().encode($0.compactMap(ExcludedApps.storedIdentifier).sorted()), as: UTF8.self) }
         return try change {
             try database.run("INSERT INTO deletion (apps, moment) VALUES (?, ?)", apps, moment)
-            return database.lastInsertedRowID
+            let id = database.lastInsertedRowID
+            if takesUnnamedFiles {
+                for file in try unnamedFiles().files where file.earliest < moment {
+                    try database.run("INSERT INTO fileToRemove (path, deletionID) VALUES (?, ?)", file.path, id)
+                }
+                removalsNoted = true
+            }
+            return id
+        }
+    }
+
+    /// Whether there may be movies or sounds from before `moment` that no row names, so that
+    /// nothing tells which apps they are from. A folder that cannot be read can hold some.
+    func mayHoldUnnamedFiles(before moment: Date) throws -> Bool {
+        let found = try unnamedFiles()
+        return !found.isWhole || found.files.contains { $0.earliest < moment }
+    }
+
+    /// The movies and sounds of the library's own names that no row names, that are not being
+    /// written and that no deletion listed yet, and whether every folder could be read.
+    private func unnamedFiles() throws -> (files: [RecordingFileRemoval.UnnamedFile], isWhole: Bool) {
+        let named = Set(try Self.namedFiles(in: database, at: location).map { $0.lowercased() })
+        let listed = Set(try database.query("SELECT path FROM fileToRemove") { $0.text(0).lowercased() })
+            .union(filesBeingWritten.map { $0.lowercased() })
+        let found = RecordingFileRemoval(location: location).unnamedFiles(named: named, prune: false)
+        return (found.files.filter { !listed.contains($0.path.lowercased()) }, found.isWhole)
+    }
+
+    /// The apps, as the user chose them, whose recordings are being deleted: those of requests
+    /// that have not run yet, or that go on once macOS has said what else an app is known as.
+    func appsBeingDeleted() throws -> Set<String> {
+        let requests = try database.query("SELECT apps, problem FROM deletion WHERE apps IS NOT NULL") { ($0.text(0), $0.optionalText(1)) }
+        return try requests.reduce(into: []) { apps, request in
+            let problems = request.1?.split(separator: ",").map(String.init)
+            guard problems?.contains(RecordingsDeletion.Problem.appsNotIdentified.rawValue) ?? true else { return }
+            apps.formUnion(try JSONDecoder().decode([String].self, from: Data(request.0.utf8)))
         }
     }
 
@@ -9425,7 +9473,7 @@ actor Library {
         }
         let unstored = unstoredProblems.filter { request, _ in !stored.contains { $0.request == request } }
             .map { UntoldDeletionProblem(request: $0.key, stored: $0.value) }
-        return (stored + unstored).sorted { $0.request < $1.request }
+        return (stored + unstored).filter { !$0.problems.isEmpty }.sorted { $0.request < $1.request }
     }
 
     /// Notes that the user has seen the problems. A request that met other problems meanwhile
@@ -9525,7 +9573,8 @@ actor Library {
         guard !isEnding else { return pass }
         if !batch.isEmpty || oldBefore != nil {
             do {
-                try await listUnnamedFiles(for: batch, before: oldBefore)
+                // A folder that could not be read can hold files of any of them.
+                if try await !listUnnamedFiles(for: batch, before: oldBefore) { pass.old.note(.filesNotRemoved) }
             } catch {
                 logger.error("Could not list the movies and sounds that no row names: \(String(describing: error))")
                 pass.old.note(.filesNotRemoved)
@@ -9980,12 +10029,12 @@ actor Library {
     /// a stretch every one that may reach into it (`latestInStretch`), since a file with no rows
     /// cannot be cut,
     /// and the old recordings every one that ends before `boundary`. What a file holds of an
-    /// app cannot be known, so a deletion of apps keeps them all.
-    private func listUnnamedFiles(for batch: [DeletionRequest], before boundary: Date?) async throws {
-        let named = Set(try Self.namedFiles(in: database, at: location).map { $0.lowercased() })
-        let listedBefore = Set(try database.query("SELECT path FROM fileToRemove") { $0.text(0).lowercased() })
-        var unnamed = RecordingFileRemoval(location: location).unnamedFiles(named: named, prune: false).filter { !listedBefore.contains($0.path.lowercased()) }
-        guard !unnamed.isEmpty else { return }
+    /// app cannot be known, so a deletion of apps takes only those that the user chose to delete
+    /// with them, which its request listed (`requestDeletion(ofApps:at:takingUnnamedFiles:)`).
+    /// - Returns: Whether every folder could be read.
+    private func listUnnamedFiles(for batch: [DeletionRequest], before boundary: Date?) async throws -> Bool {
+        var (unnamed, isWhole) = try unnamedFiles()
+        guard !unnamed.isEmpty else { return isWhole }
         // A stretch takes a file by how long it can run from its day: a movie no longer than
         // capture keeps one open, a sound as long as it reads.
         if batch.contains(where: { $0.start != nil && $0.apps == nil }) {
@@ -10015,7 +10064,7 @@ actor Library {
         if kept > 0, batch.contains(where: { $0.apps != nil }) {
             logger.notice("Kept \(kept) movies and sounds that no row names: what they hold of the apps cannot be known")
         }
-        guard !listed.isEmpty else { return }
+        guard !listed.isEmpty else { return isWhole }
         let running = runningDeletion
         defer { runningDeletion = running }
         try change {
@@ -10024,6 +10073,7 @@ actor Library {
                 try noteRemoval(ofFileAt: path)
             }
         }
+        return isWhole
     }
 
     /// The paths of every movie and sound that a row names.
@@ -10116,10 +10166,12 @@ actor Library {
         }
     }
 
-    /// Whether the library holds anything that deleting the apps' recordings would delete.
+    /// Whether the library holds anything that deleting the apps' recordings would delete, or
+    /// can hold it, while the identifiers of an app are not all known.
     /// - Parameter bundleIDs: The apps, in any letter case.
     func holdsRecordings(ofApps bundleIDs: Set<String>) throws -> Bool {
-        try holdsRecordings(ofApps: Self.identifiers(ofApps: bundleIDs), before: .distantFuture)
+        let (apps, isResolved) = try identifiers(ofApps: bundleIDs)
+        return try !isResolved || holdsRecordings(ofApps: apps, before: .distantFuture)
     }
 
     /// Whether anything is left that deleting what was recorded of the apps before `moment`
@@ -10137,9 +10189,11 @@ actor Library {
         ) { $0.bool(0) }.first ?? false
     }
 
-    /// Every identifier the system gives the apps under, in lower case, as a JSON array.
-    private static func identifiers(ofApps bundleIDs: Set<String>) throws -> String {
-        String(decoding: try JSONEncoder().encode(ExcludedApps(bundleIDs).identifiers.sorted()), as: UTF8.self)
+    /// Every identifier the system gives the apps under, in lower case, as a JSON array, and
+    /// whether these are all: an app that has not answered yet can have more.
+    private func identifiers(ofApps bundleIDs: Set<String>) throws -> (json: String, isResolved: Bool) {
+        let apps = ExcludedApps(bundleIDs, counterparts: counterparts.counterparts(of:))
+        return (String(decoding: try JSONEncoder().encode(apps.identifiers.sorted()), as: UTF8.self), apps.isResolved)
     }
 
     /// Deletes what was recorded of a request's apps before its moment, a turn at a time: the
@@ -10156,14 +10210,16 @@ actor Library {
     /// be deleted in part, so it stays, and so do the stretches in which the apps played sound
     /// or used a microphone, which playback silences them by. A movie or sound still being
     /// written stays until it is finished. The last change notes the request's rows gone when
-    /// none of them is left.
+    /// none of them is left. While macOS has not said what else one of the apps is known as, the
+    /// request is not done: what is recorded under the identifiers known goes, and the request
+    /// runs again once the rest are.
     ///
     /// Each movie that holds such frames is written again without them, in a new file
     /// (`ChunkRewrite`), and its rows are changed in one commit with the new file named and the
     /// old one listed to remove. Capture goes on meanwhile: a movie is checked again at the
     /// commit, and written again from the start when it changed.
     private func deleteRows(of request: DeletionRequest, mayDeleteRecordsOfApps: Bool, into result: inout RecordingsDeletion) async {
-        guard let apps = request.apps else { return }
+        guard let chosen = request.apps else { return }
         runningDeletion = request.id
         defer { runningDeletion = nil }
         let moment = request.moment
@@ -10172,6 +10228,8 @@ actor Library {
                 result.note(.recordsNotDeleted)
                 return
             }
+            let (apps, isResolved) = try identifiers(ofApps: Set(JSONDecoder().decode([String].self, from: Data(chosen.utf8))))
+            if !isResolved { result.note(.appsNotIdentified) }
             let chunkIDs = try database.query(
                 "SELECT DISTINCT chunkID FROM (\(Self.frames(showingApps: "?1", before: "?2"))) ORDER BY chunkID", [apps, moment]
             ) { $0.integer(0) }
@@ -10210,7 +10268,7 @@ actor Library {
             guard !isEnding else { return }
             result.deleted += try await deleteRecords(ofApps: apps, before: moment)
             try change {
-                if try !holdsRecordings(ofApps: apps, before: moment) {
+                if try isResolved && !holdsRecordings(ofApps: apps, before: moment) {
                     try database.run("UPDATE deletion SET rowsGone = 1 WHERE id = ?", request.id)
                 } else if result.isComplete {
                     result.note(.recordsNotDeleted)
@@ -10667,7 +10725,7 @@ actor Library {
             SELECT COUNT(*) FROM sound WHERE track = '\(SoundTrack.mixed.kind)'
                 AND \(Self.isSoundDuringUse(ofApps: "?1", kinds: Self.soundUseKinds))
             """,
-            [Self.identifiers(ofApps: bundleIDs)]
+            [identifiers(ofApps: bundleIDs).json]
         ) { Int($0.integer(0)) }.first ?? 0
     }
 

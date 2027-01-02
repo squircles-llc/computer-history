@@ -94,28 +94,34 @@ nonisolated struct RecordingFileRemoval {
     /// whose paths, in lower case, are not in `named`. A directory entry can differ in case from
     /// its row on a volume that ignores case. With `prune`, empty folders go on the way, which
     /// only the opening does, before anything writes in the folders.
-    func unnamedFiles(named: Set<String>, prune: Bool) -> [UnnamedFile] {
+    /// - Returns: The files, and whether every folder could be read: one that could not be can
+    ///   hold more.
+    func unnamedFiles(named: Set<String>, prune: Bool) -> (files: [UnnamedFile], isWhole: Bool) {
         let root = open(location.directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         guard root >= 0 else {
             logger.error("Could not open the library's folder: \(String(describing: Self.currentError))")
-            return []
+            return ([], false)
         }
         defer { close(root) }
-        var unnamed: [UnnamedFile] = []
-        for name in roots { visit(name, at: name, in: root, named: named, into: &unnamed, prune: false, pruneBelow: prune) }
-        return unnamed
+        var found: (files: [UnnamedFile], isWhole: Bool) = ([], true)
+        for name in roots { visit(name, at: name, in: root, named: named, into: &found, prune: false, pruneBelow: prune) }
+        return found
     }
 
     private func visit(
-        _ name: String, at path: String, in parent: Int32, named: Set<String>, into unnamed: inout [UnnamedFile], prune: Bool, pruneBelow: Bool
+        _ name: String, at path: String, in parent: Int32, named: Set<String>, into found: inout (files: [UnnamedFile], isWhole: Bool), prune: Bool, pruneBelow: Bool
     ) {
         let folder = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         guard folder >= 0 else {
-            if errno != ENOENT && errno != ELOOP && errno != ENOTDIR { logger.error("Could not look in \(path): \(String(describing: Self.currentError))") }
+            if errno != ENOENT && errno != ELOOP && errno != ENOTDIR {
+                logger.error("Could not look in \(path): \(String(describing: Self.currentError))")
+                found.isWhole = false
+            }
             return
         }
         guard let stream = fdopendir(folder) else {
             logger.error("Could not look in \(path): \(String(describing: Self.currentError))")
+            found.isWhole = false
             close(folder)
             return
         }
@@ -123,7 +129,10 @@ nonisolated struct RecordingFileRemoval {
         while true {
             errno = 0
             guard let entry = readdir(stream) else {
-                if errno != 0 { logger.error("Could not look in \(path): \(String(describing: Self.currentError))") }
+                if errno != 0 {
+                    logger.error("Could not look in \(path): \(String(describing: Self.currentError))")
+                    found.isWhole = false
+                }
                 break
             }
             let length = Int(entry.pointee.d_namlen)
@@ -133,16 +142,17 @@ nonisolated struct RecordingFileRemoval {
             do {
                 guard let info = try Self.information(child, in: folder) else { continue }
                 if info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) {
-                    visit(child, at: relative, in: folder, named: named, into: &unnamed, prune: pruneBelow, pruneBelow: pruneBelow)
+                    visit(child, at: relative, in: folder, named: named, into: &found, prune: pruneBelow, pruneBelow: pruneBelow)
                 } else if info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), location.isRecordingFile(atPath: relative),
                           !named.contains(relative.lowercased()) {
-                    unnamed.append(UnnamedFile(
+                    found.files.append(UnnamedFile(
                         path: relative, day: location.dayOfRecordingFile(atPath: relative),
                         created: Self.date(info.st_birthtimespec), modified: Self.date(info.st_mtimespec)
                     ))
                 }
             } catch {
                 logger.error("Could not look at \(relative): \(String(describing: error))")
+                found.isWhole = false
             }
         }
         if prune, unlinkat(parent, name, AT_REMOVEDIR) != 0, errno != ENOTEMPTY, errno != ENOENT {

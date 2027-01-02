@@ -131,10 +131,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusMenu: { [statusItemController] in statusItemController!.menu },
             checkPermissions: { [services] in services!.permissions.check() },
             openAlert: { [weak self] name in self?.openAlertOnStage(name) ?? "no app" },
-            setApps: { [preferences] list, apps in
+            setApps: { [preferences, services] list, apps in
                 switch list {
                 case "excluded": preferences.excludedBundleIDs = apps
                 case "notsuggested": preferences.audioNotSuggestedBundleIDs = apps
+                case "deleting": services?.setAppsBeingDeleted(apps)
                 default: return false
                 }
                 return true
@@ -409,18 +410,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard words.count == 2, let error = errors[words[1]] else { return "library <full|damaged|notPermitted|other>" }
             // Return the command's result before the modal loop waits for the next command.
             stage?.later { [foreground] in _ = foreground.runModal(LibraryOpenAlert(error, folder: LibraryLocation.standard.directory).make()) }
-        case "pictureCleanup" where words.count == 1:
-            guard let window = settingsWindowController.window, window.isVisible else { return "pictureCleanup, with Settings open" }
-            let alert = SettingsCatalog.deletionAlert(for: [.pictureDataNotRemoved], strings: .app)
+        case "deletion":
+            let problems = words.dropFirst().compactMap(RecordingsDeletion.Problem.init(rawValue:))
+            guard !problems.isEmpty, problems.count == words.count - 1, let window = settingsWindowController.window, window.isVisible else {
+                return "deletion <problem> …, with Settings open"
+            }
+            let alert = SettingsCatalog.deletionAlert(for: problems, strings: .app)
             Task { [services] in _ = await services!.settingsSystem.ask(alert, window) }
         case "excluded":
             // The offer to delete what was recorded of an app just excluded, on Settings' window,
             // whatever the stage's library holds of it.
-            guard words.count == 2, let window = settingsWindowController.window, window.isVisible else { return "excluded <bundle identifier>, with Settings open" }
+            guard words.count == 2 || words.count == 3 && words[2] == "unknown", let window = settingsWindowController.window, window.isVisible else {
+                return "excluded <bundle identifier> [unknown], with Settings open"
+            }
             let services = services!
-            Task { await SettingsCatalog.askToDeleteRecordings(of: [words[1]], services: services, apps: .shared, strings: .app, window: window) }
+            Task { await SettingsCatalog.askToDeleteRecordings(of: [words[1]], services: services, apps: .shared, strings: .app, window: window, hasUnnamedFiles: words.count == 3) }
         default:
-            return "alert pause, alert offer <bundle identifier>, alert excluded <bundle identifier>, alert pictureCleanup, or alert library <cause>"
+            return "alert pause, alert offer <bundle identifier>, alert excluded <bundle identifier> [unknown], alert deletion <problem> …, or alert library <cause>"
         }
         return "ok"
     }

@@ -18,7 +18,7 @@ nonisolated struct RecordingConfiguration: Sendable {
 
     mutating func update(
         isPaused: Bool, excludedBundleIDs: Set<String>, turnedOff: Set<RecordingSwitch>,
-        counterparts: @escaping @Sendable (String) -> [String], counterpartsChanged: Bool = false
+        counterparts: @escaping @Sendable (String) -> [String]?, counterpartsChanged: Bool = false
     ) -> Bool {
         guard counterpartsChanged || isPaused != self.isPaused || excludedBundleIDs != self.excludedBundleIDs || turnedOff != self.turnedOff
         else { return false }

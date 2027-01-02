@@ -46,7 +46,7 @@ import Testing
             Thread.sleep(forTimeInterval: 0.4)
             return ["com.example.phone"]
         }, patience: .seconds(5))
-        let answers = Mutex<[[String]]>([])
+        let answers = Mutex<[[String]?]>([])
         DispatchQueue.concurrentPerform(iterations: 3) { _ in
             let answer = counterparts.counterparts(of: "com.example.app")
             answers.withLock { $0.append(answer) }
@@ -64,14 +64,27 @@ import Testing
         #expect(first.revision == 0)
         let away = AppCounterparts(defaults: store, read: { _ in nil })
         #expect(away.counterparts(of: "com.example.app") == ["com.example.phone"])
-        #expect(away.counterparts(of: "com.example.other").isEmpty)
+        #expect(away.counterparts(of: "com.example.other") == [])
     }
 
-    /// An app that has never answered is excluded without counterparts until it does.
-    @Test(.timeLimit(.minutes(1))) func anAppNeverAnsweredHasNone() throws {
+    /// The counterparts of an app that has never answered are unknown, not none, until it does.
+    /// Its first answer is announced once, also when it is that there are none or that the
+    /// bundle is not to be had, and is known from then on.
+    @Test(.timeLimit(.minutes(1)), arguments: [["x"], [], nil] as [[String]?])
+    func anAppNeverAnsweredIsUnknownUntilItAnswers(_ answer: [String]?) async throws {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
-        let counterparts = AppCounterparts(defaults: try defaults(), read: { _ in release.wait(); return ["x"] }, patience: .milliseconds(100))
-        #expect(counterparts.counterparts(of: "com.example.app").isEmpty)
+        let counterparts = AppCounterparts(defaults: try defaults(), read: { _ in release.wait(); return answer }, patience: .milliseconds(100))
+        #expect(counterparts.counterparts(of: "com.example.app") == nil)
+        #expect(counterparts.counterparts(of: "com.example.app") == nil)
+        #expect(!ExcludedApps(["com.example.app"], counterparts: counterparts.counterparts(of:)).isResolved)
+        #expect(counterparts.revision == 0)
+        let announced = NotificationCenter.default.notifications(named: AppCounterparts.didChangeNotification, object: counterparts)
+        release.signal()
+        _ = await announced.makeAsyncIterator().next()
+        #expect(counterparts.revision == 1)
+        // The next question does not answer in time either.
+        #expect(counterparts.counterparts(of: "com.example.app") == answer ?? [])
+        #expect(counterparts.revision == 1)
     }
 }

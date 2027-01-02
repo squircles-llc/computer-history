@@ -78,7 +78,7 @@ actor ActivityRecorder {
     private let library: Library
     private let sources: [any StateSource]
     private let device: DeviceIdentity
-    private let counterparts: @Sendable (String) -> [String]
+    private let counterparts: @Sendable (String) -> [String]?
     private let application: ApplicationIdentity
     private let displaysAreAsleep: @Sendable () -> Bool
     /// What the reads of the sources every `pollingInterval` wait on.
@@ -183,7 +183,7 @@ actor ActivityRecorder {
     ///   - onStatusChange: Told when `status` changes.
     init(
         library: Library, sources: [any StateSource], device: DeviceIdentity = .current, application: ApplicationIdentity = .current,
-        counterparts: @escaping @Sendable (String) -> [String] = { _ in [] }, clock: any Clock<Duration>,
+        counterparts: @escaping @Sendable (String) -> [String]? = { _ in [] }, clock: any Clock<Duration>,
         displaysAreAsleep: @escaping @Sendable () -> Bool, onRead: @escaping @Sendable ([StateReading]) -> Void = { _ in },
         onStatusChange: @escaping @Sendable (Status) -> Void = { _ in }
     ) {

@@ -37,6 +37,8 @@ extension SettingsCatalog {
             icons: apps, strings: strings
         )
         excluded.ask = system.ask
+        let deleting = s(.init("Deleting Recordings…", comment: "In Settings, General: beside an app in the list Excluded Apps, with a spinner, while what was recorded of it is being deleted."))
+        excluded.activity = { [services] in services.appsBeingDeleted.contains($0.lowercased()) ? deleting : nil }
         excluded.didAdd = { [services, apps, strings] window, added in
             Task { await Self.offerToDeleteRecordings(of: added, services: services, apps: apps, strings: strings, window: window) }
         }
@@ -93,7 +95,7 @@ extension SettingsCatalog {
                 ),
                 command,
             ])),
-        ] + storageGroups, refreshes: [(AppCatalog.didChangeNotification, apps), (.permissionsDidChange, monitor), (.libraryDidFinishCleanup, services.library)], willAppear: { monitor.check() })
+        ] + storageGroups, refreshes: [(AppCatalog.didChangeNotification, apps), (.permissionsDidChange, monitor), (.libraryDidFinishCleanup, services.library), (.appsBeingDeletedDidChange, services)], willAppear: { monitor.check() })
     }
 
     private static let cinemaMode = LocalizedStringResource("settings.cinemaMode", defaultValue: "Cinema Mode", comment: "In Settings, General: the name under the picture of the timeline in Cinema Mode, where the recording stands above the controls in a dark room, and the name search shows for the choice. Use the name of the command Cinema Mode in the timeline’s More menu.")
@@ -134,19 +136,23 @@ extension SettingsCatalog {
     }
 
     /// The offer of `offerToDeleteRecordings`, whatever the library holds of the apps.
-    static func askToDeleteRecordings(of bundleIDs: [String], services: AppServices, apps: AppCatalog, strings s: SettingsStrings, window: NSWindow) async {
+    /// - Parameter hasUnnamedFiles: Whether the offer also asks about recordings that nothing
+    ///   tells the apps of; `nil` when the library says it.
+    static func askToDeleteRecordings(
+        of bundleIDs: [String], services: AppServices, apps: AppCatalog, strings s: SettingsStrings, window: NSWindow, hasUnnamedFiles: Bool? = nil
+    ) async {
         let ask = services.settingsSystem.ask
         let names = bundleIDs.map { LocalizedText.quoted(apps.name(for: $0)) }.formatted(.list(type: .and))
         let offer = NSAlert()
         offer.messageText = s(.init("Delete earlier recordings of \(names)?", comment: "In Settings, General: the title of the alert shown after apps were added to Excluded Apps, which offers to delete what was recorded of them. The placeholder is the apps’ names, each in quotation marks, as a list: “Safari” and “Mail”."))
         let deleted = bundleIDs.count == 1
             ? s(.init(
-                "Pictures of the screen that show the app will be deleted, with their text and markers. So will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in the app.",
-                comment: "In Settings, General: the first paragraph of the alert that offers to delete what was recorded of one app just added to Excluded Apps: what is deleted."
+                "Every picture that shows the app and everything else recorded from it will be deleted, including markers and microphone recordings.",
+                comment: "In Settings, General: the first sentence of the alert that offers to delete what was recorded of one app just added to Excluded Apps: what is deleted."
             ))
             : s(.init(
-                "Pictures of the screen that show one of the apps will be deleted, with their text and markers. So will what the apps played, their sound, what your microphone recorded while they used it, and what you typed, clicked and copied in them.",
-                comment: "In Settings, General: the first paragraph of the alert that offers to delete what was recorded of several apps just added to Excluded Apps: what is deleted."
+                "Every picture that shows one of the apps and everything else recorded from them will be deleted, including markers and microphone recordings.",
+                comment: "In Settings, General: the first sentence of the alert that offers to delete what was recorded of several apps just added to Excluded Apps: what is deleted."
             ))
         var last: [String] = []
         // Sound recorded before each app had a track of its own holds every app together.
@@ -157,9 +163,17 @@ extension SettingsCatalog {
             )))
         }
         last.append(s(Self.cannotUndo))
-        // What goes is one paragraph and the warning the next, as in the system's longer alerts.
-        let text = [deleted, LocalizedText.sentences(last)].joined(separator: "\n\n")
-        offer.informativeText = text
+        // What nothing tells the apps of is the user's to decide, before anything goes. When the
+        // library cannot say whether there is any, the user is asked all the same.
+        let asksAboutUnnamed: Bool
+        if let hasUnnamedFiles { asksAboutUnnamed = hasUnnamedFiles } else {
+            asksAboutUnnamed = (try? await services.library.mayHoldUnnamedFiles(before: Date())) ?? true
+        }
+        if asksAboutUnnamed {
+            offer.showsSuppressionButton = true
+            offer.suppressionButton?.title = s(.init("Also delete recordings from unknown apps", comment: "In Settings, General: the checkbox, off at first, of the alert that offers to delete what was recorded of apps just excluded. It shows when the library’s folder holds recordings that the library has no record of, as after it was restored from a backup, so that nothing tells which apps they’re from, and deletes them too."))
+        }
+        offer.informativeText = LocalizedText.sentences([deleted] + last)
         offer.addButton(withTitle: s(.init("settings.excludedApps.keep", defaultValue: "Keep", comment: "In Settings, General: the default button of the alert that offers to delete the earlier recordings of apps just excluded; it keeps them.")))
         offer.addButton(withTitle: s(.delete))
         offer.buttons[1].hasDestructiveAction = true
@@ -170,9 +184,10 @@ extension SettingsCatalog {
         guard !bundleIDs.isEmpty else { return }
         // Try Again deletes what was recorded until the user confirmed, and nothing after it.
         let moment = Date()
-        let deletion = await services.deleteRecordings(ofApps: Set(bundleIDs), at: moment)
+        let takesUnnamedFiles = asksAboutUnnamed && offer.suppressionButton?.state == .on
+        let delete = { await services.deleteRecordings(ofApps: Set(bundleIDs), at: moment, takingUnnamedFiles: takesUnnamedFiles) }
         await tellDeletionProblems(
-            after: deletion, retrying: { await services.deleteRecordings(ofApps: Set(bundleIDs), at: moment) }, services: services, strings: s,
+            after: await delete(), retrying: delete, services: services, strings: s,
             ask: { await ask($0, window) }
         )
     }
@@ -249,7 +264,7 @@ extension SettingsCatalog {
                 s(.init("The recordings are still in the library.", comment: "In Settings, General: the alert when Delete All Recordings failed before removing any records."))
             case .pictureDataNotRemoved:
                 s(.init("Some picture data couldn’t be removed.", comment: "In Settings, General: the alert when the data used to search pictures remains after deleting recordings."))
-            case .recordsNotDeleted:
+            case .recordsNotDeleted, .appsNotIdentified:
                 s(Self.unexpectedError)
             }
             if !reasons.contains(reason) { reasons.append(reason) }

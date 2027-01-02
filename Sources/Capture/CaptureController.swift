@@ -9,6 +9,8 @@ extension Notification.Name {
     static let captureDidRestart = Notification.Name("CaptureController.didRestart")
     /// Posted after recordings were deleted: those older than the retention period, or all.
     static let libraryDidFinishCleanup = Notification.Name("Library.didFinishCleanup")
+    /// Posted when the apps whose recordings are being deleted changed (`AppServices.appsBeingDeleted`).
+    static let appsBeingDeletedDidChange = Notification.Name("AppServices.appsBeingDeletedDidChange")
     static let libraryDidDeleteRecordings = Notification.Name("Library.didDeleteRecordings")
 }
 
@@ -55,7 +57,7 @@ final class CaptureController {
     private let preferences: Preferences
     private let permissions: PermissionMonitor
     private let screen: ScreenSource
-    private let counterparts: @Sendable (String) -> [String]
+    private let counterparts: @Sendable (String) -> [String]?
     private let onStateChange: () -> Void
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
     private let pipeline: CapturePipeline
@@ -88,7 +90,7 @@ final class CaptureController {
     init(
         library: Library, seeds: IdentifierSeeds, preferences: Preferences, permissions: PermissionMonitor, screen: ScreenSource,
         announcements: SystemAnnouncements, clock: any Clock<Duration>, textReader: any TextReader, stateBox: CaptureStateBox,
-        counterparts: @escaping @Sendable (String) -> [String], onStateChange: @escaping () -> Void,
+        counterparts: @escaping @Sendable (String) -> [String]?, onStateChange: @escaping () -> Void,
         frontWindow: @escaping @Sendable (Date, CGDirectDisplayID) -> Task<FrontWindow.Observation, Never>
     ) {
         self.counterparts = counterparts

@@ -217,6 +217,9 @@ struct SettingsPage {
         /// Exclude “Safari”…; the result opens the sheet with the app selected. `nil` for a
         /// list whose other apps search does not find.
         var addTitle: ((String) -> String)?
+        /// What is being done about an app on the list, shown in its row with a spinner; `nil`
+        /// for nothing.
+        var activity: (String) -> String? = { _ in nil }
         /// Called with the window and the apps after apps were put on the list from the sheet.
         var didAdd: ((NSWindow, [String]) -> Void)?
         /// Shows the sheet's alerts.

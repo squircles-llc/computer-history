@@ -13,6 +13,11 @@ nonisolated final class AgentExclusions: Sendable {
     }
 
     private let state = Mutex(State())
+    private let counterparts: AppCounterparts
+
+    init(counterparts: AppCounterparts = .shared) {
+        self.counterparts = counterparts
+    }
 
     func set(_ bundleIDs: Set<String>) {
         state.withLock {
@@ -26,21 +31,27 @@ nonisolated final class AgentExclusions: Sendable {
 
     /// The excluded apps as records name them: in any letter case, and under the
     /// identifiers the system says are the same app.
-    var apps: ExcludedApps { ExcludedApps(current) }
+    var apps: ExcludedApps { ExcludedApps(current, counterparts: counterparts.counterparts(of:)) }
 
-    /// Comparing the sets alone would miss an exclusion added and removed during a read.
-    var revision: Int { state.withLock { $0.revision } }
+    /// Comparing the sets alone would miss an exclusion added and removed during a read. Both
+    /// numbers only grow, so their sum tells a change of the list or of the apps' counterparts.
+    var revision: Int { state.withLock { $0.revision + counterparts.revision } }
 
     /// The revision and the excluded apps of it, read together.
     var snapshot: (revision: Int, apps: ExcludedApps) {
-        let (revision, bundleIDs) = state.withLock { ($0.revision, $0.bundleIDs) }
-        return (revision, ExcludedApps(bundleIDs))
+        // The revision first: an answer about an app's counterparts that comes after it refuses
+        // what is made for these apps.
+        let (revision, bundleIDs) = state.withLock { ($0.revision + counterparts.revision, $0.bundleIDs) }
+        return (revision, ExcludedApps(bundleIDs, counterparts: counterparts.counterparts(of:)))
     }
 
     /// Only the immediate, nonblocking transfer belongs inside this check. Encoding
     /// and waiting for a slow reader must leave the list free to change.
     func ifCurrent<T: Sendable>(_ revisions: [Int], _ transfer: () -> T) -> T? {
-        state.withLock { state in revisions.allSatisfy { $0 == state.revision } ? transfer() : nil }
+        state.withLock { state in
+            let revision = state.revision + counterparts.revision
+            return revisions.allSatisfy { $0 == revision } ? transfer() : nil
+        }
     }
 }
 

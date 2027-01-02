@@ -67,7 +67,7 @@ import Testing
         var shown = answers.shown.makeAsyncIterator()
         let offer = try #require(await shown.next())
         #expect(offer.messageText == "Delete earlier recordings of “Notes”?")
-        #expect(offer.informativeText == "Pictures of the screen that show the app will be deleted, with their text and markers. So will what the app played, its sound, what your microphone recorded while the app used it, and what you typed, clicked and copied in the app.\n\nYou can’t undo this action.")
+        #expect(offer.informativeText == "Every picture that shows the app and everything else recorded from it will be deleted, including markers and microphone recordings. You can’t undo this action.")
         // Keeping is the default button, the one Return presses; deleting is marked destructive.
         #expect(offer.buttons.map(\.title) == ["Keep", "Delete"] && offer.buttons[0].keyEquivalent == "\r" && offer.buttons[1].hasDestructiveAction)
         try await services.library.commit()
@@ -169,6 +169,41 @@ import Testing
         #expect(kept.count == 2 && kept.last?.last == 10, "\(kept)")
         await services.activity.shutDown()
         try await library.close()
+    }
+
+    /// The offer asks about recordings of unknown apps only where there are some, and keeps them
+    /// unless the user says otherwise.
+    @Test func theOfferAsksAboutRecordingsOfUnknownApps() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "ExcludedAppsDeletionTests-\(UUID().uuidString)")))
+        let answers = Answers()
+        var system = SystemSources.test()
+        system.settings.ask = { alert, _ in answers.ask(alert) }
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "ExcludedAppsDeletionTests-\(UUID().uuidString)")))
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        for hasUnnamedFiles in [false, true] {
+            await SettingsCatalog.askToDeleteRecordings(
+                of: ["com.example.notes"], services: services, apps: .shared, strings: .app, window: NSWindow(), hasUnnamedFiles: hasUnnamedFiles
+            )
+            let offer = try #require(answers.alerts.last)
+            #expect(offer.showsSuppressionButton == hasUnnamedFiles)
+            #expect(offer.suppressionButton?.state != .on)
+            #expect(offer.suppressionButton?.title == "Also delete recordings from unknown apps" || !hasUnnamedFiles)
+        }
+        await services.activity.shutDown()
+        try await library.close()
+    }
+
+    /// A row says what is being done about its app, and nothing once that is over.
+    @Test func aRowShowsThatItsAppIsBeingDeleted() {
+        let cell = SettingsListCellView(identifier: NSUserInterfaceItemIdentifier("app"), iconPoints: 20)
+        cell.show(name: "Safari")
+        func texts(_ view: NSView) -> [String] {
+            view.isHidden ? [] : ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(texts)
+        }
+        cell.activity = "Deleting Recordings…"
+        #expect(texts(cell) == ["Safari", "Deleting Recordings…"])
+        cell.activity = nil
+        #expect(texts(cell) == ["Safari"])
     }
 
     @Test func onlyDeferredPictureCleanupRemainsAfterTheAppsRowsAreGone() {

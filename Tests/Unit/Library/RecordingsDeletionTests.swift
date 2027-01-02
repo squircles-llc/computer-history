@@ -516,7 +516,8 @@ import Testing
             try unnamedFile(location.chunkRelativePath(id: 70, startDate: start), in: location, dated: start),
             try unnamedFile(location.soundRelativePath(id: 70, startDate: start), in: location, sound: true, dated: start),
         ]
-        try await library.deleteRecordings(ofApps: ["excluded"]).requireComplete()
+        // The question before the deletion asks about them; what the user kept is no problem.
+        #expect(await library.deleteRecordings(ofApps: ["excluded"]).isComplete)
         for file in files { #expect(!FileManager.default.fileExists(atPath: file.path)) }
         for file in unnamed { #expect(FileManager.default.fileExists(atPath: file.path)) }
         try await library.close()
