@@ -51,14 +51,11 @@ nonisolated final class SystemCallThreads: Sendable {
     private let width: Int
     private let patience: Duration
     private let state = Mutex(State())
-    /// Where the patience of `run`'s callers is kept.
-    private let timers: DispatchQueue
 
     init(label: String, width: Int, patience: Duration) {
         self.label = label
         self.width = width
         self.patience = patience
-        timers = DispatchQueue(label: "\(label) patience", qos: .userInitiated)
     }
 
     /// The value of `work`, run on a thread of its own or shared with a caller that asked the
@@ -138,10 +135,7 @@ nonisolated final class SystemCallThreads: Sendable {
             resume(value)
             return
         }
-        // On a queue of its own, not a shared one: the shared threads may all be held by calls
-        // that wait, and the timer would then wait with them. At the caller's priority, as the
-        // caller is woken from here when no answer came.
-        timers.asyncAfter(deadline: .now() + patience.timeInterval, qos: DispatchQoS(qosClass: Self.callerPriority, relativePriority: 0), flags: .enforceQoS) {
+        PatienceClock.shared.after(patience) {
             if self.giveUp(id, on: call, key: key, late: late) { resume(nil) }
         }
     }
@@ -259,5 +253,44 @@ private extension Duration {
     nonisolated var timeInterval: TimeInterval {
         let (seconds, attoseconds) = components
         return TimeInterval(seconds) + TimeInterval(attoseconds) / 1e18
+    }
+}
+
+/// Ends the patience of callers on a thread of its own. A queue of Dispatch, even a serial
+/// queue of its own, runs on the threads Dispatch shares, which may all be held by calls that
+/// wait for volumes that do not answer; the callers would then wait with them.
+// CFRunLoop may be used from any thread.
+private nonisolated final class PatienceClock: @unchecked Sendable {
+    static let shared = PatienceClock()
+
+    private let loop: CFRunLoop
+
+    private init() {
+        // Written before `ready` is signalled and read after it is waited for.
+        final class Found: @unchecked Sendable { var loop: CFRunLoop? }
+        let found = Found()
+        let ready = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            let loop = CFRunLoopGetCurrent()
+            // A source with nothing to do keeps the loop running while no timer is set.
+            var context = CFRunLoopSourceContext()
+            CFRunLoopAddSource(loop, CFRunLoopSourceCreate(nil, 0, &context), .defaultMode)
+            found.loop = loop
+            ready.signal()
+            while true { CFRunLoopRun() }
+        }
+        thread.name = "System call patience"
+        // A waiting main thread is woken from here.
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        ready.wait()
+        loop = found.loop!
+    }
+
+    /// Calls `body` on the clock's thread after `delay`.
+    func after(_ delay: Duration, _ body: @escaping @Sendable () -> Void) {
+        let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent() + delay.timeInterval, 0, 0, 0) { _ in body() }
+        CFRunLoopAddTimer(loop, timer, .defaultMode)
+        CFRunLoopWakeUp(loop)
     }
 }
