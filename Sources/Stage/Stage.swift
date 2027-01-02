@@ -481,10 +481,25 @@ final class Stage {
             guard numbers.count == 4, let start = screenPoint(numbers[0], numbers[1]), let end = screenPoint(numbers[2], numbers[3]) else { return "swipe <x1> <y1> <x2> <y2>" }
             guard let window = window(at: start) else { return "no window there" }
             return StageTouch.swipe(in: window, from: window.convertPoint(fromScreen: start), to: window.convertPoint(fromScreen: end))
-        case "tap":
-            guard numbers.count == 2, let point = screenPoint(numbers[0], numbers[1]) else { return "tap <x> <y>" }
+        case "qtap", "qhold", "qup", "qlost":
+            guard numbers.count >= 2, let point = screenPoint(numbers[0], numbers[1]) else { return "\(words.first ?? "") <x> <y> [<seconds>]" }
             guard let window = window(at: point) else { return "no window there" }
-            return StageTouch.tap(in: window, at: window.convertPoint(fromScreen: point))
+            let local = window.convertPoint(fromScreen: point)
+            switch words.first {
+            case "qhold": return StageQueueTouch.hold(in: window, at: local)
+            case "qup": return StageQueueTouch.up(in: window, at: local)
+            case "qlost": return StageQueueTouch.lost(in: window, at: local)
+            default: return StageQueueTouch.tap(in: window, at: local, for: numbers.count == 3 ? numbers[2] : 0)
+            }
+        case "qswipe", "qtwo":
+            guard numbers.count >= 4, let first = screenPoint(numbers[0], numbers[1]), let second = screenPoint(numbers[2], numbers[3]) else { return "\(words.first ?? "") <x1> <y1> <x2> <y2> [<seconds>]" }
+            guard let window = window(at: first) else { return "no window there" }
+            let a = window.convertPoint(fromScreen: first), b = window.convertPoint(fromScreen: second)
+            return words.first == "qtwo" ? StageQueueTouch.two(in: window, at: a, and: b) : StageQueueTouch.swipe(in: window, from: a, to: b, seconds: numbers.count == 5 ? numbers[4] : 0.6)
+        case "tap":
+            guard numbers.count == 2 || numbers.count == 3, let point = screenPoint(numbers[0], numbers[1]) else { return "tap <x> <y> [<seconds>]" }
+            guard let window = window(at: point) else { return "no window there" }
+            return StageTouch.tap(in: window, at: window.convertPoint(fromScreen: point), for: numbers.count == 3 ? numbers[2] : 0)
         case "pinch":
             guard numbers.count == 4, let center = screenPoint(numbers[0], numbers[1]) else { return "pinch <x> <y> <from> <to>" }
             guard let window = window(at: center) else { return "no window there" }

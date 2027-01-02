@@ -30,8 +30,8 @@ enum StageTouch {
     }
 
     /// One finger down at a point and up a frame later, as a remote desktop app sends a tap.
-    static func tap(in window: NSWindow, at point: NSPoint) -> String {
-        play(in: window, steps: 0) { _ in [point] }
+    static func tap(in window: NSWindow, at point: NSPoint, for seconds: Double = 0) -> String {
+        play(in: window, steps: Int(seconds / stepInterval)) { _ in [point] }
     }
 
     /// Two fingers side by side around a point of the window, from one distance apart to another.
