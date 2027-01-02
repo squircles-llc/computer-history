@@ -286,4 +286,42 @@ struct SemanticIndexTests {
         try await check(index, done: 3, total: 3)
         try await library.close()
     }
+
+    /// A change of model lets go of the model for queries it replaces and holds the new one
+    /// while search is open, and a let-go that comes after still wins: each hold is let go
+    /// once. (The change does not wait for either: it runs between deletions. A load that
+    /// hangs could not be made here: a pipe in place of the tokenizer is read at once.)
+    @Test func aChangeOfModelMovesTheHoldOfTheModelForQueries() async throws {
+        let library = try await makeLibrary()
+        let index = SemanticIndex(library: library)
+        let provenance = Provenance(identifier: "test", digest: String(repeating: "0", count: 64), processingVersion: TextEmbedder.processingVersion)
+        // No files: each load fails at once, and the holds count all the same.
+        let first = TemporaryFolder.current.appending(path: "first-\(UUID().uuidString)")
+        let second = TemporaryFolder.current.appending(path: "second-\(UUID().uuidString)")
+
+        await index.setModel(.standard, installed: (first, provenance))
+        await index.holdModelForQueries()
+        let replaced = try #require(await index.queryEmbedder)
+        #expect(await replaced.isHeld)
+
+        await index.setModel(.standard, installed: (second, provenance))
+        let current = try #require(await index.queryEmbedder)
+        #expect(current !== replaced)
+        // The hold moves in its own time after the change.
+        for _ in 0..<300 {
+            let replacedIsHeld = await replaced.isHeld, currentIsHeld = await current.isHeld
+            if !replacedIsHeld && currentIsHeld { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await !replaced.isHeld)
+        #expect(await current.isHeld)
+
+        // Search closes; then the model is removed while it is closed.
+        await index.letGoOfModelForQueries()
+        #expect(await !current.isHeld)
+        await index.setModel(.standard, installed: nil)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await !current.isHeld)
+        #expect(await !replaced.isHeld)
+    }
 }

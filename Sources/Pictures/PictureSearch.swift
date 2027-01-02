@@ -21,22 +21,17 @@ actor PictureSearch {
 
     /// Whether the model for queries is kept loaded, while search is open.
     private var holdsModel = false
+    /// The encoder that holds one hold for this search, which `settleHold()` brings in line
+    /// with `holdsModel` and `encoder`.
+    private var heldEncoder: PictureQueryEncoder?
+    private var isSettlingHold = false
 
     /// Starts using installed models, or stops when `encoder` is `nil`. Models set while the
-    /// model for queries is held are held too.
-    func setEncoder(_ encoder: PictureQueryEncoder?) async {
-        let previous = self.encoder
+    /// model for queries is held are held too, and loaded without being waited for: a load
+    /// that hangs must not hold the installation of the models.
+    func setEncoder(_ encoder: PictureQueryEncoder?) {
         self.encoder = encoder
-        guard holdsModel else { return }
-        await previous?.letGo()
-        // While the old model was let go, search may have closed or another encoder come: a hold
-        // now would be one that nothing lets go.
-        guard holdsModel, let encoder, self.encoder === encoder else { return }
-        do {
-            try await encoder.hold()
-        } catch {
-            logger.error("Could not prepare picture search: \(error.localizedDescription)")
-        }
+        Task { await self.settleHoldAndLoad() }
     }
 
     /// Loads the model for queries, so that the first query typed does not wait for it, and
@@ -44,18 +39,46 @@ actor PictureSearch {
     func holdModel() async {
         guard !holdsModel else { return }
         holdsModel = true
-        do {
-            try await encoder?.hold()
-        } catch {
-            logger.error("Could not prepare picture search: \(error.localizedDescription)")
-        }
+        await settleHoldAndLoad()
     }
 
     /// Lets the model for queries go a minute after its last use.
     func letGoOfModel() async {
         guard holdsModel else { return }
         holdsModel = false
-        await encoder?.letGo()
+        await settleHold()
+    }
+
+    /// Holds the model for queries while search is open and loads it.
+    private func settleHoldAndLoad() async {
+        await settleHold()
+        guard holdsModel, let encoder else { return }
+        do {
+            try await encoder.prepare()
+        } catch {
+            logger.error("Could not prepare picture search: \(error.localizedDescription)")
+        }
+    }
+
+    /// Brings the one hold of this search to the encoder it should hold: the encoder while
+    /// search is open, none otherwise. One settling runs at a time and goes on until nothing
+    /// changed while it waited, so that every hold it takes is let go once, whatever opens,
+    /// closes or replaces meanwhile.
+    private func settleHold() async {
+        guard !isSettlingHold else { return }
+        isSettlingHold = true
+        defer { isSettlingHold = false }
+        while true {
+            let wanted = holdsModel ? encoder : nil
+            if heldEncoder === wanted { return }
+            if let held = heldEncoder {
+                heldEncoder = nil
+                await held.letGo()
+            } else if let wanted {
+                heldEncoder = wanted
+                await wanted.hold()
+            }
+        }
     }
 
     /// The pictures most like what `text` describes, best first, each with where it was seen.

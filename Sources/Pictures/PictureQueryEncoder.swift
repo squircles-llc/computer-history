@@ -9,7 +9,7 @@ import OSLog
 /// and the image encoder hold that encoder for as long as a screen takes, which on a busy
 /// Neural Engine was up to 2.4 s.
 ///
-/// The model and its tokenizer are loaded on first use, or ahead of it by `hold()`, and
+/// The model and its tokenizer are loaded on first use, or ahead of it by `prepare()`, and
 /// released after a minute without any, and not while they are held.
 actor PictureQueryEncoder {
     private struct Loaded {
@@ -25,6 +25,8 @@ actor PictureQueryEncoder {
     private var loaded: Loaded?
     private var useCount = 0
     private var holds = 0
+    /// Whether anything keeps the model loaded.
+    var isHeld: Bool { holds > 0 }
     private let logger = Logger(subsystem: "Pictures", category: "PictureQueryEncoder")
 
     /// - Parameter directory: The folder of the installed models.
@@ -33,10 +35,14 @@ actor PictureQueryEncoder {
         self.directory = directory
     }
 
-    /// Loads the model now, so that the next query does not wait for it, and keeps it until
-    /// `letGo()`. The hold counts even when the load fails, so that each hold is let go once.
-    func hold() throws {
+    /// Keeps what is loaded, and what is loaded later, until `letGo()`, however long it is
+    /// not used. Loads nothing: `prepare()` does.
+    func hold() {
         holds += 1
+    }
+
+    /// Loads the model now, so that the next query does not wait for it. Counts as a use.
+    func prepare() throws {
         _ = try use()
     }
 

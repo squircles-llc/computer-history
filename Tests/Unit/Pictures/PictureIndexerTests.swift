@@ -455,4 +455,48 @@ import Testing
     private final class Loads: Sendable {
         let count = Mutex(0)
     }
+
+    /// The encoder for queries is held while search is open and loaded without being waited
+    /// for, and a let-go or a replacement that comes meanwhile wins: each hold is let go once.
+    @Test func theEncoderForQueriesIsHeldOnlyWhileSearchIsOpen() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+        // No files: each load fails at once, and the holds count all the same.
+        func encoder() -> PictureQueryEncoder {
+            PictureQueryEncoder(model: .standard, directory: TemporaryFolder.current.appending(path: UUID().uuidString))
+        }
+        func held(_ encoders: PictureQueryEncoder...) async -> [Bool] {
+            var held: [Bool] = []
+            for encoder in encoders { held.append(await encoder.isHeld) }
+            return held
+        }
+        /// Whether the holds come to `expected` within a few seconds: they move in their own time.
+        func settle(_ expected: [Bool], _ encoders: PictureQueryEncoder...) async throws -> Bool {
+            for _ in 0..<300 {
+                var held: [Bool] = []
+                for encoder in encoders { held.append(await encoder.isHeld) }
+                if held == expected { return true }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return false
+        }
+        let first = encoder(), second = encoder(), third = encoder()
+        let search = PictureSearch(library: library, encoder: first)
+        #expect(await held(first) == [false])
+        await search.holdModel()
+        #expect(await held(first) == [true])
+        // Replaced while held: the new one is held, the old one let go.
+        await search.setEncoder(second)
+        #expect(try await settle([false, true], first, second))
+        // Replaced and closed at once: nothing stays held.
+        await search.setEncoder(third)
+        await search.letGoOfModel()
+        #expect(try await settle([false, false, false], first, second, third))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await held(first, second, third) == [false, false, false])
+        // Opened again: the current one is held.
+        await search.holdModel()
+        #expect(await held(second, third) == [false, true])
+        await search.letGoOfModel()
+        #expect(await held(third) == [false])
+    }
 }

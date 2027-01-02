@@ -59,10 +59,14 @@ actor SemanticIndex {
     /// waited for whatever other work held it, this app's indexing or other processes'
     /// models: 0.1 to 0.85 s a query on a busy Mac, against about 65 ms on the processor at
     /// any load. A query has an embedder of its own, so it never waits for an entry.
-    private var queryEmbedder: TextEmbedder?
+    private(set) var queryEmbedder: TextEmbedder?
     /// Whether the model for queries is kept loaded, while search is open: a model set
     /// meanwhile is held too.
     private var holdsQueryModel = false
+    /// The model for queries that holds one hold for this index, which `settleHold()` brings
+    /// in line with `holdsQueryModel` and `queryEmbedder`.
+    private var heldQueryEmbedder: TextEmbedder?
+    private var isSettlingHold = false
     private var store: VectorStore?
     /// Oldest first, so completing a batch removes entries from the end.
     private var waiting: [Int64] = []
@@ -117,6 +121,7 @@ actor SemanticIndex {
         guard let installed else {
             entryEmbedder = nil
             queryEmbedder = nil
+            Task { await self.settleHold() }
             return
         }
         do {
@@ -126,12 +131,13 @@ actor SemanticIndex {
             store = try VectorStore(directory: folder, format: .signedBytes, dimension: EmbeddingModel.dimension)
             let embedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .cpuAndNeuralEngine)
             entryEmbedder = { await embedder.embed(passages: $0, goesFirst: $1, shouldStop: $2) }
-            let queryEmbedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .cpuOnly)
-            self.queryEmbedder = queryEmbedder
-            if holdsQueryModel { try? await queryEmbedder.holdForQueries() }
+            queryEmbedder = TextEmbedder(directory: installed.directory, inputLengths: model.inputLengths, computeUnits: .cpuOnly)
         } catch {
             logger.error("Could not open the vectors: \(String(describing: error))")
         }
+        // Not waited for: a change of model runs between deletions, and a load that hangs
+        // must hold neither them nor the close.
+        Task { await self.settleHoldAndLoad() }
     }
 
     /// A retry can follow new indexing. Only vectors whose committed entries
@@ -174,18 +180,46 @@ actor SemanticIndex {
     func holdModelForQueries() async {
         guard !holdsQueryModel else { return }
         holdsQueryModel = true
-        do {
-            try await queryEmbedder?.holdForQueries()
-        } catch {
-            logger.error("Could not load the model for queries: \(error.localizedDescription)")
-        }
+        await settleHoldAndLoad()
     }
 
     /// Lets the model for queries go a minute after its last use.
     func letGoOfModelForQueries() async {
         guard holdsQueryModel else { return }
         holdsQueryModel = false
-        await queryEmbedder?.letGo()
+        await settleHold()
+    }
+
+    /// Holds the model for queries while search is open and loads it.
+    private func settleHoldAndLoad() async {
+        await settleHold()
+        guard holdsQueryModel, let queryEmbedder else { return }
+        do {
+            try await queryEmbedder.prepareForQueries()
+        } catch {
+            logger.error("Could not load the model for queries: \(error.localizedDescription)")
+        }
+    }
+
+    /// Brings the one hold of this index to the model it should hold: the model for queries
+    /// while search is open, none otherwise. One settling runs at a time and goes on until
+    /// nothing changed while it waited, so that every hold it takes is let go once, whatever
+    /// opens, closes or replaces meanwhile.
+    private func settleHold() async {
+        guard !isSettlingHold else { return }
+        isSettlingHold = true
+        defer { isSettlingHold = false }
+        while true {
+            let wanted = holdsQueryModel ? queryEmbedder : nil
+            if heldQueryEmbedder === wanted { return }
+            if let held = heldQueryEmbedder {
+                heldQueryEmbedder = nil
+                await held.letGo()
+            } else if let wanted {
+                heldQueryEmbedder = wanted
+                await wanted.hold()
+            }
+        }
     }
 
     /// The entries closest in meaning to `text`, best first. Nothing is left out by how
