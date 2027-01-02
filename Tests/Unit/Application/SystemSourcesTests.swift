@@ -120,4 +120,25 @@ import Testing
         #expect(listCount.withLock { $0 } == 2)
         await services.capture.shutDown()
     }
+
+    /// Counterparts that the services do not read, such as another test's, change while capture
+    /// starts. They do not start it again: the start under way is the one that says how it went.
+    @Test func counterpartsThatAreNotReadDoNotRestartCapture() async throws {
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")))
+        let defaults = try #require(UserDefaults(suiteName: "Counterparts-\(UUID())"))
+        let decisions = TestPermissions()
+        decisions[.screenRecording] = .refused
+        var system = SystemSources.test()
+        system.permissions.state = { decisions[$0] }
+        let services = await AppServices(
+            preferences: Preferences(defaults: defaults), library: library, seeds: try await library.identifierSeeds(), system: system
+        )
+        let start = services.capture.restart(after: .zero)
+        let others = AppCounterparts(defaults: defaults, read: { _ in [] })
+        NotificationCenter.default.post(name: AppCounterparts.didChangeNotification, object: others)
+        await start.value
+        #expect(services.capture.state == .needsPermission)
+        services.beginTermination()
+        await services.finishTermination()
+    }
 }

@@ -144,7 +144,7 @@ final class AppServices {
             capture.restart(after: .zero, in: round)
             audio?.synchronize()
         }
-        NotificationCenter.default.addObserver(forName: AppCounterparts.didChangeNotification, object: nil, queue: .main) { _ in
+        NotificationCenter.default.addObserver(forName: AppCounterparts.didChangeNotification, object: AppCounterparts.shared, queue: .main) { _ in
             MainActor.assumeIsolated { apply(true) }
         }
         NotificationCenter.default.addObserver(forName: .preferencesDidChange, object: preferences, queue: .main) { [playback] _ in
