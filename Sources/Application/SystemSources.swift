@@ -6,7 +6,7 @@ import VisionKit
 /// sites asked for their icons, the socket for agents, the system's Biome store, the user's
 /// contacts, languages and spell checker, the apps on this Mac and the user's other devices
 /// and Apple's lookup of them, the disk and network that models are downloaded over, the
-/// reading of the text of the frames recorded, the system's reading of the text of a picture
+/// video encoders, the reading of the text of the frames recorded, the system's reading of the text of a picture
 /// shown, the clock that the services wait on, and how the interface shows its changes. The app runs with
 /// `real`. A test gives its own, so that nothing it makes reaches the Mac itself.
 struct SystemSources {
@@ -33,6 +33,8 @@ struct SystemSources {
     /// The clock that every wait of the services is measured on: their time limits, the
     /// intervals between their turns and how long they keep what is not used.
     var clock: any Clock<Duration>
+    /// Encode the movies of the frames recorded.
+    var videoEncoders: VideoEncoders
     /// Reads the text of the frames recorded: Vision's text recognition.
     var textReader: any TextReader
     /// Reads the text of a picture shown, so that it can be selected: the system's image analysis.
@@ -52,7 +54,7 @@ struct SystemSources {
             permissions: .real(reader: reader), announcements: .real, screen: .real(biomeStore: biomeStore, reader: reader), sound: .real,
             activity: { .real(reader: reader) }, siteIcons: { SiteIcons(library: $0, networkStates: NetworkState.monitored, fetch: SiteIcons.askSite(_:allowed:)) },
             agentSocketPath: AgentServer.socketPath(), biomeStore: biomeStore, contacts: .real, spelling: .real,
-            applications: .real, modelDownloads: .real, clock: ContinuousClock(), textReader: TextRecognizer(),
+            applications: .real, modelDownloads: .real, clock: ContinuousClock(), videoEncoders: .shared, textReader: TextRecognizer(),
             readPictureText: FrameView.systemReader(), motion: .real, settings: .real,
             openSystemSettings: { NSWorkspace.shared.open($0) }
         )

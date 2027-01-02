@@ -164,7 +164,7 @@ nonisolated enum ChunkRewrite {
         let isWhole = frames.first.map { isKeyFrame($0.sample) } == true && frames.allSatisfy { kept.contains($0.index) }
         for frame in frames {
             if isWhole {
-                _ = try await writer.append(copying: frame.sample)
+                _ = try writer.append(copying: frame.sample)
             } else {
                 let decoded = try await decoder.decode(frame.sample)
                 if kept.contains(frame.index) { _ = try await writer.append(decoded.picture) }

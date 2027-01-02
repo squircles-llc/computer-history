@@ -125,7 +125,7 @@ final class AppServices {
         self.pictureSearch = pictureSearch
         let capture = CaptureController(
             library: library, seeds: seeds, preferences: preferences, permissions: permissions, screen: system.screen,
-            announcements: system.announcements, clock: system.clock, textReader: system.textReader,
+            announcements: system.announcements, clock: system.clock, encoders: system.videoEncoders, textReader: system.textReader,
             stateBox: captureState, counterparts: counterparts, onStateChange: { activity.captureStateDidChange() }
         ) {
             activity.frontWindow(on: $1, at: $0)

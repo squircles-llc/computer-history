@@ -44,6 +44,7 @@ extension SystemSources {
             applications: .none,
             modelDownloads: .test(network: .none),
             clock: clock,
+            videoEncoders: .shared,
             textReader: TestReader(),
             readPictureText: { _ in nil },
             motion: .test,

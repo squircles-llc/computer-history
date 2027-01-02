@@ -42,6 +42,9 @@ final class TestEncoders: Sendable {
         await clock.advance(by: limit)
     }
 
+    /// Whether a call waits for an encoder that is stopped.
+    var isHolding: Bool { gate.condition.withLock { gate.held > 0 } }
+
     func letGoOn() {
         gate.condition.withLock {
             gate.stuck = []

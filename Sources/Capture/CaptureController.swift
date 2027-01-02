@@ -83,13 +83,14 @@ final class CaptureController {
     ///   - permissions: Asked whether the screen may be recorded, and to ask the user.
     ///   - screen: The displays that images are taken of.
     ///   - announcements: Where the system says that the displays changed, slept or woke.
+    ///   - encoders: Encode the movies of the frames.
     ///   - textReader: Reads the text of the frames.
     ///   - stateBox: Where the state is kept for the activity log to read.
     ///   - onStateChange: Called when the state changed, after `stateBox` has it.
     ///   - frontWindow: Reports the window in front on a display at the time a frame was taken.
     init(
         library: Library, seeds: IdentifierSeeds, preferences: Preferences, permissions: PermissionMonitor, screen: ScreenSource,
-        announcements: SystemAnnouncements, clock: any Clock<Duration>, textReader: any TextReader, stateBox: CaptureStateBox,
+        announcements: SystemAnnouncements, clock: any Clock<Duration>, encoders: VideoEncoders = .shared, textReader: any TextReader, stateBox: CaptureStateBox,
         counterparts: @escaping @Sendable (String) -> [String]?, onStateChange: @escaping () -> Void,
         frontWindow: @escaping @Sendable (Date, CGDirectDisplayID) -> Task<FrontWindow.Observation, Never>
     ) {
@@ -104,7 +105,7 @@ final class CaptureController {
         indexer = TextIndexer(library: library, clock: clock, reader: textReader)
         pipeline = CapturePipeline(
             library: library, indexer: indexer, seeds: seeds, clock: clock,
-            chunkWasSealed: { [indexer] in indexer.chunkWasSealed(startingAt: $0) }, frontWindow: frontWindow
+            encoders: encoders, chunkWasSealed: { [indexer] in indexer.chunkWasSealed(startingAt: $0) }, frontWindow: frontWindow
         )
         pipeline.observeStorage { [weak self] in
             Task { @MainActor in self?.storageDidChange() }

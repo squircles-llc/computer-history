@@ -242,13 +242,15 @@ actor CapturePipeline {
     }
 
     /// Returns the open chunk for the sample's display, sealing the previous one when it is
-    /// full, too old, or no longer matches the display's size.
+    /// full, too old, or no longer matches the display's size, or when its encoder stopped
+    /// answering another display's: then nothing of it is lost, and the next goes on with the
+    /// other encoder.
     private func chunk(for sample: CaptureSample, at captured: Duration) async throws -> OpenChunk {
         let (width, height) = sample.pixelBuffer.withUnsafeBuffer { (CVPixelBufferGetWidth($0), CVPixelBufferGetHeight($0)) }
         if let open = openChunks[sample.displayID] {
             let isReusable = open.writer.width == width && open.writer.height == height
                 && open.writer.frameCount < Self.maximumChunkFrameCount
-                && captured < open.deadline
+                && captured < open.deadline && open.writer.encoderAnswers
                 && sample.date >= open.record.startDate
                 && sample.date.timeIntervalSince(open.record.startDate) < Self.maximumChunkDuration
             if isReusable { return open }

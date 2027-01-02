@@ -16,13 +16,13 @@ import VideoToolbox
 /// (`Documentation/Lessons.md`, "An asset writer encodes on threads nothing raises"). The
 /// session gives the same bytes as the writer's encoder with the same settings.
 ///
-/// The session gives each frame it has encoded to a handler on a thread of its own, later
-/// than the call that handed it over and as late as the Mac is busy; a task of the writer's
-/// own stores each frame as soon as it is given, in order. So no frame waits in memory for a
-/// later call: the file holds every frame the encoder has let go of, as far as the movie's
-/// fragments have reached the disk. After the first frame that could not be encoded or
-/// stored, nothing more is stored and every call fails: the movie holds the frames before
-/// it, without a gap. An encoder that stops answering is such a failure (`VideoEncoders`): the
+/// The writer asks for each frame as soon as the session has taken it, and waits until it is
+/// given: so the encoder holds no frame between two calls, and one that takes frames and gives
+/// none back is found with the first. The session gives a frame to a handler on a thread of its
+/// own, and a task of the writer's own stores it, in order. So no frame waits in memory for a
+/// later call: the file holds every frame taken, as far as the movie's fragments have reached
+/// the disk. After the first frame that could not be encoded or stored, nothing more is stored
+/// and every call fails: the movie holds the frames before it, without a gap. An encoder that stops answering is such a failure (`VideoEncoders`): the
 /// movie ends with the frames it had given, without waiting for it again.
 nonisolated final class ChunkWriter {
     enum Failure: Error, Equatable {
@@ -61,6 +61,10 @@ nonisolated final class ChunkWriter {
         var hasFailed: Bool { writer.status == .failed || stored.withLock { $0.failure != nil } }
     }
 
+    /// Whether the movie's encoder answers, as far as is known. When it does not, the next frame
+    /// would fail the movie, which is whole without it: `finish()` asks the encoder for nothing.
+    var encoderAnswers: Bool { session.encoderAnswers }
+
     var watch: Watch { Watch(stored: stored, writer: writer) }
 
     fileprivate struct Stored: Sendable {
@@ -97,13 +101,10 @@ nonisolated final class ChunkWriter {
                 kVTCompressionPropertyKey_Quality: 0.5,
                 kVTCompressionPropertyKey_MaxKeyFrameInterval: 30,
                 kVTCompressionPropertyKey_ExpectedFrameRate: ChunkRecord.frameRate,
-                // With reordering the encoder keeps three frames until a fourth follows them, so
-                // the last frames before a screen goes still would wait in memory, out of the
-                // file. Without it the encoder keeps one frame, and lets go of it when nothing
-                // follows. On recorded screens reordering made files no smaller.
+                // Each frame is asked for before the next is there (`append`), so the encoder has
+                // none to put in another order. On recorded screens reordering made files no
+                // smaller.
                 kVTCompressionPropertyKey_AllowFrameReordering: false,
-                // The encoder lets go of a frame once one more follows it: the capture stream
-                // has only a few surfaces, and stops when none is free.
                 kVTCompressionPropertyKey_MaxFrameDelayCount: 1,
                 kVTCompressionPropertyKey_ColorPrimaries: kCVImageBufferColorPrimaries_ITU_R_709_2,
                 kVTCompressionPropertyKey_TransferFunction: kCVImageBufferTransferFunction_ITU_R_709_2,
@@ -175,7 +176,7 @@ nonisolated final class ChunkWriter {
     /// Stores a frame encoded before, as it is, at the next index. The frames it was coded
     /// from must be stored right before it, unchanged: it is a key frame, or follows one
     /// stored by this call with every frame between. Fails as `append(_:)` does.
-    func append(copying frame: Frame) async throws -> Int {
+    func append(copying frame: Frame) throws -> Int {
         let index = frameCount
         let time = CMTime(value: CMTimeValue(index), timescale: ChunkRecord.frameRate)
         let timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: ChunkRecord.frameRate), presentationTimeStamp: time, decodeTimeStamp: time)
@@ -185,29 +186,20 @@ nonisolated final class ChunkWriter {
             return Frame(unsafeBuffer: copy)
         }
         try failIfAnyFailed()
-        // Completing waits until the encoder has given every frame handed to it, so that this
-        // one is stored after them.
-        let completed = try await callSession { VTCompressionSessionCompleteFrames($0, untilPresentationTimeStamp: .invalid) }
-        if completed == noErr {
-            given.yield(placed)
-            frameCount += 1
-        } else {
-            stored.withLock { $0.fail(Failure.encoding(completed)) }
-        }
+        // The encoder has given every frame before this one.
+        given.yield(placed)
+        frameCount += 1
         // The encoder does not hold this frame, so the next it encodes may not be coded from it.
         keyFrameIsDue = true
-        try failIfAnyFailed()
         return index
     }
 
-    /// The session can give a frame back before the call returns or after it.
+    /// The session can give the frame back before `encode` returns or after it.
     func append(encoding encode: @escaping @Sendable (VTCompressionSession, CMTime, CMTime, @escaping VTCompressionOutputHandler) -> OSStatus) async throws -> Int {
         let index = frameCount
         let time = CMTime(value: CMTimeValue(index), timescale: ChunkRecord.frameRate)
         let duration = CMTime(value: 1, timescale: ChunkRecord.frameRate)
         try failIfAnyFailed()
-        // The session takes the frame at once, unless its encoder holds as many as it can:
-        // then the call waits for it.
         let status = try await callSession { [given, stored] session in
             encode(session, time, duration) { status, _, sample in
                 // The session hands the encoded frame over and changes it no more.
@@ -225,6 +217,10 @@ nonisolated final class ChunkWriter {
         }
         if status == noErr {
             frameCount += 1
+            // Waits until the encoder has given the frame. Asking costs nothing: a frame comes
+            // as soon and as large as one that is not asked for.
+            let completed = try await callSession { VTCompressionSessionCompleteFrames($0, untilPresentationTimeStamp: time) }
+            if completed != noErr { stored.withLock { $0.fail(Failure.encoding(completed)) } }
         } else {
             // A rejected submission can precede the callbacks of accepted frames.
             // Leave the stream open for those callbacks until finish().
@@ -252,14 +248,8 @@ nonisolated final class ChunkWriter {
     ///   could not be encoded or stored: then the file holds the frames before the first that
     ///   failed, as far as they reached the disk (`ChunkRecovery.measure`).
     func finish() async throws -> Int64 {
-        // Completing waits until the encoder has given every frame. One that is stuck is not
-        // waited for again (`VideoEncoders`), and has failed the movie (`callSession`).
-        if let completed = try? await callSession({ VTCompressionSessionCompleteFrames($0, untilPresentationTimeStamp: .invalid) }),
-           completed != noErr {
-            stored.withLock { $0.fail(Failure.encoding(completed)) }
-        }
         session.end()
-        // Every frame is given by now; the input is finished once they are stored.
+        // Every frame was given when it was taken; the input is finished once they are stored.
         given.finish()
         let storedCount = await storing.value
         let failure = stored.withLock { $0.failure }

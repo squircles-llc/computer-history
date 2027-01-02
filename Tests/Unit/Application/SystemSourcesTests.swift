@@ -61,6 +61,52 @@ import Testing
         try await reopened.close()
     }
 
+    /// The app is quit while a video encoder does not answer. Quitting waits for it once, for
+    /// less than quitting may take, and everything else reaches the disk: the next launch finds
+    /// the frames from before, and a library that is closed.
+    @Test(.timeLimit(.minutes(1))) func quittingDoesNotWaitLongForAnEncoderThatIsStuck() async throws {
+        let location = LibraryLocation(directory: TemporaryFolder.current.appending(path: "Quit-\(UUID())"))
+        let device = DeviceIdentity(identifier: "TEST", model: "Test1,1")
+        let library = try Library(location: location, device: device)
+        let preferences = Preferences(defaults: try #require(UserDefaults(suiteName: "Quit-\(UUID())")))
+        let test = TestEncoders()
+        defer { test.letGoOn() }
+        let clock = TestClock()
+        var system = SystemSources.test(clock: clock)
+        system.videoEncoders = test.encoders
+        let level = Mutex(CGFloat(0))
+        system.screen.displays = { _ in
+            [CaptureDisplay(id: 1, scale: 1, menuBarHeight: 0) {
+                try ScreenImage(TestImages.screenImage { context in
+                    context.setFillColor(gray: level.withLock { $0 }, alpha: 1)
+                    context.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+                })
+            }]
+        }
+        let services = await AppServices(preferences: preferences, library: library, seeds: try await library.identifierSeeds(), system: system)
+        services.activity.start()
+        await services.capture.restart(after: .zero).value
+        try await wait(until: "the first image is stored") { (try? await library.identifierSeeds().frame) == 1 }
+        #expect(services.capture.state == .capturing)
+
+        test.stop(.hardware)
+        level.withLock { $0 = 0.5 }
+        await clock.advance(by: .seconds(preferences.captureInterval))
+        try await wait(until: "the encoder has the next image") { test.isHolding }
+        services.beginTermination()
+        // The app waits at the priority of its main task, as here.
+        let quit = Task(priority: .userInitiated) { await services.finishTermination() }
+        try await test.giveUp(after: VideoEncoders.awaitedLimit)
+        await quit.value
+        #expect(services.capture.state == .paused)
+        #expect(!services.recording.isLogging)
+
+        let reopened = try Library(location: location, device: device)
+        #expect(try await reopened.identifierSeeds().frame == 1)
+        #expect(try reopened.unsealedChunks().isEmpty)
+        try await reopened.close()
+    }
+
     @Test(.timeLimit(.minutes(1))) func captureAsksOnlyTheMacItIsGiven() async throws {
         let directory = TemporaryFolder.current.appending(path: "SystemSourcesTests-\(UUID().uuidString)")
         let library = try Library(location: LibraryLocation(directory: directory))

@@ -34,23 +34,32 @@ import Testing
         #expect(try test.encoders.available() == .software)
     }
 
-    @Test(arguments: [false, true]) func anEncoderThatStopsAnsweringEndsTheMovie(whileFinishing: Bool) async throws {
+    /// The encoder takes no more frames, or takes one and does not give it back: the movie ends
+    /// with the frames before. Finishing a movie does not depend on the encoder.
+    @Test(arguments: [nil, false, true]) func anEncoderThatStopsAnsweringEndsTheMovie(afterTakingAFrame: Bool?) async throws {
         let test = TestEncoders()
         defer { test.letGoOn() }
         let url = url()
         let writer = try await ChunkWriter(url: url, width: 640, height: 360, encoders: test.encoders)
         for index in 0..<4 { #expect(try await writer.append(gray(60 + 40 * index)) == index) }
-        // The last frame can stay with the encoder.
         while try await ChunkRecovery.measure(url).frameCount == 0 { try await Task.sleep(for: .milliseconds(10)) }
-        test.stop(.hardware)
-        if !whileFinishing {
+        if let afterTakingAFrame {
             let frame = try gray(220)
+            if !afterTakingAFrame { test.stop(.hardware) }
             let limit = Task { try await test.giveUp() }
-            do {
-                _ = try await writer.append(frame)
-                Issue.record("An encoder that is stuck answered")
-            } catch {
-                #expect(error is VideoEncoders.NotAnswering)
+            await #expect(throws: VideoEncoders.NotAnswering.self) {
+                _ = try await writer.append { session, time, duration, output in
+                    if afterTakingAFrame {
+                        test.stop(.hardware)
+                        return noErr
+                    }
+                    return frame.withUnsafeBuffer { buffer in
+                        VTCompressionSessionEncodeFrame(
+                            session, imageBuffer: buffer, presentationTimeStamp: time, duration: duration, frameProperties: nil, infoFlagsOut: nil,
+                            outputHandler: output
+                        )
+                    }
+                }
             }
             try await limit.value
             #expect(writer.watch.hasFailed)
@@ -59,22 +68,40 @@ import Testing
             await #expect(throws: VideoEncoders.NotAnswering.self) { _ = try await writer.finish() }
             #expect(test.callCount(.hardware) == calls)
         } else {
-            let limit = Task { try await test.giveUp() }
-            do {
-                _ = try await writer.finish()
-                Issue.record("An encoder that is stuck answered")
-            } catch {
-                #expect(error is VideoEncoders.NotAnswering)
-            }
-            try await limit.value
+            test.stop(.hardware)
+            #expect(try await writer.finish() > 0)
         }
-        let count = try await ChunkRecovery.measure(url).frameCount
-        #expect((1...4).contains(count))
-        try await expectGrays((0..<count).map { 60 + 40 * $0 }, in: url)
+        #expect(try await ChunkRecovery.measure(url).frameCount == 4)
+        try await expectGrays((0..<4).map { 60 + 40 * $0 }, in: url)
+        guard afterTakingAFrame != nil else { return }
         // The hardware is used again once it has answered.
         #expect(try test.encoders.available() == .software)
         test.letGoOn()
         while (try? test.encoders.available()) != .hardware { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    /// Each time the hardware stops costs the limit. After the second it is left alone, even
+    /// once it answers; two displays that wait for it together count once.
+    @Test func hardwareThatStopsTwiceIsNotUsedAgain() async throws {
+        let test = TestEncoders()
+        defer { test.letGoOn() }
+        for stop in 1...2 {
+            test.stop(.hardware)
+            let attempts = [url(), url()].map { url in Task { _ = try await ChunkWriter(url: url, width: 640, height: 360, encoders: test.encoders) } }
+            try await test.giveUp(onCall: 2)
+            for attempt in attempts { await #expect(throws: VideoEncoders.NotAnswering.self) { try await attempt.value } }
+            #expect(try test.encoders.available() == .software)
+            test.letGoOn()
+            if stop == 1 { while try test.encoders.available() != .hardware { try await Task.sleep(for: .milliseconds(5)) } }
+        }
+        // Long enough for the calls let go on to come back.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try test.encoders.available() == .software)
+        let calls = test.callCount(.hardware)
+        let writer = try await ChunkWriter(url: url(), width: 640, height: 360, encoders: test.encoders)
+        #expect(try await writer.append(gray(60)) == 0)
+        _ = try await writer.finish()
+        #expect(test.callCount(.hardware) == calls)
     }
 
     /// The processor's movies are like the hardware's: every frame is there in its place. A
@@ -99,7 +126,7 @@ import Testing
             try reader.start()
             while let sample = try await samples.next() {
                 guard sample.withUnsafeSampleBuffer({ CMSampleBufferGetNumSamples($0) }) > 0 else { continue }
-                _ = try await writer.append(copying: sample)
+                _ = try writer.append(copying: sample)
             }
             #expect(writer.frameCount == 3)
         } else {
@@ -166,6 +193,53 @@ import Testing
         #expect(pipeline.storage == .storing)
         #expect(try library.unsealedChunks().isEmpty)
         #expect(try await library.identifierSeeds().frame >= 2)
+        await indexer.drain()
+        try await library.close()
+    }
+
+    /// The encoder stops at an image of one display. The movie of the other, open on the same
+    /// encoder, loses nothing: it is finished whole, and its next image goes to a new one.
+    @Test func theOtherDisplaysMovieIsFinishedWhole() async throws {
+        let test = TestEncoders()
+        defer { test.letGoOn() }
+        let library = try Library(location: LibraryLocation(directory: TemporaryFolder.current.appending(path: "Library")), commitInterval: nil)
+        let clock = TestClock()
+        let indexer = TextIndexer(library: library, clock: clock, reader: TestReader())
+        let pipeline = CapturePipeline(
+            library: library, indexer: indexer, seeds: try await library.identifierSeeds(), clock: clock, encoders: test.encoders
+        ) { _, _ in Task { .observed(nil) } }
+        func capture(_ level: Int, of display: CGDirectDisplayID) throws -> CaptureSample {
+            let sample = CaptureSample(pixelBuffer: try gray(level), displayID: display, date: Date())
+            pipeline.submit(sample)
+            return sample
+        }
+        _ = try capture(60, of: 1)
+        _ = try capture(90, of: 2)
+        while try await library.identifierSeeds().frame < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        try await library.commit()
+
+        test.stop(.hardware)
+        let lost = try capture(120, of: 1)
+        try await test.giveUp()
+        // Both reports of the loss are made in the turn that gives up, so the next comes after.
+        try await wait(until: "the image is lost") { lost.outcome.didFail }
+        await pipeline.sealChunks(except: [1, 2])
+        let calls = test.callCount(.hardware)
+        let next = try capture(150, of: 2)
+        await pipeline.sealChunks(except: [1, 2])
+        try await library.commit()
+        #expect(!next.outcome.didFail)
+        #expect(pipeline.storage == .storing)
+        #expect(test.callCount(.hardware) == calls)
+        // The first movie is finished, and not only as far as it had reached the disk. Only the
+        // new one is open.
+        #expect(try library.unsealedChunks().count == 1)
+        await pipeline.seal()
+        #expect(try library.unsealedChunks().isEmpty)
+        let first = try #require(try await library.frame(id: 2)), second = try #require(try await library.frame(id: 3))
+        #expect((first.displayID, second.displayID) == (2, 2))
+        #expect(first.chunkRelativePath != second.chunkRelativePath)
+        try await expectGrays([90], in: library.location.chunkURL(relativePath: first.chunkRelativePath))
         await indexer.drain()
         try await library.close()
     }

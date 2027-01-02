@@ -8,9 +8,11 @@ import VideoToolbox
 /// chip itself is stuck, for every app. So each call is waited for only so long. A call given
 /// up on goes on waiting on the thread of its own session, where it holds up nothing else,
 /// and while it does, its encoder is given no new movie: the next one is encoded by the
-/// processor, and the movies open on it fail at their next call without waiting. Once the call
+/// processor, and the movies open on it take no more frames (`ChunkWriter.encoderAnswers`). Once the call
 /// comes back, the hardware is used again; if it never does, not until the app is opened
-/// again. When the processor's encoder does not answer either, making a movie fails at once.
+/// again. Hardware that stopped twice is not used again until then either, as each time costs
+/// the limit and what was captured meanwhile. When the processor's encoder does not answer
+/// either, making a movie fails at once.
 nonisolated final class VideoEncoders: Sendable {
     enum Kind: Sendable {
         /// The system's own choice: the media engine.
@@ -36,8 +38,24 @@ nonisolated final class VideoEncoders: Sendable {
     private let clock: any Clock<Duration>
     private let elapsed: @Sendable () -> Duration
     private let willCall: @Sendable (Kind) -> Void
-    /// How many calls that were given up on each encoder has not answered yet.
-    private let unanswered = OSAllocatedUnfairLock(initialState: [Kind: Int]())
+    /// How often the hardware may stop answering before it is used no more.
+    private static let stopLimit = 2
+
+    private struct Calls {
+        /// How many calls that were given up on each encoder has not answered yet.
+        var unanswered: [Kind: Int] = [:]
+        /// How often the hardware stopped answering. Calls given up on together count once.
+        var hardwareStops = 0
+
+        func answers(_ kind: Kind) -> Bool { unanswered[kind, default: 0] == 0 }
+
+        mutating func giveUp(on kind: Kind) {
+            if kind == .hardware, answers(kind) { hardwareStops += 1 }
+            unanswered[kind, default: 0] += 1
+        }
+    }
+
+    private let calls = OSAllocatedUnfairLock(initialState: Calls())
 
     /// - Parameters:
     ///   - clock: Measures the limits; a test gives one it moves itself.
@@ -52,22 +70,25 @@ nonisolated final class VideoEncoders: Sendable {
 
     /// The encoder for a new movie.
     func available() throws -> Kind {
-        try unanswered.withLock { unanswered in
-            if unanswered[.hardware, default: 0] == 0 { return .hardware }
-            if unanswered[.software, default: 0] == 0 { return .software }
+        try calls.withLock { calls in
+            if calls.answers(.hardware), calls.hardwareStops < Self.stopLimit { return .hardware }
+            if calls.answers(.software) { return .software }
             throw NotAnswering()
         }
     }
+
+    /// Whether `encoder` has no earlier call to answer still.
+    fileprivate func answers(_ encoder: Kind) -> Bool { calls.withLock { $0.answers(encoder) } }
 
     /// Makes a call of `encoder` on `thread` and returns what it gives.
     /// - Throws: `NotAnswering` when it takes longer than the limit, and at once when the encoder
     ///   has an earlier call to answer still. A call given up on goes on, and what it gives is
     ///   dropped.
     fileprivate func call<Value: Sendable>(_ encoder: Kind, on thread: QueueTaskExecutor, _ body: @escaping @Sendable () throws -> Value) async throws -> Value {
-        guard unanswered.withLock({ $0[encoder, default: 0] == 0 }) else { throw NotAnswering() }
+        guard answers(encoder) else { throw NotAnswering() }
         let progress = OSAllocatedUnfairLock(initialState: Progress.waiting)
         // A task of its own: a caller that is cancelled still waits, as the call goes on.
-        let call = Task { [elapsed, unanswered, willCall] in
+        let call = Task { [elapsed, calls, willCall] in
             try await thread.run {
                 progress.withLock { $0 = .began(elapsed()) }
                 defer {
@@ -75,13 +96,13 @@ nonisolated final class VideoEncoders: Sendable {
                         defer { progress = .ended }
                         return if case .givenUp = progress { true } else { false }
                     }
-                    if wasGivenUp { unanswered.withLock { $0[encoder, default: 0] -= 1 } }
+                    if wasGivenUp { calls.withLock { $0.unanswered[encoder, default: 0] -= 1 } }
                 }
                 willCall(encoder)
                 return try body()
             }
         }
-        return try await Task { [clock, elapsed, unanswered] in
+        return try await Task { [clock, elapsed, calls] in
             while true {
                 do {
                     return try await TimeLimit.run(Self.limit, whenAwaited: Self.awaitedLimit, on: clock) { try await call.value }
@@ -91,7 +112,7 @@ nonisolated final class VideoEncoders: Sendable {
                     let isGivenUp = progress.withLock { progress in
                         guard case .began(let start) = progress, elapsed() - start >= Self.awaitedLimit else { return false }
                         progress = .givenUp
-                        unanswered.withLock { $0[encoder, default: 0] += 1 }
+                        calls.withLock { $0.giveUp(on: encoder) }
                         return true
                     }
                     if isGivenUp { throw NotAnswering() }
@@ -147,6 +168,9 @@ nonisolated final class EncodingSession: Sendable {
     }
 
     deinit { end() }
+
+    /// Whether the session's encoder answers, as far as is known: a call now would not fail at once.
+    var encoderAnswers: Bool { encoders.answers(encoder) }
 
     /// Makes one call of the session.
     func call(_ body: @escaping @Sendable (VTCompressionSession) -> OSStatus) async throws -> OSStatus {
