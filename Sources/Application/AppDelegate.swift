@@ -53,6 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The names System Settings gives its lists are read from its bundles once, here
         // and away from the main thread, before any menu or pane shows them.
         Task.detached(priority: .utility) { SystemSettingsNames.load() }
+        // A touch screen's lost lift must not leave AppKit holding every later tap.
+        TouchFilter.start()
         // A notification that launched the app can be answered while the library opens.
         _ = notices
         #if DEBUG
