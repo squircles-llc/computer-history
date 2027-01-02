@@ -1990,6 +1990,7 @@ final class TimelineViewController: NSViewController {
     // MARK: Moment actions
 
     @objc private func showMoreMenu() {
+        guard let holder = moreButton.superview else { return }
         // The menu once stayed open after a tap on a touch screen and took no touch, key or
         // click (2026-12-24). These lines say, if it happens again, what the menu was opened
         // from, which touches were still down, which gestures were going on, what the menu's
@@ -2006,7 +2007,25 @@ final class TimelineViewController: NSViewController {
             }
             return event
         }
-        moreMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 6), in: moreButton)
+        // Opened as a pull-down menu above the button, which AppKit places by the height it
+        // draws, taller for a touch than for the pointer. A menu placed at a point was moved
+        // over the button, with Close Timeline where More is, so a second tap chose it.
+        let menu = moreMenu()
+        menu.insertItem(NSMenuItem(), at: 0)  // A pull-down menu's first item is its title, not shown.
+        let cell = NSPopUpButtonCell(textCell: "", pullsDown: true)
+        cell.menu = menu
+        cell.preferredEdge = .maxY
+        // AppKit places a pull-down by the view it opens in, so the menu opens in an empty view
+        // that reaches a gap above the button, and ends clear of the button's glass, pressed too.
+        // The view is there only while the menu is open.
+        let gap: CGFloat = 8
+        var frame = moreButton.frame
+        frame.size.height += gap
+        if holder.isFlipped { frame.origin.y -= gap }
+        let anchor = NSView(frame: frame)
+        holder.addSubview(anchor, positioned: .below, relativeTo: moreButton)
+        cell.performClick(withFrame: anchor.bounds, in: anchor)
+        anchor.removeFromSuperview()
         if let monitor { NSEvent.removeMonitor(monitor) }
         Self.logger.notice("More menu: closed after \((ContinuousClock.now - opened).formatted(.units(allowed: [.milliseconds])), privacy: .public), \(received, privacy: .public) events received")
     }
