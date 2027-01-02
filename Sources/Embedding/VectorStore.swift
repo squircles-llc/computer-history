@@ -615,8 +615,14 @@ nonisolated final class VectorStore {
         return Verification(seen: Set(minimumCapacity: count), rowCount: count, removals: removals)
     }
 
-    /// Checks up to `rowCount` more rows. Returns whether every row has been checked.
+    /// Checks up to `rowCount` more rows. Returns whether the check has ended: every row was
+    /// checked, or rows were removed since it began, which cut the files and moved rows into
+    /// places already checked, so that `endVerification` has it begin again.
     func verify(_ verification: inout Verification, rowCount: Int) -> Bool {
+        guard verification.removals == removals else {
+            verification.checked = verification.rowCount
+            return true
+        }
         let end = verification.checked + min(rowCount, verification.rowCount - verification.checked)
         for row in verification.checked..<end where !isIntact(row: row)
             || !verification.seen.insert(.init(identifier: identifier(ofRow: row), checksum: storedChecksum(ofRow: row))).inserted {

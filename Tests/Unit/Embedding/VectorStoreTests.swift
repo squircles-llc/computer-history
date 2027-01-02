@@ -466,6 +466,28 @@ struct VectorStoreTests {
         #expect(try store.verify() == 0)
     }
 
+    /// Rows removed between two parts of a check shorten the files: the next part reads no row
+    /// that is gone, and the check begins again.
+    @Test func aCheckStopsAtItsNextPartOnceRowsAreRemoved() throws {
+        let folder = makeFolder()
+        var generator = Generator(state: 0x2545_F491_4F6C_DD1D)
+        // Each file spans many pages, so that the rows that go take whole pages with them.
+        let vectors = (1...5_000).map { (identifier: Int64($0), vector: VectorStore.quantized(unitVector(dimension: 64, using: &generator))) }
+        let store = try VectorStore(directory: folder, format: .signedBytes, dimension: 64)
+        try store.append(vectors)
+        try store.synchronize()
+
+        var verification = try store.beginVerification()
+        #expect(!store.verify(&verification, rowCount: 8))
+        try store.remove(identifiers: Set(101...5_000))
+        #expect(store.count == 100)
+        // Reading on with the count from its beginning would read past the ends of the files.
+        #expect(store.verify(&verification, rowCount: .max))
+        #expect(try store.endVerification(verification) == nil)
+        #expect(try store.verify() == 0)
+        #expect(store.storedIdentifiers == Set(1...100))
+    }
+
     @Test func aTornWriteCostsOnlyTheVectorsItTouched() throws {
         let folder = makeFolder()
         var generator = Generator(state: 0xD1B5_4A32_D192_ED03)
