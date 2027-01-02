@@ -4,7 +4,9 @@ import Testing
 @testable import App
 
 /// What a request to delete a stretch of time takes, and that nothing outside it changes.
-@Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct StretchDeletionTests {
+/// The limit only ends a test that stands still: one of them takes 17 s alone, and more than
+/// a minute among all the others, which take about five minutes together.
+@Suite(.temporaryFolder, .timeLimit(.minutes(10))) struct StretchDeletionTests {
     private func delete(_ world: RetentionWorld, from start: TimeInterval, to end: TimeInterval) async throws -> RecordingsDeletion {
         let id = try #require(try await world.library.requestDeletion(from: world.at(start), to: world.at(end)))
         return try #require(try await world.library.runDeletions()[id])
