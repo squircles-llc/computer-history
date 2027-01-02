@@ -2459,8 +2459,8 @@ actor Library {
                 guard var content, waitingChunks.withLock({ $0.chunks[id] != nil }) else { continue }
                 if let kept = try framesToKeep(inChunk: id, holding: content.frameCount) {
                     do { content = try await removePicturesWithoutRow(fromChunk: id, at: chunk.relativePath, holding: content.frameCount, keeping: kept) }
-                    // A full disk is not the movie's fault, nor is the database's.
-                    catch where !(error is SQLiteError || error is LibraryClosedError || error is ChunkChangedError) && StorageFailure(error) == nil {
+                    // A full disk is not the movie's fault, nor is the database's or an encoder's that is stuck.
+                    catch where !(error is VideoEncoders.NotAnswering || error is SQLiteError || error is LibraryClosedError || error is ChunkChangedError) && StorageFailure(error) == nil {
                         couldNotMeasure(chunk: id, error)
                         continue
                     }

@@ -29,6 +29,7 @@ actor CapturePipeline {
     private let indexer: TextIndexer
     /// Absent while the picture models are not installed.
     private var pictureIndexer: PictureIndexer?
+    private let encoders: VideoEncoders
     private let storeFrame: ChunkWriter.Store
     private let chunkWasSealed: @Sendable (Date) -> Void
     private let frontWindow: @Sendable (Date, CGDirectDisplayID) -> Task<FrontWindow.Observation, Never>
@@ -64,13 +65,14 @@ actor CapturePipeline {
     private var openChunks: [CGDirectDisplayID: OpenChunk] = [:]
 
     /// - Parameters:
+    ///   - encoders: Encode the movies; a test gives ones that do not answer.
     ///   - storeFrame: Stores an encoded frame in its movie; a test gives one that fails.
     ///   - chunkWasSealed: Told the date a chunk starts at once it is sealed: the text indexer
     ///     then reads the frames of it that it let go.
     ///   - frontWindow: Reports the window in front on a display at the time a sample was taken.
     init(
         library: Library, indexer: TextIndexer, seeds: IdentifierSeeds, clock: some Clock<Duration>,
-        work: OrderedTasks = OrderedTasks(priority: .utility), storeFrame: @escaping ChunkWriter.Store = { try await $0.append($1) },
+        work: OrderedTasks = OrderedTasks(priority: .utility), encoders: VideoEncoders = .shared, storeFrame: @escaping ChunkWriter.Store = { try await $0.append($1) },
         chunkWasSealed: @escaping @Sendable (Date) -> Void = { _ in },
         frontWindow: @escaping @Sendable (Date, CGDirectDisplayID) -> Task<FrontWindow.Observation, Never>
     ) {
@@ -80,6 +82,7 @@ actor CapturePipeline {
         frames = FrameStorage(library: library)
         self.indexer = indexer
         self.work = work
+        self.encoders = encoders
         self.storeFrame = storeFrame
         self.chunkWasSealed = chunkWasSealed
         self.frontWindow = frontWindow
@@ -251,6 +254,8 @@ actor CapturePipeline {
             if isReusable { return open }
             await sealChunk(of: sample.displayID)
         }
+        // With no encoder to write it, a movie is not begun.
+        _ = try encoders.available()
         let id = nextChunkID
         nextChunkID += 1
         let record = ChunkRecord(
@@ -261,7 +266,7 @@ actor CapturePipeline {
         try await library.insert(record)
         let writer: ChunkWriter
         do {
-            writer = try await ChunkWriter(url: library.location.chunkURL(relativePath: record.relativePath), width: width, height: height, store: storeFrame)
+            writer = try await ChunkWriter(url: library.location.chunkURL(relativePath: record.relativePath), width: width, height: height, encoders: encoders, store: storeFrame)
         } catch {
             await library.finish(record, holding: (0, 0))
             throw error

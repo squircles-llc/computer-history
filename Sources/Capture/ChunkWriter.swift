@@ -22,11 +22,10 @@ import VideoToolbox
 /// later call: the file holds every frame the encoder has let go of, as far as the movie's
 /// fragments have reached the disk. After the first frame that could not be encoded or
 /// stored, nothing more is stored and every call fails: the movie holds the frames before
-/// it, without a gap.
+/// it, without a gap. An encoder that stops answering is such a failure (`VideoEncoders`): the
+/// movie ends with the frames it had given, without waiting for it again.
 nonisolated final class ChunkWriter {
     enum Failure: Error, Equatable {
-        /// The compression session could not be made or set up, with VideoToolbox's status.
-        case session(OSStatus)
         /// A frame could not be encoded, with VideoToolbox's status.
         case encoding(OSStatus)
     }
@@ -39,7 +38,7 @@ nonisolated final class ChunkWriter {
     /// Whether the next frame encoded must be a key frame, as one stored as it was came before it.
     private var keyFrameIsDue = false
 
-    private let session: VTCompressionSession
+    private let session: EncodingSession
     private let writer: AVAssetWriter
     /// What the session gives, in order, for `storing`.
     private let given: AsyncStream<Frame>.Continuation
@@ -74,7 +73,7 @@ nonisolated final class ChunkWriter {
     }
 
     init(
-        url: URL, width: Int, height: Int,
+        url: URL, width: Int, height: Int, encoders: VideoEncoders = .shared,
         store: @escaping Store = { try await $0.append($1) }
     ) async throws {
         self.url = url
@@ -92,15 +91,8 @@ nonisolated final class ChunkWriter {
         // their format from the first one.
         let receiver = writer.inputReceiver(for: AVAssetWriterInput(mediaType: .video, outputSettings: nil))
 
-        var made: VTCompressionSession?
-        let status = VTCompressionSessionCreate(
-            allocator: nil, width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_HEVC, encoderSpecification: nil,
-            imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &made
-        )
-        guard status == noErr, let session = made else { throw Failure.session(status) }
-        self.session = session
-        do {
-            let properties: [CFString: Any] = [
+        session = try await EncodingSession(width: width, height: height, properties: {
+            [
                 // Constant quality keeps text sharp while static screens cost almost nothing.
                 kVTCompressionPropertyKey_Quality: 0.5,
                 kVTCompressionPropertyKey_MaxKeyFrameInterval: 30,
@@ -117,16 +109,11 @@ nonisolated final class ChunkWriter {
                 kVTCompressionPropertyKey_TransferFunction: kCVImageBufferTransferFunction_ITU_R_709_2,
                 kVTCompressionPropertyKey_YCbCrMatrix: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
             ]
-            let set = VTSessionSetProperties(session, propertyDictionary: properties as CFDictionary)
-            guard set == noErr else { throw Failure.session(set) }
-            // Starting waits for the writer to be ready (`AssetThread`).
-            try await AssetThread.writing.run { [writer] in
-                try writer.start()
-                writer.startSession(atSourceTime: .zero)
-            }
-        } catch {
-            VTCompressionSessionInvalidate(session)
-            throw error
+        }, encoders: encoders)
+        // Starting waits for the writer to be ready (`AssetThread`).
+        try await AssetThread.writing.run { [writer] in
+            try writer.start()
+            writer.startSession(atSourceTime: .zero)
         }
         let (frames, given) = AsyncStream.makeStream(of: Frame.self)
         self.given = given
@@ -152,16 +139,29 @@ nonisolated final class ChunkWriter {
 
     deinit {
         given.finish()
-        VTCompressionSessionInvalidate(session)
+        session.end()
+    }
+
+    /// Makes a call of the session and returns its status. An encoder that does not answer is a
+    /// failure of the movie. The frames it may still give come too late.
+    private func callSession(_ body: @escaping @Sendable (VTCompressionSession) -> OSStatus) async throws -> OSStatus {
+        do {
+            return try await session.call(body)
+        } catch {
+            stored.withLock { $0.fail(error) }
+            given.finish()
+            throw error
+        }
     }
 
     /// Each frame the session accepts uses one index, even if encoding it fails.
     /// Returns the index only if no failure has been reported. A failure reported
     /// after this call returns is seen by the next append, by `finish()` or by `watch`.
     func append(_ pixelBuffer: CVReadOnlyPixelBuffer) async throws -> Int {
-        let properties = keyFrameIsDue ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
+        let isKeyFrame = keyFrameIsDue
         let index = try await append { session, time, duration, output in
-            pixelBuffer.withUnsafeBuffer { buffer in
+            let properties = isKeyFrame ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
+            return pixelBuffer.withUnsafeBuffer { buffer in
                 VTCompressionSessionEncodeFrame(
                     session, imageBuffer: buffer, presentationTimeStamp: time, duration: duration, frameProperties: properties, infoFlagsOut: nil,
                     outputHandler: output
@@ -184,17 +184,15 @@ nonisolated final class ChunkWriter {
             nonisolated(unsafe) let copy = try CMSampleBuffer(copying: buffer, withNewTiming: [timing])
             return Frame(unsafeBuffer: copy)
         }
-        // Completing waits until the encoder has given every frame handed to it (`AssetThread`),
-        // so that this one is stored after them.
-        try await AssetThread.writing.run {
-            try failIfAnyFailed()
-            let completed = VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
-            guard completed == noErr else {
-                stored.withLock { $0.fail(Failure.encoding(completed)) }
-                return
-            }
+        try failIfAnyFailed()
+        // Completing waits until the encoder has given every frame handed to it, so that this
+        // one is stored after them.
+        let completed = try await callSession { VTCompressionSessionCompleteFrames($0, untilPresentationTimeStamp: .invalid) }
+        if completed == noErr {
             given.yield(placed)
             frameCount += 1
+        } else {
+            stored.withLock { $0.fail(Failure.encoding(completed)) }
         }
         // The encoder does not hold this frame, so the next it encodes may not be coded from it.
         keyFrameIsDue = true
@@ -203,15 +201,15 @@ nonisolated final class ChunkWriter {
     }
 
     /// The session can give a frame back before the call returns or after it.
-    func append(encoding encode: (VTCompressionSession, CMTime, CMTime, @escaping VTCompressionOutputHandler) -> OSStatus) async throws -> Int {
+    func append(encoding encode: @escaping @Sendable (VTCompressionSession, CMTime, CMTime, @escaping VTCompressionOutputHandler) -> OSStatus) async throws -> Int {
         let index = frameCount
         let time = CMTime(value: CMTimeValue(index), timescale: ChunkRecord.frameRate)
         let duration = CMTime(value: 1, timescale: ChunkRecord.frameRate)
+        try failIfAnyFailed()
         // The session takes the frame at once, unless its encoder holds as many as it can:
-        // then the call waits for it (`AssetThread`).
-        try await AssetThread.writing.run {
-            try failIfAnyFailed()
-            let status = encode(session, time, duration) { [given, stored] status, _, sample in
+        // then the call waits for it.
+        let status = try await callSession { [given, stored] session in
+            encode(session, time, duration) { status, _, sample in
                 // The session hands the encoded frame over and changes it no more.
                 nonisolated(unsafe) let sample = sample
                 if status == noErr, let frame = Self.ready(sample) {
@@ -224,13 +222,13 @@ nonisolated final class ChunkWriter {
                     given.finish()
                 }
             }
-            if status == noErr {
-                frameCount += 1
-            } else {
-                // A rejected submission can precede the callbacks of accepted frames.
-                // Leave the stream open for those callbacks until finish().
-                stored.withLock { $0.fail(Failure.encoding(status)) }
-            }
+        }
+        if status == noErr {
+            frameCount += 1
+        } else {
+            // A rejected submission can precede the callbacks of accepted frames.
+            // Leave the stream open for those callbacks until finish().
+            stored.withLock { $0.fail(Failure.encoding(status)) }
         }
         try failIfAnyFailed()
         return index
@@ -254,12 +252,13 @@ nonisolated final class ChunkWriter {
     ///   could not be encoded or stored: then the file holds the frames before the first that
     ///   failed, as far as they reached the disk (`ChunkRecovery.measure`).
     func finish() async throws -> Int64 {
-        // Completing waits until the encoder has given every frame (`AssetThread`).
-        let completed = await AssetThread.writing.run { [session] in
-            VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
+        // Completing waits until the encoder has given every frame. One that is stuck is not
+        // waited for again (`VideoEncoders`), and has failed the movie (`callSession`).
+        if let completed = try? await callSession({ VTCompressionSessionCompleteFrames($0, untilPresentationTimeStamp: .invalid) }),
+           completed != noErr {
+            stored.withLock { $0.fail(Failure.encoding(completed)) }
         }
-        if completed != noErr { stored.withLock { $0.fail(Failure.encoding(completed)) } }
-        VTCompressionSessionInvalidate(session)
+        session.end()
         // Every frame is given by now; the input is finished once they are stored.
         given.finish()
         let storedCount = await storing.value

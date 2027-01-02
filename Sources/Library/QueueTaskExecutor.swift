@@ -32,6 +32,17 @@ nonisolated final class QueueTaskExecutor: TaskExecutor {
         queue.async(qos: qos) { job.runSynchronously(on: executor) }
     }
 
+    /// Runs `work` here, at the priority of the task that runs it, and at any it is raised to
+    /// meanwhile.
+    func run<Value, Failure: Error>(_ work: () async throws(Failure) -> Value) async throws(Failure) -> Value {
+        // The runtime tells no executor of a raise.
+        try await withTaskPriorityEscalationHandler { () async throws(Failure) -> Value in
+            try await withTaskExecutorPreference(self, operation: work)
+        } onPriorityEscalated: { _, priority in
+            self.raise(to: priority)
+        }
+    }
+
     /// Raises the queue to `priority` until what it runs now and what waits in it are done,
     /// as a piece of that priority given behind them does. For a task raised while its piece
     /// runs here: the runtime tells no executor of a raise, and the task's handler of raises

@@ -37,7 +37,8 @@ import VideoToolbox
         }
         let status: OSStatus = failureAt == .droppedFrame ? kVTVideoEncoderMalfunctionErr : kVTVideoEncoderNotAvailableNowErr
         let failure = ChunkWriter.Failure.encoding(status)
-        var later: VTCompressionOutputHandler?
+        // Set by one call of the writer and read after it.
+        nonisolated(unsafe) var later: VTCompressionOutputHandler?
         do {
             let index = try await writer.append { session, time, duration, output in
                 #expect(time == CMTime(value: 3, timescale: ChunkRecord.frameRate))
